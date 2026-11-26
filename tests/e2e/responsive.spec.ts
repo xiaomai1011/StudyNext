@@ -38,6 +38,13 @@ test('最小窗口尺寸下主要页面无横向溢出', async () => {
     const checks: Array<{ name: string; open: () => Promise<void> }> = [
       { name: '今天', open: () => page.locator('.studio-pill-item', { hasText: '今天' }).click() },
       { name: '课程', open: () => page.locator('.studio-pill-item', { hasText: '课程' }).click() },
+      {
+        name: '课程-学习笔记',
+        open: async () => {
+          await page.locator('.studio-pill-item', { hasText: '课程' }).click()
+          await page.getByRole('tab', { name: /学习笔记/ }).click()
+        }
+      },
       { name: '作业', open: () => page.locator('.studio-pill-item', { hasText: '作业' }).click() },
       { name: '通知', open: () => page.locator('button[aria-label="通知收件箱"]').click() },
       { name: '设置', open: () => page.locator('button[aria-label="设置"]').click() }

@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from 'react'
-import { CalendarClock, ExternalLink, FileText, LogIn, Timer } from 'lucide-react'
+import { CalendarClock, ExternalLink, FileText, LogIn, NotebookPen, Timer } from 'lucide-react'
 import type { Course, Exam } from '@shared/types'
 import { findUniqueCourseByName } from '@shared/course-context'
 import {
@@ -15,8 +15,10 @@ interface ExamsProps {
   courses: Course[]
   embedded?: boolean
   authenticated?: boolean
+  noteCountByExamId?: ReadonlyMap<string, number> | undefined
   onConnectChaoxing?: () => void
   onOpenCourse: (course: Course) => void
+  onOpenExamReviewNote?: ((exam: Exam, course: Course | null) => void) | undefined
 }
 
 type ExamBucket = ExamScheduleBucket
@@ -45,8 +47,10 @@ export function Exams({
   courses,
   embedded = false,
   authenticated = false,
+  noteCountByExamId,
   onConnectChaoxing,
-  onOpenCourse
+  onOpenCourse,
+  onOpenExamReviewNote
 }: ExamsProps): JSX.Element {
   const [query, setQuery] = useState('')
   const [courseFilter, setCourseFilter] = useState('all')
@@ -232,15 +236,30 @@ export function Exams({
                   <span className="exam-updated">更新于 {formatDateTime(exam.updatedAt)}</span>
                   {(() => {
                     const course = findUniqueCourseByName(courses, exam.courseName)
-                    return course ? (
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        onClick={() => onOpenCourse(course)}
-                      >
-                        进入课程
-                      </button>
-                    ) : null
+                    const noteCount = noteCountByExamId?.get(exam.id) ?? 0
+                    return (
+                      <>
+                        {onOpenExamReviewNote ? (
+                          <button
+                            type="button"
+                            className="btn ghost"
+                            onClick={() => onOpenExamReviewNote(exam, course)}
+                          >
+                            <NotebookPen size={13} />
+                            {noteCount > 0 ? `复习笔记 (${noteCount})` : '备考复习清单'}
+                          </button>
+                        ) : null}
+                        {course ? (
+                          <button
+                            type="button"
+                            className="btn ghost"
+                            onClick={() => onOpenCourse(course)}
+                          >
+                            进入课程
+                          </button>
+                        ) : null}
+                      </>
+                    )
                   })()}
                   {exam.sourceUrl ? (
                     <button

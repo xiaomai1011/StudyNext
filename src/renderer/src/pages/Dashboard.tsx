@@ -10,9 +10,12 @@ import {
   Clock3,
   CloudOff,
   ExternalLink,
+  ListChecks,
   LogIn,
   MapPin,
   Megaphone,
+  NotebookPen,
+  Pin,
   Plus,
   RefreshCw
 } from 'lucide-react'
@@ -22,10 +25,13 @@ import type {
   Course,
   Exam,
   NavigateTarget,
+  StudyNote,
   SyncStatus,
   Task
 } from '@shared/types'
 import { dueBucket, formatRemainingCompact } from '@shared/domain'
+import { countMarkdownCheckboxes } from '@shared/markdown'
+import { selectDashboardReviewNotes, STUDY_NOTE_KIND_LABEL } from '@shared/notes'
 import { TASK_KIND_LABEL } from '@shared/constants'
 import { getTaskPortalAction, getTaskStatusView, isPlatformTask } from '@shared/task-state'
 import { getSemesterWindow } from '@shared/semesters'
@@ -60,6 +66,7 @@ interface DashboardProps {
   courses: Course[]
   tasks: Task[]
   exams?: Exam[]
+  studyNotes?: StudyNote[]
   notices: AppNotice[]
   syncStatus: SyncStatus
   chaoxing: ChaoxingSessionStatus
@@ -69,6 +76,7 @@ interface DashboardProps {
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal: (task: Task) => void
   onOpenCourse: (course: Course) => void
+  onOpenNote?: ((note: StudyNote) => void) | undefined
   onToggleTask: (task: Task) => void
   onCreateTask: () => void
   onQuickSync: () => void
@@ -113,6 +121,7 @@ export function Dashboard({
   courses,
   tasks,
   exams = [],
+  studyNotes = [],
   notices,
   syncStatus,
   chaoxing,
@@ -122,6 +131,7 @@ export function Dashboard({
   onOpenTask,
   onOpenTaskInPortal,
   onOpenCourse,
+  onOpenNote,
   onToggleTask,
   onCreateTask,
   onQuickSync,
@@ -177,6 +187,7 @@ export function Dashboard({
 
   const prioritizedNotices = useMemo(() => prioritizeDashboardNotices(notices, 4), [notices])
   const recentNotices = prioritizedNotices.items
+  const reviewNotes = useMemo(() => selectDashboardReviewNotes(studyNotes, 3), [studyNotes])
   const dateHeading = `${now.getMonth() + 1}月${now.getDate()}日 · ${WEEKDAY_SHORT[todayWeekday]}`
   const isSyncing = syncStatus.state === 'syncing'
   const authenticated = chaoxing.authState === 'authenticated'
@@ -783,6 +794,66 @@ export function Dashboard({
               </div>
             )}
           </div>
+
+          {reviewNotes.items.length > 0 && onOpenNote ? (
+            <div className="today-side-block today-notes-block" aria-label="待复习与置顶笔记">
+              <div className="studio-section-head">
+                <div className="studio-section-title">
+                  <NotebookPen size={13} aria-hidden="true" />
+                  <h2>待复习笔记</h2>
+                  {reviewNotes.toReviewCount > 0 ? (
+                    <span className="studio-count-pill review">{reviewNotes.toReviewCount}</span>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  className="today-notes-all-link"
+                  onClick={() => onNavigate('courses')}
+                >
+                  课程空间 <ArrowRight size={12} />
+                </button>
+              </div>
+              <div className="today-notes-list">
+                {reviewNotes.items.map((note) => {
+                  const course = note.courseId ? courseById.get(note.courseId) : null
+                  const checklist = countMarkdownCheckboxes(note.content)
+                  return (
+                    <button
+                      key={note.id}
+                      type="button"
+                      className="today-note-row"
+                      onClick={() => onOpenNote(note)}
+                    >
+                      <span
+                        className="today-course-dot"
+                        style={{ background: course?.color ?? 'var(--ds-accent)' }}
+                        aria-hidden="true"
+                      />
+                      <span className="today-note-copy">
+                        <span className="today-note-title">
+                          {note.pinned ? <Pin size={10} aria-hidden="true" /> : null}
+                          <span>{note.title}</span>
+                        </span>
+                        <span className="today-note-meta">
+                          {course ? courseLabel(course) : '未关联课程'} ·{' '}
+                          {STUDY_NOTE_KIND_LABEL[note.kind]}
+                          {checklist.total > 0 ? (
+                            <span className="today-note-check">
+                              <ListChecks size={10} aria-hidden="true" />
+                              {checklist.checked}/{checklist.total}
+                            </span>
+                          ) : null}
+                        </span>
+                      </span>
+                      {note.reviewState === 'to_review' ? (
+                        <span className="nb-review-dot is-to_review">待复习</span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ) : null}
         </aside>
       </div>
 

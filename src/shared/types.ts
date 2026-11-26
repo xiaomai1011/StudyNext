@@ -354,6 +354,46 @@ export interface Material {
   updatedAt: string
 }
 
+export type StudyNoteKind = 'lecture' | 'review' | 'draft' | 'mistake'
+export type StudyNoteReviewState = 'none' | 'to_review' | 'mastered'
+
+export interface StudyNote {
+  id: string
+  courseId: string | null
+  chapterId: string | null
+  taskId: string | null
+  examId: string | null
+  materialId: string | null
+  title: string
+  content: string
+  kind: StudyNoteKind
+  tags: string[]
+  pinned: boolean
+  reviewState: StudyNoteReviewState
+  source: 'demo' | 'manual'
+  createdAt: string
+  updatedAt: string
+}
+
+export interface StudyNoteUpsertInput {
+  courseId: string | null
+  chapterId?: string | null
+  taskId?: string | null
+  examId?: string | null
+  materialId?: string | null
+  title: string
+  content: string
+  kind: StudyNoteKind
+  tags: string[]
+  pinned?: boolean
+  reviewState?: StudyNoteReviewState
+}
+
+export interface StudyNoteExportResult {
+  saved: boolean
+  filePath: string | null
+}
+
 export interface SnapshotInfo {
   importedAt: string
   fileName: string
@@ -450,6 +490,7 @@ export interface BootstrapData {
   tasks: Task[]
   exams: Exam[]
   materials: Material[]
+  studyNotes: StudyNote[]
   settings: AppSettings
   notices: AppNotice[]
   syncStatus: SyncStatus
@@ -644,6 +685,16 @@ export interface StudyNextApi {
   }
   study: {
     setPointCompleted: (id: string, completed: boolean) => Promise<ToggleStudyPointResult>
+  }
+  notes: {
+    list: () => Promise<StudyNote[]>
+    create: (input: StudyNoteUpsertInput) => Promise<StudyNote>
+    update: (id: string, input: StudyNoteUpsertInput) => Promise<StudyNote>
+    remove: (id: string) => Promise<void>
+    exportMarkdown: (payload: {
+      suggestedName: string
+      content: string
+    }) => Promise<StudyNoteExportResult>
   }
   settings: {
     update: (patch: Partial<AppSettings>) => Promise<AppSettings>

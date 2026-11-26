@@ -80,6 +80,37 @@ export const studyPointStatusSchema = z
   .object({ id: z.string().uuid(), completed: z.boolean() })
   .strict()
 
+const optionalEntityId = z.string().trim().min(1).max(120).nullable().optional()
+
+const studyNoteTag = z.string().trim().min(1, '标签不能为空').max(24, '单个标签不能超过 24 字')
+
+export const studyNoteIdSchema = z.string().trim().min(1).max(120)
+
+export const studyNoteUpsertSchema = z
+  .object({
+    courseId: z.string().trim().min(1).max(120).nullable(),
+    chapterId: optionalEntityId,
+    taskId: optionalEntityId,
+    examId: optionalEntityId,
+    materialId: optionalEntityId,
+    title: z.string().trim().min(1, '请输入笔记标题').max(120, '笔记标题不能超过 120 字'),
+    content: z.string().max(100_000, '笔记正文不能超过 100,000 字').default(''),
+    kind: z.enum(['lecture', 'review', 'draft', 'mistake']).default('lecture'),
+    tags: z.array(studyNoteTag).max(12, '单篇笔记最多添加 12 个标签').default([]),
+    pinned: z.boolean().optional(),
+    reviewState: z.enum(['none', 'to_review', 'mastered']).optional()
+  })
+  .strict()
+
+export const studyNoteExportSchema = z
+  .object({
+    suggestedName: z.string().trim().min(1, '请指定导出文件名').max(160),
+    content: z.string().max(500_000, '导出内容过长')
+  })
+  .strict()
+
+export type ParsedStudyNoteUpsert = z.infer<typeof studyNoteUpsertSchema>
+
 export const entryInputSchema = z
   .object({
     label: z.string().trim().min(1, '请输入入口名称').max(40),

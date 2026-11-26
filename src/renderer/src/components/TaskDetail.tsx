@@ -9,13 +9,17 @@ import {
   Download,
   ExternalLink,
   History,
+  ListChecks,
   MessageSquareText,
   Monitor,
+  NotebookPen,
   Pencil,
   Trash2
 } from 'lucide-react'
-import type { Course, Task, TaskChange } from '@shared/types'
+import type { Course, StudyNote, Task, TaskChange } from '@shared/types'
 import { formatRemainingCompact } from '@shared/domain'
+import { countMarkdownCheckboxes } from '@shared/markdown'
+import { STUDY_NOTE_KIND_LABEL, STUDY_NOTE_REVIEW_LABEL } from '@shared/notes'
 import {
   getTaskPortalAction,
   getTaskScoreView,
@@ -38,10 +42,13 @@ import { platformStatusTone, scoreTone } from '../ui/status'
 interface TaskDetailProps {
   task: Task
   course: Course | null
+  linkedNotes?: StudyNote[] | undefined
   onClose: () => void
   onEdit: () => void
   onOpenInPortal: () => void
   onOpenCourse?: (() => void) | undefined
+  onOpenNote?: ((note: StudyNote) => void) | undefined
+  onCreateTaskNote?: ((task: Task) => void) | undefined
   onDelete: () => void
   onToggle: () => Promise<void>
 }
@@ -49,10 +56,13 @@ interface TaskDetailProps {
 export function TaskDetail({
   task,
   course,
+  linkedNotes = [],
   onClose,
   onEdit,
   onOpenInPortal,
   onOpenCourse,
+  onOpenNote,
+  onCreateTaskNote,
   onDelete,
   onToggle
 }: TaskDetailProps) {
@@ -397,6 +407,63 @@ export function TaskDetail({
                 {attachmentNotice.text}
               </p>
             ) : null}
+          </section>
+        ) : null}
+
+        {onCreateTaskNote || linkedNotes.length > 0 ? (
+          <section className="b2-detail-section nb-task-notes-section">
+            <div className="b2-history-head">
+              <h3>
+                <NotebookPen size={13} /> 学习笔记与草稿
+              </h3>
+              {onCreateTaskNote ? (
+                <Button variant="secondary" size="sm" onClick={() => onCreateTaskNote(task)}>
+                  <NotebookPen size={12} />
+                  {task.teacherFeedback || scoreView.state === 'graded'
+                    ? '整理批语到笔记'
+                    : linkedNotes.length > 0
+                      ? '新建关联草稿'
+                      : '写作业草稿 / 笔记'}
+                </Button>
+              ) : null}
+            </div>
+            {linkedNotes.length === 0 ? (
+              <p className="b2-history-state">
+                {task.teacherFeedback || scoreView.state === 'graded'
+                  ? '一键将本次成绩与教师批语整理为错题复盘笔记，方便考前集中复习。'
+                  : '在本地起草解题思路与提交前自查清单，准备完毕后前往学习通官方页提交。'}
+              </p>
+            ) : (
+              <div className="nb-linked-note-list">
+                {linkedNotes.map((note) => {
+                  const checklist = countMarkdownCheckboxes(note.content)
+                  return (
+                    <button
+                      key={note.id}
+                      type="button"
+                      className="nb-linked-note-row"
+                      onClick={() => onOpenNote?.(note)}
+                    >
+                      <span className="nb-linked-note-title">{note.title}</span>
+                      <span className="nb-linked-note-meta">
+                        <span>{STUDY_NOTE_KIND_LABEL[note.kind]}</span>
+                        {note.reviewState !== 'none' ? (
+                          <span className={`nb-review-dot is-${note.reviewState}`}>
+                            {STUDY_NOTE_REVIEW_LABEL[note.reviewState]}
+                          </span>
+                        ) : null}
+                        {checklist.total > 0 ? (
+                          <span className="nb-checklist-pill">
+                            <ListChecks size={10} aria-hidden="true" />
+                            {checklist.checked}/{checklist.total}
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </section>
         ) : null}
 

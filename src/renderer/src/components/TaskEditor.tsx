@@ -15,6 +15,7 @@ import {
   TASK_KIND_LABEL
 } from '@shared/constants'
 import { normalizeReminderOffsets, toDateTimeLocalValue } from '@shared/domain'
+import type { NoticeTaskDraft } from '@shared/notes'
 import { Modal } from './Modal'
 import { ConfirmDialog } from './ConfirmDialog'
 import { errorMessage, reminderOffsetLabel } from '../lib/format'
@@ -22,6 +23,7 @@ import { errorMessage, reminderOffsetLabel } from '../lib/format'
 interface TaskEditorProps {
   task: Task | null
   defaultCourseId?: string | null
+  initialDraft?: NoticeTaskDraft | null
   courses: Course[]
   defaultReminderOffsets: number[]
   onClose: () => void
@@ -38,19 +40,30 @@ function defaultDueValue(): string {
 export function TaskEditor({
   task,
   defaultCourseId = null,
+  initialDraft = null,
   courses,
   defaultReminderOffsets,
   onClose,
   onSubmit
 }: TaskEditorProps) {
-  const [title, setTitle] = useState(task?.title ?? '')
-  const [description, setDescription] = useState(task?.description ?? '')
-  const [courseId, setCourseId] = useState(task?.courseId ?? defaultCourseId ?? '')
-  const [priority, setPriority] = useState<TaskPriority>(task?.priority ?? 'medium')
-  const [kind, setKind] = useState<TaskKind>(task?.kind ?? 'homework')
+  const [title, setTitle] = useState(task?.title ?? initialDraft?.title ?? '')
+  const [description, setDescription] = useState(
+    task?.description ?? initialDraft?.description ?? ''
+  )
+  const [courseId, setCourseId] = useState(
+    task?.courseId ?? initialDraft?.courseId ?? defaultCourseId ?? ''
+  )
+  const [priority, setPriority] = useState<TaskPriority>(
+    task?.priority ?? initialDraft?.priority ?? 'medium'
+  )
+  const [kind, setKind] = useState<TaskKind>(task?.kind ?? initialDraft?.kind ?? 'homework')
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? 'todo')
   const [dueLocal, setDueLocal] = useState(
-    task ? toDateTimeLocalValue(task.dueAt) : defaultDueValue()
+    task
+      ? toDateTimeLocalValue(task.dueAt)
+      : initialDraft
+        ? toDateTimeLocalValue(initialDraft.dueAt)
+        : defaultDueValue()
   )
   const [offsets, setOffsets] = useState<number[]>(() =>
     normalizeReminderOffsets(

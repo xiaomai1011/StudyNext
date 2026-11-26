@@ -1,13 +1,18 @@
-import { app, ipcMain, Notification, shell } from 'electron'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { app, dialog, ipcMain, Notification, shell } from 'electron'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { IPC } from '@shared/ipc'
+import { sanitizeExportFilename } from '@shared/notes'
 import type {
   AppNotice,
   AppSettings,
   BootstrapData,
   ChaoxingSessionStatus,
   OfficialEntryInput,
+  StudyNoteExportResult,
+  StudyNoteUpsertInput,
   SyncStatus,
   Task,
   TaskUpsertInput
@@ -16,8 +21,12 @@ import {
   entryInputSchema,
   importPayloadSchema,
   settingsPatchSchema,
+  studyNoteExportSchema,
+  studyNoteIdSchema,
+  studyNoteUpsertSchema,
   studyPointStatusSchema,
   taskUpsertSchema,
+  type ParsedStudyNoteUpsert,
   type ParsedTaskUpsert
 } from '@shared/validation'
 import type { StudyNextStore } from './storage/store'
@@ -48,6 +57,9 @@ const READ_ONLY_BLOCKED_CHANNELS = new Set<string>([
   IPC.tasksSetCompleted,
   IPC.coursesSetFavorite,
   IPC.studySetPointCompleted,
+  IPC.notesCreate,
+  IPC.notesUpdate,
+  IPC.notesRemove,
   IPC.settingsUpdate,
   IPC.demoReset,
   IPC.importsCsvIcs,
@@ -119,6 +131,22 @@ function toTaskUpsertInput(parsed: ParsedTaskUpsert): TaskUpsertInput {
     dueAt: parsed.dueAt,
     reminderOffsets: parsed.reminderOffsets,
     ...(parsed.status !== undefined ? { status: parsed.status } : {})
+  }
+}
+
+function toStudyNoteUpsertInput(parsed: ParsedStudyNoteUpsert): StudyNoteUpsertInput {
+  return {
+    courseId: parsed.courseId,
+    ...(parsed.chapterId !== undefined ? { chapterId: parsed.chapterId } : {}),
+    ...(parsed.taskId !== undefined ? { taskId: parsed.taskId } : {}),
+    ...(parsed.examId !== undefined ? { examId: parsed.examId } : {}),
+    ...(parsed.materialId !== undefined ? { materialId: parsed.materialId } : {}),
+    title: parsed.title,
+    content: parsed.content,
+    kind: parsed.kind,
+    tags: parsed.tags,
+    ...(parsed.pinned !== undefined ? { pinned: parsed.pinned } : {}),
+    ...(parsed.reviewState !== undefined ? { reviewState: parsed.reviewState } : {})
   }
 }
 
@@ -335,6 +363,7 @@ export function registerIpc(options: RegisterIpcOptions): void {
       tasks: store.listTasks(),
       exams: store.listExams(),
       materials: store.listMaterials(),
+      studyNotes: store.listStudyNotes(),
       settings: store.getSettings(),
       notices: (() => {
         const providerNotices = store.listNotices()
@@ -793,6 +822,39 @@ export function registerIpc(options: RegisterIpcOptions): void {
   })
   handle(IPC.materialsRevealLocal, (_event, materialId) => {
     return portal.revealMaterialLocalFile(parseInput(z.string().min(1).max(120), materialId))
+  })
+
+  handle(IPC.notesList, () => store.listStudyNotes())
+  handle(IPC.notesCreate, (_event, input) => {
+    const parsed = parseInput(studyNoteUpsertSchema, input)
+    return store.createStudyNote(toStudyNoteUpsertInput(parsed))
+  })
+  handle(IPC.notesUpdate, (_event, id, input) => {
+    const noteId = parseInput(studyNoteIdSchema, id)
+    const parsed = parseInput(studyNoteUpsertSchema, input)
+    return store.updateStudyNote(noteId, toStudyNoteUpsertInput(parsed))
+  })
+  handle(IPC.notesRemove, (_event, id) => {
+    store.deleteStudyNote(parseInput(studyNoteIdSchema, id))
+  })
+  handle(IPC.notesExportMarkdown, async (_event, payload): Promise<StudyNoteExportResult> => {
+    const parsed = parseInput(studyNoteExportSchema, payload)
+    const window = getWindow()
+    const baseName = sanitizeExportFilename(parsed.suggestedName.replace(/\.md$/i, ''))
+    const defaultPath = join(app.getPath('documents'), `${baseName}.md`)
+    const dialogOptions: Electron.SaveDialogOptions = {
+      title: '导出学习笔记（Markdown）',
+      defaultPath,
+      filters: [{ name: 'Markdown 文档', extensions: ['md'] }]
+    }
+    const result = window
+      ? await dialog.showSaveDialog(window, dialogOptions)
+      : await dialog.showSaveDialog(dialogOptions)
+    if (result.canceled || !result.filePath) {
+      return { saved: false, filePath: null }
+    }
+    writeFileSync(result.filePath, parsed.content, 'utf8')
+    return { saved: true, filePath: result.filePath }
   })
 
   handle(IPC.entriesCreate, (_event, input) => {

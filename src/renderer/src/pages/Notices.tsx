@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { BellRing, ExternalLink, Search } from 'lucide-react'
+import { BellRing, ExternalLink, NotebookPen, Plus, Search } from 'lucide-react'
 import type { AppNotice, Course } from '@shared/types'
 import { findUniqueCourseByName } from '@shared/course-context'
 
@@ -9,6 +9,8 @@ interface NoticesProps {
   focusCourseName?: string | null
   onFocusHandled?: () => void
   onOpenCourse: (course: Course) => void
+  onCreateTaskFromNotice?: ((notice: AppNotice, course: Course | null) => void) | undefined
+  onSaveNoticeAsNote?: ((notice: AppNotice, course: Course | null) => void) | undefined
 }
 
 function formatTime(value: string): string {
@@ -27,7 +29,9 @@ export function Notices({
   courses,
   focusCourseName,
   onFocusHandled,
-  onOpenCourse
+  onOpenCourse,
+  onCreateTaskFromNotice,
+  onSaveNoticeAsNote
 }: NoticesProps) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'unread'>('all')
@@ -134,24 +138,46 @@ export function Notices({
                     <span>{formatTime(notice.publishedAt)}</span>
                   </div>
                 </div>
-                {course ? (
-                  <button
-                    type="button"
-                    className="btn ghost small"
-                    onClick={() => onOpenCourse(course)}
-                  >
-                    进入课程
-                  </button>
-                ) : null}
-                {notice.url ? (
-                  <button
-                    type="button"
-                    className="btn ghost small"
-                    onClick={() => void window.studynext.app.openExternal(notice.url!)}
-                  >
-                    打开 <ExternalLink size={13} />
-                  </button>
-                ) : null}
+                <div className="notice-actions">
+                  {onCreateTaskFromNotice ? (
+                    <button
+                      type="button"
+                      className="btn ghost small"
+                      title="以本通知内容新建本地任务与提醒"
+                      onClick={() => onCreateTaskFromNotice(notice, course)}
+                    >
+                      <Plus size={13} /> 转为任务
+                    </button>
+                  ) : null}
+                  {onSaveNoticeAsNote ? (
+                    <button
+                      type="button"
+                      className="btn ghost small"
+                      title="将本通知保存为学习笔记"
+                      onClick={() => onSaveNoticeAsNote(notice, course)}
+                    >
+                      <NotebookPen size={13} /> 存为笔记
+                    </button>
+                  ) : null}
+                  {course ? (
+                    <button
+                      type="button"
+                      className="btn ghost small"
+                      onClick={() => onOpenCourse(course)}
+                    >
+                      进入课程
+                    </button>
+                  ) : null}
+                  {notice.url ? (
+                    <button
+                      type="button"
+                      className="btn ghost small"
+                      onClick={() => void window.studynext.app.openExternal(notice.url!)}
+                    >
+                      打开 <ExternalLink size={13} />
+                    </button>
+                  ) : null}
+                </div>
               </article>
             )
           })

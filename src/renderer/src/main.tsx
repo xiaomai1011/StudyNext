@@ -12,6 +12,7 @@ import './ui/settings.css'
 import './ui/c3.css'
 import './ui/redesign.css'
 import './ui/studio.css'
+import './ui/notebook.css'
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>

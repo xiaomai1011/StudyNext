@@ -102,6 +102,7 @@ function makeBootstrap(
     tasks: store.listTasks(),
     exams: store.listExams(),
     materials: store.listMaterials(),
+    studyNotes: store.listStudyNotes(),
     settings: store.getSettings(),
     notices: store.listNotices(),
     syncStatus: sync.getStatus(),

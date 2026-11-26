@@ -10,6 +10,7 @@ import {
 } from '@shared/constants'
 import { normalizeReminderOffsets } from '@shared/domain'
 import { resolveNoticeCourseName } from '@shared/notice-course'
+import { normalizeStudyNoteTags } from '@shared/notes'
 import type {
   AppNotice,
   AppSettings,
@@ -26,6 +27,10 @@ import type {
   PlatformStatusKind,
   PortalDownload,
   ReminderRule,
+  StudyNote,
+  StudyNoteKind,
+  StudyNoteReviewState,
+  StudyNoteUpsertInput,
   StudyPoint,
   StudyPointKind,
   Task,
@@ -235,6 +240,24 @@ interface StudyPointRow {
   status: string
   duration_minutes: number | null
   sort_order: number
+  source: string
+  created_at: string
+  updated_at: string
+}
+
+interface StudyNoteRow {
+  id: string
+  course_id: string | null
+  chapter_id: string | null
+  task_id: string | null
+  exam_id: string | null
+  material_id: string | null
+  title: string
+  content: string
+  kind: string
+  tags_json: string
+  pinned: number
+  review_state: string
   source: string
   created_at: string
   updated_at: string
@@ -478,6 +501,30 @@ CREATE TABLE IF NOT EXISTS app_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS study_notes (
+  id TEXT PRIMARY KEY,
+  course_id TEXT REFERENCES courses(id) ON DELETE SET NULL,
+  chapter_id TEXT REFERENCES course_chapters(id) ON DELETE SET NULL,
+  task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+  exam_id TEXT,
+  material_id TEXT,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'lecture'
+    CHECK (kind IN ('lecture', 'review', 'draft', 'mistake')),
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  review_state TEXT NOT NULL DEFAULT 'none'
+    CHECK (review_state IN ('none', 'to_review', 'mastered')),
+  source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('demo', 'manual')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_study_notes_course
+  ON study_notes(course_id, pinned DESC, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_study_notes_review
+  ON study_notes(review_state, updated_at DESC);
 `
 
 const DEMO_COURSES = [
@@ -886,6 +933,29 @@ export class StudyNextStore {
       );
       CREATE INDEX IF NOT EXISTS idx_material_local_course
         ON material_local_files(course_id);
+      CREATE TABLE IF NOT EXISTS study_notes (
+        id TEXT PRIMARY KEY,
+        course_id TEXT REFERENCES courses(id) ON DELETE SET NULL,
+        chapter_id TEXT REFERENCES course_chapters(id) ON DELETE SET NULL,
+        task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+        exam_id TEXT,
+        material_id TEXT,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL DEFAULT 'lecture'
+          CHECK (kind IN ('lecture', 'review', 'draft', 'mistake')),
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+        review_state TEXT NOT NULL DEFAULT 'none'
+          CHECK (review_state IN ('none', 'to_review', 'mastered')),
+        source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('demo', 'manual')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_study_notes_course
+        ON study_notes(course_id, pinned DESC, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_study_notes_review
+        ON study_notes(review_state, updated_at DESC);
     `)
   }
 
@@ -941,7 +1011,9 @@ export class StudyNextStore {
 
   private seedDemoData(): void {
     this.transaction(() => {
-      this.db.exec('DELETE FROM notification_deliveries; DELETE FROM tasks; DELETE FROM courses;')
+      this.db.exec(
+        'DELETE FROM study_notes; DELETE FROM notification_deliveries; DELETE FROM tasks; DELETE FROM courses;'
+      )
       const insertCourse = this.db.prepare(`
         INSERT INTO courses
           (id, external_id, name, code, teacher, semester, category, color, favorite, schedule_json,
@@ -981,8 +1053,10 @@ export class StudyNextStore {
         INSERT INTO task_reminders(id, task_id, offset_minutes, enabled, created_at)
         VALUES (?, ?, ?, 1, ?)
       `)
+      const taskIdsByTitle = new Map<string, string>()
       for (const task of DEMO_TASKS) {
         const id = randomUUID()
+        taskIdsByTitle.set(task.title, id)
         const due = localDateWithOffset(task.days, task.hour, task.minute ?? 0)
         const status = task.status ?? 'todo'
         insertTask.run(
@@ -1003,6 +1077,7 @@ export class StudyNextStore {
         }
       }
       this.insertDemoCurriculum(courseIds, now)
+      this.insertDemoStudyNotes(courseIds, taskIdsByTitle, now)
       this.setMeta('last_seed_at', now)
     })
   }
@@ -1112,10 +1187,127 @@ export class StudyNextStore {
         this.db.prepare('DELETE FROM study_points WHERE course_id = ?').run(courseId)
         this.db.prepare('DELETE FROM course_chapters WHERE course_id = ?').run(courseId)
       }
+      this.db.prepare("DELETE FROM study_notes WHERE source = 'demo'").run()
       this.db.prepare("DELETE FROM tasks WHERE source = 'demo'").run()
       this.db.prepare("DELETE FROM courses WHERE source = 'demo'").run()
       return { courses: demoCourseIds.length, tasks: demoTaskIds.length }
     })
+  }
+
+  private insertDemoStudyNotes(
+    courseIds: string[],
+    taskIdsByTitle: Map<string, string>,
+    now: string
+  ): void {
+    const insertNote = this.db.prepare(`
+      INSERT INTO study_notes
+        (id, course_id, chapter_id, task_id, exam_id, material_id, title, content, kind,
+         tags_json, pinned, review_state, source, created_at, updated_at)
+      VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 'demo', ?, ?)
+    `)
+    const findChapter = (courseId: string | undefined, sortOrder: number): string | null => {
+      if (!courseId) return null
+      const row = this.db
+        .prepare('SELECT id FROM course_chapters WHERE course_id = ? AND sort_order = ? LIMIT 1')
+        .get(courseId, sortOrder) as { id?: string } | undefined
+      return row?.id ?? null
+    }
+    const baseMs = Date.parse(now)
+    const dsCourseId = courseIds[0] ?? null
+    const netCourseId = courseIds[1] ?? null
+    const probCourseId = courseIds[3] ?? null
+
+    if (dsCourseId) {
+      insertNote.run(
+        randomUUID(),
+        dsCourseId,
+        findChapter(dsCourseId, 1),
+        taskIdsByTitle.get('实验三：图的最短路径') ?? null,
+        '最短路径算法对比与实验草稿',
+        [
+          '# 实验三：图的最短路径',
+          '',
+          '## 算法复杂度对比',
+          '',
+          '| 算法 | 适用边权 | 时间复杂度 | 关键数据结构 |',
+          '| --- | --- | --- | --- |',
+          '| Dijkstra | 非负权图 | `O((V + E) log V)` | 最小优先队列 |',
+          '| Bellman-Ford | 可含负权边 | `O(VE)` | 边表松弛 |',
+          '',
+          '## 提交前检查清单',
+          '',
+          '- [x] 完成邻接表存图与样例测试',
+          '- [x] 验证负权环检测分支',
+          '- [ ] 整理运行耗时对比截图并导出实验报告 PDF'
+        ].join('\n'),
+        'draft',
+        JSON.stringify(['图论', '实验三']),
+        1,
+        'to_review',
+        new Date(baseMs - 3_600_000).toISOString(),
+        new Date(baseMs - 1_800_000).toISOString()
+      )
+    }
+
+    if (netCourseId) {
+      insertNote.run(
+        randomUUID(),
+        netCourseId,
+        findChapter(netCourseId, 1),
+        taskIdsByTitle.get('Wireshark 抓包分析') ?? null,
+        'TCP 三次握手与 Wireshark 过滤速查',
+        [
+          '# TCP 连接与抓包要点',
+          '',
+          '> 实验过滤表达式：`tcp.port == 80 || http`',
+          '',
+          '## 三次握手状态变化',
+          '',
+          '1. 客户端发送 `SYN=1, seq=x`，进入 `SYN-SENT`',
+          '2. 服务端回复 `SYN=1, ACK=1, seq=y, ack=x+1`，进入 `SYN-RCVD`',
+          '3. 客户端回复 `ACK=1, seq=x+1, ack=y+1`，双方进入 `ESTABLISHED`',
+          '',
+          '## 实验记录',
+          '',
+          '- [x] 捕获本地访问 HTTP 页面完整握手包',
+          '- [ ] 标注每个报文的 `seq` 与 `ack` 递增关系'
+        ].join('\n'),
+        'lecture',
+        JSON.stringify(['TCP', '抓包']),
+        0,
+        'none',
+        new Date(baseMs - 86_400_000).toISOString(),
+        new Date(baseMs - 7_200_000).toISOString()
+      )
+    }
+
+    if (probCourseId) {
+      insertNote.run(
+        randomUUID(),
+        probCourseId,
+        findChapter(probCourseId, 2),
+        taskIdsByTitle.get('概率论期中考试') ?? null,
+        '概率论期中考试 · 核心公式复习清单',
+        [
+          '# 期中考试复习提纲',
+          '',
+          '> 考场：理学楼 205 · 可携带一张 A4 手写公式纸',
+          '',
+          '## 必背分布与性质',
+          '',
+          '- [x] 条件概率、全概率公式与贝叶斯公式',
+          '- [x] 常见离散分布（二项、泊松、几何）的期望与方差',
+          '- [ ] 连续型随机变量联合密度与边缘密度求法',
+          '- [ ] 协方差、相关系数及独立性判定易错题复盘'
+        ].join('\n'),
+        'review',
+        JSON.stringify(['期中', '公式纸']),
+        1,
+        'to_review',
+        new Date(baseMs - 172_800_000).toISOString(),
+        new Date(baseMs - 3_600_000).toISOString()
+      )
+    }
   }
 
   resetDemoData(): void {
@@ -1159,6 +1351,140 @@ export class StudyNextStore {
       .prepare('SELECT * FROM materials WHERE id = ? LIMIT 1')
       .get(id) as unknown as MaterialRow | undefined
     return row ? mapMaterialRow(row) : null
+  }
+
+  private hasTable(tableName: string): boolean {
+    const row = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
+      .get(tableName) as { name?: string } | undefined
+    return row?.name === tableName
+  }
+
+  listStudyNotes(): StudyNote[] {
+    if (this.readOnly && !this.hasTable('study_notes')) {
+      return []
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM study_notes
+         ORDER BY pinned DESC, updated_at DESC, created_at DESC`
+      )
+      .all() as unknown as StudyNoteRow[]
+    return rows.map(mapStudyNoteRow)
+  }
+
+  getStudyNote(id: string): StudyNote | null {
+    if (this.readOnly && !this.hasTable('study_notes')) {
+      return null
+    }
+    const row = this.db
+      .prepare('SELECT * FROM study_notes WHERE id = ? LIMIT 1')
+      .get(id) as unknown as StudyNoteRow | undefined
+    return row ? mapStudyNoteRow(row) : null
+  }
+
+  createStudyNote(input: StudyNoteUpsertInput): StudyNote {
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    const courseId = this.resolveExistingForeignId('courses', input.courseId)
+    const chapterId = this.resolveExistingForeignId('course_chapters', input.chapterId ?? null)
+    const taskId = this.resolveExistingForeignId('tasks', input.taskId ?? null)
+    const examId = input.examId ?? null
+    const materialId = input.materialId ?? null
+    const tags = normalizeStudyNoteTags(input.tags)
+    const pinned = input.pinned === true ? 1 : 0
+    const reviewState: StudyNoteReviewState = input.reviewState ?? 'none'
+
+    this.db
+      .prepare(
+        `INSERT INTO study_notes
+          (id, course_id, chapter_id, task_id, exam_id, material_id, title, content, kind,
+           tags_json, pinned, review_state, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`
+      )
+      .run(
+        id,
+        courseId,
+        chapterId,
+        taskId,
+        examId,
+        materialId,
+        input.title.trim(),
+        input.content,
+        input.kind,
+        JSON.stringify(tags),
+        pinned,
+        reviewState,
+        now,
+        now
+      )
+    return this.getStudyNote(id)!
+  }
+
+  updateStudyNote(id: string, input: StudyNoteUpsertInput): StudyNote {
+    const existing = this.getStudyNote(id)
+    if (!existing) {
+      throw new UserFacingError('NOTE_NOT_FOUND', '笔记不存在或已被删除')
+    }
+    const now = new Date().toISOString()
+    const courseId = this.resolveExistingForeignId('courses', input.courseId)
+    const chapterId =
+      input.chapterId !== undefined
+        ? this.resolveExistingForeignId('course_chapters', input.chapterId)
+        : existing.chapterId
+    const taskId =
+      input.taskId !== undefined
+        ? this.resolveExistingForeignId('tasks', input.taskId)
+        : existing.taskId
+    const examId = input.examId !== undefined ? input.examId : existing.examId
+    const materialId = input.materialId !== undefined ? input.materialId : existing.materialId
+    const tags = normalizeStudyNoteTags(input.tags)
+    const pinned = input.pinned !== undefined ? (input.pinned ? 1 : 0) : existing.pinned ? 1 : 0
+    const reviewState: StudyNoteReviewState = input.reviewState ?? existing.reviewState
+
+    this.db
+      .prepare(
+        `UPDATE study_notes
+         SET course_id = ?, chapter_id = ?, task_id = ?, exam_id = ?, material_id = ?,
+             title = ?, content = ?, kind = ?, tags_json = ?, pinned = ?, review_state = ?,
+             source = 'manual', updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        courseId,
+        chapterId,
+        taskId,
+        examId,
+        materialId,
+        input.title.trim(),
+        input.content,
+        input.kind,
+        JSON.stringify(tags),
+        pinned,
+        reviewState,
+        now,
+        id
+      )
+    return this.getStudyNote(id)!
+  }
+
+  deleteStudyNote(id: string): void {
+    const existing = this.getStudyNote(id)
+    if (!existing) {
+      throw new UserFacingError('NOTE_NOT_FOUND', '笔记不存在或已被删除')
+    }
+    this.db.prepare('DELETE FROM study_notes WHERE id = ?').run(id)
+  }
+
+  private resolveExistingForeignId(
+    table: 'courses' | 'course_chapters' | 'tasks',
+    id: string | null
+  ): string | null {
+    if (!id) return null
+    const row = this.db.prepare(`SELECT id FROM ${table} WHERE id = ? LIMIT 1`).get(id) as
+      | { id?: string }
+      | undefined
+    return row?.id ?? null
   }
 
   replaceProviderMaterials(
@@ -3140,6 +3466,46 @@ function mapStudyPointRow(row: StudyPointRow): StudyPoint {
     durationMinutes: row.duration_minutes,
     sortOrder: row.sort_order,
     source: row.source as DataSource,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }
+}
+
+function mapStudyNoteRow(row: StudyNoteRow): StudyNote {
+  let tags: string[] = []
+  try {
+    const parsed: unknown = JSON.parse(row.tags_json)
+    if (Array.isArray(parsed)) {
+      tags = normalizeStudyNoteTags(
+        parsed.filter((item): item is string => typeof item === 'string')
+      )
+    }
+  } catch {
+    tags = []
+  }
+  const kind: StudyNoteKind =
+    row.kind === 'lecture' ||
+    row.kind === 'review' ||
+    row.kind === 'draft' ||
+    row.kind === 'mistake'
+      ? row.kind
+      : 'lecture'
+  const reviewState: StudyNoteReviewState =
+    row.review_state === 'to_review' || row.review_state === 'mastered' ? row.review_state : 'none'
+  return {
+    id: row.id,
+    courseId: row.course_id,
+    chapterId: row.chapter_id,
+    taskId: row.task_id,
+    examId: row.exam_id,
+    materialId: row.material_id,
+    title: row.title,
+    content: row.content,
+    kind,
+    tags,
+    pinned: row.pinned === 1,
+    reviewState,
+    source: row.source === 'demo' ? 'demo' : 'manual',
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }

@@ -20,6 +20,7 @@ import {
   Link2,
   Lock,
   MapPin,
+  NotebookPen,
   Paperclip,
   Play,
   Plus,
@@ -39,6 +40,8 @@ import type {
   Material,
   MaterialLocalFile,
   PortalDownload,
+  StudyNote,
+  StudyNoteUpsertInput,
   StudyPoint,
   Task
 } from '@shared/types'
@@ -100,6 +103,7 @@ import {
   isTaskActionable
 } from '@shared/task-state'
 import { DownloadQueue } from '../components/DownloadQueue'
+import { CourseNotebook } from '../components/CourseNotebook'
 import {
   errorMessage,
   formatDateTime,
@@ -111,7 +115,7 @@ import { Badge, Button, EmptyState } from '../ui/primitives'
 import { platformStatusTone } from '../ui/status'
 import type { ToastKind } from '../components/ToastStack'
 
-export type CourseWorkspaceTab = 'chapters' | 'tasks' | 'materials' | 'updates'
+export type CourseWorkspaceTab = 'chapters' | 'tasks' | 'materials' | 'notes' | 'updates'
 
 interface CourseWorkspaceProps {
   courses: Course[]
@@ -119,9 +123,11 @@ interface CourseWorkspaceProps {
   points: StudyPoint[]
   tasks: Task[]
   materials: Material[]
+  studyNotes?: StudyNote[] | undefined
   exams: Exam[]
   notices: AppNotice[]
   downloads: PortalDownload[]
+  readOnly?: boolean | undefined
   localFiles?: readonly MaterialLocalFile[] | undefined
   onOpenLocalMaterial?: ((materialId: string) => void) | undefined
   onRevealLocalMaterial?: ((materialId: string) => void) | undefined
@@ -132,9 +138,11 @@ interface CourseWorkspaceProps {
   focusCourseId?: string | null
   focusChapterId?: string | null
   focusTab?: CourseWorkspaceTab | null
+  focusNoteId?: string | null | undefined
   onFocusHandled?: () => void
   onFocusChapterHandled?: () => void
   onFocusTabHandled?: () => void
+  onFocusNoteHandled?: (() => void) | undefined
   downloadPanelOpen: boolean
   onDownloadPanelHandled: () => void
   onToggleFavorite: (course: Course) => Promise<void>
@@ -156,6 +164,15 @@ interface CourseWorkspaceProps {
   onRetryDownload: (download: PortalDownload) => void
   onDeleteDownload: (download: PortalDownload) => void
   onClearDownloads: () => void
+  onCreateNote?: ((input: StudyNoteUpsertInput) => Promise<StudyNote>) | undefined
+  onUpdateNote?: ((id: string, input: StudyNoteUpsertInput) => Promise<StudyNote>) | undefined
+  onDeleteNote?: ((id: string) => Promise<void>) | undefined
+  onExportNoteMarkdown?: ((suggestedName: string, content: string) => Promise<void>) | undefined
+  onOpenChapterNote?: ((course: Course, chapter: Chapter, points: StudyPoint[]) => void) | undefined
+  onOpenMaterialNote?: ((course: Course, material: Material) => void) | undefined
+  onOpenExamReviewNote?: ((exam: Exam, course: Course | null) => void) | undefined
+  onCreateTaskFromNotice?: ((notice: AppNotice, course: Course | null) => void) | undefined
+  onSaveNoticeAsNote?: ((notice: AppNotice, course: Course | null) => void) | undefined
   onViewAllExams?: () => void
   onViewAllNotices?: () => void
   notify: (kind: ToastKind, message: string) => void
@@ -169,9 +186,11 @@ export function CourseWorkspace({
   points,
   tasks,
   materials,
+  studyNotes = [],
   exams,
   notices,
   downloads,
+  readOnly = false,
   localFiles = [],
   onOpenLocalMaterial,
   onRevealLocalMaterial,
@@ -182,9 +201,11 @@ export function CourseWorkspace({
   focusCourseId,
   focusChapterId,
   focusTab,
+  focusNoteId,
   onFocusHandled,
   onFocusChapterHandled,
   onFocusTabHandled,
+  onFocusNoteHandled,
   downloadPanelOpen,
   onDownloadPanelHandled,
   onToggleFavorite,
@@ -206,6 +227,15 @@ export function CourseWorkspace({
   onRetryDownload,
   onDeleteDownload,
   onClearDownloads,
+  onCreateNote,
+  onUpdateNote,
+  onDeleteNote,
+  onExportNoteMarkdown,
+  onOpenChapterNote,
+  onOpenMaterialNote,
+  onOpenExamReviewNote,
+  onCreateTaskFromNotice,
+  onSaveNoticeAsNote,
   onViewAllExams,
   onViewAllNotices,
   notify
@@ -555,6 +585,29 @@ export function CourseWorkspace({
     if (!activeCourse) return []
     return filterCourseMaterials(materials, activeCourse.id)
   }, [activeCourse, materials])
+
+  const courseStudyNotes = useMemo(() => {
+    if (!activeCourse) return []
+    return studyNotes.filter((note) => note.courseId === activeCourse.id)
+  }, [activeCourse, studyNotes])
+
+  const noteCountByChapterId = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const note of courseStudyNotes) {
+      if (!note.chapterId) continue
+      map.set(note.chapterId, (map.get(note.chapterId) ?? 0) + 1)
+    }
+    return map
+  }, [courseStudyNotes])
+
+  const noteCountByMaterialId = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const note of courseStudyNotes) {
+      if (!note.materialId) continue
+      map.set(note.materialId, (map.get(note.materialId) ?? 0) + 1)
+    }
+    return map
+  }, [courseStudyNotes])
 
   const materialKindCounts = useMemo(() => {
     let file = 0
@@ -1549,6 +1602,17 @@ export function CourseWorkspace({
               <button
                 type="button"
                 role="tab"
+                aria-selected={activeTab === 'notes'}
+                className={activeTab === 'notes' ? 'course-tab active' : 'course-tab'}
+                onClick={() => setActiveTab('notes')}
+              >
+                <NotebookPen size={13} />
+                学习笔记
+                <span className="course-tab-count">{courseStudyNotes.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={activeTab === 'updates'}
                 className={activeTab === 'updates' ? 'course-tab active' : 'course-tab'}
                 onClick={() => setActiveTab('updates')}
@@ -1796,6 +1860,25 @@ export function CourseWorkspace({
                                 <span className="studio-chapter-pct">
                                   {chPercent !== null ? `${chPercent}%` : '无任务点'}
                                 </span>
+                                {onOpenChapterNote ? (
+                                  <button
+                                    type="button"
+                                    className="studio-action-pill"
+                                    title={
+                                      (noteCountByChapterId.get(chapter.id) ?? 0) > 0
+                                        ? `打开本章节关联笔记（${noteCountByChapterId.get(chapter.id)} 篇）`
+                                        : `为「${chapter.title}」新建章节笔记`
+                                    }
+                                    onClick={() =>
+                                      onOpenChapterNote(activeCourse, chapter, chPoints)
+                                    }
+                                  >
+                                    <NotebookPen size={11} />
+                                    {(noteCountByChapterId.get(chapter.id) ?? 0) > 0
+                                      ? `笔记 ${noteCountByChapterId.get(chapter.id)}`
+                                      : '笔记'}
+                                  </button>
+                                ) : null}
                                 <button
                                   type="button"
                                   className={
@@ -2721,6 +2804,21 @@ export function CourseWorkspace({
                                   )}
                                 </button>
                               ) : null}
+                              {onOpenMaterialNote && item.kind !== 'folder' ? (
+                                <button
+                                  type="button"
+                                  className="studio-action-pill icon-only"
+                                  aria-label={`为 ${item.name} 记笔记`}
+                                  title={
+                                    (noteCountByMaterialId.get(item.id) ?? 0) > 0
+                                      ? `打开该课件关联笔记（${noteCountByMaterialId.get(item.id)} 篇）`
+                                      : `为课件「${item.name}」记笔记`
+                                  }
+                                  onClick={() => onOpenMaterialNote(activeCourse, item)}
+                                >
+                                  <NotebookPen size={11} />
+                                </button>
+                              ) : null}
                             </div>
                           </div>
                         )
@@ -2728,6 +2826,37 @@ export function CourseWorkspace({
                     </div>
                   )}
                 </div>
+              ) : activeTab === 'notes' &&
+                onCreateNote &&
+                onUpdateNote &&
+                onDeleteNote &&
+                onExportNoteMarkdown ? (
+                <CourseNotebook
+                  course={activeCourse}
+                  chapters={courseChapters}
+                  tasks={courseTasks}
+                  exams={courseExams}
+                  materials={allCourseMaterials}
+                  notes={studyNotes}
+                  readOnly={readOnly}
+                  focusNoteId={focusNoteId}
+                  onFocusNoteHandled={onFocusNoteHandled}
+                  onCreateNote={onCreateNote}
+                  onUpdateNote={onUpdateNote}
+                  onDeleteNote={onDeleteNote}
+                  onExportMarkdown={onExportNoteMarkdown}
+                  onJumpChapter={(chapterId) => focusAndRevealChapter(chapterId)}
+                  onJumpTask={(task) => onOpenTask(task)}
+                  onJumpMaterial={(material) => {
+                    const dlState = materialDownloadStateMap.get(material.id)
+                    if (dlState?.hasCompleted && onOpenLocalMaterial) {
+                      onOpenLocalMaterial(material.id)
+                    } else {
+                      handleLocateDownloadedMaterial(activeCourse.id, material.id)
+                    }
+                  }}
+                  notify={notify}
+                />
               ) : (
                 <div className="course-updates-pane">
                   {courseExams.length === 0 && courseNotices.length === 0 ? (
@@ -2793,6 +2922,15 @@ export function CourseWorkspace({
                                   {exam.examStatus ? (
                                     <Badge tone="neutral">{exam.examStatus}</Badge>
                                   ) : null}
+                                  {onOpenExamReviewNote ? (
+                                    <button
+                                      type="button"
+                                      className="studio-action-pill"
+                                      onClick={() => onOpenExamReviewNote(exam, activeCourse)}
+                                    >
+                                      <NotebookPen size={11} /> 备考笔记
+                                    </button>
+                                  ) : null}
                                   {exam.sourceUrl ? (
                                     <button
                                       type="button"
@@ -2844,6 +2982,24 @@ export function CourseWorkspace({
                                   <span className="studio-due-pill">
                                     <Clock3 size={10} /> {relativeTime(notice.publishedAt)}
                                   </span>
+                                  {onCreateTaskFromNotice ? (
+                                    <button
+                                      type="button"
+                                      className="studio-action-pill"
+                                      onClick={() => onCreateTaskFromNotice(notice, activeCourse)}
+                                    >
+                                      <Plus size={11} /> 转为任务
+                                    </button>
+                                  ) : null}
+                                  {onSaveNoticeAsNote ? (
+                                    <button
+                                      type="button"
+                                      className="studio-action-pill"
+                                      onClick={() => onSaveNoticeAsNote(notice, activeCourse)}
+                                    >
+                                      <NotebookPen size={11} /> 存为笔记
+                                    </button>
+                                  ) : null}
                                   {notice.url ? (
                                     <button
                                       type="button"

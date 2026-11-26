@@ -21,6 +21,9 @@ import type {
   ReminderFiredEvent,
   SnapshotImportResult,
   StudyNextApi,
+  StudyNote,
+  StudyNoteExportResult,
+  StudyNoteUpsertInput,
   SyncProgressEvent,
   SyncStatus,
   SystemReminderStatus,
@@ -71,6 +74,16 @@ const api: StudyNextApi = {
         id,
         completed
       }) as Promise<ToggleStudyPointResult>
+  },
+  notes: {
+    list: () => ipcRenderer.invoke(IPC.notesList) as Promise<StudyNote[]>,
+    create: (input: StudyNoteUpsertInput) =>
+      ipcRenderer.invoke(IPC.notesCreate, input) as Promise<StudyNote>,
+    update: (id: string, input: StudyNoteUpsertInput) =>
+      ipcRenderer.invoke(IPC.notesUpdate, id, input) as Promise<StudyNote>,
+    remove: (id: string) => ipcRenderer.invoke(IPC.notesRemove, id) as Promise<void>,
+    exportMarkdown: (payload: { suggestedName: string; content: string }) =>
+      ipcRenderer.invoke(IPC.notesExportMarkdown, payload) as Promise<StudyNoteExportResult>
   },
   settings: {
     update: (patch: Partial<AppSettings>) =>

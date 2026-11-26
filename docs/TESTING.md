@@ -37,7 +37,7 @@ npm run format:check
 覆盖的主要模块：
 
 - 领域与任务：`domain`、`task-state`、`task-workflow`、`task-activation`、`task-protection`、`dashboard-tasks`、`dashboard-empty`、`today-schedule`、`week-timetable`、`semesters`。
-- 课程与学习：`course-context`、`course-workflow`、`study-progress`、`study-search`、`materials`、`material-local-files`、`material-download-source`、`attachment-download`、`download-state`、`download-recovery`。
+- 课程与学习：`course-context`、`course-workflow`、`study-progress`、`study-search`、`markdown`、`notes`、`materials`、`material-local-files`、`material-download-source`、`attachment-download`、`download-state`、`download-recovery`。
 - 同步与快照：`sync`、`sync-service`、`sync-status`、`sync-feedback`、`sync-lifecycle`、`d005-sync-regression`、`d006-sync-operation`、`d006-transaction`、`d006-portal-guard`、`snapshot`、`import`。
 - 学习通：`chaoxing`、`chaoxing-identity`、`chaoxing-transport-abort`、`credentials`、`portal-guards`、`portal-navigation`、`security`。
 - 提醒：`scheduler`、`notification-retry`、`stale-delivery-retry`、`headless-reminders`、`system-reminder`。
@@ -54,7 +54,7 @@ npm run format:check
 - `navigation.spec.ts`、`responsive.spec.ts`、`views.spec.ts`：三顶层标签、各页面渲染、响应式与截图。
 - `command-palette.spec.ts`：Ctrl+K 命令面板搜索与跳转。
 - `features.spec.ts`：任务/课程等基础功能。
-- `course-workflow.spec.ts`、`task-workflow.spec.ts`、`materials-workflow.spec.ts`：课程空间、作业工作流、资料下载。
+- `course-workflow.spec.ts`、`study-notes.spec.ts`、`task-workflow.spec.ts`、`materials-workflow.spec.ts`：课程空间、课程学习笔记与复习闭环、作业工作流、资料下载。
 - `today-schedule.spec.ts`：今日页、日程、视图切换。
 - `portal.spec.ts`、`chaoxing-ui.spec.ts`：Portal 隔离、登录态 UI、学习通页面入口。
 - `account-workspace.spec.ts`、`account-restart.spec.ts`、`legacy-readonly.spec.ts`：多账号工作区、重启、只读历史库。
@@ -66,6 +66,14 @@ npm run format:check
 E2E 使用 `demo` 数据或临时数据库；涉及真实学习通账号的流程必须手动执行并记录在 [STATUS.md](STATUS.md)。
 
 ## 5. 带日期的基线
+
+### 2026-11-26（N-001 课程学习笔记与复习闭环）
+
+- `npm run format:check`：通过（全仓 Prettier 3.8.1）。
+- `npm run typecheck`：通过。
+- `npm test`：53 文件 / 454 项通过（Vitest 5.1.0）。
+- `npm run test:e2e`：全部 112 项通过（Playwright Electron）。
+- `npm run build`：通过。
 
 ### 2026-11-25（仓库卫生清理）
 

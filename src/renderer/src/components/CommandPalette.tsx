@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   ListChecks,
   Moon,
+  NotebookPen,
   Plus,
   RefreshCw,
   Search,
@@ -28,6 +29,7 @@ import type {
   Exam,
   Material,
   NavigateTarget,
+  StudyNote,
   Task
 } from '@shared/types'
 import {
@@ -47,6 +49,7 @@ interface CommandPaletteProps {
   tasks: Task[]
   exams?: Exam[]
   materials: Material[]
+  notes?: StudyNote[]
   notices: AppNotice[]
   chapters: Chapter[]
   onNavigate: (target: NavigateTarget) => void
@@ -54,9 +57,11 @@ interface CommandPaletteProps {
   onOpenCourse: (course: Course) => void
   onOpenChapter: (courseId: string, chapterId: string) => void
   onOpenMaterial: (material: Material) => void
+  onOpenNote?: (note: StudyNote) => void
   onOpenNotice: (notice: AppNotice) => void
   onOpenExam?: (exam: Exam) => void
   onCreateTask: () => void
+  onCreateNote?: () => void
   onOpenDownloads: () => void
   onRefresh: () => void
   onToggleTheme: () => void
@@ -88,6 +93,8 @@ function getItemIcon(item: PaletteResultItem): typeof Search {
       switch (item.target.actionId) {
         case 'create-task':
           return Plus
+        case 'create-note':
+          return NotebookPen
         case 'refresh':
           return RefreshCw
         case 'downloads':
@@ -110,6 +117,8 @@ function getItemIcon(item: PaletteResultItem): typeof Search {
       return BookOpen
     case 'material':
       return item.target.material.kind === 'folder' ? FolderOpen : FileText
+    case 'note':
+      return NotebookPen
     case 'exam':
       return CalendarClock
     case 'notice':
@@ -148,6 +157,7 @@ export function CommandPalette({
   tasks,
   exams = [],
   materials,
+  notes = [],
   notices,
   chapters,
   onNavigate,
@@ -155,9 +165,11 @@ export function CommandPalette({
   onOpenCourse,
   onOpenChapter,
   onOpenMaterial,
+  onOpenNote,
   onOpenNotice,
   onOpenExam,
   onCreateTask,
+  onCreateNote,
   onOpenDownloads,
   onRefresh,
   onToggleTheme,
@@ -189,11 +201,12 @@ export function CommandPalette({
 
   const availableActions = useMemo<Partial<Record<PaletteActionId, boolean>>>(
     () => ({
+      'create-note': Boolean(onCreateNote),
       'zoom-in': Boolean(onZoomIn),
       'zoom-out': Boolean(onZoomOut),
       'zoom-reset': Boolean(onZoomReset)
     }),
-    [onZoomIn, onZoomOut, onZoomReset]
+    [onCreateNote, onZoomIn, onZoomOut, onZoomReset]
   )
 
   const searchResult = useMemo(
@@ -205,6 +218,7 @@ export function CommandPalette({
         tasks,
         exams,
         materials,
+        notes,
         notices,
         chapters,
         availableActions,
@@ -217,6 +231,7 @@ export function CommandPalette({
       tasks,
       exams,
       materials,
+      notes,
       notices,
       chapters,
       availableActions,
@@ -256,6 +271,7 @@ export function CommandPalette({
           break
         case 'action':
           if (target.actionId === 'create-task') onCreateTask()
+          else if (target.actionId === 'create-note') onCreateNote?.()
           else if (target.actionId === 'refresh') onRefresh()
           else if (target.actionId === 'downloads') onOpenDownloads()
           else if (target.actionId === 'toggle-theme') onToggleTheme()
@@ -275,6 +291,10 @@ export function CommandPalette({
         case 'material':
           onOpenMaterial(target.material)
           break
+        case 'note':
+          if (onOpenNote) onOpenNote(target.note)
+          else onNavigate('courses')
+          break
         case 'exam':
           if (onOpenExam) onOpenExam(target.exam)
           else onNavigate('exams')
@@ -287,6 +307,7 @@ export function CommandPalette({
     },
     [
       onClose,
+      onCreateNote,
       onCreateTask,
       onNavigate,
       onOpenChapter,
@@ -294,6 +315,7 @@ export function CommandPalette({
       onOpenDownloads,
       onOpenExam,
       onOpenMaterial,
+      onOpenNote,
       onOpenNotice,
       onOpenTask,
       onRefresh,

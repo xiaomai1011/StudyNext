@@ -77,24 +77,25 @@ tests/e2e/                    Playwright Electron E2E
 
 SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `foreign_keys = ON`。核心表：
 
-| 表                               | 用途                                            |
-| -------------------------------- | ----------------------------------------------- |
-| `courses`                        | 课程、学期、教学班、教师、颜色、收藏            |
-| `course_chapters`                | 章节与小节、平台 chapter id、任务点统计         |
-| `study_points`                   | 学习点/任务点、完成状态、来源                   |
-| `tasks`                          | 作业/本地任务、平台六态、截止、成绩、批语、附件 |
-| `exams`                          | 考试安排                                        |
-| `materials`                      | 课程资料、类型、大小、来源 URL                  |
-| `downloads`                      | 下载记录、状态、进度、保存路径、附件身份        |
-| `material_local_files`           | 本地文件核验表                                  |
-| `app_notices`                    | 学校/课程通知                                   |
-| `task_change_log`                | 任务字段变更审计                                |
-| `task_reminders`                 | 提醒规则与偏移量                                |
-| `notification_deliveries`        | 通知投递 claim 与幂等去重                       |
-| `notification_delivery_failures` | 失败重试队列与 `last_error`                     |
-| `settings`                       | 应用设置                                        |
-| `official_entries`               | 课程官方入口 URL                                |
-| `app_meta`                       | schema 版本、迁移标记等                         |
+| 表                               | 用途                                               |
+| -------------------------------- | -------------------------------------------------- |
+| `courses`                        | 课程、学期、教学班、教师、颜色、收藏               |
+| `course_chapters`                | 章节与小节、平台 chapter id、任务点统计            |
+| `study_points`                   | 学习点/任务点、完成状态、来源                      |
+| `tasks`                          | 作业/本地任务、平台六态、截止、成绩、批语、附件    |
+| `exams`                          | 考试安排                                           |
+| `materials`                      | 课程资料、类型、大小、来源 URL                     |
+| `study_notes`                    | 课程 Markdown 学习笔记、复习状态、标签与上下文关联 |
+| `downloads`                      | 下载记录、状态、进度、保存路径、附件身份           |
+| `material_local_files`           | 本地文件核验表                                     |
+| `app_notices`                    | 学校/课程通知                                      |
+| `task_change_log`                | 任务字段变更审计                                   |
+| `task_reminders`                 | 提醒规则与偏移量                                   |
+| `notification_deliveries`        | 通知投递 claim 与幂等去重                          |
+| `notification_delivery_failures` | 失败重试队列与 `last_error`                        |
+| `settings`                       | 应用设置                                           |
+| `official_entries`               | 课程官方入口 URL                                   |
+| `app_meta`                       | schema 版本、迁移标记等                            |
 
 数据不变量：
 
@@ -122,6 +123,7 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 - app：bootstrap、打开数据目录、外部打开、窗口控制；
 - tasks：CRUD、完成、历史、附件下载；
 - courses/study：课程收藏、学习点；
+- notes：课程学习笔记 CRUD 与原生 Markdown 文件导出；
 - settings：读取/更新、测试通知；
 - notifications：系统提醒状态、重新注册/修复；
 - imports：CSV、ICS、JSON 快照；

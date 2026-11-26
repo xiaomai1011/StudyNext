@@ -1,7 +1,18 @@
-import type { AppNotice, Chapter, Course, Exam, Material, NavigateTarget, Task } from './types'
+import type {
+  AppNotice,
+  Chapter,
+  Course,
+  Exam,
+  Material,
+  NavigateTarget,
+  StudyNote,
+  Task
+} from './types'
 import { getCourseClassLabel, shortStableId } from './course-identity'
 import { dueBucket, isDueAtUnknown } from './domain'
+import { countMarkdownCheckboxes, extractMarkdownPlainText } from './markdown'
 import { materialTarget, materialTypeLabel } from './materials'
+import { STUDY_NOTE_KIND_LABEL, STUDY_NOTE_REVIEW_LABEL } from './notes'
 import { getTaskScoreView, getTaskStatusView, isPlatformTask, isTaskActionable } from './task-state'
 
 export type PaletteScope =
@@ -10,6 +21,7 @@ export type PaletteScope =
   | 'task'
   | 'chapter'
   | 'material'
+  | 'note'
   | 'exam'
   | 'notice'
   | 'command'
@@ -21,12 +33,14 @@ export type PaletteGroupId =
   | 'exam'
   | 'chapter'
   | 'material'
+  | 'note'
   | 'notice'
   | 'page'
   | 'action'
 
 export type PaletteActionId =
   | 'create-task'
+  | 'create-note'
   | 'refresh'
   | 'downloads'
   | 'toggle-theme'
@@ -43,6 +57,7 @@ export type PaletteTarget =
   | { kind: 'task'; task: Task }
   | { kind: 'chapter'; courseId: string; chapterId: string; chapter: Chapter }
   | { kind: 'material'; material: Material }
+  | { kind: 'note'; note: StudyNote }
   | { kind: 'exam'; exam: Exam }
   | { kind: 'notice'; notice: AppNotice }
   | { kind: 'expand_scope'; scope: Exclude<PaletteScope, 'all'> }
@@ -74,6 +89,7 @@ export interface PaletteSearchInput {
   tasks: readonly Task[]
   exams: readonly Exam[]
   materials: readonly Material[]
+  notes?: readonly StudyNote[] | undefined
   notices: readonly AppNotice[]
   chapters: readonly Chapter[]
   availableActions?: Partial<Record<PaletteActionId, boolean>>
@@ -104,6 +120,7 @@ export const PALETTE_SCOPES: ReadonlyArray<{ id: PaletteScope; label: string }> 
   { id: 'task', label: '作业' },
   { id: 'chapter', label: '章节' },
   { id: 'material', label: '资料' },
+  { id: 'note', label: '笔记' },
   { id: 'exam', label: '考试' },
   { id: 'notice', label: '通知' },
   { id: 'command', label: '命令' }
@@ -116,6 +133,7 @@ const GROUP_LABELS: Record<PaletteGroupId, string> = {
   exam: '考试',
   chapter: '章节',
   material: '资料',
+  note: '学习笔记',
   notice: '通知',
   page: '页面导航',
   action: '快捷命令'
@@ -127,9 +145,10 @@ const CONTENT_GROUP_ORDER: Record<Exclude<PaletteGroupId, 'urgent'>, number> = {
   exam: 2,
   chapter: 3,
   material: 4,
-  notice: 5,
-  page: 6,
-  action: 7
+  note: 5,
+  notice: 6,
+  page: 7,
+  action: 8
 }
 
 const COMMAND_GROUP_ORDER: Partial<Record<PaletteGroupId, number>> = {
@@ -203,6 +222,12 @@ const ACTION_DEFINITIONS: readonly ActionDefinition[] = [
     subtitle: '创建自定义作业或提醒事项',
     keywords: '新建 创建 添加 作业 任务 create new task',
     shortcut: 'Ctrl N'
+  },
+  {
+    actionId: 'create-note',
+    title: '新建课程学习笔记',
+    subtitle: '在当前课程空间创建 Markdown 笔记或复习清单',
+    keywords: '新建 创建 笔记 学习笔记 复习 提纲 草稿 markdown note'
   },
   {
     actionId: 'refresh',
@@ -973,6 +998,57 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     }
   }
 
+  const allNotes = input.notes ?? []
+  const chapterById = new Map(input.chapters.map((chapter) => [chapter.id, chapter]))
+
+  const buildNoteItem = (
+    note: StudyNote,
+    score: number,
+    snippet: string | null,
+    matchTier?: PaletteMatchTier
+  ): PaletteResultItem => {
+    const course = note.courseId ? courseById.get(note.courseId) : undefined
+    const chapter = note.chapterId ? chapterById.get(note.chapterId) : undefined
+    const checklist = countMarkdownCheckboxes(note.content)
+    const badge: { text: string; tone: PaletteBadgeTone } =
+      note.reviewState === 'to_review'
+        ? { text: STUDY_NOTE_REVIEW_LABEL.to_review, tone: 'warning' }
+        : note.reviewState === 'mastered'
+          ? { text: STUDY_NOTE_REVIEW_LABEL.mastered, tone: 'success' }
+          : { text: STUDY_NOTE_KIND_LABEL[note.kind], tone: 'default' }
+    const secondaryBadge: { text: string; tone: PaletteBadgeTone } | undefined =
+      checklist.total > 0
+        ? { text: `清单 ${checklist.checked}/${checklist.total}`, tone: 'info' }
+        : note.pinned
+          ? { text: '置顶', tone: 'accent' }
+          : undefined
+
+    const subtitle = [
+      course?.name ?? '未关联课程',
+      chapter?.title,
+      note.tags.length > 0 ? note.tags.map((t) => `#${t}`).join(' ') : null,
+      snippet
+    ]
+      .filter(Boolean)
+      .join(' · ')
+
+    return {
+      id: `note-${note.id}`,
+      group: 'note',
+      groupLabel: GROUP_LABELS.note,
+      scope: 'note',
+      title: note.title,
+      subtitle,
+      badge,
+      secondaryBadge,
+      actionHint: '打开笔记',
+      accentColor: course?.color,
+      target: { kind: 'note', note },
+      score,
+      matchTier
+    }
+  }
+
   const PAGE_STEP = 60
   const buildLoadMoreItem = (
     group: Exclude<PaletteGroupId, 'urgent'>,
@@ -1006,6 +1082,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
         input.tasks.length +
         input.chapters.length +
         dedupedMaterials.length +
+        allNotes.length +
         input.exams.length +
         input.notices.length +
         PAGE_DEFINITIONS.length +
@@ -1014,6 +1091,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
       task: input.tasks.length,
       chapter: input.chapters.length,
       material: dedupedMaterials.length,
+      note: allNotes.length,
       exam: input.exams.length,
       notice: input.notices.length,
       command: PAGE_DEFINITIONS.length + activeActions.length
@@ -1118,6 +1196,22 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
       if (sorted.length > scopeLimit) {
         items.push(buildLoadMoreItem('material', 'material', items.length, sorted.length))
       }
+    } else if (parsed.effectiveScope === 'note') {
+      const sorted = [...allNotes].sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+        if (a.reviewState !== b.reviewState) {
+          if (a.reviewState === 'to_review') return -1
+          if (b.reviewState === 'to_review') return 1
+        }
+        return b.updatedAt.localeCompare(a.updatedAt)
+      })
+      scopeTotal = sorted.length
+      items = sorted
+        .slice(0, scopeLimit)
+        .map((note, idx) => buildNoteItem(note, scopeLimit - idx, null))
+      if (sorted.length > scopeLimit) {
+        items.push(buildLoadMoreItem('note', 'note', items.length, sorted.length))
+      }
     } else if (parsed.effectiveScope === 'exam') {
       const sorted = [...input.exams].sort((a, b) => {
         const rankDiff = examUrgencyRank(a, nowMs) - examUrgencyRank(b, nowMs)
@@ -1164,6 +1258,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     exam: [],
     chapter: [],
     material: [],
+    note: [],
     notice: [],
     page: [],
     action: []
@@ -1315,6 +1410,30 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
         )
       }
     }
+
+    // 8. Study Notes (title, tags, course/chapter context, and Markdown plain text)
+    for (const note of allNotes) {
+      const course = note.courseId ? courseById.get(note.courseId) : undefined
+      const chapter = note.chapterId ? chapterById.get(note.chapterId) : undefined
+      const primary = [
+        course?.name,
+        chapter?.title,
+        STUDY_NOTE_KIND_LABEL[note.kind],
+        note.reviewState !== 'none' ? STUDY_NOTE_REVIEW_LABEL[note.reviewState] : null,
+        ...note.tags
+      ]
+        .filter(Boolean)
+        .join(' ')
+      const plainBody = extractMarkdownPlainText(note.content, 4000)
+      const scored = scoreCandidate(fullQuery, parsed.tokens, note.title, primary, plainBody)
+      if (scored !== null) {
+        const normTitle = normalizeSearchText(note.title)
+        const allInTitle = parsed.tokens.every((token) => normTitle.includes(token))
+        const snippet = allInTitle ? null : extractBodySnippet(plainBody, parsed.tokens)
+        const boost = (note.pinned ? 14 : 0) + (note.reviewState === 'to_review' ? 12 : 0)
+        matchedByGroup.note.push(buildNoteItem(note, scored.score + boost, snippet, scored.tier))
+      }
+    }
   }
 
   const compareTierAndScore = (a: PaletteResultItem, b: PaletteResultItem): number => {
@@ -1362,6 +1481,14 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     }
     return a.title.localeCompare(b.title, 'zh-CN')
   })
+  matchedByGroup.note.sort((a, b) => {
+    const rank = compareTierAndScore(a, b)
+    if (rank !== 0) return rank
+    if (a.target.kind === 'note' && b.target.kind === 'note') {
+      return b.target.note.updatedAt.localeCompare(a.target.note.updatedAt)
+    }
+    return a.title.localeCompare(b.title, 'zh-CN')
+  })
   matchedByGroup.page.sort(compareTierAndScore)
   matchedByGroup.action.sort(compareTierAndScore)
 
@@ -1371,6 +1498,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     matchedByGroup.task.length +
     matchedByGroup.chapter.length +
     matchedByGroup.material.length +
+    matchedByGroup.note.length +
     matchedByGroup.exam.length +
     matchedByGroup.notice.length +
     commandCount
@@ -1381,6 +1509,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     task: matchedByGroup.task.length,
     chapter: matchedByGroup.chapter.length,
     material: matchedByGroup.material.length,
+    note: matchedByGroup.note.length,
     exam: matchedByGroup.exam.length,
     notice: matchedByGroup.notice.length,
     command: commandCount
@@ -1390,7 +1519,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     parsed.effectiveScope === 'command'
       ? ['action', 'page']
       : parsed.effectiveScope === 'all'
-        ? ['course', 'task', 'exam', 'chapter', 'material', 'notice', 'page', 'action']
+        ? ['course', 'task', 'exam', 'chapter', 'material', 'note', 'notice', 'page', 'action']
         : [parsed.effectiveScope]
 
   // Order groups contiguously so headers NEVER fragment or repeat.

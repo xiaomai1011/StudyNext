@@ -76,6 +76,8 @@ interface TasksProps {
   onOpen: (task: Task) => void
   onOpenInPortal?: (task: Task) => void
   onOpenCourse?: (course: Course) => void
+  onOpenExamReviewNote?: ((exam: Exam, course: Course | null) => void) | undefined
+  noteCountByExamId?: ReadonlyMap<string, number> | undefined
   onConnectChaoxing?: () => void
   onQuickSync?: () => void
   onOpenChaoxingHome?: () => void
@@ -101,6 +103,8 @@ export function Tasks({
   onOpen,
   onOpenInPortal,
   onOpenCourse,
+  onOpenExamReviewNote,
+  noteCountByExamId,
   onConnectChaoxing,
   onQuickSync,
   onOpenChaoxingHome,
@@ -581,9 +585,11 @@ export function Tasks({
           exams={exams}
           courses={courses}
           authenticated={authenticated}
+          noteCountByExamId={noteCountByExamId}
           {...(onConnectChaoxing ? { onConnectChaoxing } : {})}
           embedded
           onOpenCourse={(course) => onOpenCourse?.(course)}
+          onOpenExamReviewNote={onOpenExamReviewNote}
         />
       ) : (
         <>

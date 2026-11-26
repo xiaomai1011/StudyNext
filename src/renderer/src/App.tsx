@@ -33,10 +33,13 @@ import type {
   Chapter,
   ChapterResource,
   Course,
+  Exam,
   Material,
   MaterialLocalFile,
   NavigateTarget,
   PortalDownload,
+  StudyNote,
+  StudyNoteUpsertInput,
   StudyPoint,
   SyncStatus,
   Task,
@@ -45,6 +48,15 @@ import type {
 import { UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_PRESETS, UI_ZOOM_STEP } from '@shared/constants'
 import { getChapterOfficialUrl, getCourseOfficialUrl } from '@shared/course-context'
 import { materialPreviewKind, materialTarget } from '@shared/materials'
+import {
+  buildChapterNoteTemplate,
+  buildExamReviewTemplate,
+  buildMaterialNoteTemplate,
+  buildNoticeNoteTemplate,
+  buildNoticeTaskDraft,
+  buildTaskNoteTemplate,
+  type NoticeTaskDraft
+} from '@shared/notes'
 import { normalizePortalTargetUrl } from '@shared/portal-url'
 import {
   buildRecentOpenedTaskContext,
@@ -134,6 +146,7 @@ export default function App(): JSX.Element {
   const [editor, setEditor] = useState<{
     task: Task | null
     defaultCourseId?: string | null
+    initialDraft?: NoticeTaskDraft | null
   } | null>(null)
   const [confirmTask, setConfirmTask] = useState<Task | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -162,6 +175,7 @@ export default function App(): JSX.Element {
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false)
   const [courseFocusId, setCourseFocusId] = useState<string | null>(null)
   const [courseFocusTab, setCourseFocusTab] = useState<CourseWorkspaceTab | null>(null)
+  const [courseFocusNoteId, setCourseFocusNoteId] = useState<string | null>(null)
   const [materialFocusCourseId, setMaterialFocusCourseId] = useState<string | null>(null)
   const [materialDownloadsOpen, setMaterialDownloadsOpen] = useState(false)
   const [downloads, setDownloads] = useState<PortalDownload[]>([])
@@ -1197,6 +1211,193 @@ export default function App(): JSX.Element {
     navigate('notices')
   }
 
+  const handleCreateNote = async (input: StudyNoteUpsertInput): Promise<StudyNote> => {
+    const created = await api.notes.create(input)
+    setData((current) =>
+      current ? { ...current, studyNotes: [created, ...current.studyNotes] } : current
+    )
+    notify('success', `已创建笔记「${created.title}」`)
+    return created
+  }
+
+  const handleUpdateNote = async (id: string, input: StudyNoteUpsertInput): Promise<StudyNote> => {
+    const updated = await api.notes.update(id, input)
+    setData((current) =>
+      current
+        ? {
+            ...current,
+            studyNotes: current.studyNotes.map((note) => (note.id === updated.id ? updated : note))
+          }
+        : current
+    )
+    return updated
+  }
+
+  const handleDeleteNote = async (id: string): Promise<void> => {
+    await api.notes.remove(id)
+    setData((current) =>
+      current
+        ? { ...current, studyNotes: current.studyNotes.filter((note) => note.id !== id) }
+        : current
+    )
+    notify('success', '学习笔记已删除')
+  }
+
+  const handleExportNoteMarkdown = async (
+    suggestedName: string,
+    content: string
+  ): Promise<void> => {
+    try {
+      const result = await api.notes.exportMarkdown({ suggestedName, content })
+      if (result.saved && result.filePath) {
+        notify('success', `已导出 Markdown：${result.filePath}`)
+      }
+    } catch (error) {
+      notify('error', errorMessage(error))
+    }
+  }
+
+  const focusNoteInWorkspace = (note: StudyNote): void => {
+    const targetCourseId = note.courseId ?? dataRef.current?.courses[0]?.id ?? null
+    if (targetCourseId) {
+      setStudyCourseId(targetCourseId)
+      setCourseFocusId(targetCourseId)
+    }
+    setCourseFocusTab('notes')
+    setCourseFocusNoteId(note.id)
+    setSelectedTaskId(null)
+    navigate('courses')
+  }
+
+  const handleOpenChapterNote = (
+    course: Course,
+    chapter: Chapter,
+    chapterPoints: StudyPoint[]
+  ): void => {
+    const existing = dataRef.current?.studyNotes.find(
+      (note) => note.courseId === course.id && note.chapterId === chapter.id
+    )
+    if (existing) {
+      focusNoteInWorkspace(existing)
+      return
+    }
+    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
+      notify('info', '当前为只读历史工作区，无法新建学习笔记。')
+      return
+    }
+    const template = buildChapterNoteTemplate(course, chapter, chapterPoints)
+    void handleCreateNote(template)
+      .then((created) => focusNoteInWorkspace(created))
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+  }
+
+  const handleOpenMaterialNote = (course: Course, material: Material): void => {
+    const existing = dataRef.current?.studyNotes.find(
+      (note) => note.courseId === course.id && note.materialId === material.id
+    )
+    if (existing) {
+      focusNoteInWorkspace(existing)
+      return
+    }
+    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
+      notify('info', '当前为只读历史工作区，无法新建学习笔记。')
+      return
+    }
+    const template = buildMaterialNoteTemplate(material, course)
+    void handleCreateNote(template)
+      .then((created) => focusNoteInWorkspace(created))
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+  }
+
+  const handleCreateTaskNote = (task: Task): void => {
+    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
+      notify('info', '当前为只读历史工作区，无法新建学习笔记。')
+      return
+    }
+    const fallbackCourse = dataRef.current?.courses[0] ?? null
+    const linkedCourse = task.courseId
+      ? (dataRef.current?.courses.find((course) => course.id === task.courseId) ?? null)
+      : null
+    const template = buildTaskNoteTemplate(task, linkedCourse)
+    const normalizedTemplate: StudyNoteUpsertInput = {
+      ...template,
+      courseId: linkedCourse?.id ?? fallbackCourse?.id ?? null
+    }
+    void handleCreateNote(normalizedTemplate)
+      .then((created) => focusNoteInWorkspace(created))
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+  }
+
+  const handleOpenExamReviewNote = (exam: Exam, course: Course | null): void => {
+    const existing = dataRef.current?.studyNotes.find((note) => note.examId === exam.id)
+    if (existing) {
+      focusNoteInWorkspace(existing)
+      return
+    }
+    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
+      notify('info', '当前为只读历史工作区，无法新建备考笔记。')
+      return
+    }
+    const targetCourse = course ?? dataRef.current?.courses[0] ?? null
+    const template = buildExamReviewTemplate(exam, targetCourse, dataRef.current?.chapters ?? [])
+    void handleCreateNote(template)
+      .then((created) => focusNoteInWorkspace(created))
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+  }
+
+  const handleCreateTaskFromNotice = (notice: AppNotice, course: Course | null): void => {
+    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
+      notify('info', '当前为只读历史工作区，无法创建任务。')
+      return
+    }
+    const draft = buildNoticeTaskDraft(notice, course)
+    setEditor({ task: null, defaultCourseId: draft.courseId, initialDraft: draft })
+  }
+
+  const handleSaveNoticeAsNote = (notice: AppNotice, course: Course | null): void => {
+    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
+      notify('info', '当前为只读历史工作区，无法保存学习笔记。')
+      return
+    }
+    const targetCourse = course ?? dataRef.current?.courses[0] ?? null
+    const template = buildNoticeNoteTemplate(notice, targetCourse)
+    void handleCreateNote(template)
+      .then((created) => focusNoteInWorkspace(created))
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+  }
+
+  const handlePaletteCreateNote = (): void => {
+    const targetCourse =
+      (studyCourseId
+        ? dataRef.current?.courses.find((course) => course.id === studyCourseId)
+        : null) ??
+      dataRef.current?.courses[0] ??
+      null
+    if (!targetCourse) {
+      notify('info', '请先同步或导入课程后再新建课程笔记')
+      return
+    }
+    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
+      notify('info', '当前为只读历史工作区，无法新建学习笔记。')
+      return
+    }
+    const nowLabel = new Intl.DateTimeFormat('zh-CN', {
+      month: 'numeric',
+      day: 'numeric'
+    }).format(new Date())
+    void handleCreateNote({
+      courseId: targetCourse.id,
+      title: `${nowLabel} 课堂笔记`,
+      content: `# ${targetCourse.name} · ${nowLabel} 课堂笔记\n\n## 核心要点\n\n- \n\n## 待复习问题\n\n- [ ] `,
+      kind: 'lecture',
+      tags: ['课堂笔记'],
+      pinned: false,
+      reviewState: 'none'
+    })
+      .then((created) => focusNoteInWorkspace(created))
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+  }
+
   const handlePaletteTheme = (): void => {
     const current = dataRef.current?.settings.theme ?? 'system'
     const next = current === 'system' ? 'light' : current === 'light' ? 'dark' : 'system'
@@ -1261,6 +1462,15 @@ export default function App(): JSX.Element {
 
   const isCourseRoute = route === 'courses' || route === 'study' || route === 'materials'
   const isTasksRoute = route === 'tasks' || route === 'records' || route === 'exams'
+  const isWorkspaceReadOnly = data.appInfo.workspace.mode === 'readonly'
+  const noteCountByExamId = new Map<string, number>()
+  for (const note of data.studyNotes) {
+    if (!note.examId) continue
+    noteCountByExamId.set(note.examId, (noteCountByExamId.get(note.examId) ?? 0) + 1)
+  }
+  const selectedTaskLinkedNotes = selectedTask
+    ? data.studyNotes.filter((note) => note.taskId === selectedTask.id)
+    : []
   const activePrimaryNav: NavigateTarget | null =
     route === 'dashboard' || route === 'calendar'
       ? 'dashboard'
@@ -1285,6 +1495,7 @@ export default function App(): JSX.Element {
         courses={data.courses}
         tasks={data.tasks}
         exams={data.exams}
+        studyNotes={data.studyNotes}
         notices={data.notices}
         syncStatus={effectiveSyncStatus}
         chaoxing={data.chaoxing}
@@ -1294,6 +1505,7 @@ export default function App(): JSX.Element {
         onOpenTask={(task) => setSelectedTaskId(task.id)}
         onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
         onOpenCourse={handlePaletteCourse}
+        onOpenNote={focusNoteInWorkspace}
         onToggleTask={(task) => void handleToggleTask(task)}
         onCreateTask={() => setEditor({ task: null })}
         onQuickSync={handleTopSync}
@@ -1308,9 +1520,11 @@ export default function App(): JSX.Element {
         points={data.studyPoints}
         tasks={data.tasks}
         materials={data.materials}
+        studyNotes={data.studyNotes}
         exams={data.exams}
         notices={data.notices}
         downloads={downloads}
+        readOnly={isWorkspaceReadOnly}
         localFiles={materialLocalFiles}
         onOpenLocalMaterial={(materialId) =>
           void handleDownloadAction('已打开文件', () => api.materials.openLocal(materialId))
@@ -1325,6 +1539,7 @@ export default function App(): JSX.Element {
         focusCourseId={courseFocusId ?? studyFocusCourseId ?? materialFocusCourseId}
         focusChapterId={studyFocusChapterId}
         focusTab={courseFocusTab ?? (route === 'materials' ? 'materials' : null)}
+        focusNoteId={courseFocusNoteId}
         onFocusHandled={() => {
           setCourseFocusId(null)
           setStudyFocusCourseId(null)
@@ -1332,6 +1547,7 @@ export default function App(): JSX.Element {
         }}
         onFocusChapterHandled={() => setStudyFocusChapterId(null)}
         onFocusTabHandled={() => setCourseFocusTab(null)}
+        onFocusNoteHandled={() => setCourseFocusNoteId(null)}
         downloadPanelOpen={materialDownloadsOpen}
         onDownloadPanelHandled={() => setMaterialDownloadsOpen(false)}
         onToggleFavorite={(course) => handleToggleFavorite(course.id, course.favorite)}
@@ -1391,6 +1607,15 @@ export default function App(): JSX.Element {
           })
         }
         onCreateTaskForCourse={(courseId) => setEditor({ task: null, defaultCourseId: courseId })}
+        onCreateNote={handleCreateNote}
+        onUpdateNote={handleUpdateNote}
+        onDeleteNote={handleDeleteNote}
+        onExportNoteMarkdown={handleExportNoteMarkdown}
+        onOpenChapterNote={handleOpenChapterNote}
+        onOpenMaterialNote={handleOpenMaterialNote}
+        onOpenExamReviewNote={handleOpenExamReviewNote}
+        onCreateTaskFromNotice={handleCreateTaskFromNotice}
+        onSaveNoticeAsNote={handleSaveNoticeAsNote}
         onViewAllExams={() => navigate('exams')}
         onViewAllNotices={() => navigate('notices')}
         notify={notify}
@@ -1413,6 +1638,8 @@ export default function App(): JSX.Element {
         onOpen={(task) => setSelectedTaskId(task.id)}
         onOpenInPortal={(task) => void handleOpenTaskInPortal(task)}
         onOpenCourse={handlePaletteCourse}
+        onOpenExamReviewNote={handleOpenExamReviewNote}
+        noteCountByExamId={noteCountByExamId}
         onConnectChaoxing={() => void handleStartLogin(true)}
         onQuickSync={handleTopSync}
         onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
@@ -1427,6 +1654,8 @@ export default function App(): JSX.Element {
         focusCourseName={noticeFocusCourseName}
         onFocusHandled={() => setNoticeFocusCourseName(null)}
         onOpenCourse={handlePaletteCourse}
+        onCreateTaskFromNotice={handleCreateTaskFromNotice}
+        onSaveNoticeAsNote={handleSaveNoticeAsNote}
       />
     ) : (
       <Settings
@@ -1841,6 +2070,7 @@ export default function App(): JSX.Element {
         tasks={data.tasks}
         exams={data.exams}
         materials={data.materials}
+        notes={data.studyNotes}
         notices={data.notices}
         chapters={data.chapters}
         onNavigate={navigate}
@@ -1854,8 +2084,10 @@ export default function App(): JSX.Element {
           navigate('courses')
         }}
         onOpenMaterial={handlePaletteMaterial}
+        onOpenNote={focusNoteInWorkspace}
         onOpenNotice={handlePaletteNotice}
         onCreateTask={() => setEditor({ task: null })}
+        onCreateNote={handlePaletteCreateNote}
         onOpenDownloads={() => {
           setMaterialDownloadsOpen(true)
           navigate('courses')
@@ -1904,9 +2136,13 @@ export default function App(): JSX.Element {
 
       {editor ? (
         <TaskEditor
-          key={editor.task?.id ?? `new-task-${editor.defaultCourseId ?? 'none'}`}
+          key={
+            editor.task?.id ??
+            `new-task-${editor.defaultCourseId ?? 'none'}-${editor.initialDraft?.title ?? ''}`
+          }
           task={editor.task}
           defaultCourseId={editor.defaultCourseId ?? null}
+          initialDraft={editor.initialDraft ?? null}
           courses={data.courses}
           defaultReminderOffsets={data.settings.defaultReminderOffsets}
           onClose={() => setEditor(null)}
@@ -1918,8 +2154,11 @@ export default function App(): JSX.Element {
         <TaskDetail
           task={selectedTask}
           course={selectedCourse}
+          linkedNotes={selectedTaskLinkedNotes}
           onClose={() => setSelectedTaskId(null)}
           onOpenInPortal={() => void handleOpenTaskInPortal(selectedTask)}
+          onOpenNote={focusNoteInWorkspace}
+          onCreateTaskNote={isWorkspaceReadOnly ? undefined : handleCreateTaskNote}
           onOpenCourse={
             selectedCourse
               ? () => {
