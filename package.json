@@ -21,6 +21,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "npm run build && playwright test",
+    "lint": "eslint src tests",
+    "clean:tmp": "node -e \"const fs=require('fs');for(const e of fs.readdirSync('.'))if(e.startsWith('.tmp-'))fs.rmSync(e,{recursive:true,force:true});\"",
     "build": "npm run typecheck && electron-vite build",
     "build:win": "npm run build && electron-builder --win nsis && node scripts/generate-release-manifest.cjs",
     "verify:release": "node scripts/verify-release.cjs",
@@ -36,8 +38,8 @@
     "zod": "4.3.5"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@playwright/test": "1.65.0",
-    "@tailwindcss/vite": "4.3.5",
     "@types/node": "26.6.6",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
@@ -45,9 +47,12 @@
     "electron": "45.3.0",
     "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.14.0",
     "prettier": "3.8.1",
-    "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
+    "typescript-eslint": "^8.74.0",
     "vite": "8.3.8",
     "vitest": "5.1.0"
   }

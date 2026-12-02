@@ -79,6 +79,15 @@ export interface TaskDetailDueBanner {
   tone: 'overdue' | 'today' | 'soon' | 'upcoming' | 'settled'
 }
 
+export interface TaskDetailReminderLine {
+  kind: 'scheduled' | 'exhausted' | 'off'
+  label: string
+  actionLabel: string
+  totalCount: number
+  upcomingCount: number
+  nextTriggerAt: string | null
+}
+
 const PRIORITY_WEIGHT: Record<TaskPriority, number> = { high: 0, medium: 1, low: 2 }
 
 const NON_DONE_TERMINAL_PLATFORM: ReadonlySet<PlatformStatusKind> = new Set([
@@ -408,6 +417,81 @@ export function getTaskDetailDueBanner(task: Task, now = new Date()): TaskDetail
     return { label: `3 天内截止 · ${remaining}`, tone: 'soon' }
   }
   return { label: `稍后截止 · ${remaining}`, tone: 'upcoming' }
+}
+
+const PLACEHOLDER_TASK_DESCRIPTION_RE =
+  /^学习通(?:作业|考试|测验|任务)(?:\s*[·•]\s*截止\s*[\d\-/:年月日\s]+)?$/
+
+export function isPlaceholderTaskDescription(description: string | null | undefined): boolean {
+  const trimmed = (description ?? '').trim()
+  if (!trimmed) return true
+  return PLACEHOLDER_TASK_DESCRIPTION_RE.test(trimmed)
+}
+
+function formatReminderClock(trigger: Date, now: Date): string {
+  const pad2 = (value: number): string => String(value).padStart(2, '0')
+  const hhmm = `${pad2(trigger.getHours())}:${pad2(trigger.getMinutes())}`
+  const startOfDay = (date: Date): number =>
+    new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  const dayDiff = Math.round((startOfDay(trigger) - startOfDay(now)) / 86_400_000)
+  if (dayDiff === 0) return `今天 ${hhmm}`
+  if (dayDiff === 1) return `明天 ${hhmm}`
+  if (dayDiff === 2) return `后天 ${hhmm}`
+  return `${trigger.getMonth() + 1}月${trigger.getDate()}日 ${hhmm}`
+}
+
+/**
+ * Option C inline reminder summary for TaskDetail:
+ * - Returns null for settled, submitted, unknown-due, or already-overdue tasks so expired reminders never add noise.
+ * - For upcoming actionable tasks, computes the next upcoming reminder trigger time.
+ */
+export function getTaskDetailReminderLine(
+  task: Pick<Task, 'status' | 'platformStatusKind' | 'dueAt' | 'reminders'>,
+  now = new Date()
+): TaskDetailReminderLine | null {
+  if (!isTaskActionable(task) || isDueAtUnknown(task.dueAt)) return null
+  const dueMs = Date.parse(task.dueAt)
+  const nowMs = now.getTime()
+  if (!Number.isFinite(dueMs) || dueMs <= nowMs) return null
+
+  const enabled = task.reminders.filter((rule) => rule.enabled)
+  if (enabled.length === 0) {
+    return {
+      kind: 'off',
+      label: '未开启截止提醒',
+      actionLabel: '开启',
+      totalCount: 0,
+      upcomingCount: 0,
+      nextTriggerAt: null
+    }
+  }
+
+  const upcomingMs = enabled
+    .map((rule) => dueMs - rule.offsetMinutes * 60_000)
+    .filter((triggerMs) => Number.isFinite(triggerMs) && triggerMs > nowMs)
+    .sort((a, b) => a - b)
+
+  if (upcomingMs.length === 0) {
+    return {
+      kind: 'exhausted',
+      label: `已触发全部 ${enabled.length} 个提醒`,
+      actionLabel: '调整',
+      totalCount: enabled.length,
+      upcomingCount: 0,
+      nextTriggerAt: null
+    }
+  }
+
+  const nextMs = upcomingMs[0]!
+  const nextDate = new Date(nextMs)
+  return {
+    kind: 'scheduled',
+    label: `下次提醒：${formatReminderClock(nextDate, now)}（共 ${enabled.length} 个）`,
+    actionLabel: '修改',
+    totalCount: enabled.length,
+    upcomingCount: upcomingMs.length,
+    nextTriggerAt: nextDate.toISOString()
+  }
 }
 
 export function summarizeRecordQuickCounts(homeworkTasks: Task[]): RecordQuickCounts {

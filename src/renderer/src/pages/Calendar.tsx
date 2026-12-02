@@ -21,6 +21,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Download,
   ExternalLink,
   MapPin
 } from 'lucide-react'
@@ -50,9 +51,15 @@ import {
   type ExamScheduleBucket
 } from '@shared/today-schedule'
 import { buildWeekPeriods, sessionMatchesPeriod } from '@shared/week-timetable'
+import {
+  findAdjustmentForDate,
+  formatWeekParityBadge,
+  type ScheduleAdjustment
+} from '@shared/schedule-rules'
 import { formatTime } from '../lib/format'
 import { Badge } from '../ui/primitives'
 import { platformStatusTone } from '../ui/status'
+import '../ui/calendar.css'
 
 interface CalendarProps {
   tasks: Task[]
@@ -60,12 +67,14 @@ interface CalendarProps {
   exams?: Exam[]
   now?: Date
   weekStartsOn: 0 | 1
+  scheduleAdjustments?: readonly ScheduleAdjustment[] | undefined
   embedded?: boolean
   headerBadge?: JSX.Element | null
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal?: (task: Task) => void
   onOpenCourse: (course: Course) => void
   onNavigateExams?: () => void
+  onExportIcs?: (() => void) | undefined
 }
 
 type CalendarView = 'timetable' | 'day' | 'month' | 'week'
@@ -93,12 +102,14 @@ export function Calendar({
   exams = [],
   now: externalNow,
   weekStartsOn,
+  scheduleAdjustments,
   embedded = false,
   headerBadge = null,
   onOpenTask,
   onOpenTaskInPortal,
   onOpenCourse,
-  onNavigateExams
+  onNavigateExams,
+  onExportIcs
 }: CalendarProps): JSX.Element {
   const [view, setView] = useState<CalendarView>('timetable')
   // null = auto-follow live `now` (including across midnight / semester transitions)
@@ -178,8 +189,17 @@ export function Calendar({
   }, [weekStartsOn])
 
   const selectedAgenda = useMemo(
-    () => buildDayAgenda(selectedDate, semesterCourses, tasksByDay, examsByDay, tasks, now),
-    [selectedDate, semesterCourses, tasksByDay, examsByDay, tasks, now]
+    () =>
+      buildDayAgenda(
+        selectedDate,
+        semesterCourses,
+        tasksByDay,
+        examsByDay,
+        tasks,
+        now,
+        scheduleAdjustments
+      ),
+    [selectedDate, semesterCourses, tasksByDay, examsByDay, tasks, now, scheduleAdjustments]
   )
 
   const title =
@@ -213,12 +233,13 @@ export function Calendar({
         weekday: dayWeekday,
         date,
         dateKey: key,
-        sessions: getSessionsForDate(semesterCourses, date),
+        adjustment: findAdjustmentForDate(scheduleAdjustments, key),
+        sessions: getSessionsForDate(semesterCourses, date, scheduleAdjustments),
         tasks: tasksByDay.get(key) ?? [],
         exams: examsByDay.get(key) ?? []
       }
     })
-  }, [anchor, semesterCourses, tasksByDay, examsByDay])
+  }, [anchor, semesterCourses, tasksByDay, examsByDay, scheduleAdjustments])
 
   const hasTimetableAgenda = useMemo(
     () => timetableDays.some((day) => day.tasks.length > 0 || day.exams.length > 0),
@@ -311,7 +332,7 @@ export function Calendar({
               className={`week-table-day${isDayToday ? ' today' : ''}`}
               key={day.weekday}
               onClick={() => openDayView(day.date)}
-              title={`查看周${dayLabel}（${day.date.getMonth() + 1}/${day.date.getDate()}）完整日程`}
+              title={`查看周${dayLabel}（${day.date.getMonth() + 1}/${day.date.getDate()}）完整日程${day.adjustment ? ` · ${day.adjustment.label}` : ''}`}
             >
               <span className="week-table-day-top">
                 <strong>周{dayLabel}</strong>
@@ -319,8 +340,16 @@ export function Calendar({
                   {day.date.getMonth() + 1}/{day.date.getDate()}
                 </span>
               </span>
-              {day.exams.length > 0 || actionableTaskCount > 0 ? (
+              {day.exams.length > 0 || actionableTaskCount > 0 || day.adjustment ? (
                 <span className="week-table-day-badges">
+                  {day.adjustment ? (
+                    <span
+                      className={`week-table-day-badge ${day.adjustment.kind === 'holiday' ? 'holiday' : 'swap'}`}
+                      title={day.adjustment.label}
+                    >
+                      {day.adjustment.kind === 'holiday' ? '休' : '调'}
+                    </span>
+                  ) : null}
                   {day.exams.length > 0 ? (
                     <span className="week-table-day-badge exam">考 {day.exams.length}</span>
                   ) : null}
@@ -429,6 +458,7 @@ export function Calendar({
                   {entries.map((entry) => {
                     const pendingCount = pendingByCourse.get(entry.course.id) ?? 0
                     const identity = courseDisplay(entry.course)
+                    const parityBadge = formatWeekParityBadge(entry.session.weeks)
                     return (
                       <button
                         type="button"
@@ -440,9 +470,14 @@ export function Calendar({
                       >
                         <span className="week-session-head">
                           <span className="week-session-name">{identity.title}</span>
-                          {pendingCount > 0 ? (
-                            <span className="week-session-pending">{pendingCount} 待交</span>
-                          ) : null}
+                          <span className="week-session-tags">
+                            {parityBadge ? (
+                              <span className="week-parity-badge">{parityBadge}</span>
+                            ) : null}
+                            {pendingCount > 0 ? (
+                              <span className="week-session-pending">{pendingCount} 待交</span>
+                            ) : null}
+                          </span>
                         </span>
                         {identity.classTag ? (
                           <span className="week-session-class">{identity.classTag}</span>
@@ -496,6 +531,15 @@ export function Calendar({
           {activeWeekNumber ? (
             <span className="today-week-pill">第 {activeWeekNumber} 周</span>
           ) : null}
+          {selectedAgenda.adjustment ? (
+            <span
+              className={`day-adjustment-pill is-${selectedAgenda.adjustment.kind}`}
+              title={selectedAgenda.adjustment.label}
+            >
+              {selectedAgenda.adjustment.kind === 'holiday' ? '放假停课' : '调休补课'} ·{' '}
+              {selectedAgenda.adjustment.label}
+            </span>
+          ) : null}
         </div>
         <span className="studio-timetable-hint">
           {selectedAgenda.sessions.length} 节课 · {selectedAgenda.tasks.length} 项截止
@@ -509,12 +553,17 @@ export function Calendar({
             <h3>课程安排（{selectedAgenda.sessions.length}）</h3>
           </div>
           {selectedAgenda.sessions.length === 0 ? (
-            <div className="studio-day-empty">当天没有排课，可用来推进待交作业或复习章节。</div>
+            <div className="studio-day-empty">
+              {selectedAgenda.adjustment?.kind === 'holiday'
+                ? `当天已设为放假停课（${selectedAgenda.adjustment.label}）。`
+                : '当天没有排课，可用来推进待交作业或复习章节。'}
+            </div>
           ) : (
             <div className="studio-day-list">
               {selectedAgenda.sessions.map(
                 ({ course, session, state, timeHint, pendingTaskCount }) => {
                   const identity = courseDisplay(course)
+                  const parityBadge = formatWeekParityBadge(session.weeks)
                   return (
                     <button
                       type="button"
@@ -535,6 +584,9 @@ export function Calendar({
                         <span className="studio-day-session-sub">
                           <MapPin size={11} aria-hidden="true" />
                           <span>{session.location || '地点待确认'}</span>
+                          {parityBadge ? (
+                            <span className="week-parity-badge">{parityBadge}</span>
+                          ) : null}
                           <span className={`today-ribbon-state ${state}`}>{timeHint}</span>
                           {pendingTaskCount > 0 ? (
                             <span className="today-ribbon-pending">{pendingTaskCount} 项待交</span>
@@ -669,7 +721,7 @@ export function Calendar({
           const key = formatLocalDateKey(day)
           const dayTasks = tasksByDay.get(key) ?? []
           const dayExams = examsByDay.get(key) ?? []
-          const sessions = getSessionsForDate(semesterCourses, day)
+          const sessions = getSessionsForDate(semesterCourses, day, scheduleAdjustments)
           const { visibleExams, visibleTasks, hiddenCount } = sliceMonthCellEvents(
             dayExams,
             dayTasks,
@@ -758,12 +810,32 @@ export function Calendar({
       const dayTasks = tasksByDay.get(key) ?? []
       const dayExams = examsByDay.get(key) ?? []
       const partitioned = partitionTimelineTasks(dayTasks, HOUR_START, HOUR_END)
+      const sessions = getSessionsForDate(semesterCourses, day, scheduleAdjustments)
+      const sessionWindows = sessions.map(({ session }) => ({
+        start: parseTimeToMinutes(session.startTime) - 15,
+        end: parseTimeToMinutes(session.endTime) + 15
+      }))
+      const topTasks = [...partitioned.afterHours]
+      const freeTimed: Task[] = []
+      for (const task of partitioned.timed) {
+        const due = new Date(task.dueAt)
+        const dueMinutes = due.getHours() * 60 + due.getMinutes()
+        const collidesWithClass = sessionWindows.some(
+          (win) => dueMinutes >= win.start && dueMinutes <= win.end
+        )
+        if (collidesWithClass) {
+          topTasks.push(task)
+        } else {
+          freeTimed.push(task)
+        }
+      }
       return {
         day,
         key,
-        sessions: getSessionsForDate(semesterCourses, day),
+        sessions,
         dayExams,
-        ...partitioned
+        afterHours: topTasks,
+        timed: freeTimed
       }
     })
     const hasAllDayOrAfterHours = weekData.some(
@@ -799,7 +871,7 @@ export function Calendar({
           {hasAllDayOrAfterHours ? (
             <>
               <div className="week-allday-label">
-                晚间/
+                截止/
                 <br />
                 考试
               </div>
@@ -930,6 +1002,16 @@ export function Calendar({
           ))}
         </select>
       ) : null}
+      {onExportIcs && courses.some((course) => course.schedule.length > 0) ? (
+        <button
+          type="button"
+          className="btn small"
+          onClick={onExportIcs}
+          title="将当前课表导出为标准 .ics 日历文件（可导入手机或系统日历）"
+        >
+          <Download size={13} aria-hidden="true" /> 导出 .ics
+        </button>
+      ) : null}
       <div className="segmented">
         <button
           type="button"
@@ -996,7 +1078,7 @@ export function Calendar({
             <span style={{ color: 'var(--text-faint)', fontSize: 10 }}>
               {view === 'month'
                 ? '课程以圆点显示，红标为考试'
-                : '晚间（21:00 后）截止与考试置顶显示'}
+                : '考试、晚间及与课表重合的截止置顶显示'}
             </span>
           </div>
           {view === 'month' ? renderMonth() : renderWeek()}
@@ -1126,7 +1208,7 @@ export function Calendar({
               lineHeight: 1.6
             }}
           >
-            课程按学习通课表的周次显示；单双周按 weeks 字段过滤，调休以平台课表为准。
+            课程按学习通课表的周次显示；单双周按 weeks 字段过滤，调休与放假以设置中的本地规则优先。
           </div>
         </aside>
       </div>

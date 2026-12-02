@@ -5,6 +5,7 @@ import {
   ChaoxingParseError,
   classifyHomeworkStatus,
   detectLoginState,
+  detectSecurityChallenge,
   parseCourseFrameUrl,
   parseCourseList,
   parseExamList,
@@ -25,6 +26,7 @@ import type { ChaoxingCredentialStatus, Task } from '@shared/types'
 import { StudyNextStore } from '../../src/main/storage/store'
 import {
   ChaoxingAccessError,
+  ChaoxingSessionAdapter,
   type ChaoxingAdapterLike,
   type ChaoxingPullResult
 } from '../../src/main/integrations/chaoxing/adapter'
@@ -362,6 +364,65 @@ describe('学习通页面解析', () => {
     expect(classifyHomeworkStatus('待批阅')).toBe('pending_review')
     expect(classifyHomeworkStatus('已批阅')).toBe('reviewed')
     expect(classifyHomeworkStatus('已提交')).toBe('submitted')
+  })
+
+  it('互评作业：待互评是可执行待办，已互评/互评结束才算完成', () => {
+    for (const raw of ['待互评', '未互评', '互评未完成', '去互评', '互评进行中']) {
+      expect(classifyHomeworkStatus(raw)).toBe('not_submitted')
+    }
+    for (const raw of ['已互评', '互评已完成', '互评结束', '已完成互评']) {
+      expect(classifyHomeworkStatus(raw)).toBe('done')
+    }
+    // 互评相关字样不应污染原有的批阅语义。
+    expect(classifyHomeworkStatus('待批阅')).toBe('pending_review')
+    expect(classifyHomeworkStatus('已批阅')).toBe('reviewed')
+  })
+
+  it('只读识别安全验证与密码流程，并给出官方 Portal 手动处理指引', () => {
+    const normal = detectSecurityChallenge(
+      'https://i.chaoxing.com/base',
+      '<div id="frame_content"></div><div>个人空间</div>'
+    )
+    expect(normal).toMatchObject({ challenged: false, kind: 'none', guidance: '' })
+
+    const login = detectSecurityChallenge(
+      'https://passport2.chaoxing.com/login',
+      '<html>用户登录 <a>忘记密码</a></html>'
+    )
+    expect(login).toMatchObject({ challenged: false, kind: 'login_required' })
+    expect(login.guidance).toContain('手动登录')
+
+    const slider = detectSecurityChallenge(
+      'https://mooc1.chaoxing.com/visit/stucoursemiddle',
+      '<div class="nc-container">请拖动滑块完成验证</div>'
+    )
+    expect(slider).toMatchObject({ challenged: true, kind: 'slider_captcha' })
+    expect(slider.guidance).toContain('官方 Portal')
+
+    const antispider = detectSecurityChallenge(
+      'https://mooc1.chaoxing.com/antispiderShowVerify',
+      '<html>访问受限</html>'
+    )
+    expect(antispider).toMatchObject({ challenged: true, kind: 'slider_captcha' })
+
+    const sms = detectSecurityChallenge(
+      'https://passport2.chaoxing.com/login',
+      '<div>为保障账号安全，请输入短信验证码</div>'
+    )
+    expect(sms).toMatchObject({ challenged: true, kind: 'sms_verification' })
+    expect(sms.guidance).toContain('不会读取')
+
+    const resetByUrl = detectSecurityChallenge(
+      'https://passport2.chaoxing.com/findpassword',
+      '<html>找回密码</html>'
+    )
+    expect(resetByUrl).toMatchObject({ challenged: true, kind: 'password_reset' })
+
+    const resetByBody = detectSecurityChallenge(
+      'https://passport2.chaoxing.com/login',
+      '<html>重置密码 <input type="password" name="newPwd" placeholder="新密码" /></html>'
+    )
+    expect(resetByBody).toMatchObject({ challenged: true, kind: 'password_reset' })
   })
 })
 
@@ -1372,7 +1433,7 @@ describe('学习通课表解析', () => {
             createrName: '学习通知',
             sendTime: '2026-11-12 08:25:57',
             isread: 0,
-            receiverArray: [{ name: '程序设计基础-26计科10班(智能系统)' }],
+            receiverArray: [{ name: '程序设计基础-26计算机1班(实验班)' }],
             attachment: JSON.stringify([
               { att_web: { url: 'https://mooc1-api.chaoxing.com/examApi/intoexamorwork?x=1' } }
             ])
@@ -1411,7 +1472,7 @@ describe('学习通课表解析', () => {
             createrName: '学习通知',
             sendTime: '2026-11-22 08:01:00',
             isread: 1,
-            receiverArray: [{ name: '陈涵瑞' }]
+            receiverArray: [{ name: '张明' }]
           },
           {
             uuid: '$CACG$reminder-2',
@@ -1421,7 +1482,7 @@ describe('学习通课表解析', () => {
             createrName: '学习通知',
             sendTime: '2026-11-19 14:43:00',
             isread: 1,
-            receiverArray: [{ name: '王继德' }]
+            receiverArray: [{ name: '林远' }]
           },
           {
             uuid: '$CACG$reminder-3',
@@ -1430,7 +1491,7 @@ describe('学习通课表解析', () => {
             createrName: '学习通知',
             sendTime: '2026-11-18 09:00:00',
             isread: 0,
-            receiverArray: [{ name: '陈涵瑞' }, { name: '王继德' }]
+            receiverArray: [{ name: '张明' }, { name: '林远' }]
           },
           {
             uuid: '$CACG$manual-1',
@@ -1439,7 +1500,7 @@ describe('学习通课表解析', () => {
             createrName: '李老师',
             sendTime: '2026-11-17 18:00:00',
             isread: 0,
-            receiverArray: [{ name: '程序设计基础-26计科10班(智能系统)' }]
+            receiverArray: [{ name: '程序设计基础-26计算机1班(实验班)' }]
           }
         ]
       }
@@ -1452,7 +1513,7 @@ describe('学习通课表解析', () => {
     expect(parsed[1]?.sender).toBe('学习通知')
     expect(parsed[2]?.courseName).toBeNull()
     expect(parsed[2]?.category).toBe('notice')
-    expect(parsed[3]?.courseName).toBe('程序设计基础-26计科10班(智能系统)')
+    expect(parsed[3]?.courseName).toBe('程序设计基础-26计算机1班(实验班)')
     expect(parsed[3]?.sender).toBe('李老师')
   })
 
@@ -1476,7 +1537,7 @@ describe('学习通课表解析', () => {
           body: '课程名称: 计算机科学与技术专业导论 作业名称: 作业3 你的作业还有24个小时就要结束，请尽快作答',
           category: 'course',
           sender: '学习通知',
-          courseName: '陈涵瑞',
+          courseName: '张明',
           publishedAt: '2026-11-22T00:01:00.000Z',
           read: true
         },
@@ -1489,7 +1550,7 @@ describe('学习通课表解析', () => {
           body: '你还有未完成的章节测验，请尽快作答提交',
           category: 'course',
           sender: '学习通知',
-          courseName: '王继德',
+          courseName: '林远',
           publishedAt: '2026-11-19T06:43:00.000Z',
           read: true
         },
@@ -1602,16 +1663,16 @@ describe('学习通课表解析', () => {
   it('解析资料列表的文件夹、文件、外链和大小', () => {
     const html = `
       <div class="dataBody">
-        <ul class="dataBody_td" type="afolder" id="1372755436" dataname="课件">
-          <li class="dataBody_file" onclick="toOpen('%E8%AF%BE%E4%BB%B6','afolder',1372755436,'','','',2,1,'154619115','enc','','1794478873280','')"></li>
+        <ul class="dataBody_td" type="afolder" id="800001001" dataname="课件">
+          <li class="dataBody_file" onclick="toOpen('%E8%AF%BE%E4%BB%B6','afolder',800001001,'','','',2,1,'100001001','enc','','1794478873280','')"></li>
           <li class="dataBody_size_stu"> - </li>
         </ul>
-        <ul class="dataBody_td" type="doc" id="1360097062" dataname="复习测试题.doc">
-          <li class="dataBody_file" onclick="toOpen('%E5%A4%8D%E4%B9%A0%E6%B5%8B%E8%AF%95%E9%A2%98.doc','doc',1360097062,'','f06af491','',2,1,'154619115','enc','','1794478873280','')"></li>
+        <ul class="dataBody_td" type="doc" id="800001002" dataname="复习测试题.doc">
+          <li class="dataBody_file" onclick="toOpen('%E5%A4%8D%E4%B9%A0%E6%B5%8B%E8%AF%95%E9%A2%98.doc','doc',800001002,'','f06af491','',2,1,'100001001','enc','','1794478873280','')"></li>
           <li class="dataBody_size_stu"> 47KB </li>
         </ul>
-        <ul class="dataBody_td" type="url" id="1360097020" dataname="python模块函数">
-          <li class="dataBody_file" onclick="toOpen('python%E6%A8%A1%E5%9D%97%E5%87%BD%E6%95%B0','url',1360097020,'','','https://docs.python.org/zh-cn/3.13/py-modindex.html',2,0,'154619115','enc','','1794478873280','')"></li>
+        <ul class="dataBody_td" type="url" id="800001003" dataname="python模块函数">
+          <li class="dataBody_file" onclick="toOpen('python%E6%A8%A1%E5%9D%97%E5%87%BD%E6%95%B0','url',800001003,'','','https://docs.python.org/zh-cn/3.13/py-modindex.html',2,0,'100001001','enc','','1794478873280','')"></li>
           <li class="dataBody_size_stu"> - </li>
         </ul>
       </div>
@@ -1619,36 +1680,60 @@ describe('学习通课表解析', () => {
     const items = parseMaterialList(html)
     expect(items).toHaveLength(3)
     expect(items[0]).toMatchObject({
-      externalId: 'material:1372755436',
+      externalId: 'material:800001001',
       name: '课件',
       kind: 'folder',
-      fileType: 'afolder'
+      fileType: 'afolder',
+      folderDataId: '800001001',
+      folderEnc: 'enc'
     })
     expect(items[1]).toMatchObject({
-      externalId: 'material:1360097062',
+      externalId: 'material:800001002',
       name: '复习测试题.doc',
       kind: 'file',
       fileType: 'doc',
       size: '47KB'
     })
     expect(items[2]).toMatchObject({
-      externalId: 'material:1360097020',
+      externalId: 'material:800001003',
       name: 'python模块函数',
       kind: 'link',
       url: 'https://docs.python.org/zh-cn/3.13/py-modindex.html'
     })
   })
 
+  it('资料文件夹支持 data-id / data-enc 属性与 toOpen 参数提取', () => {
+    const html = `
+      <ul class="dataBody_td" type="afolder" data-id="987654" data-enc="folder-enc-1" dataname="课件">
+        <li class="dataBody_file" onclick="toOpen('x','afolder',111,'','','',2,1,'154','arg-enc','','1','')"></li>
+      </ul>
+      <ul class="dataBody_td" type="doc" id="12" dataname="讲义.pdf">
+        <li class="dataBody_size_stu"> 10KB </li>
+      </ul>
+    `
+    const items = parseMaterialList(html)
+    expect(items).toHaveLength(2)
+    expect(items[0]).toMatchObject({
+      externalId: 'material:111',
+      folderDataId: '987654',
+      folderEnc: 'folder-enc-1'
+    })
+    expect(items[1]?.folderDataId).toBeUndefined()
+    expect(items[1]?.folderEnc).toBeUndefined()
+    expect(items[1]?.folderPath).toBeUndefined()
+    expect(items[1]?.parentExternalId).toBeUndefined()
+  })
+
   it('同名资料没有平台 ID 时按稳定链接区分，避免静默覆盖', () => {
     const html = `
       <ul class="dataBody_td" type="doc" dataname="同名.pdf">
-        <li class="dataBody_file" onclick="toOpen('a','doc','','','','https://p.ananas.chaoxing.com/star3/origin/a.pdf',2,0,'154619115','enc','','1','')"></li>
+        <li class="dataBody_file" onclick="toOpen('a','doc','','','','https://p.ananas.chaoxing.com/star3/origin/a.pdf',2,0,'100001001','enc','','1','')"></li>
       </ul>
       <ul class="dataBody_td" type="doc" dataname="同名.pdf">
-        <li class="dataBody_file" onclick="toOpen('b','doc','','','','https://p.ananas.chaoxing.com/star3/origin/b.pdf',2,0,'154619115','enc','','1','')"></li>
+        <li class="dataBody_file" onclick="toOpen('b','doc','','','','https://p.ananas.chaoxing.com/star3/origin/b.pdf',2,0,'100001001','enc','','1','')"></li>
       </ul>
       <ul class="dataBody_td" type="doc" dataname="同名.pdf">
-        <li class="dataBody_file" onclick="toOpen('a','doc','','','','https://p.ananas.chaoxing.com/star3/origin/a.pdf',2,0,'154619115','enc','','1','')"></li>
+        <li class="dataBody_file" onclick="toOpen('a','doc','','','','https://p.ananas.chaoxing.com/star3/origin/a.pdf',2,0,'100001001','enc','','1','')"></li>
       </ul>
     `
     const items = parseMaterialList(html)
@@ -2261,5 +2346,341 @@ describe('学习通平台字段更新语义（DATA-012）', () => {
     expect(detail).toContain('identity_unknown')
     expect(detail).toContain('普通警告6')
     expect(detail?.indexOf('identity_unknown')).toBeLessThan(detail?.indexOf('普通警告1') ?? 0)
+  })
+})
+
+describe('学习通资料文件夹递归读取', () => {
+  const courseListHtml = `<ul class="course-list">
+    <li>
+      <a href="/visit/stucoursemiddle?courseid=1001&clazzid=2001&cpi=3001&ismooc2=1">
+        <span class="course-name" title="数据结构">数据结构</span>
+      </a>
+      <p class="line2 color3" title="张老师">张老师</p>
+    </li>
+  </ul>`
+
+  function folderRow(id: string, name: string, enc: string): string {
+    return `<ul class="dataBody_td" type="afolder" id="${id}" dataname="${name}">
+      <li class="dataBody_file" onclick="toOpen('x','afolder',${id},'','','',2,1,'154','${enc}','','1','')"></li>
+    </ul>`
+  }
+
+  function fileRow(id: string, name: string): string {
+    return `<ul class="dataBody_td" type="doc" id="${id}" dataname="${name}">
+      <li class="dataBody_size_stu"> 10KB </li>
+    </ul>`
+  }
+
+  interface FakeResponse {
+    status: number
+    finalUrl: string
+    body: string
+    transport: 'session_fetch'
+  }
+
+  function createAdapter(
+    materialHtml: string,
+    folderPages: Map<string, string | null>,
+    requests: string[]
+  ): ChaoxingSessionAdapter {
+    const client = {
+      countCookieDomains: async () => 2,
+      request: async (input: { url: string }): Promise<FakeResponse> => {
+        const { url } = input
+        requests.push(url)
+        const base: FakeResponse = {
+          status: 200,
+          finalUrl: url,
+          body: '',
+          transport: 'session_fetch'
+        }
+        if (url === 'https://i.chaoxing.com/base') {
+          return { ...base, body: '<div id="frame_content"></div><div>个人空间</div>' }
+        }
+        if (url.includes('stucoursemiddle')) {
+          return {
+            ...base,
+            body: '<input name="enc" value="course-enc"><input name="workEnc" value="">'
+          }
+        }
+        if (url.includes('stu-datalist')) {
+          const dataId = new URL(url).searchParams.get('dataId') ?? ''
+          const page = folderPages.get(dataId)
+          if (page === null) return { ...base, status: 403 }
+          if (page !== undefined) return { ...base, body: page }
+          return { ...base, status: 404 }
+        }
+        return base
+      }
+    }
+    return new ChaoxingSessionAdapter(
+      client as never,
+      async () => courseListHtml,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async () => materialHtml
+    )
+  }
+
+  it('递归读取子文件夹并附带 folderPath / parentExternalId', async () => {
+    const rootHtml = `${folderRow('137', '课件', 'folder-enc')}${fileRow('11', '课程说明.pdf')}`
+    const chapterHtml = `${folderRow('138', '第一章', 'chapter-enc')}${fileRow('12', '讲义.pdf')}`
+    const labHtml = fileRow('13', '实验.doc')
+    const requests: string[] = []
+    const adapter = createAdapter(
+      rootHtml,
+      new Map([
+        ['137', chapterHtml],
+        ['138', labHtml]
+      ]),
+      requests
+    )
+
+    const result = await adapter.pullCourse('1001:2001')
+    const items = result.materials?.[0]?.items ?? []
+    expect(result.warnings).toEqual([])
+    expect(items.map((item) => item.externalId)).toEqual([
+      'material:137',
+      'material:11',
+      'material:138',
+      'material:12',
+      'material:13'
+    ])
+
+    const folder = items.find((item) => item.externalId === 'material:137')
+    expect(folder).toMatchObject({ kind: 'folder', folderDataId: '137', folderEnc: 'folder-enc' })
+    expect(folder?.folderPath).toBeUndefined()
+
+    const chapter = items.find((item) => item.externalId === 'material:138')
+    expect(chapter).toMatchObject({
+      folderPath: '课件',
+      parentExternalId: 'material:137'
+    })
+
+    const lab = items.find((item) => item.externalId === 'material:13')
+    expect(lab).toMatchObject({
+      folderPath: '课件 / 第一章',
+      parentExternalId: 'material:138'
+    })
+    expect(lab?.sourceUrl).toContain('stucoursemiddle?courseid=1001')
+
+    const folderRequests = requests.filter(
+      (url) => url.includes('stu-datalist') && new URL(url).searchParams.get('dataId') !== '0'
+    )
+    expect(folderRequests).toHaveLength(2)
+    const first = new URL(folderRequests[0] ?? '')
+    expect(first.searchParams.get('courseid')).toBe('1001')
+    expect(first.searchParams.get('clazzid')).toBe('2001')
+    expect(first.searchParams.get('cpi')).toBe('3001')
+    expect(first.searchParams.get('ut')).toBe('s')
+    expect(first.searchParams.get('type')).toBe('1')
+    expect(first.searchParams.get('dataId')).toBe('137')
+    expect(first.searchParams.get('enc')).toBe('folder-enc')
+    const second = new URL(folderRequests[1] ?? '')
+    expect(second.searchParams.get('dataId')).toBe('138')
+    expect(second.searchParams.get('enc')).toBe('chapter-enc')
+  })
+
+  it('单个子文件夹读取失败时保留父级资料并给出不完整警告', async () => {
+    const rootHtml = `${folderRow('137', '课件', 'folder-enc')}${fileRow('11', '课程说明.pdf')}`
+    const requests: string[] = []
+    const adapter = createAdapter(rootHtml, new Map([['137', null]]), requests)
+
+    const result = await adapter.pullCourse('1001:2001')
+    const items = result.materials?.[0]?.items ?? []
+    expect(items.map((item) => item.externalId)).toEqual(['material:137', 'material:11'])
+    expect(result.warnings.join(' ')).toContain('子文件夹「课件」读取失败')
+    expect(result.warnings.join(' ')).toContain('该目录内容可能不完整')
+  })
+
+  it('超过最大层级的文件夹只记录条目不继续请求，并提示层级截断', async () => {
+    const rootHtml = folderRow('1', 'A', 'e1')
+    const requests: string[] = []
+    const adapter = createAdapter(
+      rootHtml,
+      new Map([
+        ['1', `${folderRow('2', 'B', 'e2')}${fileRow('21', 'a.pdf')}`],
+        ['2', `${folderRow('3', 'C', 'e3')}${fileRow('22', 'b.pdf')}`],
+        ['3', `${folderRow('4', 'D', 'e4')}${fileRow('23', 'c.pdf')}`],
+        ['4', `${fileRow('24', 'd.pdf')}`]
+      ]),
+      requests
+    )
+
+    const result = await adapter.pullCourse('1001:2001')
+    const items = result.materials?.[0]?.items ?? []
+    expect(items.map((item) => item.externalId)).toEqual([
+      'material:1',
+      'material:2',
+      'material:21',
+      'material:3',
+      'material:22',
+      'material:4',
+      'material:23'
+    ])
+    const deepest = items.find((item) => item.externalId === 'material:4')
+    expect(deepest).toMatchObject({ folderPath: 'A / B / C' })
+    expect(items.some((item) => item.externalId === 'material:24')).toBe(false)
+
+    // `dataId=0` 是根目录的纯 HTTP 快路径，不计入子文件夹请求。
+    const folderRequests = requests.filter(
+      (url) => url.includes('stu-datalist') && new URL(url).searchParams.get('dataId') !== '0'
+    )
+    expect(folderRequests.map((url) => new URL(url).searchParams.get('dataId'))).toEqual([
+      '1',
+      '2',
+      '3'
+    ])
+    expect(result.warnings.join(' ')).toContain('文件夹层级超过 3 层')
+  })
+})
+
+describe('真实学习通页面回归：嵌套操作菜单课程卡与未批阅作业得分', () => {
+  it('解析含嵌套 hanlde-list <li> 的真实课程列表卡片，完整提取课程名、教师与教学班名', () => {
+    const realStyleHtml = `
+      <ul class="course-list" id="courseList">
+        <li class="course clearfix catalog_0 learnCourse stu_100001001" id="c_200001001">
+          <div class="course-cover">
+            <a href="https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=200001001&clazzid=100001001&cpi=900001001&ismooc2=1">
+              <img src="https://p.ananas.chaoxing.com/cover.jpg" />
+            </a>
+            <ul class="hanlde-list">
+              <li class="move-to">移动到</li>
+              <li class="quit-course">退课</li>
+            </ul>
+          </div>
+          <div class="course-info">
+            <h3 class="inlineBlock">
+              <a class="color1" href="https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=200001001&clazzid=100001001&cpi=900001001&ismooc2=1">
+                <span class="course-name overHidden2" title="程序设计基础">程序设计基础</span>
+              </a>
+            </h3>
+            <p class="line2 color3" title="王老师">王老师</p>
+            <p class="overHidden1">班级：程序设计基础-26计算机1班(实验班)</p>
+          </div>
+        </li>
+        <li class="course clearfix catalog_0 learnCourse stu_100001002" id="c_200001001">
+          <div class="course-cover">
+            <a href="https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=200001001&clazzid=100001002&cpi=900001001&ismooc2=1">
+              <img src="https://p.ananas.chaoxing.com/cover.jpg" />
+            </a>
+            <ul class="hanlde-list">
+              <li class="move-to">移动到</li>
+              <li class="quit-course">退课</li>
+            </ul>
+          </div>
+          <div class="course-info">
+            <h3 class="inlineBlock">
+              <a class="color1" href="https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=200001001&clazzid=100001002&cpi=900001001&ismooc2=1">
+                <span class="course-name overHidden2" title="程序设计基础">程序设计基础</span>
+              </a>
+            </h3>
+            <p class="line2 color3" title="王老师">王老师</p>
+            <p class="overHidden1">班级：程序设计基础-26计算机1班(实验班)-实践</p>
+          </div>
+        </li>
+      </ul>`
+
+    const parsed = parseCourseList(realStyleHtml)
+    expect(parsed).toEqual([
+      {
+        courseId: '200001001',
+        clazzId: '100001001',
+        cpi: '900001001',
+        name: '程序设计基础',
+        teacher: '王老师',
+        className: '26计算机1班(实验班)'
+      },
+      {
+        courseId: '200001001',
+        clazzId: '100001002',
+        cpi: '900001001',
+        name: '程序设计基础',
+        teacher: '王老师',
+        className: '26计算机1班(实验班)-实践'
+      }
+    ])
+  })
+
+  it('upsertProviderCourse 绝不用占位名“未命名课程”覆盖已有真实课程名', () => {
+    const dbPath = join(tmpdir(), `studynext-course-name-guard-${Date.now()}.sqlite`)
+    const store = new StudyNextStore(dbPath)
+    try {
+      store.upsertProviderCourse(
+        {
+          externalId: '200002001:100002001',
+          name: '高等数学Ⅰ（上）',
+          teacher: '李老师',
+          sourceUrl:
+            'https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=200002001&clazzid=100002001',
+          clazzId: '100002001',
+          className: '高等数学Ⅰ（上）-26计算机1班'
+        },
+        'chaoxing'
+      )
+      const afterDegraded = store.upsertProviderCourse(
+        {
+          externalId: '200002001:100002001',
+          name: '未命名课程',
+          teacher: '',
+          sourceUrl:
+            'https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=200002001&clazzid=100002001',
+          clazzId: '100002001'
+        },
+        'chaoxing'
+      )
+      expect(afterDegraded.course.name).toBe('高等数学Ⅰ（上）')
+      expect(afterDegraded.course.teacher).toBe('李老师')
+      expect(afterDegraded.course.className).toBe('高等数学Ⅰ（上）-26计算机1班')
+    } finally {
+      store.close()
+    }
+  })
+
+  it('parseHomeworkDetail 不把“智能分析”后紧跟的题型题量数字误判为得分，并正确保留已出分成绩与作业批语', () => {
+    const ungradedHtml = `
+      <div>作业详情</div>
+      <h1>作业3</h1>
+      <div>题量: 14 满分: 92 作答时间: 11-16 08:01 至 11-23 08:01</div>
+      <div>智能分析</div>
+      <div>一. 单选题（共3题，15分） 1. (单选题, 5分) 关于卷积神经网络...</div>`
+    const ungraded = parseHomeworkDetail(ungradedHtml)
+    expect(ungraded.complete).toBe(true)
+    expect(ungraded.fullScore).toBe(92)
+    expect(ungraded.score).toBeNull()
+    expect(ungraded.fields.score).toBe('unread')
+
+    const unsubmittedHtml = `
+      <div>作业详情</div>
+      <h1>第一章作业</h1>
+      <div>题量: 1 满分: 100 作答时间: 10-28 15:02 至 11-01 15:02</div>
+      <div>智能分析</div>
+      <div>一. 简答题（共1题，100分） 1. (简答题) 做完拍照上传学习通</div>`
+    const unsubmitted = parseHomeworkDetail(unsubmittedHtml)
+    expect(unsubmitted.complete).toBe(true)
+    expect(unsubmitted.fullScore).toBe(100)
+    expect(unsubmitted.score).toBeNull()
+
+    const gradedWithFeedback = parseHomeworkDetail(`
+      <div>作业详情</div>
+      <h1>学生实习资料汇总</h1>
+      <div>题量: 1 满分: 100 作答时间: 10-14 18:52 至 11-11 12:00</div>
+      <div>智能分析 96 分</div>
+      <div>作业批语： 打印时注意单双页。</div>
+      <div>一. 其它（共1题，100分）</div>`)
+    expect(gradedWithFeedback.score).toBe('96')
+    expect(gradedWithFeedback.fields.score).toBe('present')
+    expect(gradedWithFeedback.teacherFeedback).toBe('打印时注意单双页。')
+
+    const gradedNoFeedback = parseHomeworkDetail(`
+      <div>作业详情</div>
+      <h1>德法 作业1</h1>
+      <div>题量: 25 满分: 100 作答时间: 11-18 20:00 至 11-30 20:00</div>
+      <div>智能分析 98 分</div>
+      <div>一. 单选题（共15题，60分）</div>`)
+    expect(gradedNoFeedback.score).toBe('98')
+    expect(gradedNoFeedback.fields.score).toBe('present')
   })
 })

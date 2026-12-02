@@ -9,6 +9,15 @@ const STATE_FILE = 'notification-system.json'
 const TASK_DESCRIPTION = 'StudyNext Windows DDL reminder. Safe to remove.'
 const POWERSHELL_TIMEOUT_MS = 20_000
 
+/** Windows Settings deep link for per-app notification permissions. */
+export const WINDOWS_NOTIFICATION_SETTINGS_URI = 'ms-settings:notifications'
+
+export function resolveSystemNotificationSettingsUri(
+  platform: NodeJS.Platform = process.platform
+): string | null {
+  return platform === 'win32' ? WINDOWS_NOTIFICATION_SETTINGS_URI : null
+}
+
 export interface PowerShellResult {
   stdout: string
   stderr: string

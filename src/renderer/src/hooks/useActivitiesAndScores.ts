@@ -1,0 +1,145 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { Course, CourseActivitiesSnapshot, CourseScoreOverviewDto } from '@shared/types'
+import type { ToastKind } from '../components/ToastStack'
+import { errorMessage } from '../lib/format'
+
+export interface UseActivitiesAndScoresOptions {
+  api: Window['studynext']
+  notify: (kind: ToastKind, message: string) => void
+}
+
+export interface UseActivitiesAndScoresResult {
+  activitiesSnapshot: CourseActivitiesSnapshot | null
+  activitiesLoading: boolean
+  scoreOverviewByCourse: Record<string, CourseScoreOverviewDto>
+  scoreLoadingCourseId: string | null
+  handleRefreshActivities: (courseKey?: string) => Promise<void>
+  handleToggleCourseActivityIgnored: (courseKey: string, ignored: boolean) => Promise<void>
+  handleRefreshCourseScore: (course: Course) => Promise<void>
+  handleExportScheduleIcs: (courseId?: string | null) => Promise<void>
+}
+
+export function useActivitiesAndScores({
+  api,
+  notify
+}: UseActivitiesAndScoresOptions): UseActivitiesAndScoresResult {
+  const [activitiesSnapshot, setActivitiesSnapshot] = useState<CourseActivitiesSnapshot | null>(
+    null
+  )
+  const [activitiesLoading, setActivitiesLoading] = useState(false)
+  const [scoreOverviewByCourse, setScoreOverviewByCourse] = useState<
+    Record<string, CourseScoreOverviewDto>
+  >({})
+  const [scoreLoadingCourseId, setScoreLoadingCourseId] = useState<string | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    void api.activities
+      ?.list?.()
+      .then((snapshot) => {
+        if (alive) setActivitiesSnapshot(snapshot)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [api])
+
+  const handleRefreshActivities = useCallback(
+    async (courseKey?: string): Promise<void> => {
+      if (!api.activities?.refresh) return
+      setActivitiesLoading(true)
+      try {
+        const snapshot = await api.activities.refresh(courseKey)
+        setActivitiesSnapshot(snapshot)
+        notify(
+          snapshot.health.hasIncompleteScans ? 'info' : 'success',
+          snapshot.health.hasIncompleteScans
+            ? '课堂活动已刷新，部分课程读取不完整，请留意提示'
+            : '课堂活动监测已刷新（只读）'
+        )
+      } catch (error) {
+        notify('error', errorMessage(error))
+      } finally {
+        setActivitiesLoading(false)
+      }
+    },
+    [api.activities, notify]
+  )
+
+  const handleToggleCourseActivityIgnored = useCallback(
+    async (courseKey: string, ignored: boolean): Promise<void> => {
+      if (!api.activities?.setCourseIgnored) return
+      try {
+        const snapshot = await api.activities.setCourseIgnored(courseKey, ignored)
+        setActivitiesSnapshot(snapshot)
+        notify('info', ignored ? '已忽略该课程的课堂活动提醒' : '已恢复该课程的课堂活动提醒')
+      } catch (error) {
+        notify('error', errorMessage(error))
+      }
+    },
+    [api.activities, notify]
+  )
+
+  const handleRefreshCourseScore = useCallback(
+    async (course: Course): Promise<void> => {
+      if (!api.chaoxing?.courseScoreOverview) return
+      setScoreLoadingCourseId(course.id)
+      try {
+        const overview = await api.chaoxing.courseScoreOverview(course.id)
+        setScoreOverviewByCourse((previous) => ({ ...previous, [course.id]: overview }))
+        if (overview.availability === 'ok') {
+          notify('success', `已刷新「${course.name}」平时分权重与成绩构成`)
+        } else if (overview.availability === 'partial') {
+          notify('info', `已读取「${course.name}」部分成绩构成信息`)
+        } else {
+          notify(
+            'info',
+            overview.warnings[0] ?? `暂未从学习通读取到「${course.name}」的成绩权重配置`
+          )
+        }
+      } catch (error) {
+        notify('error', errorMessage(error))
+      } finally {
+        setScoreLoadingCourseId((current) => (current === course.id ? null : current))
+      }
+    },
+    [api.chaoxing, notify]
+  )
+
+  const handleExportScheduleIcs = useCallback(
+    async (courseId?: string | null): Promise<void> => {
+      if (!api.schedule?.exportIcs) return
+      try {
+        const result = await api.schedule.exportIcs({
+          ...(courseId !== undefined ? { courseId } : {}),
+          reminderMinutes: 30
+        })
+        if (result.eventCount === 0) {
+          notify('info', '当前课表缺少开学日期或排课记录，暂无法导出 .ics 日历')
+          return
+        }
+        if (!result.saved) return
+        const skipNote =
+          result.skippedCourses.length > 0
+            ? `（${result.skippedCourses.length} 门课缺少开学日期已跳过）`
+            : ''
+        notify('success', `已导出 ${result.eventCount} 节课程日程到 .ics 文件${skipNote}`)
+      } catch (error) {
+        notify('error', errorMessage(error))
+      }
+    },
+    [api.schedule, notify]
+  )
+
+  return {
+    activitiesSnapshot,
+    activitiesLoading,
+    scoreOverviewByCourse,
+    scoreLoadingCourseId,
+    handleRefreshActivities,
+    handleToggleCourseActivityIgnored,
+    handleRefreshCourseScore,
+    handleExportScheduleIcs
+  }
+}

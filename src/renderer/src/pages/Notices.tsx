@@ -1,16 +1,31 @@
-import { useEffect, useMemo, useState } from 'react'
-import { BellRing, ExternalLink, NotebookPen, Plus, Search } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { BellRing, ExternalLink, LogIn, NotebookPen, Plus, RefreshCw, Search } from 'lucide-react'
 import type { AppNotice, Course } from '@shared/types'
 import { findUniqueCourseByName } from '@shared/course-context'
+import { Button, EmptyState } from '../ui/primitives'
 
 interface NoticesProps {
   notices: AppNotice[]
   courses: Course[]
+  authenticated?: boolean | undefined
+  onConnectChaoxing?: (() => void) | undefined
+  onQuickSync?: (() => void) | undefined
   focusCourseName?: string | null
   onFocusHandled?: () => void
+  focusedNoticeId?: string | null | undefined
+  onConsumeFocusedNotice?: (() => void) | undefined
   onOpenCourse: (course: Course) => void
   onCreateTaskFromNotice?: ((notice: AppNotice, course: Course | null) => void) | undefined
   onSaveNoticeAsNote?: ((notice: AppNotice, course: Course | null) => void) | undefined
+}
+
+const FOCUS_HIGHLIGHT_MS = 2400
+
+function noticeMatchesKeyword(notice: AppNotice, needle: string): boolean {
+  if (!needle) return true
+  return `${notice.title} ${notice.body} ${notice.courseName ?? ''} ${notice.sender ?? ''}`
+    .toLowerCase()
+    .includes(needle)
 }
 
 function formatTime(value: string): string {
@@ -27,14 +42,22 @@ function formatTime(value: string): string {
 export function Notices({
   notices: allNotices,
   courses,
+  authenticated = false,
+  onConnectChaoxing,
+  onQuickSync,
   focusCourseName,
   onFocusHandled,
+  focusedNoticeId,
+  onConsumeFocusedNotice,
   onOpenCourse,
   onCreateTaskFromNotice,
   onSaveNoticeAsNote
 }: NoticesProps) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'unread'>('all')
+  const [highlightedNoticeId, setHighlightedNoticeId] = useState<string | null>(null)
+  const highlightTimerRef = useRef<number | null>(null)
+  const lastFocusedNoticeRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (!focusCourseName) return
@@ -47,12 +70,53 @@ export function Notices({
     const needle = query.trim().toLowerCase()
     return allNotices.filter((notice) => {
       if (filter === 'unread' && notice.read !== false) return false
-      if (!needle) return true
-      return `${notice.title} ${notice.body} ${notice.courseName ?? ''} ${notice.sender ?? ''}`
-        .toLowerCase()
-        .includes(needle)
+      return noticeMatchesKeyword(notice, needle)
     })
   }, [allNotices, filter, query])
+
+  // One-shot deep-link focus (4A-01): consume the request, reveal the row behind any
+  // active filter/search, then clear the highlight after a short pulse.
+  useEffect(() => {
+    if (!focusedNoticeId) {
+      lastFocusedNoticeRef.current = null
+      return
+    }
+    if (lastFocusedNoticeRef.current === focusedNoticeId) return
+    lastFocusedNoticeRef.current = focusedNoticeId
+    onConsumeFocusedNotice?.()
+
+    const target = allNotices.find((notice) => notice.id === focusedNoticeId)
+    if (!target) return
+
+    if (filter === 'unread' && target.read !== false) setFilter('all')
+    const pendingQuery = focusCourseName ?? query
+    if (!noticeMatchesKeyword(target, pendingQuery.trim().toLowerCase())) setQuery('')
+
+    setHighlightedNoticeId(focusedNoticeId)
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current)
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedNoticeId(null)
+      highlightTimerRef.current = null
+    }, FOCUS_HIGHLIGHT_MS)
+
+    window.requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(
+        `.notice-row[data-notice-id="${CSS.escape(focusedNoticeId)}"]`
+      )
+      row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
+  }, [allNotices, filter, focusCourseName, focusedNoticeId, onConsumeFocusedNotice, query])
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current)
+        highlightTimerRef.current = null
+      }
+    }
+  }, [])
 
   const unread = allNotices.filter((notice) => notice.read === false).length
 
@@ -108,22 +172,56 @@ export function Notices({
 
       <div className="notices-list panel">
         {notices.length === 0 ? (
-          <div className="empty-state">
-            <BellRing size={22} />
-            <strong>{allNotices.length === 0 ? '尚未同步通知' : '没有符合条件的通知'}</strong>
-            <span>
-              {allNotices.length === 0
-                ? '在设置页点击“仅同步学习通”获取通知。'
-                : '尝试清除搜索或切换筛选。'}
-            </span>
-          </div>
+          <EmptyState
+            icon={<BellRing size={22} />}
+            title={
+              allNotices.length === 0
+                ? authenticated
+                  ? '暂无学习通通知'
+                  : '登录学习通后查看课程通知'
+                : '没有符合条件的通知'
+            }
+            description={
+              allNotices.length === 0
+                ? authenticated
+                  ? '当前还没有同步到课程通知或系统消息，点击下方按钮可立即刷新。'
+                  : '登录学习通账号后，课程公告、作业提醒与教师消息会自动同步到这里。'
+                : '尝试清除搜索关键词或切换“全部 / 未读”筛选。'
+            }
+            {...(allNotices.length === 0 && !authenticated && onConnectChaoxing
+              ? {
+                  action: (
+                    <Button variant="primary" size="sm" onClick={onConnectChaoxing}>
+                      <LogIn size={13} /> 登录学习通
+                    </Button>
+                  )
+                }
+              : allNotices.length === 0 && authenticated && onQuickSync
+                ? {
+                    action: (
+                      <Button variant="primary" size="sm" onClick={onQuickSync}>
+                        <RefreshCw size={13} /> 立即同步通知
+                      </Button>
+                    )
+                  }
+                : {})}
+          />
         ) : (
           notices.map((notice) => {
             const course = findUniqueCourseByName(courses, notice.courseName)
+            const isHighlighted = highlightedNoticeId === notice.id
             return (
               <article
-                className={notice.read === false ? 'notice-row unread' : 'notice-row'}
+                className={[
+                  'notice-row',
+                  notice.read === false ? 'unread' : '',
+                  isHighlighted ? 'is-focused' : ''
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
                 key={notice.id}
+                data-notice-id={notice.id}
+                data-focused={isHighlighted ? 'true' : 'false'}
               >
                 <span className="notice-marker" aria-hidden="true" />
                 <div className="notice-main">

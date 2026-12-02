@@ -7,24 +7,14 @@
 
 .ds-settings-page .settings-layout {
   display: grid;
-  grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
 }
 
 /* Navigation */
 .ds-settings-page .settings-nav {
-  position: sticky;
-  top: 16px;
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
-  padding: 9px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-lg);
-  background: var(--ds-surface);
-  box-shadow: var(--ds-shadow-card);
 }
 
 .ds-settings-page .settings-nav-group {
@@ -35,10 +25,6 @@
 }
 
 .ds-settings-page .settings-nav-label {
-  padding: 0 9px 4px;
-  color: var(--ds-text-faint);
-  font-size: 10px;
-  font-weight: 600;
   letter-spacing: 0.08em;
   line-height: 1.4;
   text-transform: uppercase;
@@ -50,21 +36,12 @@
   gap: 9px;
   width: 100%;
   min-width: 0;
-  height: 32px;
-  padding: 0 9px;
   border: 0;
-  border-radius: var(--ds-radius-md);
   background: transparent;
-  color: var(--ds-text-muted);
   font-family: var(--ds-font-ui);
-  font-size: var(--ds-text-sm);
   line-height: 1;
   text-align: left;
   cursor: pointer;
-  transition:
-    background-color var(--ds-duration-fast) var(--ds-ease-standard),
-    color var(--ds-duration-fast) var(--ds-ease-standard),
-    box-shadow var(--ds-duration-fast) var(--ds-ease-standard);
 }
 
 .ds-settings-page .settings-nav-item svg {
@@ -79,16 +56,8 @@
   white-space: nowrap;
 }
 
-.ds-settings-page .settings-nav-item:hover {
-  background: var(--ds-surface-hover);
-  color: var(--ds-text);
-}
-
 .ds-settings-page .settings-nav-item.active {
-  background: var(--ds-accent-soft);
   box-shadow: inset 2px 0 0 var(--ds-accent);
-  color: var(--ds-accent-strong);
-  font-weight: 600;
 }
 
 .ds-settings-page .settings-nav-item.active svg {
@@ -256,8 +225,6 @@
 .ds-settings-page .settings-section .chaoxing-grid {
   gap: 8px;
 }
-
-.ds-settings-page .settings-section .chaoxing-item,
 .ds-settings-page .settings-section .security-item {
   min-width: 0;
 }
@@ -333,34 +300,13 @@
 
 /* 150% Electron zoom can yield a 900.27px CSS viewport; keep the narrow layout active. */
 @media (max-width: 901px) {
-  .ds-settings-page .settings-layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
-
   .ds-settings-page .settings-nav {
-    position: sticky;
-    top: 0;
-    z-index: var(--ds-z-sticky);
-    flex-direction: row;
-    gap: 2px;
     width: 100%;
-    overflow-x: auto;
-    padding: 6px;
-    border-radius: var(--ds-radius-md);
     scrollbar-width: none;
     overscroll-behavior-x: contain;
   }
 
   .ds-settings-page .settings-nav::-webkit-scrollbar {
-    display: none;
-  }
-
-  .ds-settings-page .settings-nav-group {
-    display: contents;
-  }
-
-  .ds-settings-page .settings-nav-label {
     display: none;
   }
 
@@ -424,5 +370,182 @@
   .ds-settings-page .theme-option {
     flex: 1 1 0;
     min-width: 0;
+  }
+}
+
+/* Batch B2 — 课表调休与放假覆盖编辑器 */
+.ds-settings-page .settings-section .setting-block.schedule-adjust-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 0 2px;
+  border-top: 1px solid var(--ds-border);
+}
+
+.ds-settings-page .schedule-adjust-head .setting-copy {
+  max-width: 100%;
+}
+
+.schedule-adjust-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.schedule-adjust-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface-muted);
+  font-size: var(--ds-text-xs);
+}
+
+.schedule-adjust-date {
+  flex: 0 0 auto;
+  color: var(--ds-text-secondary);
+  font-family: var(--ds-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-adjust-badge {
+  flex: 0 0 auto;
+  padding: 0 7px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 620;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.schedule-adjust-badge.is-holiday {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.schedule-adjust-badge.is-swap {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+.schedule-adjust-week {
+  flex: 0 0 auto;
+  color: var(--ds-text-faint);
+  font-family: var(--ds-font-mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.schedule-adjust-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-adjust-remove {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-xs);
+  background: transparent;
+  color: var(--ds-text-faint);
+  cursor: pointer;
+  transition:
+    color var(--ds-duration-fast) var(--ds-ease-standard),
+    background-color var(--ds-duration-fast) var(--ds-ease-standard),
+    border-color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.schedule-adjust-remove:hover {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.schedule-adjust-remove:focus-visible {
+  outline: none;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.schedule-adjust-empty {
+  padding: 8px 10px;
+  border: 1px dashed var(--ds-border);
+  border-radius: var(--ds-radius-sm);
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+  line-height: 1.5;
+}
+
+.schedule-adjust-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.schedule-adjust-input {
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-family: var(--ds-font-ui);
+  font-size: var(--ds-text-xs);
+}
+
+.schedule-adjust-input:focus-visible {
+  outline: none;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.schedule-adjust-input::placeholder {
+  color: var(--ds-text-faint);
+}
+
+.schedule-adjust-week-input {
+  width: 104px;
+}
+
+.schedule-adjust-label-input {
+  flex: 1 1 200px;
+  min-width: 150px;
+}
+
+.ds-settings-page .schedule-adjust-form .select {
+  height: 30px;
+  font-size: var(--ds-text-xs);
+}
+
+@media (max-width: 901px) {
+  .ds-settings-page .settings-section .setting-block.schedule-adjust-block {
+    padding-top: 12px;
+  }
+
+  .schedule-adjust-form {
+    align-items: stretch;
+  }
+
+  .schedule-adjust-label-input {
+    flex: 1 1 100%;
   }
 }

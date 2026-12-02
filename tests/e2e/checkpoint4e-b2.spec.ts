@@ -134,13 +134,8 @@ test.beforeAll(async () => {
   await launch()
   await waitForFile(DB_PATH)
   const data = await page.evaluate(async () => {
-    const api = window.studynext as unknown as {
-      bootstrap: () => Promise<{
-        courses: Array<{ id: string }>
-        tasks: Array<{ id: string; title: string; dueAt: string }>
-      }>
-    }
-    const result = await api.bootstrap()
+    await window.studynext.demo.reset()
+    const result = await window.studynext.bootstrap()
     return {
       courseId: result.courses[0]?.id ?? '',
       tasks: result.tasks.slice(0, 5)
@@ -263,7 +258,7 @@ test('逾期不会覆盖平台状态，平台任务不能本地完成或删除',
   await reviewed.locator('.b2-task-main').click()
   const modal = page.locator('.modal')
   await expect(modal.getByRole('button', { name: /标记为/ })).toHaveCount(0)
-  await expect(modal.getByRole('button', { name: /平台任务不能本地删除/ })).toBeDisabled()
+  await expect(modal.getByRole('button', { name: /删除/ })).toHaveCount(0)
   await page.locator('.modal-close').click()
 })
 
@@ -353,14 +348,15 @@ test('TaskDetail 的分数与本地/平台状态保持分离', async () => {
     .click()
   const modal = page.locator('.modal')
   await expect(modal).toBeVisible()
+  await expect(modal.locator('.b2-fact').filter({ hasText: '成绩' })).toContainText('0 / 100')
+  await expect(modal.locator('.b2-detail-feedback')).toContainText('完成度良好')
+  await modal.locator('.b2-more-summary').click()
   await expect(modal.locator('.b2-state-panel').filter({ hasText: '平台状态' })).toContainText(
     '已批阅'
   )
   await expect(modal.locator('.b2-state-panel').filter({ hasText: '本地状态' })).toContainText(
     '未完成'
   )
-  await expect(modal.locator('.b2-fact').filter({ hasText: '成绩' })).toContainText('0 / 100')
-  await expect(modal.locator('.b2-detail-feedback')).toContainText('完成度良好')
   await page.locator('.modal-close').click()
 
   await page
@@ -368,6 +364,7 @@ test('TaskDetail 的分数与本地/平台状态保持分离', async () => {
     .filter({ hasText: 'B2 已完成独立' })
     .locator('.b2-task-main')
     .click()
+  await modal.locator('.b2-more-summary').click()
   await expect(modal.locator('.b2-state-panel').filter({ hasText: '平台状态' })).toContainText(
     '已完成'
   )

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import type { AppNotice, Chapter, Course, Exam, Material, Task } from '../../src/shared/types'
+import type {
+  AppNotice,
+  Chapter,
+  Course,
+  CourseActivityDto,
+  Exam,
+  Material,
+  Task
+} from '../../src/shared/types'
 import { UNKNOWN_DUE_AT } from '../../src/shared/constants'
 import {
   normalizeSearchText,
@@ -122,6 +130,35 @@ function makeNotice(overrides: Partial<AppNotice> & { id: string; title: string 
     courseName: null,
     read: true,
     url: null,
+    ...overrides
+  }
+}
+
+function makeActivity(
+  overrides: Partial<CourseActivityDto> & { id: string; title: string }
+): CourseActivityDto {
+  return {
+    externalId: `activity:${overrides.id}`,
+    courseKey: 'c1',
+    courseId: 'c1',
+    clazzId: '1001',
+    courseName: '高等数学',
+    activeId: overrides.id,
+    kind: 'ordinary',
+    status: 'active',
+    participation: 'not_completed',
+    participationLabel: '待签到',
+    requirements: [],
+    startAt: '2026-11-24T11:40:00+08:00',
+    endAt: '2026-11-24T12:10:00+08:00',
+    completedAt: null,
+    sourceUrl: 'https://mooc1.chaoxing.com/activity/1',
+    source: 'chaoxing',
+    platformType: null,
+    platformOtherId: null,
+    firstSeenAt: '2026-11-24T11:40:00.000Z',
+    lastSeenAt: '2026-11-24T11:45:00.000Z',
+    updatedAt: '2026-11-24T11:45:00.000Z',
     ...overrides
   }
 }
@@ -885,5 +922,210 @@ describe('command-search', () => {
       { text: '实验', matched: true },
       { text: '报告', matched: false }
     ])
+  })
+
+  it('searches course activities by title, course name, and Chinese kind label inside the activity scope', () => {
+    const course = makeCourse({ id: 'c1', name: '高等数学' })
+    const signIn = makeActivity({
+      id: 'a-qr',
+      title: '第三章课堂签到',
+      kind: 'qr',
+      courseName: '高等数学'
+    })
+    const poll = makeActivity({
+      id: 'a-poll',
+      title: '课堂投票：极限定义',
+      kind: 'other',
+      courseName: '高等数学',
+      status: 'ended'
+    })
+    const common = {
+      courses: [course],
+      tasks: [],
+      exams: [],
+      materials: [],
+      notices: [],
+      activities: [signIn, poll],
+      chapters: [],
+      now: NOW
+    }
+
+    const byTitle = searchCommandPalette({ ...common, query: '第三章', scope: 'activity' })
+    expect(byTitle.items.map((item) => item.id)).toEqual(['activity-a-qr'])
+    expect(byTitle.items[0]?.scope).toBe('activity')
+    expect(byTitle.items[0]?.group).toBe('activity')
+    expect(byTitle.items[0]?.groupLabel).toBe('课堂活动')
+    expect(byTitle.items[0]?.actionHint).toBe('查看课堂活动')
+    expect(byTitle.items[0]?.target).toEqual({ kind: 'activity', activity: signIn })
+    expect(byTitle.countsByScope.activity).toBe(1)
+
+    // Course name is searchable context; in-progress activity outranks the ended one.
+    const byCourse = searchCommandPalette({ ...common, query: '高等数学', scope: 'activity' })
+    expect(byCourse.items.map((item) => item.id)).toEqual(['activity-a-qr', 'activity-a-poll'])
+    expect(byCourse.items[0]?.subtitle).toContain('二维码签到')
+
+    const byKind = searchCommandPalette({ ...common, query: '二维码签到', scope: 'all' })
+    expect(byKind.items.map((item) => item.id)).toEqual(['activity-a-qr'])
+
+    const byOtherKind = searchCommandPalette({ ...common, query: '课堂互动', scope: 'activity' })
+    expect(byOtherKind.items.map((item) => item.id)).toEqual(['activity-a-poll'])
+    expect(byOtherKind.items[0]?.subtitle).toContain('课堂互动')
+
+    const byStatus = searchCommandPalette({ ...common, query: '进行中', scope: 'activity' })
+    expect(byStatus.items.map((item) => item.id)).toEqual(['activity-a-qr'])
+  })
+
+  it('boosts in-progress activities to the top with a 进行中 badge and stable empty-query ordering', () => {
+    const course = makeCourse({ id: 'c1', name: '大学物理' })
+    const active = makeActivity({
+      id: 'a-active',
+      title: '课堂签到',
+      status: 'active',
+      startAt: '2026-11-24T11:40:00+08:00'
+    })
+    const scheduled = makeActivity({
+      id: 'a-scheduled',
+      title: '课堂签到',
+      status: 'scheduled',
+      startAt: '2026-11-24T14:00:00+08:00'
+    })
+    const ended = makeActivity({
+      id: 'a-ended',
+      title: '课堂签到',
+      status: 'ended',
+      startAt: '2026-11-20T08:00:00+08:00'
+    })
+    const common = {
+      courses: [course],
+      tasks: [],
+      exams: [],
+      materials: [],
+      notices: [],
+      activities: [ended, scheduled, active],
+      chapters: [],
+      now: NOW
+    }
+
+    const res = searchCommandPalette({ ...common, query: '课堂签到', scope: 'activity' })
+    expect(res.items.map((item) => item.id)).toEqual([
+      'activity-a-active',
+      'activity-a-scheduled',
+      'activity-a-ended'
+    ])
+    expect(res.items[0]?.badge).toEqual({ text: '进行中', tone: 'warning' })
+    expect(res.items[1]?.badge).toEqual({ text: '未开始', tone: 'accent' })
+    expect(res.items[2]?.badge).toEqual({ text: '已结束', tone: 'default' })
+
+    const browse = searchCommandPalette({ ...common, query: '', scope: 'activity' })
+    expect(browse.items.map((item) => item.id)).toEqual([
+      'activity-a-active',
+      'activity-a-scheduled',
+      'activity-a-ended'
+    ])
+    expect(browse.totalMatches).toBe(3)
+  })
+
+  it('matches nested material folder paths and shows the folder path in the subtitle', () => {
+    const course = makeCourse({ id: 'c1', name: '数据结构' })
+    const nested = makeMaterial({
+      id: 'm-nested',
+      courseId: 'c1',
+      name: '第三讲 树与二叉树.pdf',
+      folderPath: '课件/第03章 树'
+    })
+    const flat = makeMaterial({
+      id: 'm-flat',
+      courseId: 'c1',
+      name: '课程大纲.pdf',
+      folderPath: null
+    })
+    const common = {
+      courses: [course],
+      tasks: [],
+      exams: [],
+      materials: [nested, flat],
+      notices: [],
+      chapters: [],
+      now: NOW
+    }
+
+    const byFolder = searchCommandPalette({ ...common, query: '第03章', scope: 'material' })
+    expect(byFolder.items.map((item) => item.id)).toEqual(['material-m-nested'])
+    expect(byFolder.items[0]?.subtitle).toContain('数据结构')
+    expect(byFolder.items[0]?.subtitle).toContain('课件/第03章 树')
+
+    const byName = searchCommandPalette({ ...common, query: '树与二叉树', scope: 'material' })
+    expect(byName.items[0]?.id).toBe('material-m-nested')
+    expect(byName.items[0]?.subtitle).toContain('课件/第03章 树')
+  })
+
+  it('offers export-ics and refresh-activities quick actions only when handlers are available', () => {
+    const common = {
+      courses: [],
+      tasks: [],
+      exams: [],
+      materials: [],
+      notices: [],
+      chapters: [],
+      now: NOW
+    }
+
+    const enabled = searchCommandPalette({
+      ...common,
+      query: '>',
+      scope: 'all',
+      availableActions: { 'export-ics': true, 'refresh-activities': true }
+    })
+    expect(enabled.items.some((item) => item.id === 'action-export-ics')).toBe(true)
+    expect(enabled.items.some((item) => item.id === 'action-refresh-activities')).toBe(true)
+
+    const exportHit = searchCommandPalette({
+      ...common,
+      query: '>导出课表',
+      scope: 'all',
+      availableActions: { 'export-ics': true }
+    })
+    expect(exportHit.items[0]?.id).toBe('action-export-ics')
+    expect(exportHit.items[0]?.target).toEqual({ kind: 'action', actionId: 'export-ics' })
+    expect(exportHit.items[0]?.title).toBe('导出课表（.ics）')
+
+    const refreshHit = searchCommandPalette({
+      ...common,
+      query: '>刷新课堂活动',
+      scope: 'all',
+      availableActions: { 'refresh-activities': true }
+    })
+    expect(refreshHit.items[0]?.id).toBe('action-refresh-activities')
+    expect(refreshHit.items[0]?.target).toEqual({
+      kind: 'action',
+      actionId: 'refresh-activities'
+    })
+
+    // Keyword search still reaches them without command mode.
+    const plainExport = searchCommandPalette({
+      ...common,
+      query: '导出课表',
+      scope: 'all',
+      availableActions: { 'export-ics': true }
+    })
+    expect(plainExport.items.some((item) => item.id === 'action-export-ics')).toBe(true)
+
+    const exportDisabled = searchCommandPalette({
+      ...common,
+      query: '>导出课表',
+      scope: 'all',
+      availableActions: { 'export-ics': false }
+    })
+    expect(exportDisabled.items.some((item) => item.id === 'action-export-ics')).toBe(false)
+
+    const refreshDisabled = searchCommandPalette({
+      ...common,
+      query: '>刷新课堂活动',
+      scope: 'all',
+      availableActions: { 'refresh-activities': false }
+    })
+    expect(refreshDisabled.items.some((item) => item.id === 'action-refresh-activities')).toBe(
+      false
+    )
   })
 })

@@ -32,6 +32,7 @@ import {
   Table2,
   Tag,
   Trash2,
+  UploadCloud,
   X
 } from 'lucide-react'
 import type {
@@ -86,6 +87,7 @@ interface CourseNotebookProps {
   onJumpChapter: (chapterId: string) => void
   onJumpTask: (task: Task) => void
   onJumpMaterial: (material: Material) => void
+  onSendNoteToHomeworkSubmission?: ((task: Task, note: StudyNote) => void) | undefined
   notify: (kind: ToastKind, message: string) => void
 }
 
@@ -100,6 +102,13 @@ interface NoteDraft {
   tags: string[]
   pinned: boolean
   reviewState: StudyNoteReviewState
+}
+
+interface PendingNoteSave {
+  noteId: string
+  courseId: string
+  draft: NoteDraft
+  note: StudyNote
 }
 
 const SHORT_KIND_LABEL: Record<StudyNoteKind, string> = {
@@ -157,6 +166,7 @@ export function CourseNotebook({
   onJumpChapter,
   onJumpTask,
   onJumpMaterial,
+  onSendNoteToHomeworkSubmission,
   notify
 }: CourseNotebookProps): JSX.Element {
   const [query, setQuery] = useState('')
@@ -176,9 +186,10 @@ export function CourseNotebook({
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const autoSaveTimerRef = useRef<number | null>(null)
-  const draftRef = useRef<NoteDraft | null>(null)
   const selectedIdRef = useRef<string | null>(null)
-  const activeNoteRef = useRef<StudyNote | null>(null)
+  const pendingSaveRef = useRef<PendingNoteSave | null>(null)
+  const inFlightByNoteRef = useRef<Map<string, number>>(new Map())
+  const isMountedRef = useRef(true)
 
   const courseNotes = useMemo(
     () => filterAndSortStudyNotes(notes, { courseId: course.id }),
@@ -220,22 +231,20 @@ export function CourseNotebook({
   }, [courseNotes, filteredNotes, selectedNoteId])
 
   useEffect(() => {
-    activeNoteRef.current = activeNote
     selectedIdRef.current = activeNote?.id ?? null
   }, [activeNote])
 
-  useEffect(() => {
-    draftRef.current = draft
-  }, [draft])
-
   const persistNote = useCallback(
-    async (noteId: string, nextDraft: NoteDraft): Promise<boolean> => {
+    async (noteId: string, courseId: string, nextDraft: NoteDraft): Promise<boolean> => {
       if (readOnly) return false
       const title = nextDraft.title.trim() || '未命名笔记'
-      setSaveState('saving')
+      const isCurrentNote = (): boolean => isMountedRef.current && selectedIdRef.current === noteId
+      if (isCurrentNote()) setSaveState('saving')
+      const nextCount = (inFlightByNoteRef.current.get(noteId) ?? 0) + 1
+      inFlightByNoteRef.current.set(noteId, nextCount)
       try {
         await onUpdateNote(noteId, {
-          courseId: course.id,
+          courseId,
           chapterId: nextDraft.chapterId,
           taskId: nextDraft.taskId,
           examId: nextDraft.examId,
@@ -247,15 +256,24 @@ export function CourseNotebook({
           pinned: nextDraft.pinned,
           reviewState: nextDraft.reviewState
         })
-        setSaveState('saved')
+        if (isCurrentNote() && pendingSaveRef.current?.noteId !== noteId) {
+          setSaveState('saved')
+        }
         return true
       } catch (error) {
-        setSaveState('error')
+        if (isCurrentNote()) setSaveState('error')
         notify('error', errorMessage(error))
         return false
+      } finally {
+        const remaining = (inFlightByNoteRef.current.get(noteId) ?? 1) - 1
+        if (remaining <= 0) {
+          inFlightByNoteRef.current.delete(noteId)
+        } else {
+          inFlightByNoteRef.current.set(noteId, remaining)
+        }
       }
     },
-    [course.id, notify, onUpdateNote, readOnly]
+    [notify, onUpdateNote, readOnly]
   )
 
   const flushPendingSave = useCallback((): void => {
@@ -263,38 +281,51 @@ export function CourseNotebook({
       window.clearTimeout(autoSaveTimerRef.current)
       autoSaveTimerRef.current = null
     }
-    const currentId = selectedIdRef.current
-    const currentDraft = draftRef.current
-    const currentNote = activeNoteRef.current
-    if (!currentId || !currentDraft || !currentNote || readOnly) return
-    if (draftEqualsNote(currentDraft, currentNote)) return
-    void persistNote(currentId, currentDraft)
+    const pending = pendingSaveRef.current
+    pendingSaveRef.current = null
+    if (!pending || readOnly) return
+    const inFlightCount = inFlightByNoteRef.current.get(pending.noteId) ?? 0
+    if (inFlightCount === 0 && draftEqualsNote(pending.draft, pending.note)) {
+      if (isMountedRef.current && selectedIdRef.current === pending.noteId) {
+        setSaveState('idle')
+      }
+      return
+    }
+    void persistNote(pending.noteId, pending.courseId, pending.draft)
   }, [persistNote, readOnly])
+
+  const flushPendingSaveRef = useRef(flushPendingSave)
+  useEffect(() => {
+    flushPendingSaveRef.current = flushPendingSave
+  }, [flushPendingSave])
 
   // Reset filters when switching courses
   useEffect(() => {
-    flushPendingSave()
+    flushPendingSaveRef.current()
     setQuery('')
     setKindFilter('all')
     setReviewFilter('all')
     setTagInput('')
     setTagInputOpen(false)
     setSaveState('idle')
-  }, [course.id, flushPendingSave])
+  }, [course.id])
 
   // Focus a specific note when requested via workflow jump or CommandPalette
   useEffect(() => {
     if (!focusNoteId) return
-    flushPendingSave()
+    flushPendingSaveRef.current()
     setQuery('')
     setKindFilter('all')
     setReviewFilter('all')
     setSelectedNoteId(focusNoteId)
     onFocusNoteHandled?.()
-  }, [flushPendingSave, focusNoteId, onFocusNoteHandled])
+  }, [focusNoteId, onFocusNoteHandled])
 
   // Sync draft when active note changes
   useEffect(() => {
+    if (pendingSaveRef.current && pendingSaveRef.current.noteId !== activeNote?.id) {
+      flushPendingSaveRef.current()
+    }
     if (!activeNote) {
       setDraft(null)
       setSaveState('idle')
@@ -306,29 +337,43 @@ export function CourseNotebook({
     setTagInputOpen(false)
   }, [activeNote?.id])
 
-  // Cleanup autosave timer on unmount
+  // Flush pending autosave on window close and component unmount
   useEffect(() => {
+    isMountedRef.current = true
+    const flushLatest = (): void => {
+      flushPendingSaveRef.current()
+    }
+    window.addEventListener('beforeunload', flushLatest)
     return () => {
-      if (autoSaveTimerRef.current !== null) {
-        window.clearTimeout(autoSaveTimerRef.current)
-        autoSaveTimerRef.current = null
-      }
+      isMountedRef.current = false
+      window.removeEventListener('beforeunload', flushLatest)
+      flushLatest()
     }
   }, [])
 
   const scheduleAutoSave = useCallback(
-    (noteId: string, nextDraft: NoteDraft) => {
+    (note: StudyNote, nextDraft: NoteDraft) => {
       if (readOnly) return
       if (autoSaveTimerRef.current !== null) {
         window.clearTimeout(autoSaveTimerRef.current)
       }
+      const targetCourseId = note.courseId ?? course.id
+      pendingSaveRef.current = {
+        noteId: note.id,
+        courseId: targetCourseId,
+        draft: nextDraft,
+        note
+      }
       setSaveState('dirty')
       autoSaveTimerRef.current = window.setTimeout(() => {
         autoSaveTimerRef.current = null
-        void persistNote(noteId, nextDraft)
+        const pending = pendingSaveRef.current
+        if (!pending || pending.noteId !== note.id) return
+        pendingSaveRef.current = null
+        void persistNote(pending.noteId, pending.courseId, pending.draft)
       }, 650)
     },
-    [persistNote, readOnly]
+    [course.id, persistNote, readOnly]
   )
 
   const patchDraft = useCallback(
@@ -336,18 +381,18 @@ export function CourseNotebook({
       if (!activeNote || !draft || readOnly) return
       const next: NoteDraft = { ...draft, ...patch }
       setDraft(next)
-      draftRef.current = next
       if (immediate) {
         if (autoSaveTimerRef.current !== null) {
           window.clearTimeout(autoSaveTimerRef.current)
           autoSaveTimerRef.current = null
         }
-        void persistNote(activeNote.id, next)
+        pendingSaveRef.current = null
+        void persistNote(activeNote.id, activeNote.courseId ?? course.id, next)
       } else {
-        scheduleAutoSave(activeNote.id, next)
+        scheduleAutoSave(activeNote, next)
       }
     },
-    [activeNote, draft, persistNote, readOnly, scheduleAutoSave]
+    [activeNote, course.id, draft, persistNote, readOnly, scheduleAutoSave]
   )
 
   const selectNote = (noteId: string): void => {
@@ -431,6 +476,9 @@ export function CourseNotebook({
       if (autoSaveTimerRef.current !== null) {
         window.clearTimeout(autoSaveTimerRef.current)
         autoSaveTimerRef.current = null
+      }
+      if (pendingSaveRef.current?.noteId === confirmDeleteNote.id) {
+        pendingSaveRef.current = null
       }
       await onDeleteNote(confirmDeleteNote.id)
       setConfirmDeleteNote(null)
@@ -517,7 +565,8 @@ export function CourseNotebook({
           window.clearTimeout(autoSaveTimerRef.current)
           autoSaveTimerRef.current = null
         }
-        void persistNote(activeNote.id, draft)
+        pendingSaveRef.current = null
+        void persistNote(activeNote.id, activeNote.courseId ?? course.id, draft)
       }
       return
     }
@@ -997,6 +1046,31 @@ export function CourseNotebook({
                           onClick={() => onJumpTask(linkedTask)}
                         >
                           查看
+                        </button>
+                      ) : null}
+                      {linkedTask && activeNote && draft && onSendNoteToHomeworkSubmission ? (
+                        <button
+                          type="button"
+                          className="nb-link-btn nb-send-hw-btn"
+                          title="将当前笔记正文带入该作业的本地提交准备区"
+                          onClick={() => {
+                            void flushPendingSave()
+                            onSendNoteToHomeworkSubmission(linkedTask, {
+                              ...activeNote,
+                              title: draft.title.trim() || activeNote.title,
+                              content: draft.content,
+                              kind: draft.kind,
+                              chapterId: draft.chapterId,
+                              taskId: draft.taskId,
+                              examId: draft.examId,
+                              materialId: draft.materialId,
+                              tags: draft.tags,
+                              pinned: draft.pinned,
+                              reviewState: draft.reviewState
+                            })
+                          }}
+                        >
+                          <UploadCloud size={12} /> 发送到作业提交区
                         </button>
                       ) : null}
                     </div>

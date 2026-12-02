@@ -40,6 +40,14 @@ test.beforeAll(async () => {
   const launched = await launchApp(dataDir)
   app = launched.app
   page = launched.page
+  await page.evaluate(async () => {
+    await (
+      window as unknown as { studynext: { demo: { reset: () => Promise<void> } } }
+    ).studynext.demo.reset()
+  })
+  await page.reload()
+  await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 20_000 })
+  await page.waitForSelector('.studio-shell')
 })
 
 test.afterAll(async () => {
@@ -121,7 +129,7 @@ test('章节、作业详情与通知中心双向联动闭环', async () => {
   await page.locator('.studio-pill-item', { hasText: '作业' }).click()
   await page.locator('.task-row-main', { hasText: '海报概念提案' }).click()
   await expect(page.locator('.modal')).toBeVisible()
-  await page.locator('.nb-task-notes-section button', { hasText: '写作业草稿 / 笔记' }).click()
+  await page.locator('.nb-task-notes-section button', { hasText: '新建关联笔记' }).click()
 
   await expect(page.locator('.studio-course-shell')).toBeVisible()
   await expect(page.locator('.nb-title-input')).toHaveValue('海报概念提案 · 作业草稿')

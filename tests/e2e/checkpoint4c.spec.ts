@@ -49,31 +49,24 @@ async function launch(): Promise<void> {
 test.beforeAll(async () => {
   await launch()
   await waitForFile(DB_PATH)
-  fixture = await page.evaluate(() => {
-    const data = window.studynext as unknown as {
-      bootstrap: () => Promise<{
-        courses: Array<{ id: string; name: string }>
-        chapters: Array<{ courseId: string }>
-        studyPoints: Array<{ courseId: string }>
-      }>
+  fixture = await page.evaluate(async () => {
+    await window.studynext.demo.reset()
+    const bootstrap = await window.studynext.bootstrap()
+    const counts = new Map<string, number>()
+    for (const chapter of bootstrap.chapters) {
+      counts.set(chapter.courseId, (counts.get(chapter.courseId) ?? 0) + 1)
     }
-    return data.bootstrap().then((bootstrap) => {
-      const counts = new Map<string, number>()
-      for (const chapter of bootstrap.chapters) {
-        counts.set(chapter.courseId, (counts.get(chapter.courseId) ?? 0) + 1)
-      }
-      const candidates = bootstrap.courses.filter(
-        (course) =>
-          (counts.get(course.id) ?? 0) > 0 &&
-          bootstrap.studyPoints.some((point) => point.courseId === course.id)
-      )
-      const [courseA, courseB] = candidates
-      if (!courseA || !courseB) throw new Error('演示数据至少需要两门有章节和任务点的课程')
-      return {
-        courseA: { id: courseA.id, name: courseA.name, chapters: counts.get(courseA.id) ?? 0 },
-        courseB: { id: courseB.id, name: courseB.name }
-      }
-    })
+    const candidates = bootstrap.courses.filter(
+      (course) =>
+        (counts.get(course.id) ?? 0) > 0 &&
+        bootstrap.studyPoints.some((point) => point.courseId === course.id)
+    )
+    const [courseA, courseB] = candidates
+    if (!courseA || !courseB) throw new Error('演示数据至少需要两门有章节和任务点的课程')
+    return {
+      courseA: { id: courseA.id, name: courseA.name, chapters: counts.get(courseA.id) ?? 0 },
+      courseB: { id: courseB.id, name: courseB.name }
+    }
   })
 
   await app.close()

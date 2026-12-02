@@ -48,6 +48,31 @@ export const taskUpsertSchema = z
 
 export const taskIdSchema = z.string().uuid()
 
+const scheduleAdjustmentSchema = z
+  .object({
+    id: z.string().trim().min(1).max(80),
+    date: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, '调整日期格式需为 YYYY-MM-DD'),
+    kind: z.enum(['holiday', 'swap']),
+    sourceWeekday: z
+      .union([
+        z.literal(1),
+        z.literal(2),
+        z.literal(3),
+        z.literal(4),
+        z.literal(5),
+        z.literal(6),
+        z.literal(7)
+      ])
+      .nullable()
+      .optional(),
+    sourceWeek: z.number().int().min(1).max(60).nullable().optional(),
+    label: z.string().trim().min(1, '请输入调休/停课说明').max(80)
+  })
+  .strict()
+
 export const settingsPatchSchema = z
   .object({
     theme: z.enum(['system', 'light', 'dark']).optional(),
@@ -60,7 +85,11 @@ export const settingsPatchSchema = z
     trustedSsoDomains: z.array(ssoDomain).max(20, '最多配置 20 个 SSO 域名').optional(),
     downloadDirectory: z.string().trim().max(500).optional(),
     autoRefreshMinutes: z.number().int().min(0).max(60).optional(),
-    uiZoom: z.number().min(0.75).max(1.35).optional()
+    uiZoom: z.number().min(0.75).max(1.35).optional(),
+    scheduleAdjustments: z
+      .array(scheduleAdjustmentSchema)
+      .max(60, '最多配置 60 条课表调休规则')
+      .optional()
   })
   .strict()
 
@@ -117,6 +146,98 @@ export const entryInputSchema = z
     description: z.string().trim().max(120).default(''),
     url: z.string().trim().url('请输入有效 URL').max(2048),
     kind: z.enum(['home', 'course', 'task', 'exam', 'notice', 'calendar', 'custom'])
+  })
+  .strict()
+
+export const scheduleIcsExportSchema = z
+  .object({
+    courseId: z.string().trim().min(1).max(120).nullable().optional(),
+    reminderMinutes: z.number().int().min(0).max(1440).nullable().optional()
+  })
+  .strict()
+  .optional()
+
+export const activityCourseKeySchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,20}:\d{1,20}$/, '课程活动标识格式无效')
+
+export const activityIgnoreSchema = z
+  .object({
+    courseKey: activityCourseKeySchema,
+    ignored: z.boolean()
+  })
+  .strict()
+
+export const ananasObjectIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-zA-Z0-9_-]{8,64}$/, '课件对象 ID 无效')
+
+export const batchMaterialDownloadSchema = z
+  .object({
+    courseId: z.string().trim().min(1).max(120).nullable().optional(),
+    folderPath: z.string().trim().max(400).nullable().optional(),
+    materialIds: z.array(z.string().trim().min(1).max(120)).max(200).optional(),
+    includeSubfolders: z.boolean().optional()
+  })
+  .strict()
+
+const homeworkLocalFileSchema = z
+  .object({
+    id: z.string().trim().min(1).max(120),
+    filePath: z.string().trim().min(1).max(1024),
+    name: z.string().trim().min(1).max(260),
+    sizeBytes: z
+      .number()
+      .int()
+      .min(0)
+      .max(500 * 1024 * 1024),
+    exists: z.boolean().optional()
+  })
+  .strict()
+
+const homeworkQuestionAnswerSchema = z
+  .object({
+    questionKey: z.string().trim().min(1).max(120),
+    questionIndex: z.number().int().min(1).max(200),
+    contentMarkdown: z.string().max(100_000, '单题正文不能超过 100,000 字'),
+    writeMode: z.enum(['replace', 'append']),
+    files: z.array(homeworkLocalFileSchema).max(20, '单题最多添加 20 个附件')
+  })
+  .strict()
+
+export const homeworkSubmissionDraftUpsertSchema = z
+  .object({
+    answers: z.array(homeworkQuestionAnswerSchema).max(50, '单份作业最多保存 50 道主观题草稿'),
+    autoSaveCloudDraft: z.boolean(),
+    sourceNoteId: z.string().trim().min(1).max(120).nullable().optional()
+  })
+  .strict()
+
+export const homeworkDroppedFilePathsSchema = z
+  .array(z.string().trim().min(1).max(1024))
+  .max(20, '单次最多拖拽 20 个附件')
+
+export const homeworkStageRequestSchema = z
+  .object({
+    taskId: z.string().trim().min(1).max(120),
+    confirmedReview: z.boolean().optional(),
+    reviewedFingerprint: z.string().trim().min(1).max(200).optional(),
+    autoSaveCloudDraft: z.boolean(),
+    answers: z
+      .array(
+        z
+          .object({
+            questionKey: z.string().trim().min(1).max(120),
+            contentMarkdown: z.string().max(100_000),
+            writeMode: z.enum(['replace', 'append']),
+            fileIds: z.array(z.string().trim().min(1).max(120)).max(20).optional(),
+            filePaths: z.array(z.string().trim().min(1).max(1024)).max(20).optional()
+          })
+          .strict()
+      )
+      .max(50)
   })
   .strict()
 

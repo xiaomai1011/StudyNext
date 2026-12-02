@@ -4,33 +4,82 @@
 
 ## 1. 当前基线
 
-- 日期：2026-11-26。
+- 日期：2026-12-02。
 - 分支：`v0.4.0-development`。
 - 版本：`package.json` 为 `0.5.0`。
-- 工作区：已整理并提交到公开仓库 `xiaomai1011/StudyNext`；当前源码以最新提交为准。
-- 产品方向：Studio 三顶层标签“今天/课程/作业”、一站式课程空间、Dashboard 聚合、自由 UI 缩放 + Obsidian/Slate + Cobalt Blue、Portal 官方作答、AI 解题已彻底下线。
+- 工作区：本地基线检查点 `1e6ad03`（N-001 学习笔记）；2026-11-27 至 2026-12-02 迭代改动（含流式同步提速、作业提交工作台、今天页与任务详情视觉改版及真号两轮验收修复）留在工作区待提交，尚未推送远程。
+- 产品方向：Studio 三顶层标签“今天/课程/作业”、一站式课程空间、Dashboard 聚合、自由 UI 缩放 + Obsidian/Slate + Cobalt Blue、Portal 官方作答、本地草稿与一键暂存工作台、严格只读学习通 Web Session / cookie-only 协议兼容、AI 解题已彻底下线。
 
 ## 2. 已完成能力
 
-- 学习通 Web Session 只读同步：课程、作业、考试、章节、学习点、通知、资料、课表。
-- 作业工作流：官方页面内编辑、附件上传、草稿保存、提交检测、作业记录、成绩与教师批语读取。
-- 资料中心与下载：按课程合并、下载队列、进度、取消、重试、再次下载、本机文件核验、内嵌预览。
+- 学习通 Web Session 只读流式同步与高性能并发引擎：课程（优先纯 HTTP `visit/courses/list`，支持多层下拉菜单与嵌套链接容错解析，杜绝“未命名课程”）、作业（`stucoursemiddle` 走 `net_request` 避开 Electron 45 `session.fetch` 302 中断，含待互评/已互评识别、未提交虚分自愈与安全挑战页检测）、考试（识别明确空态直返）、章节（优先纯 HTTP 小写 `courseid` `studentcourse` 复用 `t/enc/openc`）、学习点、通知（优先纯 HTTP `getNoticeList`）、资料（优先纯 HTTP `stu-datalist?dataId=0` 根列表 + 波次并发展开子文件夹、`object_id` 持久化与分页截断防覆盖保护）、课表（优先纯 HTTP 4 周分块全周拉取、按课程集合签名校验的 6h TTL、分段单双周、放假/调休规则与 `.ics` 导出）；采用无阶段栅栏的流式流水线 + 全局请求并发上限 4 + 逐片短事务落库 + 200ms 节流 `event:chaoxing-sync-data-updated` 推送 + 渲染层单飞修订号防回卷静默刷新（2026-12-02 隔离真号实测全量同步 **9.12s**、0 错误 / 0 警告）。
+- 只读课堂活动与 PC `stat2-ans` 成绩/学情统计：独立只读课堂活动监测（今天页课表下方全宽双列汇总卡 + 课程空间“课堂活动”标签 + `Ctrl+K` 检索定位 + 按课程忽略 + 读取不完整告警，绝不提交签到）与官方 PC `stat2-ans.chaoxing.com` 平时分权重、总评、签到出勤率、作业均分与任务点排名面板（`CourseScorePanel`，已通过真实账号只读实测；保留 `showScore:false` 隐藏决定与 0 任务点诚实语义）。
+- 作业工作流与本地草稿一键暂存工作台（Homework Submission Workbench）：支持官方页面内编辑、附件上传、草稿保存、提交检测、作业记录、成绩与教师批语读取；新增“准备提交（草稿与附件）”工作台（探测官方作答页题型/模板、本地草稿与附件准备、一键填报暂存至学习通后由用户人工点击“提交”），并兼容学习通真实 `/mooc-ans/mooc2/work/task` → `/work/dowork`（可编辑）与 `/work/view`（已截止/已提交只读）同作业重定向；`TaskDetail` 已收敛为单屏 3 层动作结构（含未截止项行内截止提醒与折叠“更多详情与记录”）。
+- 资料中心与下载：按课程合并、文件夹层级与跨子目录搜索、一键按可见资料 ID 分批限流下载（`materials:download-batch`）、下载队列、进度、取消、重试、再次下载、`failure_reason` 分类脱敏持久化、本机文件核验、内嵌预览与 `object_id` 在线 PDF 预览（`ananas/status`）。
+- 全局检索与精准定位（修复 I-08）：`Ctrl+K` 命令面板支持课堂活动分组、嵌套资料目录检索与“导出课表/刷新课堂活动”快捷命令；点击嵌套资料自动切换目录并滚动高亮，点击考试/通知/活动一次性滚动高亮且无陈旧重放。
 - 课程学习笔记与复习闭环：课程空间双栏 Markdown 笔记、交互式待办清单、待复习/已掌握状态与置顶、章节/作业/考试/课件双向关联、批语一键复盘、考试一键生成章节复习清单、通知一键转为任务或笔记、今天页待复习笔记卡片、`Ctrl+K` 笔记检索与原生 `.md` 单篇/全科汇总导出。
 - 多账号：DPAPI 凭据、账号切换、每账号独立 SQLite 工作区、只读历史库保护。
-- 系统级 DDL 提醒：进程内调度、Task Scheduler `--check-reminders` 无头检查、失败持久化退避、`studynext://task/<id>` 激活。
-- Studio UI：三顶层标签、命令面板、浅/深主题、自由缩放、日历与课表视图。
+- 系统级 DDL 提醒：进程内调度、Task Scheduler `--check-reminders` 无头检查、失败持久化退避、`studynext://task/<id>` 激活、Windows 系统通知设置快捷入口（`ms-settings:notifications`）。
+- 工程化、安全诊断与架构健康：GitHub Actions Windows CI、ESLint 9 flat config、打包版 Portal 关闭 `devTools`、设置页一键导出零自由文本固定错误码脱敏诊断包（`diagnostics:export`）、IPC 错误日志脱敏错误码、Playwright `global-teardown.ts` 与 `npm run clean:tmp`；`store.ts`（3,564→432 行）、`CourseWorkspace.tsx`（3,197→864 行）与 `App.tsx`（2,321→1,510 行，拆出 4 个 Hook 与 `TopbarMenus`）完成模块化；移除未使用的 Tailwind 并整合原生 CSS。
+- Studio UI：三顶层标签、1440px 宽屏“今天”页（待交作业置顶、5 条通知、课表下方全宽双列课堂活动）、单屏精简 `TaskDetail`、命令面板、浅/深主题、自由缩放、单双周与防重叠时间轴/调休课表视图。
 
 ## 3. 当前未完成项
 
 按优先级记录：
 
-1. 真实 Windows 环境：0.5.0 安装、覆盖升级、卸载、系统通知与 Task Scheduler 定时触发验收。
-2. 真实学习通账号：提交作业、成绩/批语回读、资料分页、会话过期/安全验证等全流程验收。
+1. 真实 Windows 安装体验验收：双击已通过校验的 `StudyNext-Setup-0.5.0.exe` 完成真实覆盖安装/卸载、系统通知（含 `ms-settings:notifications` 跳转）与 Task Scheduler 定时触发验收。
+2. 真实学习通账号写操作与异常流验收：对一项处于开放期的真实作业执行一次人工最终提交与成绩/批语回读、真实大分页资料页、会话过期/安全验证恢复。
 3. 安装包签名、自动更新与正式发布流程。
-4. 学习通页面解析随平台改版维护；复杂课表（单双周/调休/多教师）与资料分页仍需继续验证。
-5. 桌面端发布前的视觉定稿与安装体验完善。
+4. 学习通页面解析随平台改版维护；多教师合班课表展示与大分页资料持续完善。
 
 ## 4. 最近验证记录
+
+### 2026-12-02（真号两轮全量只读验收、作业提交工作台、UX 定稿与 Windows NSIS 打包签收）
+
+- `npm run format:check`：通过（全仓 Prettier 3.8.1）。
+- `npm run lint`：通过（ESLint 9 flat config，0 errors）。
+- `npm run typecheck`：通过（主进程 + 渲染进程）。
+- `npm test`：72 文件 / 899 项通过（Vitest 5.1.0，15.37s；含 `homework-submission.test.ts` 41 项，覆盖同作业 `/work/task` → `/work/dowork`/`/work/view` 兼容重定向与跨作业/未知路径防漂移校验）。
+- `npm run test:e2e`：全部 **125/125** 一次通过（Playwright Electron，2.0m；含 `homework-submission.spec.ts` 与 `ux-improvements.spec.ts`）。
+- `npm run build`：通过；`main 878.21 kB`、`preload 14.54 kB`、`renderer 1,721.54 kB`、`CSS 281.48 kB`。
+- `npm run build:win`、`npm run verify:release` 与 `node scripts/verify-packaged.cjs`：**全部通过**（`StudyNext-Setup-0.5.0.exe` `125,459,142` 字节 / `SHA256: 32251A7E...4EC8`、`blockmap` 6,044 块校验通过、`release-manifest.json` 12/12 项全绿、打包版 `StudyNext.exe` 冷启动与首次引导页截图 `test-results/packaged.png` 视觉无异常）。
+- **真实学生账号隔离克隆两轮全页面验收（2026-12-02，未触碰原始 `%LOCALAPPDATA%\StudyNext`，未执行任何远端提交/签到）**：
+  - 全量只读同步 **9.12s** 完成，SQLite `PRAGMA integrity_check = ok`；14 门课程（0 门未命名）、20 项作业（0 条未交虚分）、18 章节、47 学习点、32 条通知、230 份资料、197 条课堂活动（14/14 课程完整扫描）；覆盖 1440×920 浅/深色 + 1024×768 紧凑视口全部 9 大视图与核心弹窗，0 console/page errors、0 横向溢出。
+  - **验收发现并修复 7 项实机缺陷（已复验闭环）**：
+    1. **严重**：学习通真实作业链接 `/mooc-ans/mooc2/work/task` 会 302 重定向到 `/work/dowork`（可作答）或 `/work/view`（已截止/已提交只读），原严格路径比对误报 `HOMEWORK_NAVIGATION_INTERRUPTED`；新增同作业 ID 强绑定的 `isCompatibleHomeworkPath` 并为 `/work/view` 提供明确只读提示，真号探针复验通过。
+    2. **高**：`.toast-stack` 与模态遮罩同为 `z-index: 300`，导致弹窗打开时提示被遮罩虚化遮挡；提升至 `z-index: 500`。
+    3. **高**：日历时间轴视图周一 `09:09` 作业截止标签与 `08:20–10:00` 课程卡片重叠；将与课表 ±15 分钟碰撞的带时刻任务提升至顶部“截止/考试”轨道。
+    4. **中高**：无章节课程的继续学习条错显 `[章节目录]` 且空章节页仍显示失效进度条与搜索框；修正为 `[待交作业]` 直达作业入口并在无章节时隐藏空工具栏。
+    5. **中高**：课程空间已批阅/已完成平台作业仍显示空心圆且带矛盾的“已逾期”倒计时标签；替换为绿色完成勾 / 琥珀色待审钟并隐藏非待办项倒计时。
+    6. **低**：修正设置页文案笔误（`只读读取` → `只读获取`）与快捷键说明断行孤字。
+    7. **打包验证脚本**：修复 `scripts/verify-packaged.cjs` 过时的 `.sidebar-footer` 断言。
+  - PC `stat2-ans` 成绩学情复验通过（实测多门课程均正常加载出勤率、平时分权重、总评分数、作业均分与任务点排名）。
+
+### 2026-11-28（实机纯 HTTP 补齐、流式“边读边落库边刷新”与真实账号提速实测）
+
+- `npm run format:check`：通过（全仓 Prettier 3.8.1）。
+- `npm run lint`：通过（ESLint 9 flat config，0 errors）。
+- `npm run typecheck`：通过（主进程 + 渲染进程）。
+- `npm test`：69 文件 / 843 项通过（Vitest 5.1.0，8.81s；`chaoxing-sync-perf.test.ts` 91 项 + `chaoxing-service-perf.test.ts` 54 项）。
+- `npm run test:e2e`：全部 118/118 一次通过（Playwright Electron，1.8m）。
+- `npm run build`：通过；`main 749.29 kB`、`preload 13.10 kB`、`renderer 1,613.96 kB`、`CSS 247.35 kB`。
+- **真实学生账号 Electron 45 端到端提速实测（2026-11-28，内存库只读无副作用）**：冷全量同步（14 课 / 20 作业 / 18 章节 / 20 通知 / 22 周课表 / 230 资料含 3 层递归）**7.97 秒**完成、133 请求、全局并发峰值 4、Portal 浏览器回退 **0/0/0/0/0/0**、0 错误 / 0 警告，**736ms** 首批课程上屏并推送 24 次渐进更新；常规增量同步请求降至 **96**（−28%）、**380ms** 首次更新、零浏览器回退。
+
+### 2026-11-27（学习通数据同步提速与安全加固 + v0.5 全栈功能包与架构重构）
+
+- `npm run format:check`：通过（全仓 Prettier 3.8.1）。
+- `npm run lint`：通过（ESLint 9 flat config，0 errors）。
+- `npm run typecheck`：通过（主进程 + 渲染进程）。
+- `npm test`：69 文件 / 820 项通过（Vitest 5.1.0；新增 `chaoxing-sync-perf.test.ts` 75 项与 `chaoxing-service-perf.test.ts` 47 项，完整覆盖纯 HTTP 快路径、全局 ≤4 请求限流、单轮独立中止与 WAF 9010 止损、逐跳重定向白名单、同操作绑定鉴权、课程集合签名课表 TTL、终态作业无损跳过、资料分页截断防覆盖与 Portal 目标帧空态早停）。
+- `npm run test:e2e`：118/118 通过（Playwright Electron；全量跑中 `views.spec.ts` 因焦点竞争出现 1 次瞬态缩放校验失败，单独重跑 4.4s 1/1 通过）。
+- `npm run build`：通过；`main 731.21 kB`、`preload 12.95 kB`、`renderer 1,611.99 kB`、`CSS 247.35 kB`。
+- **真实学生账号本地实测（2026-11-27，v0.5.0）**：
+  - 既有本地 SQLite 工作区备份后无损迁移并通过 `PRAGMA integrity_check = ok`，`downloads.failure_reason`、`materials.folder_*`、`materials.object_id`、`course_activities`、`course_activity_scans`、`course_activity_ignored`、`study_notes`、`entry-pan` 全部自动生效。
+  - 全量同步：`authState=authenticated`、`transport=session_fetch`、`lastOutcome=success`（0 错误、0 警告）；同步 14 门课程、20 项作业、18 个章节、47 个学习点、29 条通知、13 门课 44 节周课表；资料由 59 条递归扩展至 **230 条**（30 个文件夹、最深 3 层、147 份子目录文件、24 个子目录），课程空间文件夹面包屑交互无报错无溢出。
+  - 只读课堂活动：14/14 门课程扫描成功（0 不完整），拉取 197 条真实活动（13 条进行中、184 条已结束），按课程忽略开关往返正常。
+  - **PC `stat2-ans` 成绩构成与学习统计实测通过**：优先走官方 PC `/study-data/index`（提取 `pEnc`）→ `/stat2/study-data/{score,job,work,sign}`（补齐 `Content-Type: application/x-www-form-urlencoded; charset=UTF-8`），实测 3 门真实课程全部拿到 100% 权重构成、总评分数（`24.25`、`6.3`、`0`）、签到出勤率（`88.89%` 8/9、`100%` 9/9、`100%` 14/14）、作业均分与任务点排名，0 任务点课程诚实提示不适用而非伪造 0%。
+  - Cookie-only 协议实测：`ananas/status/{objectId}` 通过生产 IPC 返回真实 PDF 预览链接（`https://s3.cldisk.com`，实测 2 页与 87 页课程文档）；`courseapi/msg-list` 返回 HTTP 200；移动端 `gas/clazz` 返回 403 并自动逐课回退 PC HTML 章节解析。
+  - 未覆盖（仍待后续验证）：真实作业提交与成绩/批语回读、真实大分页资料页、会话过期/安全验证恢复、真实 Windows NSIS 安装/升级/卸载与 Task Scheduler 定时触发。
 
 ### 2026-11-26（N-001 课程学习笔记与复习闭环）
 

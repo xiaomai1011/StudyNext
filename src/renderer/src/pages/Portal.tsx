@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import {
+  AlertTriangle,
   ArrowLeft,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -29,6 +31,21 @@ interface PortalProps {
   entries: OfficialEntry[]
   launchEntryId: string | null
   uiZoom?: number
+  suspended?: boolean
+  stagedBanner?:
+    | {
+        taskTitle: string
+        message: string
+        cloudDraftSaved: boolean
+        uploadedCount: number
+        failedCount: number
+        tone?: 'success' | 'warning' | undefined
+        failedFiles?: Array<{ name: string; reason: string }> | undefined
+        warnings?: string[] | undefined
+      }
+    | null
+    | undefined
+  onDismissStagedBanner?: (() => void) | undefined
   onLaunchHandled: () => void
   onClose: () => void
   onSessionCleared?: () => Promise<void> | void
@@ -68,6 +85,9 @@ export function Portal({
   entries,
   launchEntryId,
   uiZoom = 1,
+  suspended = false,
+  stagedBanner = null,
+  onDismissStagedBanner,
   onLaunchHandled,
   onClose,
   onSessionCleared,
@@ -125,6 +145,7 @@ export function Portal({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (suspended) return
       if (event.key !== 'Escape' || event.defaultPrevented) return
       if (hasOpenModal()) return
       if (confirmClear) {
@@ -152,7 +173,7 @@ export function Portal({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [api.portal, confirmClear, onClose, showDownloads, showTools])
+  }, [api.portal, confirmClear, onClose, showDownloads, showTools, suspended])
 
   useEffect(() => {
     if (!uploadStatus || uploadStatus.state === 'started') return
@@ -161,6 +182,10 @@ export function Portal({
   }, [uploadStatus])
 
   useLayoutEffect(() => {
+    if (suspended) {
+      void api.portal.hide().catch(() => undefined)
+      return
+    }
     const node = stageRef.current
     if (!node) {
       setBoundsReady(false)
@@ -191,20 +216,35 @@ export function Portal({
       observer.disconnect()
       window.removeEventListener('resize', syncBounds)
     }
-  }, [api.portal, state.url, showDownloads, showTools, uploadStatus, uiZoom])
+  }, [
+    api.portal,
+    state.url,
+    showDownloads,
+    showTools,
+    uploadStatus,
+    stagedBanner,
+    uiZoom,
+    suspended
+  ])
 
   useEffect(() => {
-    if (!launchEntryId || !boundsReady) return
+    if (!launchEntryId || !boundsReady || suspended) return
     onLaunchHandled()
     void api.portal
       .open(launchEntryId)
       .catch((error: unknown) => notify('error', errorMessage(error)))
-  }, [launchEntryId, boundsReady, api.portal, notify, onLaunchHandled])
+  }, [launchEntryId, boundsReady, suspended, api.portal, notify, onLaunchHandled])
 
   const active = state.url.length > 0 && state.state !== 'idle'
   const activeEntry = entries.find((entry) => entry.id === state.entryId)
   const isLoading = state.state === 'loading'
   const activeDownloadCount = downloads.filter((item) => item.state === 'progressing').length
+  // Warnings / failed attachments must always be visible, even if a caller marked
+  // the banner as a success.
+  const stagedFailedFiles = stagedBanner?.failedFiles ?? []
+  const stagedWarnings = stagedBanner?.warnings ?? []
+  const stagedHasIssues = stagedFailedFiles.length > 0 || stagedWarnings.length > 0
+  const stagedIsWarning = stagedBanner?.tone === 'warning' || stagedHasIssues
 
   const openEntry = async (entry: OfficialEntry): Promise<void> => {
     setBusy(true)
@@ -364,6 +404,66 @@ export function Portal({
 
         {isLoading ? <span className="studio-portal-progress" aria-hidden="true" /> : null}
       </div>
+
+      {stagedBanner ? (
+        <div
+          className={stagedIsWarning ? 'portal-staged-banner is-warning' : 'portal-staged-banner'}
+          role={stagedIsWarning ? 'alert' : 'status'}
+          aria-live="polite"
+        >
+          <div className="portal-staged-banner-main">
+            {stagedIsWarning ? (
+              <AlertTriangle size={15} aria-hidden="true" />
+            ) : (
+              <CheckCircle2 size={15} aria-hidden="true" />
+            )}
+            <span>
+              <strong>
+                {stagedIsWarning ? '已部分填入' : '已填入'}「{stagedBanner.taskTitle}」提交区
+                {stagedBanner.cloudDraftSaved ? '并暂时保存' : ''}
+              </strong>{' '}
+              {stagedBanner.message}
+              {stagedBanner.failedCount > 0
+                ? ` — 其中 ${stagedBanner.failedCount} 个附件未能上传。`
+                : ' —'}{' '}
+              请核对下方正文与附件无误后，手动点击学习通页面的「提交」按钮。
+            </span>
+          </div>
+
+          {onDismissStagedBanner ? (
+            <button
+              type="button"
+              className="portal-staged-banner-close"
+              aria-label="关闭提交准备提示"
+              onClick={onDismissStagedBanner}
+            >
+              <X size={13} />
+            </button>
+          ) : null}
+
+          {stagedHasIssues ? (
+            <div className="portal-staged-banner-detail">
+              {stagedFailedFiles.length > 0 ? (
+                <ul className="portal-staged-banner-failures">
+                  {stagedFailedFiles.map((file, idx) => (
+                    <li key={`staged-failure-${idx}-${file.name}`}>
+                      <span className="portal-staged-banner-file">{file.name}</span>
+                      <span className="portal-staged-banner-reason">{file.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {stagedWarnings.length > 0 ? (
+                <div className="portal-staged-banner-warnings">
+                  {stagedWarnings.map((warning, idx) => (
+                    <span key={`staged-warning-${idx}`}>· {warning}</span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {uploadStatus ? (
         <div className={`studio-portal-banner ${uploadStatus.state}`}>

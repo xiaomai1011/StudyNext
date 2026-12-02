@@ -1,3 +1,4 @@
+import * as electron from 'electron'
 import type { WebPreferences } from 'electron'
 import { PORTAL_PARTITION } from '@shared/constants'
 import { isAllowedPortalUrl, upgradePortalHttpUrl } from '@shared/portal-url'
@@ -39,7 +40,20 @@ export function safeDisplayUrl(rawUrl: string): string {
   }
 }
 
-export function buildPortalWebPreferences(): WebPreferences {
+export interface PortalWebPreferencesOptions {
+  /** Force the DevTools gate instead of deriving it from the packaged state. */
+  allowDevTools?: boolean
+}
+
+function isPackagedRuntime(): boolean {
+  // In pure Node (Vitest) the electron package resolves to a path string, so
+  // `app` is undefined and this safely reports "not packaged".
+  return electron.app?.isPackaged === true
+}
+
+export function buildPortalWebPreferences(
+  options: PortalWebPreferencesOptions = {}
+): WebPreferences {
   return {
     partition: PORTAL_PARTITION,
     sandbox: true,
@@ -50,7 +64,9 @@ export function buildPortalWebPreferences(): WebPreferences {
     webviewTag: false,
     spellcheck: false,
     backgroundThrottling: false,
-    devTools: true
+    // Official pages are untrusted remote content: DevTools stay available
+    // while developing, but must not ship in packaged builds.
+    devTools: options.allowDevTools ?? !isPackagedRuntime()
   }
 }
 

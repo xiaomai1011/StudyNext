@@ -13,7 +13,9 @@ import type {
   PortalUploadEvent
 } from '@shared/types'
 import { PORTAL_PARTITION } from '@shared/constants'
+import { classifyDownloadFailure, formatDownloadFailureSummary } from '@shared/download-error'
 import { IPC } from '@shared/ipc'
+import { isPortalLoginUrl } from '@shared/portal-url'
 import { downloadSourceKey, selectRetryableFailedDownloads } from '@shared/materials'
 import type { StudyNextStore } from '../storage/store'
 import { errorMessage, UserFacingError } from '../lib/errors'
@@ -22,6 +24,7 @@ import {
   buildPortalWebPreferences,
   isAllowedPortalUrl,
   isPortalNavigationAllowed,
+  isTrustedSsoUrl,
   safeDisplayUrl,
   upgradePortalHttpUrl
 } from './security'
@@ -51,7 +54,187 @@ function throwIfAborted(signal?: AbortSignal): void {
   throw error
 }
 
+/** 可取消的等待：取消时立即 reject，且清理定时器与监听，避免残留回调。 */
+function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const abort = (): void => {
+      if (timer !== null) clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
+      const error = new Error('请求已取消')
+      error.name = 'AbortError'
+      reject(error)
+    }
+    if (signal?.aborted) {
+      abort()
+      return
+    }
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', abort, { once: true })
+  })
+}
+
+interface FrameProbe {
+  count: number
+  hasEmptyCopy: boolean
+}
+
+/** 兼容只返回数字的历史脚本（以及只关心计数的测试替身）。 */
+function normalizeFrameProbe(value: unknown): FrameProbe {
+  if (typeof value === 'number') return { count: value, hasEmptyCopy: false }
+  if (typeof value !== 'object' || value === null) return { count: 0, hasEmptyCopy: false }
+  const record = value as { count?: unknown; hasEmptyCopy?: unknown }
+  return {
+    count: typeof record.count === 'number' ? record.count : 0,
+    hasEmptyCopy: record.hasEmptyCopy === true
+  }
+}
+
 const SYNC_RESTORE_TIMEOUT_MS = 5_000
+
+/** 云端草稿保存窗口关闭后，仍视为“保存导航”的保护时长。 */
+const CLOUD_DRAFT_SAVE_GRACE_MS = 3_000
+
+/** 作业身份参数：同一作业页的任何跳转都必须保持这些取值一致。 */
+const ASSIGNMENT_IDENTITY_PARAM_NAMES = new Set([
+  'workid',
+  'answerid',
+  'courseid',
+  'clazzid',
+  'classid',
+  'taskrefid',
+  'workanswerid'
+])
+
+/**
+ * 用于导航/上传前核验的 URL 锚点。`origin` 保留协议、主机与显式端口；
+ * 默认端口（80/443）由 `URL.origin` 规范化为同一形式，两端比较口径一致。
+ */
+export interface PortalUrlAnchor {
+  origin: string
+  path: string
+  assignmentIds: Map<string, string>
+}
+
+export function normalizePortalPathname(pathname: string): string {
+  const lowered = pathname.toLocaleLowerCase()
+  const trimmed = lowered.replace(/\/+$/, '')
+  return trimmed === '' ? '/' : trimmed
+}
+
+export function collectAssignmentIdentityParams(
+  searchParams: URLSearchParams
+): Map<string, string> {
+  const identities = new Map<string, string>()
+  for (const [key, value] of searchParams.entries()) {
+    const name = key.toLocaleLowerCase()
+    if (!ASSIGNMENT_IDENTITY_PARAM_NAMES.has(name)) continue
+    const trimmed = value.trim()
+    if (!trimmed || identities.has(name)) continue
+    identities.set(name, trimmed)
+  }
+  return identities
+}
+
+export function parsePortalUrlAnchor(rawUrl: string): PortalUrlAnchor | null {
+  if (!rawUrl) return null
+  try {
+    const parsed = new URL(rawUrl)
+    return {
+      origin: parsed.origin.toLocaleLowerCase(),
+      path: normalizePortalPathname(parsed.pathname),
+      assignmentIds: collectAssignmentIdentityParams(parsed.searchParams)
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 只在双方都携带同一作业参数时比较：返回第一个取值冲突的参数名。
+ * 平台重定向可能丢掉部分查询参数，缺失本身不视为冲突。
+ */
+export function findAssignmentIdentityConflict(
+  current: PortalUrlAnchor,
+  expected: PortalUrlAnchor
+): string | null {
+  for (const [name, value] of expected.assignmentIds) {
+    const currentValue = current.assignmentIds.get(name)
+    if (currentValue !== undefined && currentValue !== value) return name
+  }
+  return null
+}
+
+/**
+ * 更严格的漂移检查：目标锚点携带的作业参数必须在当前页面存在且完全一致。
+ * 用于“即将写入/上传”前的最后一次核对。
+ */
+export function findAssignmentIdentityDrift(
+  current: PortalUrlAnchor,
+  expected: PortalUrlAnchor
+): string | null {
+  for (const [name, value] of expected.assignmentIds) {
+    if (current.assignmentIds.get(name) !== value) return name
+  }
+  return null
+}
+
+/**
+ * 学习通作业入口 URL 通常是分发路径 `/mooc-ans/mooc2/work/task`，携带有效会话打开后
+ * 服务端会 302 跳转到同源、同作业 ID 的 `/mooc-ans/mooc2/work/dowork`（可作答）或
+ * `/mooc-ans/mooc2/work/view`（只读查看/已截止/已提交）或旧版 `/work/doHomeWorkNew`。
+ */
+const CHAOXING_HOMEWORK_DISPATCH_PATHS = new Set([
+  '/mooc-ans/mooc2/work/task',
+  '/mooc2/work/task',
+  '/mooc-ans/work/task',
+  '/work/task',
+  '/mooc-ans/mooc2/work/dowork',
+  '/mooc2/work/dowork',
+  '/mooc-ans/work/dohomeworknew',
+  '/work/dohomeworknew'
+])
+
+const CHAOXING_HOMEWORK_TARGET_PATHS = new Set([
+  '/mooc-ans/mooc2/work/task',
+  '/mooc2/work/task',
+  '/mooc-ans/work/task',
+  '/work/task',
+  '/mooc-ans/mooc2/work/dowork',
+  '/mooc2/work/dowork',
+  '/mooc-ans/mooc2/work/view',
+  '/mooc2/work/view',
+  '/mooc-ans/work/dohomeworknew',
+  '/work/dohomeworknew',
+  '/mooc-ans/work/selectworkquestionyipiyue',
+  '/work/selectworkquestionyipiyue'
+])
+
+const SPECIFIC_ASSIGNMENT_ID_KEYS = ['workid', 'answerid', 'workanswerid', 'taskrefid'] as const
+
+/**
+ * 判断 `landed` 是否是 `expected`（任务 `sourceUrl`）合法的同作业落地路径：
+ * - 路径完全相同；或
+ * - `expected` 携带具体作业 ID（workId/answerId/workAnswerId/taskrefId），且双方均为学习通
+ *   官方作业分发/答题/查看路径（调用方仍须同步校验 origin 与全量作业 ID 不漂移）。
+ */
+export function isCompatibleHomeworkPath(
+  landed: PortalUrlAnchor,
+  expected: PortalUrlAnchor
+): boolean {
+  if (landed.path === expected.path) return true
+  const hasSpecificAssignmentId = SPECIFIC_ASSIGNMENT_ID_KEYS.some((key) =>
+    expected.assignmentIds.has(key)
+  )
+  if (!hasSpecificAssignmentId) return false
+  return (
+    CHAOXING_HOMEWORK_DISPATCH_PATHS.has(expected.path) &&
+    CHAOXING_HOMEWORK_TARGET_PATHS.has(landed.path)
+  )
+}
 import {
   buildAttachmentPreviewUrl,
   parseAttachmentDownloadUrl,
@@ -87,6 +270,26 @@ const IDLE_STATE: PortalState = {
   loginState: 'unknown',
   navigationLog: [],
   error: null
+}
+
+export interface PortalUploadCaptureHandle {
+  waitForCompletion: (timeoutMs?: number) => Promise<PortalUploadEvent | null>
+  cancel: () => void
+}
+
+interface ActiveUploadCapture {
+  requestIds: Set<number>
+  settled: boolean
+  result: PortalUploadEvent | null
+  resolve: ((event: PortalUploadEvent | null) => void) | null
+  timer: NodeJS.Timeout | null
+}
+
+interface ActiveCloudDraftCapture {
+  requestIds: Set<number>
+  settled: boolean
+  resolve: ((info: { statusCode: number; ok: boolean } | null) => void) | null
+  timer: NodeJS.Timeout | null
 }
 
 export class PortalService {
@@ -132,6 +335,12 @@ export class PortalService {
   private autoLoginGeneration = 0
   private activeUploads = 0
   private writesSuspended = false
+  private activeUploadCapture: ActiveUploadCapture | null = null
+  private activeCloudDraftSaveWindow = false
+  private cloudDraftSaveRequestIds = new Set<number>()
+  private cloudDraftSaveObservedCount = 0
+  private activeCloudDraftCapture: ActiveCloudDraftCapture | null = null
+  private lastCloudDraftSaveWindowEndedAt = 0
 
   /**
    * Freeze all Portal-side persistence before an account switch. This is
@@ -262,24 +471,56 @@ export class PortalService {
           clear()
           return { restored: false, message: '同步前页面不属于学习通官方域名，未恢复' }
         }
-        let timedOut = false
-        let timer: ReturnType<typeof setTimeout> | null = null
+        /**
+         * 单次有界恢复尝试：每次尝试独立计时。返回 timeout 表示用户/页面已超时，
+         * error 表示 loadURL 瞬时失败（例如恢复瞬间页面仍在跳转），可再做一次有界重试。
+         */
+        const attemptRestore = async (): Promise<'loaded' | 'timeout' | 'error'> => {
+          let timer: ReturnType<typeof setTimeout> | null = null
+          try {
+            const timeout = new Promise<'timeout'>((resolve) => {
+              timer = setTimeout(() => resolve('timeout'), SYNC_RESTORE_TIMEOUT_MS)
+            })
+            return await Promise.race([
+              contents.loadURL(snapshot).then(() => 'loaded' as const),
+              timeout
+            ])
+          } catch {
+            return 'error'
+          } finally {
+            if (timer) clearTimeout(timer)
+          }
+        }
+        const stopLoading = (): void => {
+          try {
+            contents.stop()
+          } catch {
+            // The view may have been destroyed while the timeout fired.
+          }
+        }
+        // 重试前必须重新验证所有权：操作槽仍属于本次同步、用户没有接管页面、
+        // 当前页面仍是同步生成的页面，才允许第二次 loadURL。
+        const stillOwnedForRetry = (): boolean => {
+          if (!this.syncNavigationActive) return false
+          if (contents.isDestroyed()) return false
+          if (this.userNavigationVersion !== navigationVersion) return false
+          if (this.syncUserInteracted || this.userNavigationRecent()) return false
+          if (operationId && this.syncNavigationOwner !== operationId) return false
+          if (owner && this.syncNavigationOwner && this.syncNavigationOwner !== owner) return false
+          const now = contents.getURL()
+          return now === snapshot || this.isSyncGeneratedPage(now)
+        }
         try {
-          const timeout = new Promise<'timeout'>((resolve) => {
-            timer = setTimeout(() => resolve('timeout'), SYNC_RESTORE_TIMEOUT_MS)
-          })
-          const result = await Promise.race([
-            contents.loadURL(snapshot).then(() => 'loaded' as const),
-            timeout
-          ])
-          if (result === 'timeout') {
-            timedOut = true
-            try {
-              contents.stop()
-            } catch {
-              // The view may have been destroyed while the timeout fired.
-            }
+          let outcome = await attemptRestore()
+          if (outcome === 'error' && stillOwnedForRetry()) {
+            outcome = await attemptRestore()
+          }
+          if (outcome === 'timeout') {
+            stopLoading()
             return { restored: false, message: '同步原页面恢复超时，已停止恢复' }
+          }
+          if (outcome === 'error') {
+            return { restored: false, message: '同步完成，但原页面恢复失败' }
           }
           // 恢复期间用户可能已经导航或开始新操作；迟到结果不得覆盖新页面。
           if (
@@ -290,13 +531,7 @@ export class PortalService {
             return { restored: false, message: '同步期间页面已切换，未覆盖当前页面' }
           }
           return { restored: true, message: null }
-        } catch {
-          if (timedOut) {
-            return { restored: false, message: '同步原页面恢复超时，已停止恢复' }
-          }
-          return { restored: false, message: '同步完成，但原页面恢复失败' }
         } finally {
-          if (timer) clearTimeout(timer)
           if (this.syncNavigationOwner === owner) clear()
         }
       }
@@ -497,6 +732,309 @@ export class PortalService {
     this.view?.setVisible(true)
   }
 
+  /**
+   * Scoped upload capture. A single capture handle replaces the previous global
+   * waiter broadcast: only the network requests observed after this call can
+   * settle it, so a late completion from a previous file can never be mistaken
+   * for the upload that is currently being staged.
+   */
+  beginUploadCapture(): PortalUploadCaptureHandle {
+    if (this.activeUploadCapture) {
+      this.finishUploadCapture(this.activeUploadCapture, null)
+    }
+    const capture: ActiveUploadCapture = {
+      requestIds: new Set<number>(),
+      settled: false,
+      result: null,
+      resolve: null,
+      timer: null
+    }
+    this.activeUploadCapture = capture
+    return {
+      waitForCompletion: (timeoutMs = 60_000) => {
+        if (capture.settled) return Promise.resolve(capture.result)
+        return new Promise<PortalUploadEvent | null>((resolve) => {
+          if (capture.settled) {
+            resolve(capture.result)
+            return
+          }
+          capture.resolve = resolve
+          capture.timer = setTimeout(() => {
+            this.finishUploadCapture(capture, null)
+          }, timeoutMs)
+        })
+      },
+      cancel: () => {
+        this.finishUploadCapture(capture, null)
+      }
+    }
+  }
+
+  private finishUploadCapture(capture: ActiveUploadCapture, event: PortalUploadEvent | null): void {
+    if (capture.settled) return
+    capture.settled = true
+    capture.result = event
+    if (capture.timer !== null) {
+      clearTimeout(capture.timer)
+      capture.timer = null
+    }
+    if (this.activeUploadCapture === capture) this.activeUploadCapture = null
+    const resolve = capture.resolve
+    capture.resolve = null
+    resolve?.(event)
+  }
+
+  private finishCloudDraftCapture(
+    capture: ActiveCloudDraftCapture,
+    info: { statusCode: number; ok: boolean } | null
+  ): void {
+    if (capture.settled) return
+    capture.settled = true
+    if (capture.timer !== null) {
+      clearTimeout(capture.timer)
+      capture.timer = null
+    }
+    if (this.activeCloudDraftCapture === capture) this.activeCloudDraftCapture = null
+    const resolve = capture.resolve
+    capture.resolve = null
+    resolve?.(info)
+  }
+
+  /**
+   * Runs the page-side “暂时保存” trigger while classifying the resulting
+   * `addStudentWorkNewWeb` POST as a cloud draft save. Only a freshly observed
+   * save request that answers 2xx is reported as acknowledged.
+   */
+  async runWithCloudDraftSaveTracking<T>(
+    work: () => Promise<T>,
+    waitTimeoutMs = 8_000
+  ): Promise<{ result: T; statusCode: number | null; observedSaveRequest: boolean }> {
+    this.activeCloudDraftSaveWindow = true
+    // 每次调用都有独立的捕获对象：上一轮超时后才完成的保存响应绝不能
+    // 把本轮保存标记为成功。不清空 cloudDraftSaveRequestIds：上一轮的迟到
+    // 请求仍留在集合中，其完成事件必须继续被归类为“云端草稿保存”。
+    if (this.activeCloudDraftCapture) {
+      this.finishCloudDraftCapture(this.activeCloudDraftCapture, null)
+    }
+    this.cloudDraftSaveObservedCount = 0
+    const capture: ActiveCloudDraftCapture = {
+      requestIds: new Set<number>(),
+      settled: false,
+      resolve: null,
+      timer: null
+    }
+    this.activeCloudDraftCapture = capture
+    const waitForSave = new Promise<{ statusCode: number; ok: boolean } | null>((resolve) => {
+      if (capture.settled) {
+        resolve(null)
+        return
+      }
+      capture.resolve = resolve
+      capture.timer = setTimeout(() => {
+        this.finishCloudDraftCapture(capture, null)
+      }, waitTimeoutMs)
+    })
+    try {
+      const result = await work()
+      const ack = await waitForSave
+      return {
+        result,
+        statusCode: ack?.statusCode ?? null,
+        observedSaveRequest: this.cloudDraftSaveObservedCount > 0
+      }
+    } finally {
+      this.finishCloudDraftCapture(capture, null)
+      await delay(150)
+      // A save request that finishes after the wait timed out is still tracked:
+      // the id stays in cloudDraftSaveRequestIds so its completion can never be
+      // reported as a real user submission.
+      this.activeCloudDraftSaveWindow = false
+      this.lastCloudDraftSaveWindowEndedAt = Date.now()
+    }
+  }
+
+  async loadHomeworkPageForStaging(
+    url: string,
+    options: { visible?: boolean } = {}
+  ): Promise<Electron.WebContents> {
+    const target = upgradePortalHttpUrl(url) ?? url
+    if (!isAllowedPortalUrl(target)) {
+      throw new UserFacingError('PORTAL_URL_BLOCKED', '仅支持在学习通官方页面中打开作业')
+    }
+    this.configureSession()
+    if (!this.view || this.view.webContents.isDestroyed()) {
+      const window = this.getWindow()
+      if (!window || window.isDestroyed()) {
+        throw new UserFacingError('WINDOW_NOT_READY', '主窗口尚未就绪')
+      }
+      this.destroyView()
+      const view = new WebContentsView({ webPreferences: buildPortalWebPreferences() })
+      this.view = view
+      view.webContents.on('before-input-event', (_event, input) => {
+        if (!this.syncNavigationActive) return
+        if (input.type === 'mouseDown' || input.type === 'keyDown') {
+          this.syncUserInteracted = true
+        }
+      })
+      this.attachSecurityHandlers(view)
+      window.contentView.addChildView(view)
+      const initialBounds =
+        this.bounds.width > 0 && this.bounds.height > 0
+          ? this.bounds
+          : { x: 0, y: 0, width: 1180, height: 760 }
+      view.setBounds(initialBounds)
+    }
+    const view = this.view
+    const contents = view.webContents
+    if (contents.isDestroyed()) {
+      throw new UserFacingError('PORTAL_NOT_OPEN', '官方页面尚未就绪')
+    }
+    if (options.visible === false) {
+      this.portalSurfaceActive = false
+      view.setVisible(false)
+    } else if (options.visible === true) {
+      this.noteUserNavigation()
+      this.portalSurfaceActive = true
+      if (this.bounds.width > 0 && this.bounds.height > 0) {
+        view.setBounds(this.bounds)
+      }
+      view.setVisible(true)
+    }
+    this.currentUrl = target
+    this.appendNavigation('navigate', target, true, null)
+    this.updateState({
+      url: safeDisplayUrl(target),
+      displayUrl: safeDisplayUrl(target),
+      state: 'loading',
+      error: null
+    })
+    // 导航版本只在用户主动操作时推进；在 loadURL 之前捕获基线，才能区分
+    // “被其他导航打断”和“重定向链内部正常 abort”。
+    const startNavVersion = this.userNavigationVersion
+    try {
+      await contents.loadURL(target)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error ?? '')
+      if (!message.includes('ERR_ABORTED')) {
+        throw new UserFacingError(
+          'HOMEWORK_PAGE_LOAD_FAILED',
+          `加载学习通作业页面失败：${errorMessage(error)}`
+        )
+      }
+      // ERR_ABORTED 既可能是重定向链的正常结果，也可能是用户/同步操作抢走了
+      // 导航。先等当前加载停稳，再统一核验最终落地点。
+      if (!contents.isDestroyed() && contents.isLoading()) {
+        await new Promise<void>((resolve) => {
+          let finished = false
+          const done = (): void => {
+            if (finished) return
+            finished = true
+            clearTimeout(timer)
+            contents.removeListener('did-stop-loading', done)
+            contents.removeListener('did-finish-load', done)
+            contents.removeListener('destroyed', done)
+            resolve()
+          }
+          const timer = setTimeout(done, 15_000)
+          contents.once('did-stop-loading', done)
+          contents.once('did-finish-load', done)
+          contents.once('destroyed', done)
+        })
+      }
+    }
+    if (contents.isDestroyed()) {
+      throw new UserFacingError('PORTAL_NOT_OPEN', '官方页面在加载期间已关闭')
+    }
+    // 正常完成与 ERR_ABORTED 都必须核验落地点：用户/同步导航或跨作业跳转
+    // 都可能让当前视图不再属于本次要操作的作业。
+    if (this.userNavigationVersion !== startNavVersion) {
+      throw new UserFacingError(
+        'HOMEWORK_NAVIGATION_INTERRUPTED',
+        '页面被其他导航中断，已停止作业读取/上传'
+      )
+    }
+    const landedUrl = contents.getURL()
+    // 落到登录页 / 受信任校园 SSO 时不做任何作业操作，交给调用方按 needsLogin
+    // 处理；其它任何不符合目标作业 origin/路径/作业 ID 的页面都必须中断。
+    if (this.classifyHomeworkLanding(landedUrl, target) === 'unexpected') {
+      throw new UserFacingError(
+        'HOMEWORK_NAVIGATION_INTERRUPTED',
+        '页面被其他导航中断，已停止作业读取/上传'
+      )
+    }
+    if (landedUrl && landedUrl !== this.currentUrl) {
+      this.applyNavigatedUrl(landedUrl, 'navigate')
+    }
+    if (options.visible === false && this.view === view) {
+      view.setVisible(false)
+    }
+    return contents
+  }
+
+  /**
+   * 判定作业页加载的最终落地点：
+   * - `login`：学习通登录页或用户配置的受信任校园 SSO 登录域名，调用方按“需要登录”处理；
+   * - `expected`：完整 origin（协议 + 主机 + 端口）与规范化路径一致，且目标作业 URL 携带的
+   *   全部作业身份参数（workId/answerId/courseId/clazzId/classId/taskrefId/workAnswerId）
+   *   均在落地页完整保留且取值一致；
+   * - `unexpected`：其它任何页面（包括丢掉或篡改作业 ID 的跳转），说明当前视图已偏离目标作业。
+   */
+  private classifyHomeworkLanding(
+    landedUrl: string,
+    target: string
+  ): 'expected' | 'login' | 'unexpected' {
+    if (!landedUrl) return 'unexpected'
+    if (
+      isChaoxingLoginUrl(landedUrl) ||
+      isPortalLoginUrl(landedUrl) ||
+      this.isTrustedSsoLoginUrl(landedUrl)
+    ) {
+      return 'login'
+    }
+    if (!isAllowedPortalUrl(landedUrl) || !isAllowedPortalUrl(target)) return 'unexpected'
+    const landed = parsePortalUrlAnchor(landedUrl)
+    const expected = parsePortalUrlAnchor(target)
+    if (!landed || !expected) return 'unexpected'
+    if (landed.origin !== expected.origin) return 'unexpected'
+    if (!isCompatibleHomeworkPath(landed, expected)) return 'unexpected'
+    if (findAssignmentIdentityDrift(landed, expected) !== null) return 'unexpected'
+    return 'expected'
+  }
+
+  isCurrentPageLogin(): boolean {
+    const contents = this.view?.webContents
+    if (!contents || contents.isDestroyed()) return false
+    const url = contents.getURL()
+    // 校园 SSO / 登录重定向也属于“需要登录”：否则调用方会把登录 frame
+    // 当成作业答题区并报 frame 错误，而不是走重新登录流程。
+    if (isChaoxingLoginUrl(url) || isPortalLoginUrl(url) || this.isTrustedSsoLoginUrl(url)) {
+      return true
+    }
+    return this.state.loginState === 'logged_out'
+  }
+
+  private isTrustedSsoLoginUrl(url: string): boolean {
+    return isTrustedSsoUrl(url, this.store.getSettings().trustedSsoDomains)
+  }
+
+  revealCurrentView(): void {
+    this.noteUserNavigation()
+    this.portalSurfaceActive = true
+    if (this.view && !this.view.webContents.isDestroyed()) {
+      if (this.bounds.width > 0 && this.bounds.height > 0) {
+        this.view.setBounds(this.bounds)
+      }
+      this.view.setVisible(true)
+    }
+    this.emit()
+  }
+
+  async tryAutoLoginForStaging(): Promise<PortalAutoLoginResult | null> {
+    const credentials = await this.getCredentials?.()
+    if (!credentials) return null
+    return this.autoLogin()
+  }
+
   async open(
     entryId: string,
     options: { visible?: boolean; signal?: AbortSignal } = {}
@@ -653,9 +1191,7 @@ export class PortalService {
     const credentials = await this.getCredentials?.()
     if (!credentials) return false
     const script = buildCredentialFillScript(credentials.username, credentials.password)
-    const mainFrame = contents.mainFrame
-    const frames = [mainFrame, ...mainFrame.framesInSubtree.filter((frame) => frame !== mainFrame)]
-    for (const frame of frames) {
+    for (const frame of this.listTrustedLoginFrames(contents)) {
       try {
         if ((await frame.executeJavaScript(script, true)) === true) return true
       } catch {
@@ -663,6 +1199,27 @@ export class PortalService {
       }
     }
     return false
+  }
+
+  /**
+   * Only frames that are still on a Chaoxing passport/login page or on a
+   * user-configured trusted campus SSO domain may ever receive credentials.
+   * An official Portal content frame embedded inside the login page, and any
+   * third-party iframe, must never be inspected or filled.
+   */
+  private listTrustedLoginFrames(contents: Electron.WebContents): Electron.WebFrameMain[] {
+    const mainFrame = contents.mainFrame
+    const frames = [mainFrame, ...mainFrame.framesInSubtree.filter((frame) => frame !== mainFrame)]
+    return frames.filter((frame) => {
+      let url = ''
+      try {
+        url = frame.url
+      } catch {
+        return false
+      }
+      if (!url) return false
+      return isChaoxingLoginUrl(url) || this.isTrustedSsoLoginUrl(url)
+    })
   }
 
   /**
@@ -747,9 +1304,7 @@ export class PortalService {
     const contents = this.view?.webContents
     if (!contents || contents.isDestroyed()) return false
     const script = buildCredentialLoginScript(username, password)
-    const mainFrame = contents.mainFrame
-    const frames = [mainFrame, ...mainFrame.framesInSubtree.filter((frame) => frame !== mainFrame)]
-    for (const frame of frames) {
+    for (const frame of this.listTrustedLoginFrames(contents)) {
       throwIfAborted(signal)
       try {
         if ((await frame.executeJavaScript(script, true)) === true) {
@@ -792,9 +1347,7 @@ export class PortalService {
     const contents = this.view?.webContents
     if (!contents || contents.isDestroyed()) return null
     const script = buildLoginErrorScript()
-    const mainFrame = contents.mainFrame
-    const frames = [mainFrame, ...mainFrame.framesInSubtree.filter((frame) => frame !== mainFrame)]
-    for (const frame of frames) {
+    for (const frame of this.listTrustedLoginFrames(contents)) {
       throwIfAborted(signal)
       try {
         const text = (await frame.executeJavaScript(script, true)) as unknown
@@ -846,6 +1399,66 @@ export class PortalService {
     return best
   }
 
+  private async ensureSyncBackgroundView(signal?: AbortSignal): Promise<{
+    view: WebContentsView
+    contents: Electron.WebContents
+    navigationVersion: number
+    syncOwner: string | null
+  } | null> {
+    throwIfAborted(signal)
+    if (this.userNavigationRecent() || this.syncUserInteracted) return null
+    const navigationVersion = this.userNavigationVersion
+    const syncOwner = this.syncNavigationOwner
+    let view = this.view
+    let contents = view?.webContents
+    if (!view || !contents || contents.isDestroyed()) {
+      const entries = this.store.listOfficialEntries(false)
+      const home =
+        entries.find((entry) => entry.id === 'entry-home') ??
+        entries.find((entry) => entry.url.includes('i.chaoxing.com'))
+      if (!home) return null
+      if (this.userNavigationRecent() || this.syncUserInteracted) return null
+      try {
+        await this.open(home.id, { visible: false, ...(signal ? { signal } : {}) })
+      } catch {
+        throwIfAborted(signal)
+        return null
+      }
+      view = this.view
+      contents = view?.webContents
+    }
+    throwIfAborted(signal)
+    if (
+      !view ||
+      !contents ||
+      contents.isDestroyed() ||
+      this.view !== view ||
+      this.userNavigationVersion !== navigationVersion ||
+      this.syncNavigationOwner !== syncOwner ||
+      this.syncUserInteracted ||
+      this.userNavigationRecent()
+    ) {
+      return null
+    }
+    return { view, contents, navigationVersion, syncOwner }
+  }
+
+  private isSyncReadStillOwned(guard: {
+    view: WebContentsView
+    contents: Electron.WebContents
+    navigationVersion: number
+    syncOwner: string | null
+  }): boolean {
+    return (
+      !guard.contents.isDestroyed() &&
+      this.view === guard.view &&
+      this.userNavigationVersion === guard.navigationVersion &&
+      this.syncNavigationOwner === guard.syncOwner &&
+      !this.syncUserInteracted &&
+      !this.userNavigationRecent()
+    )
+  }
+
   /**
    * 打开某门课程的章节页，读取已渲染的章节目录 DOM。
    * 章节页在 mooc2-ans 子 frame 中，主进程 HTTP 请求会被 Chromium 拦截；
@@ -853,25 +1466,32 @@ export class PortalService {
    */
   async readChapterHtml(courseUrl: string, signal?: AbortSignal): Promise<string | null> {
     throwIfAborted(signal)
-    if (this.userNavigationRecent()) return null
-    const contents = this.view?.webContents
-    if (!contents || contents.isDestroyed() || !isAllowedPortalUrl(courseUrl)) return null
+    if (this.userNavigationRecent() || this.syncUserInteracted || !isAllowedPortalUrl(courseUrl)) {
+      return null
+    }
+    const guard = await this.ensureSyncBackgroundView(signal)
+    if (!guard) return null
+    const { contents } = guard
     let previous = ''
     try {
       previous = contents.getURL()
     } catch {
       return null
     }
-    if (this.userNavigationRecent()) return null
+    throwIfAborted(signal)
+    if (!this.isSyncReadStillOwned(guard)) return null
     try {
       await contents.loadURL(courseUrl)
     } catch {
+      throwIfAborted(signal)
       return null
     }
     try {
+      let emptyStreak = 0
+      let emptyHtml: string | null = null
       for (let attempt = 0; attempt < 15; attempt += 1) {
         throwIfAborted(signal)
-        if (contents.isDestroyed()) return null
+        if (!this.isSyncReadStillOwned(guard)) return null
         if (attempt === 0 || attempt === 4) {
           try {
             await contents.mainFrame.executeJavaScript(
@@ -889,20 +1509,51 @@ export class PortalService {
         let best: string | null = null
         let bestCount = 0
         let bestUrl = ''
+        let frameEmptyHtml: string | null = null
         for (const frame of frames) {
           try {
-            const count = (await frame.executeJavaScript(
-              "document.querySelectorAll('.chapter_item, .catalog_name').length",
-              true
-            )) as number
-            if (typeof count === 'number' && count > bestCount) {
+            const probe = normalizeFrameProbe(
+              await frame.executeJavaScript(
+                `(() => {
+                  const count = document.querySelectorAll('.chapter_item, .catalog_name').length
+                  const text = (document.body && document.body.innerText) || ''
+                  // 外层课程壳页面常常包着一个仍在加载的子 iframe；它自己永远不会
+                  // 变成“章节页”，所以这类帧绝不能宣布空结果。
+                  const hasChildFrame = document.querySelectorAll('iframe').length > 0
+                  const chapterLikePage =
+                    /(?:studentcourse|chapter|coursetree)/i.test(location.href) ||
+                    document.querySelector('.chapter_td, .catalog_box, .chapter_unit, #coursetree') !== null
+                  const explicitEmpty =
+                    /暂无(?:章节|目录|学习内容|课程内容)|没有(?:章节|目录)|课程暂无章节/.test(text)
+                  const genericEmpty =
+                    chapterLikePage && /暂无(?:内容|数据)|没有内容/.test(text)
+                  const hasEmptyCopy =
+                    count === 0 &&
+                    document.readyState === 'complete' &&
+                    !hasChildFrame &&
+                    (explicitEmpty || genericEmpty)
+                  return { count, hasEmptyCopy }
+                })()`,
+                true
+              )
+            )
+            if (probe.hasEmptyCopy && probe.count === 0) {
+              const emptyPage = (await frame.executeJavaScript(
+                'document.documentElement.outerHTML',
+                true
+              )) as unknown
+              if (typeof emptyPage === 'string' && emptyPage.length > 0) {
+                frameEmptyHtml = emptyPage
+              }
+            }
+            if (probe.count > bestCount) {
               const html = (await frame.executeJavaScript(
                 'document.documentElement.outerHTML',
                 true
               )) as string
               if (typeof html === 'string' && html.length > 0) {
                 best = html
-                bestCount = count
+                bestCount = probe.count
                 bestUrl = /^https?:\/\//.test(frame.url) ? frame.url : ''
               }
             }
@@ -913,11 +1564,24 @@ export class PortalService {
         if (best && bestCount > 0) {
           return `<div data-studynext-chapter-url="${encodeURIComponent(bestUrl)}"></div>${best}`
         }
-        await new Promise((resolve) => setTimeout(resolve, 400))
+        // 页面明确提示“暂无章节/目录”时，连续两帧即为真实空结果，
+        // 不必等满 15 轮（约 6 秒）；直接返回 HTML 让上层按“确实为空”处理。
+        if (frameEmptyHtml !== null) {
+          emptyStreak += 1
+          emptyHtml = frameEmptyHtml
+        } else {
+          emptyStreak = 0
+          emptyHtml = null
+        }
+        if (emptyStreak >= 2 && emptyHtml !== null) return emptyHtml
+        await waitWithSignal(400, signal)
       }
       return null
     } finally {
-      await this.restoreSyncPage(previous, signal)
+      // 同步会话内的 guard.end() 会统一恢复一次用户原页面；这里只在独立调用时恢复。
+      if (this.isSyncReadStillOwned(guard) && guard.syncOwner === null) {
+        await this.restoreSyncPage(previous, signal)
+      }
     }
   }
 
@@ -928,27 +1592,34 @@ export class PortalService {
    */
   async readMaterialHtml(courseUrl: string, signal?: AbortSignal): Promise<string | null> {
     throwIfAborted(signal)
-    if (this.userNavigationRecent()) return null
-    const contents = this.view?.webContents
-    if (!contents || contents.isDestroyed() || !isAllowedPortalUrl(courseUrl)) return null
+    if (this.userNavigationRecent() || this.syncUserInteracted || !isAllowedPortalUrl(courseUrl)) {
+      return null
+    }
+    const guard = await this.ensureSyncBackgroundView(signal)
+    if (!guard) return null
+    const { contents } = guard
     let previous = ''
     try {
       previous = contents.getURL()
     } catch {
       return null
     }
-    if (this.userNavigationRecent()) return null
+    throwIfAborted(signal)
+    if (!this.isSyncReadStillOwned(guard)) return null
     try {
       await contents.loadURL(courseUrl)
     } catch {
+      throwIfAborted(signal)
       return null
     }
     try {
       let lastCount = 0
       let stableRounds = 0
+      let emptyStreak = 0
+      let emptyHtml: string | null = null
       for (let attempt = 0; attempt < 20; attempt += 1) {
         throwIfAborted(signal)
-        if (contents.isDestroyed()) return null
+        if (!this.isSyncReadStillOwned(guard)) return null
         if (attempt === 0 || attempt === 4) {
           try {
             await contents.mainFrame.executeJavaScript(
@@ -969,27 +1640,58 @@ export class PortalService {
         } | null = null
         let bestCount = 0
         let bestTotal = 0
+        let frameEmptyHtml: string | null = null
         for (const frame of frames) {
           try {
             const info = (await frame.executeJavaScript(
               `(() => {
                 const count = document.querySelectorAll('ul.dataBody_td').length
-                const match = (document.body && document.body.innerText || '').match(/当前页共\\s*(\\d+)\\s*个/)
-                return { count, total: match ? Number(match[1]) : 0 }
+                const text = (document.body && document.body.innerText) || ''
+                const match = text.match(/当前页共\\s*(\\d+)\\s*个/)
+                // 外层壳页面（自己包着 iframe）不能凭“暂无内容”判定资料为空。
+                const hasChildFrame = document.querySelectorAll('iframe').length > 0
+                const materialLikePage =
+                  /(?:coursedata|stu-datalist)/i.test(location.href) ||
+                  document.querySelector('.dataBody, .dataHead') !== null
+                const explicitEmpty =
+                  /暂无(?:资料|课件|文件)|没有(?:资料|课件|文件)|无资料|无需资料/.test(text)
+                const genericEmpty =
+                  materialLikePage && /暂无(?:内容|数据)|没有内容/.test(text)
+                const hasEmptyCopy =
+                  count === 0 &&
+                  document.readyState === 'complete' &&
+                  !hasChildFrame &&
+                  (explicitEmpty || genericEmpty)
+                return { count, total: match ? Number(match[1]) : 0, hasEmptyCopy }
               })()`,
               true
-            )) as { count?: number; total?: number }
-            const count = typeof info?.count === 'number' ? info.count : 0
-            if (count > bestCount) {
+            )) as unknown
+            const probe = normalizeFrameProbe(info)
+            const total =
+              typeof info === 'object' &&
+              info !== null &&
+              typeof (info as { total?: unknown }).total === 'number'
+                ? (info as { total: number }).total
+                : 0
+            if (probe.hasEmptyCopy && probe.count === 0) {
+              const emptyPage = (await frame.executeJavaScript(
+                'document.documentElement.outerHTML',
+                true
+              )) as unknown
+              if (typeof emptyPage === 'string' && emptyPage.length > 0) {
+                frameEmptyHtml = emptyPage
+              }
+            }
+            if (probe.count > bestCount) {
               const html = (await frame.executeJavaScript(
                 'document.documentElement.outerHTML',
                 true
               )) as string
               if (typeof html === 'string' && html.length > 0) {
                 best = html
-                bestCount = count
+                bestCount = probe.count
                 bestFrame = frame
-                bestTotal = typeof info?.total === 'number' ? info.total : 0
+                bestTotal = total
               }
             }
           } catch {
@@ -1004,17 +1706,32 @@ export class PortalService {
             return extra ? `${best}<div data-studynext-more="1">${extra}</div>` : best
           }
         }
-        await new Promise((resolve) => setTimeout(resolve, 400))
+        // 页面明确提示“暂无资料/文件”时，连续两帧即为真实空结果，
+        // 不必等满 20 轮（约 8 秒）；直接返回 HTML 让上层按“确实为空”处理。
+        if (frameEmptyHtml !== null) {
+          emptyStreak += 1
+          emptyHtml = frameEmptyHtml
+        } else {
+          emptyStreak = 0
+          emptyHtml = null
+        }
+        if (emptyStreak >= 2 && emptyHtml !== null) return emptyHtml
+        await waitWithSignal(400, signal)
       }
       return null
     } finally {
-      await this.restoreSyncPage(previous, signal)
+      // 同步会话内的 guard.end() 会统一恢复一次用户原页面；这里只在独立调用时恢复。
+      if (this.isSyncReadStillOwned(guard) && guard.syncOwner === null) {
+        await this.restoreSyncPage(previous, signal)
+      }
     }
   }
 
   /**
    * 资料列表可能分页。只在当前 iframe 内点击页码并合并后续页的条目，
    * 不访问新的域名，也不触发下载。
+   * 超过 10 页或任一页点击/读取失败时，在结果末尾追加截断标记，
+   * 让上层知道这份资料列表不完整，不能用它覆盖更大的本地列表。
    */
   private async collectMaterialPages(frame: {
     executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>
@@ -1023,23 +1740,37 @@ export class PortalService {
       const extra = (await frame.executeJavaScript(
         `(async () => {
           const numeric = (el) => /^\\s*\\d+\\s*$/.test((el && el.textContent) || '')
-          const pages = Array.from(document.querySelectorAll('a, button, li'))
+          const pageNumbers = Array.from(document.querySelectorAll('a, button, li'))
             .filter((el) => numeric(el) && Number(el.textContent.trim()) > 1 && Number(el.textContent.trim()) <= 30)
             .map((el) => Number(el.textContent.trim()))
-          const unique = Array.from(new Set(pages)).sort((a, b) => a - b).slice(0, 10)
+          const allUnique = Array.from(new Set(pageNumbers)).sort((a, b) => a - b)
+          const unique = allUnique.slice(0, 10)
           if (unique.length === 0) return ''
+          // 还有没读完的页码：结果必须标记为截断，不能假称完整。
+          let truncated = allUnique.length > unique.length
           let html = ''
           for (const page of unique) {
             const target = Array.from(document.querySelectorAll('a, button, li')).find(
               (el) => numeric(el) && Number(el.textContent.trim()) === page
             )
-            if (!target) continue
-            target.click()
-            await new Promise((resolve) => setTimeout(resolve, 900))
-            html += Array.from(document.querySelectorAll('ul.dataBody_td'))
-              .map((el) => el.outerHTML)
-              .join('')
+            if (!target) {
+              truncated = true
+              continue
+            }
+            try {
+              target.click()
+              await new Promise((resolve) => setTimeout(resolve, 900))
+              const rows = Array.from(document.querySelectorAll('ul.dataBody_td'))
+              if (rows.length === 0) {
+                truncated = true
+                continue
+              }
+              html += rows.map((el) => el.outerHTML).join('')
+            } catch {
+              truncated = true
+            }
           }
+          if (truncated) html += '<div data-studynext-materials-truncated="1"></div>'
           return html
         })()`,
         true
@@ -1074,9 +1805,10 @@ export class PortalService {
         return null
       }
     }
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    // 同样 10 秒预算，250ms 轮询能让已渲染的课程网格更快被读取到。
+    for (let attempt = 0; attempt < 40; attempt += 1) {
       throwIfAborted(signal)
-      await new Promise((resolve) => setTimeout(resolve, 500))
+      await waitWithSignal(250, signal)
       const html = await this.readCoursePageHtml(signal)
       if (html) return html
     }
@@ -1086,7 +1818,7 @@ export class PortalService {
   /**
    * 课表页与个人空间同属学习通登录态。HTTP 客户端请求 kb.chaoxing.com 会被
    * Chromium 拦截（ERR_BLOCKED_BY_CLIENT），但课表页自身的同源 fetch 可用；
-   * 这里在课表页上下文内逐周拉取，返回不含 Cookie 的 JSON 字符串。
+   * 这里在课表页上下文内分块并行逐周拉取，返回不含 Cookie 的 JSON 字符串。
    */
   async readScheduleFromPage(signal?: AbortSignal): Promise<string | null> {
     throwIfAborted(signal)
@@ -1143,20 +1875,45 @@ export class PortalService {
               const first = await post('')
               const maxWeek = Math.min(Number(first && first.data && first.data.curriculum && first.data.curriculum.maxWeek) || 20, 30)
               const weeks = []
-              for (let week = 1; week <= maxWeek; week += 1) {
+              // 读取失败（含被取消）的周次必须显式报告，而不是静默当成“没有课”。
+              const failedWeeks = []
+              // 各周查询彼此独立：按 4 周一块并行读取以缩短总耗时，
+              // 结果仍按周次升序回填，输出与串行实现完全一致。
+              const CHUNK_SIZE = 4
+              for (let start = 1; start <= maxWeek; start += CHUNK_SIZE) {
                 if (window.__studyNextSyncAbort) break
-                try {
-                  const payload = await post('week=' + week)
-                  if (payload && payload.result === 1) {
-                    weeks.push({ week, lessons: (payload.data && payload.data.lessonArray) || [] })
+                const end = Math.min(start + CHUNK_SIZE - 1, maxWeek)
+                const chunkWeeks = []
+                for (let week = start; week <= end; week += 1) chunkWeeks.push(week)
+                const chunkResults = await Promise.all(
+                  chunkWeeks.map(async (week) => {
+                    // 取消标记在这里也要检查：分块并行时不能在取消后继续发请求。
+                    if (window.__studyNextSyncAbort) return null
+                    try {
+                      const payload = await post('week=' + week)
+                      if (payload && payload.result === 1) {
+                        return { week, lessons: (payload.data && payload.data.lessonArray) || [], failed: false }
+                      }
+                    } catch {
+                      // 单周失败不阻断其他周；上层会按 failedWeeks 提示。
+                    }
+                    // 主动取消不是“失败周”：不要把取消污染成课表不完整。
+                    return { week, lessons: [], failed: !window.__studyNextSyncAbort }
+                  })
+                )
+                for (const entry of chunkResults) {
+                  if (!entry) continue
+                  if (entry.failed) {
+                    failedWeeks.push(entry.week)
+                    continue
                   }
-                } catch {
-                  // 单周失败不阻断其他周；上层会按缺失周次提示。
+                  weeks.push({ week: entry.week, lessons: entry.lessons })
                 }
               }
               return JSON.stringify({
                 curriculum: (first && first.data && first.data.curriculum) || {},
-                weeks
+                weeks,
+                failedWeeks
               })
             })()`,
             true
@@ -1168,7 +1925,7 @@ export class PortalService {
           signal?.removeEventListener('abort', abortPageLoop)
         }
       }
-      await new Promise((resolve) => setTimeout(resolve, 400))
+      await waitWithSignal(400, signal)
     }
     return null
   }
@@ -1466,7 +2223,7 @@ export class PortalService {
       let settled = false
       let received = 0
       let stream: ReturnType<typeof createWriteStream> | null = null
-      const fail = (): void => {
+      const fail = (reason?: string | null): void => {
         if (settled) return
         settled = true
         if (stream) stream.destroy()
@@ -1477,15 +2234,16 @@ export class PortalService {
             // 保留原始错误语义：下载失败时只清理临时文件。
           }
         }
-        this.finishDownload(id, 'interrupted')
+        this.finishDownload(id, 'interrupted', undefined, reason ?? '下载失败或中断')
         resolve()
       }
       request.on('redirect', (_status, _method, redirectUrl) => {
         try {
           this.normalizeDownloadUrl(redirectUrl, { allowCdn: true })
-        } catch {
+        } catch (error) {
           request.abort()
-          fail()
+          const classified = classifyDownloadFailure({ error })
+          fail(formatDownloadFailureSummary(classified.message))
         }
       })
       request.on('response', (response) => {
@@ -1493,7 +2251,12 @@ export class PortalService {
         const contentType = String(response.headers['content-type'] ?? '').toLowerCase()
         if (status >= 400 || contentType.includes('text/html')) {
           ;(response as unknown as { resume: () => void }).resume()
-          fail()
+          if (contentType.includes('text/html') && status < 400) {
+            fail('登录状态已失效或返回网页内容，请重新登录学习通后重试')
+          } else {
+            const classified = classifyDownloadFailure({ httpStatus: status })
+            fail(formatDownloadFailureSummary(classified.message))
+          }
           return
         }
         const total = Number(response.headers['content-length'] ?? 0)
@@ -1509,20 +2272,29 @@ export class PortalService {
           const item = this.downloads.get(id)
           if (item) this.recordDownload({ ...item, receivedBytes: received })
         })
-        response.on('error', fail)
-        stream.on('error', fail)
+        response.on('error', (error) => {
+          const classified = classifyDownloadFailure({ error })
+          fail(formatDownloadFailureSummary(classified.message))
+        })
+        stream.on('error', (error) => {
+          const classified = classifyDownloadFailure({ error })
+          fail(formatDownloadFailureSummary(classified.message))
+        })
         stream.on('finish', () => {
           if (settled) return
           settled = true
           this.downloadRetryUrls.delete(id)
           this.downloadRetryReferers.delete(id)
-          this.finishDownload(id, 'completed', received)
+          this.finishDownload(id, 'completed', received, null)
           resolve()
         })
         ;(response as unknown as NodeJS.ReadableStream).pipe(stream)
       })
-      request.on('error', fail)
-      request.on('abort', fail)
+      request.on('error', (error) => {
+        const classified = classifyDownloadFailure({ error })
+        fail(formatDownloadFailureSummary(classified.message))
+      })
+      request.on('abort', () => fail('下载请求已中止'))
       request.end()
     })
     void completion
@@ -1907,16 +2679,68 @@ export class PortalService {
     }
   }
 
-  private finishDownload(id: string, state: PortalDownload['state'], receivedBytes?: number): void {
+  /**
+   * Resolves the active upload capture only when the completed request was
+   * observed after `beginUploadCapture()`. A late completion belonging to a
+   * previous file therefore can never satisfy the current upload.
+   */
+  private resolveUploadCapture(requestId: number, event: PortalUploadEvent): void {
+    const capture = this.activeUploadCapture
+    if (!capture || capture.settled) return
+    if (!capture.requestIds.delete(requestId)) return
+    this.finishUploadCapture(capture, event)
+  }
+
+  /**
+   * Classifies an `addStudentWorkNewWeb` completion. Requests tracked by the
+   * cloud draft save window are never reported as a real submission, even when
+   * they finish after the tracking call has already timed out.
+   */
+  private handleWorkSaveOrSubmitCompletion(
+    requestId: number,
+    url: string,
+    statusCode: number
+  ): void {
+    if (this.cloudDraftSaveRequestIds.delete(requestId)) {
+      const capture = this.activeCloudDraftCapture
+      // 只有本轮捕获亲自登记过的请求才能结算本轮：上一轮的迟到响应绝不能
+      // 把本轮的“暂时保存”标记为成功。
+      if (capture && !capture.settled && capture.requestIds.delete(requestId)) {
+        this.finishCloudDraftCapture(capture, {
+          statusCode,
+          ok: statusCode >= 200 && statusCode < 300
+        })
+      }
+      return
+    }
+    // 手工提交只有在网络请求真正成功（2xx/3xx）时才算提交成功：网络错误
+    // （statusCode === 0）与 4xx/5xx 绝不能让界面提示“已提交”。
+    if (statusCode >= 200 && statusCode < 400) {
+      this.maybeEmitSubmitDetected(url, true)
+    }
+  }
+
+  private finishDownload(
+    id: string,
+    state: PortalDownload['state'],
+    receivedBytes?: number,
+    failureReason?: string | null
+  ): void {
     const current = this.downloads.get(id)
     const cancelledByUser = this.cancelledDownloads.delete(id)
     this.downloadRequests.delete(id)
     if (!current) return
+    const nextState = resolveDownloadFinishState(state, cancelledByUser)
+    const sanitizedReason =
+      nextState === 'interrupted'
+        ? formatDownloadFailureSummary(failureReason ?? current.failureReason)
+        : null
     const next: PortalDownload = {
       ...current,
-      state: resolveDownloadFinishState(state, cancelledByUser),
+      state: nextState,
       receivedBytes: receivedBytes ?? current.receivedBytes,
-      completedAt: new Date().toISOString()
+      completedAt: new Date().toISOString(),
+      failureReason: sanitizedReason
     }
     this.recordDownload(next)
     if (next.state === 'completed' && next.materialId) {
@@ -1933,53 +2757,78 @@ export class PortalService {
       callback(false)
     })
     portalSession.setPermissionCheckHandler(() => false)
-    portalSession.webRequest.onCompleted(
-      { urls: ['https://mooc1.chaoxing.com/mooc-ans/work/addStudentWorkNewWeb*'] },
-      (details) => {
-        if (details.method !== 'POST') return
-        this.maybeEmitSubmitDetected(details.url, true)
-      }
-    )
-    const uploadUrls = [
-      'https://mooc1.chaoxing.com/upload-ans/ueditorupload/*',
-      'https://mooc1.chaoxing.com/upload-ans/*'
+    // Electron 的 webRequest.onCompleted / onErrorOccurred 只允许一个监听器：
+    // 作业保存、云端草稿与附件上传必须共用同一个派发器，否则后注册的监听器
+    // 会静默覆盖前一个，导致提交检测或上传结果全部失效。
+    const workSaveOrSubmitUrlPattern = 'https://*.chaoxing.com/mooc-ans/work/addStudentWorkNewWeb*'
+    const workAndUploadUrls = [
+      workSaveOrSubmitUrlPattern,
+      'https://*.chaoxing.com/upload-ans/ueditorupload/*',
+      'https://*.chaoxing.com/upload-ans/*'
     ]
-    portalSession.webRequest.onBeforeRequest({ urls: uploadUrls }, (details, callback) => {
+    portalSession.webRequest.onBeforeRequest({ urls: workAndUploadUrls }, (details, callback) => {
       if (details.method === 'POST') {
-        this.activeUploads += 1
-        this.emitUpload({
-          state: 'started',
-          url: safeDisplayUrl(details.url),
-          statusCode: null,
-          message: '附件上传中…',
-          detectedAt: new Date().toISOString()
-        })
+        if (isWorkSaveOrSubmitUrl(details.url)) {
+          // 只有“暂时保存”窗口内发起的 POST 才属于云端草稿保存；窗口外的
+          // 同 URL 请求仍是用户手动提交，必须继续触发提交检测。
+          if (this.activeCloudDraftSaveWindow) {
+            this.cloudDraftSaveRequestIds.add(details.id)
+            this.cloudDraftSaveObservedCount += 1
+            this.activeCloudDraftCapture?.requestIds.add(details.id)
+          }
+        } else if (isUploadUrl(details.url)) {
+          this.activeUploads += 1
+          this.activeUploadCapture?.requestIds.add(details.id)
+          this.emitUpload({
+            state: 'started',
+            url: safeDisplayUrl(details.url),
+            statusCode: null,
+            message: '附件上传中…',
+            detectedAt: new Date().toISOString()
+          })
+        }
       }
       callback({})
     })
-    portalSession.webRequest.onCompleted({ urls: uploadUrls }, (details) => {
+    portalSession.webRequest.onCompleted({ urls: workAndUploadUrls }, (details) => {
       if (details.method !== 'POST') return
-      this.activeUploads = Math.max(0, this.activeUploads - 1)
-      const outcome = describeUploadCompletion(details.statusCode)
-      this.emitUpload({
-        state: outcome.state,
-        url: safeDisplayUrl(details.url),
-        statusCode: details.statusCode,
-        message: outcome.message,
-        detectedAt: new Date().toISOString()
-      })
+      if (isWorkSaveOrSubmitUrl(details.url)) {
+        this.handleWorkSaveOrSubmitCompletion(details.id, details.url, details.statusCode)
+        return
+      }
+      if (isUploadUrl(details.url)) {
+        this.activeUploads = Math.max(0, this.activeUploads - 1)
+        const outcome = describeUploadCompletion(details.statusCode)
+        const event: PortalUploadEvent = {
+          state: outcome.state,
+          url: safeDisplayUrl(details.url),
+          statusCode: details.statusCode,
+          message: outcome.message,
+          detectedAt: new Date().toISOString()
+        }
+        this.emitUpload(event)
+        this.resolveUploadCapture(details.id, event)
+      }
     })
-    portalSession.webRequest.onErrorOccurred({ urls: uploadUrls }, (details) => {
+    portalSession.webRequest.onErrorOccurred({ urls: workAndUploadUrls }, (details) => {
       if (details.method !== 'POST') return
-      this.activeUploads = Math.max(0, this.activeUploads - 1)
-      const outcome = describeUploadError(details.error)
-      this.emitUpload({
-        state: outcome.state,
-        url: safeDisplayUrl(details.url),
-        statusCode: null,
-        message: outcome.message,
-        detectedAt: new Date().toISOString()
-      })
+      if (isWorkSaveOrSubmitUrl(details.url)) {
+        this.handleWorkSaveOrSubmitCompletion(details.id, details.url, 0)
+        return
+      }
+      if (isUploadUrl(details.url)) {
+        this.activeUploads = Math.max(0, this.activeUploads - 1)
+        const outcome = describeUploadError(details.error)
+        const event: PortalUploadEvent = {
+          state: outcome.state,
+          url: safeDisplayUrl(details.url),
+          statusCode: null,
+          message: outcome.message,
+          detectedAt: new Date().toISOString()
+        }
+        this.emitUpload(event)
+        this.resolveUploadCapture(details.id, event)
+      }
     })
     portalSession.webRequest.onBeforeSendHeaders(
       { urls: ['https://cldisk.com/*', 'https://*.cldisk.com/*'] },
@@ -2153,6 +3002,21 @@ export class PortalService {
     if (!isPromptPage && !isSubmitPost) return
     if (isSubmitPost && url.includes('saveStatus=1')) return
     const now = Date.now()
+    if (isPromptPage) {
+      // 云端草稿保存窗口内的导航绝不算真实提交。
+      if (this.activeCloudDraftSaveWindow) return
+      // 已跟踪但尚未完成的保存请求（含窗口超时后才完成的）：平台延迟的
+      // /work/prompt 跳转仍可能来自这次保存，绝不能误报成用户提交。
+      if (this.cloudDraftSaveRequestIds.size > 0) return
+      // 保存窗口刚结束时，若本轮确实观察到保存请求，给延迟导航一个短暂余窗。
+      if (
+        this.cloudDraftSaveObservedCount > 0 &&
+        this.lastCloudDraftSaveWindowEndedAt > 0 &&
+        now - this.lastCloudDraftSaveWindowEndedAt < CLOUD_DRAFT_SAVE_GRACE_MS
+      ) {
+        return
+      }
+    }
     if (now - this.lastSubmitDetectedAt < 5000) return
     this.lastSubmitDetectedAt = now
     let platformCourseId: string | null = null
@@ -2291,6 +3155,16 @@ function clampNumber(value: number, min: number, max: number): number {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** 学习通作业保存/提交接口（暂时保存与真实提交共用同一 URL）。 */
+function isWorkSaveOrSubmitUrl(url: string): boolean {
+  return url.includes('/mooc-ans/work/addStudentWorkNewWeb')
+}
+
+/** 学习通附件上传接口。 */
+function isUploadUrl(url: string): boolean {
+  return url.includes('/upload-ans/')
 }
 
 function uniqueFilename(directory: string, raw: string, reserved: Set<string> = new Set()): string {

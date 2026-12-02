@@ -100,10 +100,8 @@ test.beforeAll(async () => {
   await launch()
   await waitForFile(DB_PATH)
   courseId = await page.evaluate(async () => {
-    const api = window.studynext as unknown as {
-      bootstrap: () => Promise<{ courses: Array<{ id: string }> }>
-    }
-    const data = await api.bootstrap()
+    await window.studynext.demo.reset()
+    const data = await window.studynext.bootstrap()
     return data.courses[0]?.id ?? ''
   })
   if (!courseId) throw new Error('缺少演示课程')

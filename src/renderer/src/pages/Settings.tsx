@@ -3,6 +3,7 @@ import {
   BellRing,
   Database,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderOpen,
@@ -44,6 +45,11 @@ import {
   UI_ZOOM_STEP
 } from '@shared/constants'
 import { isSyncStale, normalizeReminderOffsets } from '@shared/domain'
+import {
+  validateScheduleAdjustment,
+  type ScheduleAdjustmentKind,
+  type ScheduleWeekday
+} from '@shared/schedule-rules'
 import type { ToastKind } from '../components/ToastStack'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { errorMessage, formatOptionalDateTime, reminderOffsetLabel } from '../lib/format'
@@ -92,6 +98,18 @@ const AUTH_STATE_LABEL: Record<ChaoxingSessionStatus['authState'], string> = {
   authenticated: '已登录',
   expired: '登录已过期'
 }
+
+const SCHEDULE_WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'] as const
+
+const SCHEDULE_WEEKDAY_OPTIONS: Array<{ value: ScheduleWeekday; label: string }> = [
+  { value: 1, label: '周一' },
+  { value: 2, label: '周二' },
+  { value: 3, label: '周三' },
+  { value: 4, label: '周四' },
+  { value: 5, label: '周五' },
+  { value: 6, label: '周六' },
+  { value: 7, label: '周日' }
+]
 
 function authStateColor(state: ChaoxingSessionStatus['authState']): string {
   if (state === 'authenticated') return 'var(--success)'
@@ -162,6 +180,12 @@ export function Settings({
   const [credentialPassword, setCredentialPassword] = useState('')
   const [credentialBusy, setCredentialBusy] = useState(false)
   const [showCredentialPassword, setShowCredentialPassword] = useState(false)
+  const [exportingDiagnostics, setExportingDiagnostics] = useState(false)
+  const [adjustmentDate, setAdjustmentDate] = useState('')
+  const [adjustmentKind, setAdjustmentKind] = useState<ScheduleAdjustmentKind>('holiday')
+  const [adjustmentWeekday, setAdjustmentWeekday] = useState<ScheduleWeekday>(1)
+  const [adjustmentSourceWeek, setAdjustmentSourceWeek] = useState('')
+  const [adjustmentLabel, setAdjustmentLabel] = useState('')
   const fileInput = useRef<HTMLInputElement | null>(null)
   const snapshotInput = useRef<HTMLInputElement | null>(null)
   const navRef = useRef<HTMLElement | null>(null)
@@ -254,6 +278,64 @@ export function Settings({
     void update({ defaultReminderOffsets: next })
   }
 
+  const scheduleAdjustments = settings.scheduleAdjustments ?? []
+
+  const exportDiagnostics = async (): Promise<void> => {
+    setExportingDiagnostics(true)
+    try {
+      const result = await window.studynext.diagnostics.exportBundle()
+      if (result.saved && result.filePath) {
+        notify('success', `已导出脱敏诊断包：${result.filePath}`)
+      }
+    } catch (error) {
+      notify('error', errorMessage(error))
+    } finally {
+      setExportingDiagnostics(false)
+    }
+  }
+
+  const addScheduleAdjustment = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault()
+    const label = adjustmentLabel.trim()
+    if (!adjustmentDate) {
+      notify('info', '请先选择调休或放假日期')
+      return
+    }
+    if (!label) {
+      notify('info', '请填写调休说明，例如「国庆放假」')
+      return
+    }
+    const weekText = adjustmentSourceWeek.trim()
+    const sourceWeek = weekText ? Number(weekText) : null
+    const candidate = {
+      id: `adj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      date: adjustmentDate,
+      kind: adjustmentKind,
+      label,
+      ...(adjustmentKind === 'swap' ? { sourceWeekday: adjustmentWeekday } : {}),
+      ...(adjustmentKind === 'swap' && sourceWeek !== null ? { sourceWeek } : {})
+    }
+    const validated = validateScheduleAdjustment(candidate)
+    if (!validated) {
+      notify('error', '规则不合法：请检查日期、星期与教学周次（需在 1–60 之间）。')
+      return
+    }
+    // One rule per date: the newest edit replaces any earlier rule on that day.
+    const next = [
+      ...scheduleAdjustments.filter((item) => item.date !== validated.date),
+      validated
+    ].sort((a, b) => a.date.localeCompare(b.date))
+    await update({ scheduleAdjustments: next }, '已保存课表调休规则')
+    setAdjustmentDate('')
+    setAdjustmentSourceWeek('')
+    setAdjustmentLabel('')
+  }
+
+  const removeScheduleAdjustment = async (id: string): Promise<void> => {
+    const remaining = scheduleAdjustments.filter((item) => item.id !== id)
+    await update({ scheduleAdjustments: remaining }, '已删除课表调休规则')
+  }
+
   const handleImport = async (file: File): Promise<void> => {
     setImporting(true)
     setImportResult(null)
@@ -308,7 +390,7 @@ export function Settings({
     setBusy(true)
     try {
       await onResetDemo()
-      notify('success', '演示数据已恢复：5 门课程、15 项任务')
+      notify('success', '演示数据已载入：5 门示例课程、15 项任务')
       setConfirm(null)
     } catch (error) {
       notify('error', errorMessage(error))
@@ -457,16 +539,12 @@ export function Settings({
   }
 
   const activateCredentialAccount = async (id: string): Promise<void> => {
+    if (credentialBusy || id === credential?.activeAccountId) return
     setCredentialBusy(true)
     try {
       const status = await window.studynext.chaoxing.switchAccount(id)
       setCredential(status)
-      const result = await window.studynext.chaoxing.autoLogin()
-      if (result.ok) {
-        notify('success', '已切换账号并自动登录成功。')
-      } else {
-        notify('info', `账号已切换，自动登录未完成：${result.message}`)
-      }
+      notify('info', '正在切换到目标学习通账号，应用即将重启以载入独立工作区…')
     } catch (error) {
       notify('error', errorMessage(error))
     } finally {
@@ -588,8 +666,7 @@ export function Settings({
                 <div className="setting-copy">
                   <div className="setting-label">界面缩放比例</div>
                   <div className="setting-desc">
-                    自由调节全局界面大小，高分屏推荐 85%–95%。支持 Ctrl + / Ctrl - / Ctrl 0
-                    快捷缩放。
+                    自由调节全局界面大小，高分屏推荐 85%–95%；支持快捷键 Ctrl +/-/0 缩放。
                   </div>
                 </div>
                 <div className="zoom-setting-controls">
@@ -748,6 +825,114 @@ export function Settings({
                   <option value={0}>周日</option>
                 </select>
               </div>
+
+              <div className="setting-block schedule-adjust-block">
+                <div className="schedule-adjust-head">
+                  <div className="setting-copy">
+                    <div className="setting-label">课表调休与放假覆盖</div>
+                    <div className="setting-desc">
+                      放假停课会隐藏当天课程；调休补课让当天按指定星期的课表上课。规则同时作用于今日课程、周课表与
+                      .ics 导出，同一天只保留一条。
+                    </div>
+                  </div>
+                </div>
+                {scheduleAdjustments.length > 0 ? (
+                  <ul className="schedule-adjust-list">
+                    {scheduleAdjustments.map((item) => (
+                      <li className="schedule-adjust-row" key={item.id}>
+                        <span className="schedule-adjust-date">{item.date}</span>
+                        <span className={`schedule-adjust-badge is-${item.kind}`}>
+                          {item.kind === 'holiday'
+                            ? '放假停课'
+                            : `补周${SCHEDULE_WEEKDAY_LABELS[(item.sourceWeekday ?? 1) - 1] ?? '一'}课`}
+                        </span>
+                        {item.kind === 'swap' && item.sourceWeek ? (
+                          <span className="schedule-adjust-week">第 {item.sourceWeek} 周</span>
+                        ) : null}
+                        <span className="schedule-adjust-label" title={item.label}>
+                          {item.label}
+                        </span>
+                        <button
+                          type="button"
+                          className="schedule-adjust-remove"
+                          aria-label={`删除规则 ${item.label}`}
+                          onClick={() => void removeScheduleAdjustment(item.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="schedule-adjust-empty">还没有调休规则，默认按课表周次上课。</div>
+                )}
+                <form
+                  className="schedule-adjust-form"
+                  onSubmit={(event) => void addScheduleAdjustment(event)}
+                >
+                  <input
+                    type="date"
+                    className="schedule-adjust-input"
+                    aria-label="调休或放假日期"
+                    value={adjustmentDate}
+                    onChange={(event) => setAdjustmentDate(event.target.value)}
+                  />
+                  <select
+                    className="select schedule-adjust-select"
+                    aria-label="规则类型"
+                    value={adjustmentKind}
+                    onChange={(event) =>
+                      setAdjustmentKind(event.target.value === 'swap' ? 'swap' : 'holiday')
+                    }
+                  >
+                    <option value="holiday">放假停课</option>
+                    <option value="swap">调休补课</option>
+                  </select>
+                  {adjustmentKind === 'swap' ? (
+                    <>
+                      <select
+                        className="select schedule-adjust-select"
+                        aria-label="按星期几课表"
+                        value={adjustmentWeekday}
+                        onChange={(event) => {
+                          const next = Number(event.target.value)
+                          setAdjustmentWeekday(
+                            next >= 1 && next <= 7 ? (next as ScheduleWeekday) : 1
+                          )
+                        }}
+                      >
+                        {SCHEDULE_WEEKDAY_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        className="schedule-adjust-input schedule-adjust-week-input"
+                        placeholder="周次(可选)"
+                        aria-label="指定教学周(可选)"
+                        value={adjustmentSourceWeek}
+                        onChange={(event) => setAdjustmentSourceWeek(event.target.value)}
+                      />
+                    </>
+                  ) : null}
+                  <input
+                    type="text"
+                    maxLength={80}
+                    className="schedule-adjust-input schedule-adjust-label-input"
+                    placeholder="如：国庆放假 / 调休补周五课"
+                    aria-label="调休说明"
+                    value={adjustmentLabel}
+                    onChange={(event) => setAdjustmentLabel(event.target.value)}
+                  />
+                  <button type="submit" className="btn small">
+                    <Plus size={13} /> 添加规则
+                  </button>
+                </form>
+              </div>
             </div>
           </section>
 
@@ -845,14 +1030,37 @@ export function Settings({
                     计划任务注册成功只代表 Windows 已接受任务，不代表通知已经实际送达。
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn small"
-                  disabled={systemReminderBusy || !systemReminderStatus.supported}
-                  onClick={() => void repairSystemReminder()}
+                <div
+                  className="setting-actions"
+                  style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
                 >
-                  <RefreshCw size={13} /> {systemReminderBusy ? '正在注册…' : '重新注册'}
-                </button>
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={systemReminderBusy || !systemReminderStatus.supported}
+                    onClick={() => void repairSystemReminder()}
+                  >
+                    <RefreshCw size={13} /> {systemReminderBusy ? '正在注册…' : '重新注册'}
+                  </button>
+                  {appInfo.platform === 'win32' ? (
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() => {
+                        void window.studynext.notifications
+                          .openSystemSettings()
+                          .then((opened) => {
+                            if (!opened) {
+                              notify('info', '当前环境不支持直接打开 Windows 通知设置。')
+                            }
+                          })
+                          .catch((error: unknown) => notify('error', errorMessage(error)))
+                      }}
+                    >
+                      <ExternalLink size={13} /> 系统通知设置
+                    </button>
+                  ) : null}
+                </div>
               </div>
               <div className="setting-row">
                 <div className="setting-copy">
@@ -1411,7 +1619,7 @@ export function Settings({
           >
             <div className="settings-section-head">
               <h2 id="settings-about-title">数据与关于</h2>
-              <p>本地数据位置、演示数据恢复和应用版本信息。</p>
+              <p>本地数据位置、演示数据载入和应用版本信息。</p>
             </div>
             <div className="settings-rows">
               <div className="info-grid">
@@ -1444,10 +1652,10 @@ export function Settings({
                 <h3 className="settings-subhead">危险操作</h3>
                 <div className="setting-row setting-row-danger">
                   <div className="setting-copy">
-                    <div className="setting-label">恢复演示数据</div>
+                    <div className="setting-label">载入演示数据</div>
                     <div className="setting-desc">
-                      将清空当前课程、任务与提醒，并重建 5 门模拟课程和 15
-                      项任务。官方入口设置会保留。
+                      向当前本机工作区填充 5 门示例课程、15
+                      项任务与示例笔记以便预览体验（会清空本机现有课程、任务与笔记），不影响学习通云端真实数据与官方入口设置。
                     </div>
                   </div>
                   <button
@@ -1455,7 +1663,7 @@ export function Settings({
                     className="btn small danger"
                     onClick={() => setConfirm('reset')}
                   >
-                    <RefreshCw size={13} /> 恢复演示数据
+                    <RefreshCw size={13} /> 载入演示数据
                   </button>
                 </div>
               </div>
@@ -1480,10 +1688,28 @@ export function Settings({
               </div>
               <div className="setting-row">
                 <div className="setting-copy">
+                  <div className="setting-label">导出脱敏诊断包</div>
+                  <div className="setting-desc">
+                    生成不含 Cookie、密码、令牌、学号、学校和本机路径的 JSON
+                    诊断报告，便于反馈同步或课表问题。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={exportingDiagnostics}
+                  onClick={() => void exportDiagnostics()}
+                >
+                  <ShieldCheck size={13} />
+                  {exportingDiagnostics ? '导出中…' : '导出诊断包'}
+                </button>
+              </div>
+              <div className="setting-row">
+                <div className="setting-copy">
                   <div className="setting-label">学习通数据接入</div>
                   <div className="setting-desc">
                     使用你在 Portal 中本人登录后建立的 Web
-                    Session，只读读取课程与作业；应用不保存账号密码，也不会绕过验证码或风控。登录状态以受保护页面的实际请求结果为准。
+                    Session，只读获取课程与作业；应用不保存账号密码，也不会绕过验证码或风控。登录状态以受保护页面的实际请求结果为准。
                   </div>
                 </div>
                 <span className="portal-status">{AUTH_STATE_LABEL[chaoxing.authState]}</span>
@@ -1495,10 +1721,10 @@ export function Settings({
 
       {confirm === 'reset' ? (
         <ConfirmDialog
-          title="恢复演示数据？"
-          message="当前所有课程、任务和提醒规则将被删除，并替换为内置演示数据。该操作无法撤销。"
-          warning="App 设置、官方入口与学习通隔离会话不受影响。"
-          confirmLabel="恢复演示数据"
+          title="载入演示数据？"
+          message="将在当前本机工作区填充 5 门示例课程、15 项任务与示例笔记以便预览体验；若当前工作区已有课程、任务、笔记或提醒规则，将被清空并替换，该操作无法撤销。"
+          warning="不会影响学习通云端真实数据；App 设置、官方入口与学习通隔离会话不受影响。"
+          confirmLabel="载入演示数据"
           danger
           busy={busy}
           onCancel={() => setConfirm(null)}

@@ -1,7 +1,7 @@
 # StudyNext 学习通集成
 
 > 本文合并原 `CHAOXING_ACCESS_MATRIX.md`、`CHAOXING_INTEGRATION_FEASIBILITY.md`、`CHAOXING_INTEGRATION_RESEARCH.md`、`CHAOXING_PHASE3_ACCEPTANCE.md`、`CHAOXING_ASSIGNMENT_EDITOR_RESEARCH.md` 与 `CHAOXING_REPO_REVIEW.md` 的长期有效结论。
-> 结论日期：2026-11-25。事实以当前源码与最近一次真实账号验证为准；历史研究日期保留在对应结论旁。
+> 结论日期：2026-11-27。事实以当前源码与最近一次真实账号验证为准；历史研究日期保留在对应结论旁。
 
 ## 1. 定位与结论
 
@@ -38,13 +38,20 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 
 ### 2.3 参考项目使用边界
 
-调研审查了 `xuexitong-cli`（MIT）、`chaoxing-mcp`（MIT）、`xuexitong-cli-skill`（MIT）、`chaoxing-list`（AGPL-3.0-or-later）、`study_assistant`（MIT）。只参考协议顺序、字段模型与失败语义，不复制其账号密码登录、明文 Cookie 存储或任何写操作逻辑；AGPL 项目未复制代码。参考项目均非官方项目，其可用性不代表平台许可或接口稳定性。
+调研审查了 `xuexitong-cli`（MIT）、`chaoxing-mcp`（MIT）、`xuexitong-cli-skill`（MIT）、`chaoxing-list`（AGPL-3.0-or-later）、`study_assistant`（MIT）、`chaoxing-xuexitong-student-portal`、`uxuescript` 与 `flutter_chaoxing`（Apache-2.0）。只参考协议顺序、字段模型与失败语义，不复制账号密码直连登录、明文 Cookie 存储、AGPL 源码或任何写操作逻辑。
+
+针对 `flutter_chaoxing`（2026-11-27 复评）的严格采用边界：
+
+- **仅净室实现 cookie-only 只读端点**（`src/main/integrations/chaoxing/cookie-api.ts`）：`gas/clazz`、`gas/knowledge`、`job/myjobsnodesmap`、`ananas/status/{objectId}`、`scoreAnalysis/phone/getweights`、`phone/moocAnalysis/coursedetails-std-client`、`phone/moocanalysis/selfscoredetail`、`courseapi/msg-list`、`mycourse/getsemesterlist`、`api/workexam/redpoint`、`api/task-status` 与移动端 H5 列表回退；全部复用用户本人在 `persist:studynext-portal` 内的 Cookie 会话，且任何解析或请求失败都会优雅降级并自动回退至原有 HTML 解析，不伪造数据。
+- **明确拒绝采用**：一切签到提交（普通/手势/位置/二维码/拍照/签到码）、`inf_enc` / `cxsign` / RSA / MD5 私有签名逆向、硬编码盐值、验证码破解、设备指纹伪造以及视频/文档学习进度自动上报（`reportVideoProgress` / `reportDocumentRead`）。
+
+参考项目均非官方项目，其可用性不代表平台许可或接口稳定性；新增 cookie-only 端点仍待真实学习通账号逐项验收。
 
 ## 3. 当前架构
 
 ### 3.1 会话与隔离
 
-- Portal 使用 `session.fromPartition('persist:studynext-portal')` 的持久分区；`WebContentsView` 配置 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`、`webviewTag: false`，不注入 preload，不暴露 `window.studynext`。
+- Portal 使用 `session.fromPartition('persist:studynext-portal')` 的持久分区；`WebContentsView` 配置 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`、`webviewTag: false`，不注入 preload，不暴露 `window.studynext`，打包构建默认关闭 `devTools`（`!app.isPackaged`）。
 - 只允许 HTTPS 的 `chaoxing.com` / `xuexitong.com` 及其子域；校园 SSO 必须由用户显式加入 `trustedSsoDomains`，仍要求 HTTPS、443 端口、无 userinfo、精确域名或子域匹配。
 - 导航日志只记录 `safeDisplayUrl()` 处理后的地址：去掉 query、hash、userinfo；不记录 Cookie、Token、账号、密码或表单内容。
 - 主进程通过 `PortalSessionHttpClient` 发请求：优先 `session.fetch`（`credentials:'include'`），失败回退 `net.request({ session, useSessionCookies: true })`；请求前做 URL 白名单校验，只统计 Cookie 域数量，不读取值。
@@ -65,11 +72,15 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 
 关键实现：
 
-- `src/main/integrations/chaoxing/parsers.ts`：`detectLoginState`、`parseProfile`、`parseCourseList`、`parseHomeworkList`、`parseHomeworkDetail`、`parseTaskAttachments`、`resolveDeadline`、`classifyHomeworkStatus`、`parseNoticeList`、`parseMaterialList`、`parseChapterList`、`parseKnowledgeCardResources`、`parseExamList`。
+- `src/main/integrations/chaoxing/parsers.ts`：`detectLoginState`、`detectSecurityChallenge`、`parseProfile`、`parseCourseList`、`parseHomeworkList`、`parseHomeworkDetail`、`parseTaskAttachments`、`resolveDeadline`、`classifyHomeworkStatus`（含待互评/已互评识别）、`parseNoticeList`、`parseMaterialList`（含文件夹层级元数据）、`parseChapterList`、`parseKnowledgeCardResources`、`parseExamList`。
+- `src/main/integrations/chaoxing/cookie-api.ts`：cookie-only 只读协议与防御性解析器（`ChaoxingCookieApiClient`：章节 JSON、任务点进度、`ananas/status` PDF 预览、课程权重与成绩构成、课程公告、学期列表、红点/任务状态）。
+- `src/main/integrations/chaoxing/activities/`：独立只读课堂活动引擎（`client.ts`、`parser.ts`、`repository.ts`、`service.ts`），支持按课程忽略与扫描不完整告警，绝不执行签到写操作。
 - `src/main/integrations/chaoxing/session-client.ts`：`PortalSessionHttpClient`。
-- `src/main/integrations/chaoxing/adapter.ts`：`ChaoxingSessionAdapter.checkSession()` / `pull()`；课程间 120ms 间隔，单课失败隔离。
-- `src/main/integrations/chaoxing/service.ts`：`ChaoxingSessionService`，串行锁、状态机、落库与状态持久化。
-- `src/main/ipc.ts` / `src/preload/index.ts`：`chaoxing:status`、`chaoxing:check`、`chaoxing:sync` 等通道。
+- `src/main/integrations/chaoxing/adapter.ts`：`ChaoxingSessionAdapter.checkSession()` / `pull()`；课程间 120ms 间隔，单课失败隔离；章节优先走 `cookie-api.ts` 并自动回退 HTML；资料支持递归子目录读取（限深 3 层、单课上限 15 目录）。
+- `src/main/integrations/chaoxing/concurrency.ts`：可取消等待（`abortableDelay`）、单通道 Portal 回退串行队列（`createSerialQueue`）、有界并发 map（`mapWithConcurrency`）与请求级全局并发限流器（`createConcurrencyLimiter`，全轮上限 4）。
+- `src/main/integrations/chaoxing/session-client.ts`：`PortalSessionHttpClient`，支持表单与 JSON 只读请求、可取消重试，并在 `session.fetch` 与 `net.request` 双传输上逐跳校验重定向白名单并返回真实最终 URL。
+- `src/main/integrations/chaoxing/service.ts`：`ChaoxingSessionService`，串行锁、状态机、同操作绑定鉴权复用、按课程集合签名校验的 6h 课表 TTL、无损终态作业详情跳过、落库、课程成绩构成与 PDF 预览查询。
+- `src/main/ipc.ts` / `src/preload/index.ts`：`chaoxing:*`、`activities:*`、`schedule:*` 等通道。
 - `src/renderer/src/pages/Settings.tsx`：连接状态卡、最近检查/同步、课程/作业计数、手动按钮。
 
 ### 3.3 数据合并与字段约定
@@ -98,24 +109,26 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 
 判定等级：`Web Session 只读`、`Web Session 可操作`（用户在隔离 WebContentsView 内操作或主进程同会话流式下载）、`用户手动导入`、`仅官方页面可访问`、`暂时不可实现`、`官方授权可用`（当前无一项）。
 
-| 能力               | 当前实现方式                                                                       | 等级                           | 已知限制                                                 |
-| ------------------ | ---------------------------------------------------------------------------------- | ------------------------------ | -------------------------------------------------------- |
-| 课程列表           | 解析 Portal 已渲染课程卡（courseId/clazzId/cpi）                                   | Web Session 只读               | 依赖页面 DOM；封面/学期/教学班字段可能不完整             |
-| 作业列表           | 课程页取 `enc/openc/workEnc/stuenc`，请求 `mooc2/work/list` 并解析                 | Web Session 只读               | 隐藏签名失效需回课程页重取；页面结构可能变化             |
-| 作业截止           | 逐份作业详情解析“作答时间 ... 至 ...”                                              | Web Session 只读               | 无年份需按最近年份补齐；详情失败保留任务并标记待确认     |
-| 提交状态           | 列表状态 + 详情页 + 提交后事件/导航检测                                            | Web Session 只读               | 部分作业不返回提交时间；详情未完整读取保持 `unread`      |
-| 考试列表           | 解析考试列表页表格                                                                 | Web Session 只读               | 无原生考试作答；状态/时间字段解析不稳定                  |
-| 考试时间           | 同上                                                                               | Web Session 只读               | 平台页面结构变化会影响                                   |
-| 学校通知           | `notice.chaoxing.com/pc/notice/getNoticeList`，最多约 3 页/100 条                  | Web Session 只读               | 无已读同步、分类管理或主动推送                           |
-| 章节目录           | `mooc2-ans.chaoxing.com/mooc2-ans/mycourse/studentcourse`，Portal 点击“章节”后读取 | Web Session 只读               | 平台 `0/0` 任务点课程只能浏览，不显示虚构进度            |
-| 学习点             | 章节页任务点标记；进度 `已完成任务点 n/total`                                      | Web Session 只读               | 依赖页面标记；无任务点课程明确提示“仅供浏览”             |
-| 学习进度           | 同上                                                                               | Web Session 只读               | 不推算视频观看进度或非任务点内容                         |
-| 课件资料           | `coursedata/stu-datalist` 解析资料树与文件项                                       | Web Session 只读               | 文件夹节点未完整建模；分页只做部分支持；部分大小字段为空 |
-| 课程课表           | `kb.chaoxing.com/pc/curriculum/getMyLessons`，逐周合并                             | Web Session 只读               | 单双周、调休、多教师、多时段等复杂情况未完整建模         |
-| 作业编辑与提交     | 隔离官方作业页；UEditor 编辑、WebUploader 上传、`addStudentWorkNewWeb` 保存/提交   | Web Session 可操作（用户本人） | 非原生编辑器/上传组件；应用不代填、不代提交              |
-| 提交结果/成绩/批语 | 作业详情解析成绩、满分、教师批语、附件                                             | Web Session 只读               | 提交时间常为 null；批语可能截断；附件归属不明确          |
-| 课程公告           | 仅官方页面访问                                                                     | 仅官方页面可访问               | 不转领域对象、不进入同步计数                             |
-| 课程详情           | 部分字段手动导入                                                                   | 用户手动导入                   | 不冒充实时同步                                           |
+| 能力               | 当前实现方式                                                                                                                                                                                                                                                               | 等级                           | 已知限制                                                                           |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------- |
+| 课程列表           | 优先纯 HTTP `mooc2-ans/visit/courses/list`（2026-11-28 实测 175ms 返回 14 课），失败回退 Portal 已渲染课程卡（courseId/clazzId/cpi）                                                                                                                                       | Web Session 只读               | 依赖页面 DOM；封面/学期/教学班字段可能不完整                                       |
+| 作业列表           | 课程页（`stucoursemiddle` 经 `net_request` 避开 Electron 45 `session.fetch` 302 中断）取 `enc/openc/workEnc/t`，请求 `mooc2/work/list` 并流式落库                                                                                                                          | Web Session 只读               | 隐藏签名失效需回课程页重取；页面结构可能变化                                       |
+| 作业截止           | 逐份作业详情解析“作答时间 ... 至 ...”；常规同步对本地已有完整截止与分数的终态作业无损跳过                                                                                                                                                                                  | Web Session 只读               | 无年份需按最近年份补齐；详情失败保留任务并标记待确认                               |
+| 提交状态           | 列表状态 + 详情页 + 提交后事件/导航检测                                                                                                                                                                                                                                    | Web Session 只读               | 部分作业不返回提交时间；详情未完整读取保持 `unread`                                |
+| 考试列表           | 优先纯 HTTP `examlist?status=-1`（识别明确“暂无符合条件的考试”空态直返，2026-11-28 实测 239ms），失败回退 Portal 视图并校验有效页面结构                                                                                                                                    | Web Session 只读               | 无原生考试作答；状态/时间字段解析不稳定                                            |
+| 考试时间           | 同上                                                                                                                                                                                                                                                                       | Web Session 只读               | 平台页面结构变化会影响                                                             |
+| 学校通知           | 优先纯 HTTP `POST notice.chaoxing.com/pc/notice/getNoticeList`（JSON 体、最多 3 页），失败回退 Portal 视图；读取失败如实记告警                                                                                                                                             | Web Session 只读               | 无已读同步、分类管理或主动推送                                                     |
+| 章节目录           | 优先纯 HTTP `mooc2-ans/mycourse/studentcourse`（小写 `courseid` 复用课程页 `t/enc/openc`），失败按需回退 `gas/clazz`（401/403 单轮熔断）或 Portal 视图（目标帧两轮空态早停）                                                                                               | Web Session 只读               | 2026-11-28 实测 14 课全纯 HTTP 零浏览器回退（单课 ~70–90ms）                       |
+| 学习点             | 优先章节页 DOM 任务点标记或 `job/myjobsnodesmap`；进度 `已完成任务点 n/total`                                                                                                                                                                                              | Web Session 只读               | 依赖平台返回；无任务点课程明确提示“仅供浏览”                                       |
+| 学习进度           | 同上                                                                                                                                                                                                                                                                       | Web Session 只读               | 不推算视频观看进度，不调用任何进度上报接口                                         |
+| 课件资料           | 优先纯 HTTP `mooc2-ans/coursedata/stu-datalist?dataId=0` 根列表（2026-11-28 实测 14 课全纯 HTTP 140–200ms；检出分页回退 Portal 视图，分页截断绝不覆盖本地完整目录）+ 子目录波次并发展开（限深 3 层/单课 15 目录）+ `ananas/status/{objectId}` 在线 PDF 预览 + 批量限流下载 | Web Session 只读               | 2026-11-28 实测 3 层递归 230 条资料零浏览器回退通过；大分页待验                    |
+| 课程课表           | 优先纯 HTTP `kb.chaoxing.com/pc/curriculum/getMyLessons` 按 4 周分块并发拉取全部 `1..maxWeek` 周次（缺周如实告警），失败回退 Portal；常规同步支持按课程集合签名校验的 6h TTL；支持分段单双周、放假/调休规则与 `.ics` 导出                                                  | Web Session 只读               | 多教师合班展示仍可继续细化                                                         |
+| 课堂活动（只读）   | `activities/` 只读拉取签到/测验/问卷/选人/讨论；支持按课程忽略、`Ctrl+K` 定位与扫描不完整警告                                                                                                                                                                              | Web Session 只读               | 2026-11-27 实测 14/14 课拉取 197 条活动通过；严格禁止提交签到                      |
+| 课程成绩权重与学情 | 优先 PC `stat2-ans.chaoxing.com`（`study-data/index` 取 `pEnc` → `/stat2/study-data/{score,job,work,sign}`），回退移动端只读接口；保留 `showScore:false` 隐藏决定与 0 任务点诚实语义                                                                                       | Web Session 只读               | 2026-11-27 实测 3 门真实课程全部拿到 100% 权重、总评、出勤率、作业均分与任务点排名 |
+| 作业编辑与提交     | 隔离官方作业页；UEditor 编辑、WebUploader 上传、`addStudentWorkNewWeb` 保存/提交                                                                                                                                                                                           | Web Session 可操作（用户本人） | 非原生编辑器/上传组件；应用不代填、不代提交                                        |
+| 提交结果/成绩/批语 | 作业详情解析成绩、满分、教师批语、附件；支持待互评/已互评归类                                                                                                                                                                                                              | Web Session 只读               | 提交时间常为 null；批语可能截断；附件归属不明确                                    |
+| 课程公告           | cookie-only `courseapi/msg-list` 解析器已就绪，同时保留官方页面入口                                                                                                                                                                                                        | Web Session 只读 / 官方页面    | 2026-11-27 实测返回 HTTP 200；后续按需纳入全量通知聚合                             |
+| 课程详情           | 部分字段手动导入                                                                                                                                                                                                                                                           | 用户手动导入                   | 不冒充实时同步                                                                     |
 
 ## 6. 作业页面协议摘要
 
@@ -133,8 +146,8 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 
 - 资料列表来自 `coursedata/stu-datalist`，下载地址来自 `coursedata/downloadData` 或页面提供的 `toOpen(...)` 参数。
 - 主进程使用 Portal 会话（`session` + `useSessionCookies: true`）流式下载到 `Downloads\StudyNext`；支持进度、取消、失败重试、打开、定位、单条历史删除（不删除实际文件）。
-- `downloads` 表记录 `id, filename, url, state, received_bytes, total_bytes, started_at, completed_at, save_path, material_id, attachment_task_id, attachment_object_id, attachment_file_name, attachment_index`；`material_local_files` 记录本地核验。
-- 当前未持久化失败原因，UI 统一显示“下载失败或中断”；断点续传、批量下载全部资料、真实多页资料验证仍未完成。
+- `downloads` 表记录 `id, filename, url, state, received_bytes, total_bytes, started_at, completed_at, save_path, failure_reason, material_id, attachment_task_id, attachment_object_id, attachment_file_name, attachment_index`；`material_local_files` 记录本地核验。
+- 下载失败原因经 `src/shared/download-error.ts` 分类并脱敏后持久化至 `downloads.failure_reason`（重试或下载成功后自动清空），在下载队列 UI 如实展示（如登录过期、文件失效、网络中断、磁盘写入失败等）；断点续传、批量下载全部资料、真实多页资料验证仍未完成。
 
 ## 8. 已知限制与失效语义
 

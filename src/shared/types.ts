@@ -1,3 +1,7 @@
+import type { ScheduleAdjustment } from './schedule-rules'
+
+export type { ScheduleAdjustment }
+
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type TaskPriority = 'high' | 'medium' | 'low'
 export type TaskKind = 'homework' | 'exam' | 'reading' | 'activity' | 'other'
@@ -233,6 +237,123 @@ export interface TaskAttachment {
   objectId: string | null
 }
 
+export type HomeworkDraftWriteMode = 'replace' | 'append'
+
+export type HomeworkStageReviewReason =
+  | 'multiple_questions'
+  | 'existing_content'
+  | 'no_subjective_questions'
+
+export interface HomeworkDraftLocalFile {
+  id: string
+  filePath: string
+  name: string
+  sizeBytes: number
+  exists?: boolean | undefined
+}
+
+export interface HomeworkDraftQuestionAnswer {
+  questionKey: string
+  questionIndex: number
+  contentMarkdown: string
+  writeMode: HomeworkDraftWriteMode
+  files: HomeworkDraftLocalFile[]
+}
+
+export interface HomeworkSubmissionDraft {
+  taskId: string
+  answers: HomeworkDraftQuestionAnswer[]
+  autoSaveCloudDraft: boolean
+  sourceNoteId: string | null
+  lastProbedAt: string | null
+  lastStagedAt: string | null
+  updatedAt: string
+}
+
+export interface HomeworkSubmissionDraftUpsertInput {
+  answers: HomeworkDraftQuestionAnswer[]
+  autoSaveCloudDraft: boolean
+  sourceNoteId?: string | null
+}
+
+export interface HomeworkProbedAttachment {
+  name: string
+  size: string | null
+  objectId: string | null
+}
+
+export interface HomeworkProbedQuestion {
+  questionKey: string
+  questionIndex: number
+  typeLabel: string
+  promptText: string
+  promptHtml: string
+  existingContentHtml: string
+  existingContentText: string
+  hasExistingContent: boolean
+  existingAttachments: HomeworkProbedAttachment[]
+  hasFileUploader: boolean
+  fileInputIndex: number | null
+}
+
+export interface HomeworkPageProbeResult {
+  taskId: string
+  pageUrl: string
+  pageTitle: string
+  questions: HomeworkProbedQuestion[]
+  objectiveQuestionCount: number
+  canSaveCloudDraft: boolean
+  canSubmit: boolean
+  probeFingerprint: string
+  needsLogin?: boolean | undefined
+  probedAt: string
+  warnings: string[]
+}
+
+export interface HomeworkStageRequest {
+  taskId: string
+  confirmedReview?: boolean
+  reviewedFingerprint?: string | undefined
+  autoSaveCloudDraft: boolean
+  answers: Array<{
+    questionKey: string
+    contentMarkdown: string
+    writeMode: HomeworkDraftWriteMode
+    fileIds?: string[] | undefined
+    filePaths?: string[] | undefined
+  }>
+}
+
+export interface HomeworkStageProgressEvent {
+  taskId: string
+  phase:
+    | 'opening'
+    | 'probing'
+    | 'filling'
+    | 'uploading'
+    | 'saving_draft'
+    | 'revealing'
+    | 'done'
+    | 'error'
+  message: string
+  currentFile?: string | null
+  fileIndex?: number
+  fileTotal?: number
+}
+
+export interface HomeworkStageResult {
+  status: 'staged' | 'partial' | 'needs_review' | 'needs_login' | 'failed'
+  message: string
+  probe: HomeworkPageProbeResult | null
+  reviewReasons?: HomeworkStageReviewReason[]
+  filledQuestionCount: number
+  uploadedFiles: Array<{ name: string; filePath: string; questionKey: string }>
+  failedFiles: Array<{ name: string; filePath: string; reason: string }>
+  cloudDraftSaved: boolean
+  cloudDraftMessage: string | null
+  warnings: string[]
+}
+
 export interface Task {
   id: string
   title: string
@@ -289,6 +410,8 @@ export interface AppSettings {
   autoRefreshMinutes: number
   /** 界面缩放比例（0.75–1.35，默认 1）。 */
   uiZoom: number
+  /** 节假日停课或调休补课规则。 */
+  scheduleAdjustments?: ScheduleAdjustment[]
 }
 
 export interface AppNotice {
@@ -322,6 +445,15 @@ export interface Exam {
   updatedAt: string
 }
 
+/**
+ * 同步过程中某个数据切片已经落库的信号。渲染进程收到后可以静默刷新界面，
+ * 不必等整轮同步结束（“边读边落库、边落库边刷新界面”）。
+ */
+export interface SyncDataUpdatedEvent {
+  opId?: string
+  phase: 'courses' | 'schedule' | 'exams' | 'notices' | 'tasks' | 'chapters' | 'materials'
+}
+
 export interface SyncProgressEvent {
   opId?: string
   phase:
@@ -350,8 +482,162 @@ export interface Material {
   size: string | null
   url: string | null
   sourceUrl: string | null
+  folderPath?: string | null
+  parentExternalId?: string | null
+  folderDataId?: string | null
+  objectId?: string | null
   source: DataSource
   updatedAt: string
+}
+
+export type BatchMaterialDownloadSkipReason =
+  | 'folder'
+  | 'external_link'
+  | 'already_local'
+  | 'in_progress'
+  | 'duplicate'
+  | 'out_of_scope'
+
+export interface BatchMaterialDownloadRequest {
+  courseId?: string | null
+  folderPath?: string | null
+  materialIds?: string[]
+  includeSubfolders?: boolean
+}
+
+export interface BatchMaterialDownloadResult {
+  started: Array<{ materialId: string; downloadId: string; filename: string }>
+  skipped: Array<{ materialId: string; name: string; reason: BatchMaterialDownloadSkipReason }>
+  failed: Array<{ materialId: string; name: string; error: string }>
+}
+
+export interface DiagnosticExportResult {
+  saved: boolean
+  filePath: string | null
+  bytes: number
+}
+
+export interface ScheduleIcsExportResult {
+  saved: boolean
+  filePath: string | null
+  eventCount: number
+  courseCount: number
+  skippedCourses: string[]
+}
+
+export type CourseActivityKind =
+  | 'ordinary'
+  | 'photo'
+  | 'qr'
+  | 'gesture'
+  | 'position'
+  | 'code'
+  | 'other'
+  | 'unknown'
+
+export type CourseActivityStatus = 'scheduled' | 'active' | 'ended' | 'unknown'
+export type CourseActivityParticipation = 'completed' | 'not_completed' | 'unknown'
+export type CourseActivityRequirement = 'photo' | 'location' | 'face' | 'qr' | 'code' | 'unknown'
+export type CourseActivityScanStatus = 'ok' | 'partial' | 'unavailable'
+
+export interface CourseActivityDto {
+  id: string
+  externalId: string
+  courseKey: string
+  courseId: string
+  clazzId: string
+  courseName: string | null
+  activeId: string
+  title: string
+  kind: CourseActivityKind
+  status: CourseActivityStatus
+  participation: CourseActivityParticipation
+  participationLabel: string | null
+  requirements: CourseActivityRequirement[]
+  startAt: string | null
+  endAt: string | null
+  completedAt: string | null
+  sourceUrl: string
+  source: 'chaoxing'
+  platformType: number | null
+  platformOtherId: number | null
+  firstSeenAt: string
+  lastSeenAt: string
+  updatedAt: string
+}
+
+export interface CourseActivityScanDto {
+  courseKey: string
+  courseName: string | null
+  status: CourseActivityScanStatus
+  checkedAt: string
+  message: string | null
+  activityCount: number
+}
+
+export interface CourseActivityHealthDto {
+  totalScannedCourses: number
+  okCourses: number
+  partialCourses: number
+  unavailableCourses: number
+  hasIncompleteScans: boolean
+  latestCheckedAt: string | null
+  incompleteCourseKeys: string[]
+  warnings: string[]
+}
+
+export interface CourseActivitiesSnapshot {
+  activities: CourseActivityDto[]
+  scans: CourseActivityScanDto[]
+  health: CourseActivityHealthDto
+  ignoredCourseKeys: string[]
+  checkedAt: string | null
+}
+
+export interface CourseScoreWeightDto {
+  key: string
+  label: string
+  weightPercent: number | null
+  earnedScore: number | null
+  fullScore: number | null
+  detail: string | null
+}
+
+export interface CourseStudySummaryDto {
+  attendanceCount: number | null
+  absenceCount: number | null
+  totalSignCount: number | null
+  attendanceRate: number | null
+  homeworkDone: number | null
+  homeworkTotal: number | null
+  homeworkAvgScore: number | null
+  jobDone: number | null
+  jobTotal: number | null
+  jobRank: number | null
+  studentCount: number | null
+}
+
+export interface CourseScoreOverviewDto {
+  courseKey: string
+  availability: 'ok' | 'partial' | 'unavailable'
+  checkedAt: string
+  overallScore: number | null
+  maxScore: number | null
+  progressPercent: number | null
+  weights: CourseScoreWeightDto[]
+  scoreHidden?: boolean | undefined
+  studySummary?: CourseStudySummaryDto | null
+  warnings: string[]
+}
+
+export interface AnanasPdfPreviewDto {
+  objectId: string
+  filename: string | null
+  status: 'success' | 'converting' | 'failed' | 'unknown'
+  pdfUrl: string | null
+  downloadUrl: string | null
+  pageCount: number | null
+  sizeBytes: number | null
 }
 
 export type StudyNoteKind = 'lecture' | 'review' | 'draft' | 'mistake'
@@ -588,6 +874,7 @@ export interface PortalDownload {
   attachmentObjectId?: string | null
   attachmentFileName?: string | null
   attachmentIndex?: number | null
+  failureReason?: string | null
 }
 
 export interface MaterialLocalFile {
@@ -678,10 +965,14 @@ export interface StudyNextApi {
   }
   materials: {
     download: (id: string) => Promise<PortalDownload>
+    downloadBatch: (request: BatchMaterialDownloadRequest) => Promise<BatchMaterialDownloadResult>
     localFiles: () => Promise<MaterialLocalFile[]>
     openLocal: (materialId: string) => Promise<void>
     revealLocal: (materialId: string) => Promise<void>
     onLocalFilesChanged: (callback: (files: MaterialLocalFile[]) => void) => () => void
+  }
+  diagnostics: {
+    exportBundle: () => Promise<DiagnosticExportResult>
   }
   study: {
     setPointCompleted: (id: string, completed: boolean) => Promise<ToggleStudyPointResult>
@@ -703,6 +994,18 @@ export interface StudyNextApi {
   notifications: {
     systemStatus: () => Promise<SystemReminderStatus>
     repairSystemTask: () => Promise<SystemReminderStatus>
+    openSystemSettings: () => Promise<boolean>
+  }
+  schedule: {
+    exportIcs: (options?: {
+      courseId?: string | null
+      reminderMinutes?: number | null
+    }) => Promise<ScheduleIcsExportResult>
+  }
+  activities: {
+    list: (courseKey?: string) => Promise<CourseActivitiesSnapshot>
+    refresh: (courseKey?: string) => Promise<CourseActivitiesSnapshot>
+    setCourseIgnored: (courseKey: string, ignored: boolean) => Promise<CourseActivitiesSnapshot>
   }
   demo: {
     reset: () => Promise<void>
@@ -722,6 +1025,7 @@ export interface StudyNextApi {
     retryCourse: (courseId: string, operationId?: string) => Promise<ChaoxingSessionStatus>
     cancel: (operationId?: string) => Promise<ChaoxingSessionStatus>
     onSyncProgress: (callback: (event: SyncProgressEvent) => void) => () => void
+    onSyncDataUpdated: (callback: (event: SyncDataUpdatedEvent) => void) => () => void
     onAvatarUpdated: (callback: (event: ChaoxingAvatarUpdatedEvent) => void) => () => void
     credentialsStatus: () => Promise<ChaoxingCredentialStatus>
     saveCredentials: (input: {
@@ -738,6 +1042,8 @@ export interface StudyNextApi {
     removeAccount: (id: string) => Promise<ChaoxingCredentialStatus>
     activateAccount: (id: string) => Promise<ChaoxingCredentialStatus>
     switchAccount: (id: string) => Promise<ChaoxingCredentialStatus>
+    courseScoreOverview: (courseId: string) => Promise<CourseScoreOverviewDto>
+    pdfPreview: (objectId: string) => Promise<AnanasPdfPreviewDto | null>
   }
   portal: {
     open: (entryId: string) => Promise<void>
@@ -771,6 +1077,19 @@ export interface StudyNextApi {
     onUpload: (callback: (event: PortalUploadEvent) => void) => () => void
     onSubmitDetected: (callback: (event: PortalSubmitEvent) => void) => () => void
     onState: (callback: (state: PortalState) => void) => () => void
+  }
+  homeworkSubmission: {
+    getDraft: (taskId: string) => Promise<HomeworkSubmissionDraft | null>
+    saveDraft: (
+      taskId: string,
+      input: HomeworkSubmissionDraftUpsertInput
+    ) => Promise<HomeworkSubmissionDraft>
+    clearDraft: (taskId: string) => Promise<void>
+    pickFiles: () => Promise<HomeworkDraftLocalFile[]>
+    registerDroppedFiles: (files: File[]) => Promise<HomeworkDraftLocalFile[]>
+    probePage: (taskId: string) => Promise<HomeworkPageProbeResult>
+    stageToPortal: (request: HomeworkStageRequest) => Promise<HomeworkStageResult>
+    onProgress: (callback: (event: HomeworkStageProgressEvent) => void) => () => void
   }
   entries: {
     create: (input: OfficialEntryInput) => Promise<OfficialEntry>

@@ -53,16 +53,12 @@ async function openCourses(): Promise<void> {
 
 test.beforeAll(async () => {
   await launch()
-  const data = await page.evaluate(() =>
-    (
-      window.studynext as unknown as {
-        bootstrap: () => Promise<{
-          courses: BootstrapCourse[]
-          chapters: Array<{ id: string; courseId: string; title: string }>
-        }>
-      }
-    ).bootstrap()
-  )
+  await page.evaluate(async () => {
+    await window.studynext.demo.reset()
+  })
+  await page.reload()
+  await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 20_000 })
+  const data = await page.evaluate(() => window.studynext.bootstrap())
 
   contentCourses = [...new Set(data.chapters.map((chapter) => chapter.courseId))]
     .map((courseId) => {

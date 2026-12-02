@@ -26,61 +26,70 @@ describe('课程学习笔记存储、校验与领域模板', () => {
     const dbFile = join(dir, 'workspace.db')
     try {
       const store = new StudyNextStore(dbFile)
-      const demoNotes = store.listStudyNotes()
-      expect(demoNotes.length).toBe(3)
+      let createdId = ''
+      try {
+        store.resetDemoData()
+        const demoNotes = store.listStudyNotes()
+        expect(demoNotes.length).toBe(3)
 
-      const course = store.listCourses()[0]!
-      const chapter = store.listChapters().find((item) => item.courseId === course.id)!
-      const task = store.listTasks().find((item) => item.courseId === course.id)!
+        const course = store.listCourses()[0]!
+        const chapter = store.listChapters().find((item) => item.courseId === course.id)!
+        const task = store.listTasks().find((item) => item.courseId === course.id)!
 
-      const created = store.createStudyNote({
-        courseId: course.id,
-        chapterId: chapter.id,
-        taskId: task.id,
-        title: '动态规划状态转移总结',
-        content: '## 核心思路\n- [ ] 推导背包问题方程',
-        kind: 'review',
-        tags: ['算法', '算法', '期中'],
-        pinned: true,
-        reviewState: 'to_review'
-      })
-      expect(created.source).toBe('manual')
-      expect(created.tags).toEqual(['算法', '期中'])
-      expect(created.pinned).toBe(true)
-      expect(created.reviewState).toBe('to_review')
+        const created = store.createStudyNote({
+          courseId: course.id,
+          chapterId: chapter.id,
+          taskId: task.id,
+          title: '动态规划状态转移总结',
+          content: '## 核心思路\n- [ ] 推导背包问题方程',
+          kind: 'review',
+          tags: ['算法', '算法', '期中'],
+          pinned: true,
+          reviewState: 'to_review'
+        })
+        createdId = created.id
+        expect(created.source).toBe('manual')
+        expect(created.tags).toEqual(['算法', '期中'])
+        expect(created.pinned).toBe(true)
+        expect(created.reviewState).toBe('to_review')
 
-      const updated = store.updateStudyNote(created.id, {
-        courseId: course.id,
-        chapterId: chapter.id,
-        taskId: task.id,
-        title: '动态规划状态转移总结（已修订）',
-        content: '## 核心思路\n- [x] 推导背包问题方程',
-        kind: 'review',
-        tags: ['算法'],
-        pinned: true,
-        reviewState: 'mastered'
-      })
-      expect(updated.title).toBe('动态规划状态转移总结（已修订）')
-      expect(updated.reviewState).toBe('mastered')
+        const updated = store.updateStudyNote(created.id, {
+          courseId: course.id,
+          chapterId: chapter.id,
+          taskId: task.id,
+          title: '动态规划状态转移总结（已修订）',
+          content: '## 核心思路\n- [x] 推导背包问题方程',
+          kind: 'review',
+          tags: ['算法'],
+          pinned: true,
+          reviewState: 'mastered'
+        })
+        expect(updated.title).toBe('动态规划状态转移总结（已修订）')
+        expect(updated.reviewState).toBe('mastered')
 
-      // Removing a linked task must NOT delete the user's note (ON DELETE SET NULL).
-      store.deleteTask(task.id)
-      const afterTaskDelete = store.getStudyNote(created.id)
-      expect(afterTaskDelete).not.toBeNull()
-      expect(afterTaskDelete?.taskId).toBeNull()
+        // Removing a linked task must NOT delete the user's note (ON DELETE SET NULL).
+        store.deleteTask(task.id)
+        const afterTaskDelete = store.getStudyNote(created.id)
+        expect(afterTaskDelete).not.toBeNull()
+        expect(afterTaskDelete?.taskId).toBeNull()
 
-      // clearDemoData deletes demo notes while preserving manual notes.
-      store.clearDemoData()
-      const remaining = store.listStudyNotes()
-      expect(remaining.map((item) => item.id)).toEqual([created.id])
-      store.close()
+        // clearDemoData deletes demo notes while preserving manual notes.
+        store.clearDemoData()
+        const remaining = store.listStudyNotes()
+        expect(remaining.map((item) => item.id)).toEqual([created.id])
+      } finally {
+        store.close()
+      }
 
       // Reopen and verify persistence
       const reopened = new StudyNextStore(dbFile)
-      expect(reopened.getStudyNote(created.id)?.title).toBe('动态规划状态转移总结（已修订）')
-      reopened.deleteStudyNote(created.id)
-      expect(reopened.getStudyNote(created.id)).toBeNull()
-      reopened.close()
+      try {
+        expect(reopened.getStudyNote(createdId)?.title).toBe('动态规划状态转移总结（已修订）')
+        reopened.deleteStudyNote(createdId)
+        expect(reopened.getStudyNote(createdId)).toBeNull()
+      } finally {
+        reopened.close()
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -138,6 +147,7 @@ describe('课程学习笔记存储、校验与领域模板', () => {
   it('章节/作业/考试/通知模板与通知转任务解析符合真实学习场景', () => {
     const store = new StudyNextStore(':memory:')
     try {
+      store.resetDemoData()
       const course = store.listCourses()[0]!
       const chapter = store.listChapters().find((item) => item.courseId === course.id)!
       const points = store.listStudyPoints().filter((pt) => pt.chapterId === chapter.id)
@@ -215,6 +225,7 @@ describe('课程学习笔记存储、校验与领域模板', () => {
   it('筛选排序、导出格式化、文件名清洗与命令面板笔记搜索正常工作', () => {
     const store = new StudyNextStore(':memory:')
     try {
+      store.resetDemoData()
       const courses = store.listCourses()
       const chapters = store.listChapters()
       const tasks = store.listTasks()

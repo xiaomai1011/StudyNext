@@ -55,6 +55,92 @@ export function detectLoginState(finalUrl: string, body: string): LoginProbe {
   return { state: 'unknown', reason: '页面结构无法判定登录状态' }
 }
 
+export type SecurityChallengeKind =
+  | 'none'
+  | 'login_required'
+  | 'slider_captcha'
+  | 'sms_verification'
+  | 'password_reset'
+  | 'unknown_captcha'
+
+export interface SecurityChallengeProbe {
+  /** 是否出现需要用户本人在官方页面处理的安全验证/密码流程。 */
+  challenged: boolean
+  kind: SecurityChallengeKind
+  /** 面向用户的中文状态描述。 */
+  message: string
+  /** 建议用户在官方 Portal 手动完成的动作；正常页面为空字符串。 */
+  guidance: string
+}
+
+const SLIDER_CHALLENGE_RE =
+  /滑动验证|滑块验证|拖动滑块|请完成验证|slide\s*-?\s*verify|nc_1_n1z|nc-container|geetest|verify-slide|antispiderShowVerify/i
+const SMS_CHALLENGE_RE =
+  /二次验证|二次校验|身份验证|请输入短信验证码|获取短信验证码|获取手机验证码|请输入手机验证码|短信动态码|安全校验|sms\s*-?\s*code|mobilecode/i
+const PASSWORD_RESET_RE = /重置密码|设置新密码|确认新密码|找回密码|密码找回|修改密码/
+const PASSWORD_RESET_FIELD_RE = /新密码|确认密码|password\s*reset|reset\s*password/i
+const GENERIC_CAPTCHA_RE = /验证码|captcha|antispider|安全验证/i
+const PASSWORD_RESET_URL_RE =
+  /findpassword|find-password|resetpassword|reset-password|forgetpassword|forget-password|retrievepassword|password\/reset|密码找回/i
+
+/**
+ * 只读识别学习通返回的安全验证/密码流程页面（正常登录、滑块验证、二次短信验证、找回密码）。
+ *
+ * 这里只做页面特征判定，绝不包含任何验证码识别、绕过或代填逻辑；
+ * 命中后统一提示用户回到官方 Portal 手动完成操作。
+ */
+export function detectSecurityChallenge(finalUrl: string, body: string): SecurityChallengeProbe {
+  const url = finalUrl.toLowerCase()
+  const passwordResetByUrl = PASSWORD_RESET_URL_RE.test(url)
+  const passwordResetByBody = PASSWORD_RESET_RE.test(body) && PASSWORD_RESET_FIELD_RE.test(body)
+  if (passwordResetByUrl || passwordResetByBody) {
+    return {
+      challenged: true,
+      kind: 'password_reset',
+      message: '学习通返回了密码找回/重置流程页面',
+      guidance: '请在官方 Portal 中按官方流程手动完成密码重置，再重新登录学习通。'
+    }
+  }
+
+  if (SLIDER_CHALLENGE_RE.test(body) || SLIDER_CHALLENGE_RE.test(url)) {
+    return {
+      challenged: true,
+      kind: 'slider_captcha',
+      message: '学习通要求完成滑动验证码',
+      guidance: '请在官方 Portal 中手动完成滑动验证，完成后回到 StudyNext 重试。'
+    }
+  }
+
+  if (SMS_CHALLENGE_RE.test(body)) {
+    return {
+      challenged: true,
+      kind: 'sms_verification',
+      message: '学习通要求完成二次短信/身份验证',
+      guidance: '请在官方 Portal 中手动完成短信验证；StudyNext 不会读取、转发或代填任何验证码。'
+    }
+  }
+
+  if (detectLoginState(finalUrl, body).state === 'logged_out') {
+    return {
+      challenged: false,
+      kind: 'login_required',
+      message: '尚未登录学习通或登录态已失效',
+      guidance: '请在官方 Portal 中手动登录学习通后重试同步。'
+    }
+  }
+
+  if (GENERIC_CAPTCHA_RE.test(body) || GENERIC_CAPTCHA_RE.test(url)) {
+    return {
+      challenged: true,
+      kind: 'unknown_captcha',
+      message: '学习通返回了安全验证或访问受限页面',
+      guidance: '请在官方 Portal 中手动完成页面验证，再回到 StudyNext 重试。'
+    }
+  }
+
+  return { challenged: false, kind: 'none', message: '', guidance: '' }
+}
+
 export interface ChaoxingProfile {
   name: string | null
   school: string | null
@@ -131,11 +217,54 @@ export interface ChaoxingCourseRecord {
   cpi: string
   name: string
   teacher: string
+  className?: string
+}
+
+function extractCourseNameFromBlock(block: string): string {
+  const name =
+    matchFirst(block, /course-name[^>]*title="([^"]+)"/) ??
+    matchFirst(block, /class="[^"]*course-name[^"]*"[^>]*>\s*([^<]{1,80})</i) ??
+    matchFirst(
+      block,
+      /<h3[^>]*class="[^"]*inlineBlock[^"]*"[^>]*>[\s\S]{0,500}?<a[^>]*>([^<]{2,80})<\/a>/i
+    ) ??
+    matchFirst(block, /<a[^>]*class="[^"]*course[^"]*"[^>]*title="([^"]+)"/i) ??
+    matchFirst(block, /title="([^"]{2,80})"/)
+  return normalizeText(name) ?? ''
+}
+
+function extractCourseTeacherFromBlock(block: string): string {
+  const teacher =
+    matchFirst(block, /class="line2 color3"[^>]*title="([^"]+)"/) ??
+    matchFirst(block, /<p class="overHidden2"[^>]*>([^<]{2,20})<\/p>/)
+  return normalizeText(teacher) ?? ''
+}
+
+function extractCourseClassNameFromBlock(block: string, courseName: string): string | null {
+  const raw =
+    matchFirst(block, /class="[^"]*\boverHidden1\b[^"]*"[^>]*>\s*([^<]{1,160})</i) ??
+    matchFirst(block, /班级[:：]\s*([^<\r\n]{1,160})/)
+  if (!raw) return null
+  let cleaned = normalizeText(raw.replace(/^班级[:：]\s*/, ''))
+  if (!cleaned) return null
+  // 学习通班级名常以“课程名-班级名”开头（如 `程序设计基础-26计算机1班-实践`）；
+  // 去掉与课程名完全重复的前缀，避免卡片和侧边栏重复显示并把末尾的“-实践”截断。
+  if (courseName) {
+    const trimmedCourse = courseName.trim()
+    if (trimmedCourse && cleaned.startsWith(trimmedCourse)) {
+      const stripped = cleaned
+        .slice(trimmedCourse.length)
+        .replace(/^[\s\-－—:：]+/, '')
+        .trim()
+      if (stripped) cleaned = stripped
+    }
+  }
+  return cleaned
 }
 
 export function parseCourseList(html: string): ChaoxingCourseRecord[] {
   const courses: ChaoxingCourseRecord[] = []
-  const seen = new Set<string>()
+  const seenIndex = new Map<string, number>()
   const anchorPattern = /href="([^"]*stucoursemiddle[^"]*)"/gi
   let match: RegExpExecArray | null
   while ((match = anchorPattern.exec(html)) !== null) {
@@ -145,27 +274,38 @@ export function parseCourseList(html: string): ChaoxingCourseRecord[] {
     const clazzId = params.get('clazzid')
     if (!courseId || !clazzId) continue
     const key = `${courseId}:${clazzId}`
-    if (seen.has(key)) continue
-    seen.add(key)
+    const existingIdx = seenIndex.get(key)
+    if (existingIdx !== undefined) {
+      const existing = courses[existingIdx]
+      if (existing && (!existing.name || !existing.teacher || !existing.className)) {
+        const block = blockAround(html, match.index)
+        if (!existing.name) {
+          const rescuedName = extractCourseNameFromBlock(block)
+          if (rescuedName) existing.name = rescuedName
+        }
+        if (!existing.teacher) {
+          const rescuedTeacher = extractCourseTeacherFromBlock(block)
+          if (rescuedTeacher) existing.teacher = rescuedTeacher
+        }
+        if (!existing.className) {
+          const rescuedClass = extractCourseClassNameFromBlock(block, existing.name)
+          if (rescuedClass) existing.className = rescuedClass
+        }
+      }
+      continue
+    }
     const block = blockAround(html, match.index)
-    const name =
-      matchFirst(block, /course-name[^>]*title="([^"]+)"/) ??
-      matchFirst(block, /class="[^"]*course-name[^"]*"[^>]*>\s*([^<]{1,80})</i) ??
-      matchFirst(
-        block,
-        /<h3[^>]*class="[^"]*inlineBlock[^"]*"[^>]*>[\s\S]{0,500}?<a[^>]*>([^<]{2,80})<\/a>/i
-      ) ??
-      matchFirst(block, /<a[^>]*class="[^"]*course[^"]*"[^>]*title="([^"]+)"/i) ??
-      matchFirst(block, /title="([^"]{2,80})"/)
-    const teacher =
-      matchFirst(block, /class="line2 color3"[^>]*title="([^"]+)"/) ??
-      matchFirst(block, /<p class="overHidden2"[^>]*>([^<]{2,20})<\/p>/)
+    const name = extractCourseNameFromBlock(block)
+    const teacher = extractCourseTeacherFromBlock(block)
+    const className = extractCourseClassNameFromBlock(block, name)
+    seenIndex.set(key, courses.length)
     courses.push({
       courseId,
       clazzId,
       cpi: params.get('cpi') ?? '',
-      name: normalizeText(name) ?? '',
-      teacher: normalizeText(teacher) ?? ''
+      name,
+      teacher,
+      ...(className ? { className } : {})
     })
   }
   return courses
@@ -260,6 +400,7 @@ export interface ChaoxingHomeworkDetail {
 const DETAIL_FIELD_LABELS = [
   '教师批语',
   '教师评语',
+  '作业批语',
   '批语',
   '评语',
   '得分',
@@ -619,14 +760,20 @@ export function parseHomeworkDetail(html: string): ChaoxingHomeworkDetail {
       result.fields.deadline = result.deadlineText ? 'present' : 'unread'
     }
   }
-  const scoreSegment = readFieldSegment(text, ['得分', '总分', '成绩', '批阅', '智能分析'])
-  if (scoreSegment !== null) {
+  const rawScoreSegment = readFieldSegment(text, ['得分', '总分', '成绩', '批阅', '智能分析'])
+  if (rawScoreSegment !== null) {
+    // 截断到题目大题/小题标题（如 `一. 单选题（共3题，15分）`、`1. (简答题)`）之前，
+    // 避免未评分作业把“智能分析”后面的题量数字误识别为学生得分。
+    const questionBoundary = /(?:^|\s)(?:[一二三四五六七八九十]+[.、]|\d+[.、]\s*[（(])/.exec(
+      rawScoreSegment
+    )
+    const scoreSegment = (
+      questionBoundary ? rawScoreSegment.slice(0, questionBoundary.index) : rawScoreSegment
+    ).trim()
     if (isLoadingFieldValue(scoreSegment)) {
       result.fields.score = 'unread'
     } else {
-      const score =
-        matchFirst(scoreSegment, /(\d+(?:\.\d+)?)\s*分?/) ??
-        matchFirst(scoreSegment, /(\d+(?:\.\d+)?)/)
+      const score = matchFirst(scoreSegment, /^[\s:：]*(\d+(?:\.\d+)?)\s*分?(?:\s|$)/)
       if (score) {
         // “0 分”是有效成绩，不能被当成缺失。
         result.score = score
@@ -654,7 +801,13 @@ export function parseHomeworkDetail(html: string): ChaoxingHomeworkDetail {
       }
     }
   }
-  const feedbackSegment = readFieldSegment(text, ['教师批语', '教师评语', '批语', '评语'])
+  const feedbackSegment = readFieldSegment(text, [
+    '教师批语',
+    '教师评语',
+    '作业批语',
+    '批语',
+    '评语'
+  ])
   if (feedbackSegment !== null) {
     if (isLoadingFieldValue(feedbackSegment)) {
       result.fields.teacherFeedback = 'unread'
@@ -775,6 +928,12 @@ export function resolveDeadline(text: string | null, now: Date = new Date()): st
 export function classifyHomeworkStatus(raw: string): PlatformStatusKind {
   const text = raw.replace(/\s+/g, '')
   if (!text) return 'unknown'
+  // 互评作业："待互评/未互评"仍是待办，不能因为出现"已发布"或相似字样被当成完成。
+  // 只有平台明确表示互评已完成/已结束时才算 done。
+  if (/(已完成互评|已互评|互评已完成|互评结束)/.test(text)) return 'done'
+  if (/(待互评|未互评|互评未完成|互评进行中|去互评|待评他人|待互评他人)/.test(text)) {
+    return 'not_submitted'
+  }
   // 批阅状态优先于“已提交/已完成”：待批阅说明平台已收到提交但教师未批阅。
   if (/(待批阅|待评阅|待评分|待审核|审核中|待复核|复核中)/.test(text)) return 'pending_review'
   if (/(已批阅|已评阅|已评分)/.test(text)) return 'reviewed'
@@ -909,6 +1068,16 @@ export interface ChaoxingMaterialRecord {
   size: string | null
   url: string | null
   sourceUrl: string | null
+  /** 文件夹的平台 dataId（用于递归读取子目录），非文件夹为 null。 */
+  folderDataId?: string | null
+  /** 文件夹页面的 enc 访问签名（若平台提供），非文件夹为 null。 */
+  folderEnc?: string | null
+  /** 该条资料所在文件夹的完整路径，例如 `课件 / 第一章`；根目录为 null。 */
+  folderPath?: string | null
+  /** 直属父文件夹的 externalId；根目录资料为 null。 */
+  parentExternalId?: string | null
+  /** 文件在学习通文档服务的 objectId（用于 ananas 预览/下载）；缺失或非文件时为 undefined。 */
+  objectId?: string | null
 }
 
 /**
@@ -935,7 +1104,7 @@ export function parseMaterialList(html: string): ChaoxingMaterialRecord[] {
       decodeEntities(stripTags(body)).trim()
     if (!name) continue
     const onclickMatch = body.match(/toOpen\(([\s\S]*?)\)/i)
-    const args = onclickMatch ? splitQuotedArgs(onclickMatch[1] ?? '') : []
+    const args = onclickMatch ? splitToOpenArgs(onclickMatch[1] ?? '') : []
     const remoteUrl = args.find((arg) => /^https?:\/\//i.test(arg)) ?? null
     // 同名文件很常见。缺少 dataId/id 时优先用稳定链接区分，避免把
     // 两个不同资料折叠成同一个 externalId 后静默覆盖。
@@ -950,11 +1119,28 @@ export function parseMaterialList(html: string): ChaoxingMaterialRecord[] {
     seen.add(externalId)
     const kind: ChaoxingMaterialRecord['kind'] =
       type === 'afolder' ? 'folder' : type === 'url' ? 'link' : 'file'
+    // 文件行可能把 objectId 放在 <ul objectId="..."> 属性上，旧页面只放在
+    // toOpen(...) 的第 4/5 个参数里；两种来源都走同一套格式校验，避免把
+    // URL、空串或过短 id 当成 objectId 写入资料记录。文件夹不需要 objectId。
+    const objectId = kind === 'folder' ? null : readMaterialObjectId(openTag, args)
     const fileType =
       type === 'afolder' || type === 'url'
         ? type
         : (name.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toLowerCase() ?? type)
     const sizeMatch = body.match(/dataBody_size_stu[^>]*>([\s\S]*?)<\/(?:li|div)>/i)
+    // 文件夹需要额外记录平台 dataId/enc，后续 fetchMaterials 才能安全地展开子目录。
+    // 全部使用可选字段，不影响既有调用方与测试对基础字段的断言。
+    const folderFields: Pick<ChaoxingMaterialRecord, 'folderDataId' | 'folderEnc'> | null =
+      kind === 'folder'
+        ? {
+            folderDataId:
+              cleanOptional(readAttribute(openTag, 'data-id')) ?? dataId ?? cleanOptional(id),
+            folderEnc:
+              cleanOptional(readAttribute(openTag, 'data-enc')) ??
+              cleanOptional(readAttribute(openTag, 'enc')) ??
+              cleanOptional(args[9])
+          }
+        : null
     records.push({
       externalId,
       name,
@@ -962,10 +1148,36 @@ export function parseMaterialList(html: string): ChaoxingMaterialRecord[] {
       fileType,
       size: sizeMatch ? decodeEntities(stripTags(sizeMatch[1] ?? '')).trim() || null : null,
       url: kind === 'link' ? remoteUrl : null,
-      sourceUrl: remoteUrl
+      sourceUrl: remoteUrl,
+      ...(folderFields ?? {}),
+      ...(objectId ? { objectId } : {})
     })
   }
   return records
+}
+
+function cleanOptional(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? ''
+  return trimmed.length > 0 ? trimmed : null
+}
+
+const MATERIAL_OBJECT_ID_PATTERN = /^[a-zA-Z0-9_-]{16,64}$/
+
+/**
+ * 解析资料文件行的 objectId：
+ * 1. 优先 `<ul ... objectId="...">` 属性（属性名大小写不敏感）；
+ * 2. 兼容旧页面 `toOpen(...)` 的第 4/5 个位置参数；
+ * 3. 一律通过 16-64 位 `[A-Za-z0-9_-]` 校验，URL/空串/短 id 直接丢弃。
+ * 文件夹行与缺失值统一返回 null，调用方据此省略该可选字段。
+ */
+function readMaterialObjectId(openTag: string, args: readonly string[]): string | null {
+  const candidates = [readAttribute(openTag, 'objectid'), args[3], args[4]]
+  for (const candidate of candidates) {
+    const value = candidate?.trim() ?? ''
+    if (!value || /^https?:\/\//i.test(value)) continue
+    if (MATERIAL_OBJECT_ID_PATTERN.test(value)) return value
+  }
+  return null
 }
 
 function readAttribute(html: string, name: string): string | null {
@@ -973,12 +1185,27 @@ function readAttribute(html: string, name: string): string | null {
   return match ? decodeEntities(match[1] ?? '') : null
 }
 
-function splitQuotedArgs(value: string): string[] {
+/**
+ * 按逗号拆分 toOpen(...) 的位置参数（保留数字与空参数）。
+ * 旧实现只收集带引号的片段，导致 `args[9]`（enc）因前面的数字参数被跳过而错位。
+ */
+function splitToOpenArgs(value: string): string[] {
   const args: string[] = []
-  const re = /'([^']*)'/g
-  for (const match of value.matchAll(re)) {
-    args.push(safeDecode(match[1] ?? ''))
+  let current = ''
+  let inQuote = false
+  for (const char of value) {
+    if (char === "'") {
+      inQuote = !inQuote
+      continue
+    }
+    if (char === ',' && !inQuote) {
+      args.push(safeDecode(current.trim()))
+      current = ''
+      continue
+    }
+    current += char
   }
+  args.push(safeDecode(current.trim()))
   return args
 }
 
@@ -1277,15 +1504,45 @@ function readQueryParams(rawUrl: string): Map<string, string> {
   return result
 }
 
+function findEnclosingLi(html: string, index: number): { start: number; end: number } | null {
+  const minStart = Math.max(0, index - 8000)
+  let searchFrom = index
+  while (searchFrom >= minStart) {
+    const start = html.lastIndexOf('<li', searchFrom)
+    if (start === -1 || start < minStart) return null
+    const nextChar = html[start + 3]
+    if (
+      nextChar === ' ' ||
+      nextChar === '>' ||
+      nextChar === '\t' ||
+      nextChar === '\r' ||
+      nextChar === '\n'
+    ) {
+      const end = findElementEnd(html, start, 'li')
+      if (end !== null && end >= index && end - start < 12000) {
+        return { start, end }
+      }
+    }
+    searchFrom = start - 1
+  }
+  return null
+}
+
 function blockAround(html: string, index: number): string {
   const courseStart = html.lastIndexOf('<div class="course ', index)
   if (courseStart !== -1 && index - courseStart < 8000) {
+    const end = findElementEnd(html, courseStart, 'div')
+    if (end !== null && end >= index && end - courseStart < 12000) {
+      return html.slice(courseStart, end)
+    }
     return html.slice(courseStart, index + 3200)
   }
-  const start = html.lastIndexOf('<li', index)
-  const end = html.indexOf('</li>', index)
-  if (start !== -1 && end !== -1 && end - start < 8000) {
-    return html.slice(start, end + 5)
+  // 真实学习通课程卡片 `<li class="course ...">` 内常嵌套操作菜单
+  // `<ul class="hanlde-list"><li>移动到</li><li>退课</li></ul>`；
+  // 必须用标签深度平衡查找外层 `<li>...</li>`，绝不能被嵌套的 `</li>` 提前截断。
+  const liBounds = findEnclosingLi(html, index)
+  if (liBounds) {
+    return html.slice(liBounds.start, liBounds.end)
   }
   return html.slice(Math.max(0, index - 3000), index + 3000)
 }

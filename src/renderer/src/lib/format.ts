@@ -102,10 +102,25 @@ export function formatMinutes(minutes: number): string {
   return rest ? `${hours} 小时 ${rest} 分钟` : `${hours} 小时`
 }
 
+const IPC_INVOKE_PREFIX_RE =
+  /^(?:(?:[A-Za-z_$][\w$]*)?Error:\s*)*Error invoking remote method ['"][^'"]+['"]:\s*/i
+const ERROR_NAME_PREFIX_RE = /^(?:[A-Za-z_$][\w$]*)?Error:\s*/
+
+function cleanIpcErrorMessage(raw: string): string {
+  let text = raw.trim()
+  while (IPC_INVOKE_PREFIX_RE.test(text)) {
+    text = text.replace(IPC_INVOKE_PREFIX_RE, '').trimStart()
+    while (ERROR_NAME_PREFIX_RE.test(text)) {
+      text = text.replace(ERROR_NAME_PREFIX_RE, '').trimStart()
+    }
+  }
+  return text.trim()
+}
+
 export function errorMessage(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message
-  if (typeof error === 'string' && error) return error
-  return '操作失败，请稍后重试'
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  const cleaned = cleanIpcErrorMessage(raw)
+  return cleaned || '操作失败，请稍后重试'
 }
 
 export function clamp(value: number, min: number, max: number): number {

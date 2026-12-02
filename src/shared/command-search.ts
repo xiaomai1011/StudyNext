@@ -2,6 +2,7 @@ import type {
   AppNotice,
   Chapter,
   Course,
+  CourseActivityDto,
   Exam,
   Material,
   NavigateTarget,
@@ -24,6 +25,7 @@ export type PaletteScope =
   | 'note'
   | 'exam'
   | 'notice'
+  | 'activity'
   | 'command'
 
 export type PaletteGroupId =
@@ -35,6 +37,7 @@ export type PaletteGroupId =
   | 'material'
   | 'note'
   | 'notice'
+  | 'activity'
   | 'page'
   | 'action'
 
@@ -47,6 +50,8 @@ export type PaletteActionId =
   | 'zoom-in'
   | 'zoom-out'
   | 'zoom-reset'
+  | 'export-ics'
+  | 'refresh-activities'
 
 export type PaletteBadgeTone = 'default' | 'accent' | 'info' | 'success' | 'warning' | 'danger'
 
@@ -60,6 +65,7 @@ export type PaletteTarget =
   | { kind: 'note'; note: StudyNote }
   | { kind: 'exam'; exam: Exam }
   | { kind: 'notice'; notice: AppNotice }
+  | { kind: 'activity'; activity: CourseActivityDto }
   | { kind: 'expand_scope'; scope: Exclude<PaletteScope, 'all'> }
   | { kind: 'load_more'; scope: Exclude<PaletteScope, 'all'>; nextLimit: number }
 
@@ -91,6 +97,7 @@ export interface PaletteSearchInput {
   materials: readonly Material[]
   notes?: readonly StudyNote[] | undefined
   notices: readonly AppNotice[]
+  activities?: readonly CourseActivityDto[] | undefined
   chapters: readonly Chapter[]
   availableActions?: Partial<Record<PaletteActionId, boolean>>
   now?: Date
@@ -123,6 +130,7 @@ export const PALETTE_SCOPES: ReadonlyArray<{ id: PaletteScope; label: string }> 
   { id: 'note', label: '笔记' },
   { id: 'exam', label: '考试' },
   { id: 'notice', label: '通知' },
+  { id: 'activity', label: '活动' },
   { id: 'command', label: '命令' }
 ]
 
@@ -135,6 +143,7 @@ const GROUP_LABELS: Record<PaletteGroupId, string> = {
   material: '资料',
   note: '学习笔记',
   notice: '通知',
+  activity: '课堂活动',
   page: '页面导航',
   action: '快捷命令'
 }
@@ -147,8 +156,9 @@ const CONTENT_GROUP_ORDER: Record<Exclude<PaletteGroupId, 'urgent'>, number> = {
   material: 4,
   note: 5,
   notice: 6,
-  page: 7,
-  action: 8
+  activity: 7,
+  page: 8,
+  action: 9
 }
 
 const COMMAND_GROUP_ORDER: Partial<Record<PaletteGroupId, number>> = {
@@ -269,6 +279,20 @@ const ACTION_DEFINITIONS: readonly ActionDefinition[] = [
     subtitle: '恢复默认 100% 界面显示比例',
     keywords: '缩放 重置 默认 100% zoom scale reset',
     shortcut: 'Ctrl 0',
+    commandOnlyInEmpty: true
+  },
+  {
+    actionId: 'export-ics',
+    title: '导出课表（.ics）',
+    subtitle: '将当前课表导出为标准日历文件',
+    keywords: '导出 课表 日历 ics calendar export schedule',
+    commandOnlyInEmpty: true
+  },
+  {
+    actionId: 'refresh-activities',
+    title: '刷新课堂活动',
+    subtitle: '只读拉取各课程最新签到与课堂互动状态',
+    keywords: '刷新 课堂活动 签到 互动 监测 activity refresh',
     commandOnlyInEmpty: true
   }
 ]
@@ -615,6 +639,64 @@ function examBadge(exam: Exam): { text: string; tone: PaletteBadgeTone } | undef
   return { text: status, tone: 'info' }
 }
 
+const ACTIVITY_KIND_LABEL: Record<CourseActivityDto['kind'], string> = {
+  ordinary: '普通签到',
+  qr: '二维码签到',
+  photo: '拍照签到',
+  gesture: '手势签到',
+  position: '位置签到',
+  code: '签到码',
+  other: '课堂互动',
+  unknown: '课堂活动'
+}
+
+const ACTIVITY_STATUS_LABEL: Record<CourseActivityDto['status'], string> = {
+  active: '进行中',
+  scheduled: '未开始',
+  ended: '已结束',
+  unknown: '状态未知'
+}
+
+function activityBadge(activity: CourseActivityDto): { text: string; tone: PaletteBadgeTone } {
+  if (activity.status === 'active') {
+    return { text: ACTIVITY_STATUS_LABEL.active, tone: 'warning' }
+  }
+  if (activity.status === 'scheduled') {
+    return { text: ACTIVITY_STATUS_LABEL.scheduled, tone: 'accent' }
+  }
+  if (activity.status === 'ended') {
+    return { text: ACTIVITY_STATUS_LABEL.ended, tone: 'default' }
+  }
+  return { text: ACTIVITY_STATUS_LABEL.unknown, tone: 'default' }
+}
+
+function activityUrgencyRank(activity: CourseActivityDto): number {
+  if (activity.status === 'active') return 0
+  if (activity.status === 'scheduled') return 1
+  if (activity.status === 'unknown') return 2
+  return 3
+}
+
+/**
+ * In-progress check-ins are the single most time-sensitive item in the app, so an
+ * `active` activity gets a decisive ranking boost over scheduled/ended ones.
+ */
+function activityStatusBoost(activity: CourseActivityDto): number {
+  if (activity.status === 'active') return 90
+  if (activity.status === 'scheduled') return 35
+  if (activity.status === 'unknown') return 10
+  return 0
+}
+
+function sortActivitiesDomain(a: CourseActivityDto, b: CourseActivityDto): number {
+  const rank = activityUrgencyRank(a) - activityUrgencyRank(b)
+  if (rank !== 0) return rank
+  const aStart = a.startAt ?? ''
+  const bStart = b.startAt ?? ''
+  if (aStart !== bStart) return bStart.localeCompare(aStart)
+  return a.title.localeCompare(b.title, 'zh-CN')
+}
+
 function sortCoursesDomain(a: Course, b: Course): number {
   if (a.favorite !== b.favorite) return a.favorite ? -1 : 1
   const sem = (b.semester || '').localeCompare(a.semester || '', 'zh-CN')
@@ -900,6 +982,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
       '未关联课程'
     )
     const typeLabel = materialTypeLabel(material)
+    const folderPath = material.folderPath?.trim() || null
     const sameCourseKey = `${material.courseId}::${normalizeSearchText(material.name)}`
     const duplicateInSameCourse = (materialSameCourseNameCounts.get(sameCourseKey) ?? 0) > 1
     const updatedLabel = duplicateInSameCourse
@@ -917,7 +1000,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
       groupLabel: GROUP_LABELS.material,
       scope: 'material',
       title: material.name,
-      subtitle: [courseContext, material.size?.trim(), updatedLabel, extraId]
+      subtitle: [courseContext, folderPath, material.size?.trim(), updatedLabel, extraId]
         .filter(Boolean)
         .join(' · '),
       badge: { text: typeLabel, tone: material.kind === 'folder' ? 'info' : 'default' },
@@ -999,6 +1082,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
   }
 
   const allNotes = input.notes ?? []
+  const allActivities = input.activities ?? []
   const chapterById = new Map(input.chapters.map((chapter) => [chapter.id, chapter]))
 
   const buildNoteItem = (
@@ -1049,6 +1133,50 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     }
   }
 
+  const buildActivityItem = (
+    activity: CourseActivityDto,
+    score: number,
+    matchTier?: PaletteMatchTier
+  ): PaletteResultItem => {
+    const rawCourseName = activity.courseName?.trim() || ''
+    const course = activity.courseId ? courseById.get(activity.courseId) : undefined
+    const courseContext = rawCourseName
+      ? duplicateCourseNames.has(normalizeSearchText(rawCourseName))
+        ? `${rawCourseName}（同名多班）`
+        : rawCourseName
+      : (course?.name ?? '课程未标注')
+    const startLabel = formatCompactDateTime(activity.startAt)
+    const endLabel = formatCompactDateTime(activity.endAt)
+    const windowLabel =
+      startLabel && endLabel
+        ? `${startLabel} — ${endLabel}`
+        : startLabel
+          ? `${startLabel} 开始`
+          : null
+
+    return {
+      id: `activity-${activity.id}`,
+      group: 'activity',
+      groupLabel: GROUP_LABELS.activity,
+      scope: 'activity',
+      title: activity.title,
+      subtitle: [
+        courseContext,
+        ACTIVITY_KIND_LABEL[activity.kind],
+        activity.participationLabel?.trim(),
+        windowLabel
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      badge: activityBadge(activity),
+      actionHint: '查看课堂活动',
+      accentColor: course?.color,
+      target: { kind: 'activity', activity },
+      score,
+      matchTier
+    }
+  }
+
   const PAGE_STEP = 60
   const buildLoadMoreItem = (
     group: Exclude<PaletteGroupId, 'urgent'>,
@@ -1085,6 +1213,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
         allNotes.length +
         input.exams.length +
         input.notices.length +
+        allActivities.length +
         PAGE_DEFINITIONS.length +
         activeActions.length,
       course: input.courses.length,
@@ -1094,6 +1223,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
       note: allNotes.length,
       exam: input.exams.length,
       notice: input.notices.length,
+      activity: allActivities.length,
       command: PAGE_DEFINITIONS.length + activeActions.length
     }
 
@@ -1237,6 +1367,15 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
       if (sorted.length > scopeLimit) {
         items.push(buildLoadMoreItem('notice', 'notice', items.length, sorted.length))
       }
+    } else if (parsed.effectiveScope === 'activity') {
+      const sorted = [...allActivities].sort(sortActivitiesDomain)
+      scopeTotal = sorted.length
+      items = sorted
+        .slice(0, scopeLimit)
+        .map((activity, idx) => buildActivityItem(activity, scopeLimit - idx))
+      if (sorted.length > scopeLimit) {
+        items.push(buildLoadMoreItem('activity', 'activity', items.length, sorted.length))
+      }
     }
 
     return {
@@ -1260,6 +1399,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     material: [],
     note: [],
     notice: [],
+    activity: [],
     page: [],
     action: []
   }
@@ -1365,6 +1505,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
       const primary = [
         course?.name,
         course ? getCourseClassLabel(course) : null,
+        material.folderPath?.trim() ?? null,
         typeLabel,
         material.fileType
       ]
@@ -1391,6 +1532,27 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
       if (scored !== null) {
         const urgencyBoost = Math.max(0, 20 - examUrgencyRank(exam, nowMs) * 8)
         matchedByGroup.exam.push(buildExamItem(exam, scored.score + urgencyBoost, scored.tier))
+      }
+    }
+
+    // 6b. Course activities (class check-in & interaction status)
+    for (const activity of allActivities) {
+      const course = activity.courseId ? courseById.get(activity.courseId) : undefined
+      const primary = [
+        activity.courseName,
+        course?.name,
+        course ? getCourseClassLabel(course) : null,
+        ACTIVITY_KIND_LABEL[activity.kind],
+        ACTIVITY_STATUS_LABEL[activity.status],
+        activity.participationLabel
+      ]
+        .filter(Boolean)
+        .join(' ')
+      const scored = scoreCandidate(fullQuery, parsed.tokens, activity.title, primary, '')
+      if (scored !== null) {
+        matchedByGroup.activity.push(
+          buildActivityItem(activity, scored.score + activityStatusBoost(activity), scored.tier)
+        )
       }
     }
 
@@ -1481,6 +1643,14 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     }
     return a.title.localeCompare(b.title, 'zh-CN')
   })
+  matchedByGroup.activity.sort((a, b) => {
+    const rank = compareTierAndScore(a, b)
+    if (rank !== 0) return rank
+    if (a.target.kind === 'activity' && b.target.kind === 'activity') {
+      return sortActivitiesDomain(a.target.activity, b.target.activity)
+    }
+    return a.title.localeCompare(b.title, 'zh-CN')
+  })
   matchedByGroup.note.sort((a, b) => {
     const rank = compareTierAndScore(a, b)
     if (rank !== 0) return rank
@@ -1501,6 +1671,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     matchedByGroup.note.length +
     matchedByGroup.exam.length +
     matchedByGroup.notice.length +
+    matchedByGroup.activity.length +
     commandCount
 
   const countsByScope: Record<PaletteScope, number> = {
@@ -1512,6 +1683,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     note: matchedByGroup.note.length,
     exam: matchedByGroup.exam.length,
     notice: matchedByGroup.notice.length,
+    activity: matchedByGroup.activity.length,
     command: commandCount
   }
 
@@ -1519,7 +1691,18 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     parsed.effectiveScope === 'command'
       ? ['action', 'page']
       : parsed.effectiveScope === 'all'
-        ? ['course', 'task', 'exam', 'chapter', 'material', 'note', 'notice', 'page', 'action']
+        ? [
+            'course',
+            'task',
+            'exam',
+            'chapter',
+            'material',
+            'note',
+            'notice',
+            'activity',
+            'page',
+            'action'
+          ]
         : [parsed.effectiveScope]
 
   // Order groups contiguously so headers NEVER fragment or repeat.

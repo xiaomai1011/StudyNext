@@ -203,10 +203,12 @@ export function parseInlineMarkdown(text: string): MarkdownInlineToken[] {
   if (!text) return []
   const tokens: MarkdownInlineToken[] = []
   let lastIndex = 0
-  INLINE_PATTERN.lastIndex = 0
+  // Use a fresh RegExp per invocation because recursive strong/em/del calls
+  // would otherwise reset a shared module-level regex's lastIndex and loop forever.
+  const pattern = new RegExp(INLINE_PATTERN.source, 'g')
 
   let match: RegExpExecArray | null
-  while ((match = INLINE_PATTERN.exec(text)) !== null) {
+  while ((match = pattern.exec(text)) !== null) {
     if (match.index > lastIndex) {
       tokens.push({ type: 'text', text: text.slice(lastIndex, match.index) })
     }
@@ -227,7 +229,7 @@ export function parseInlineMarkdown(text: string): MarkdownInlineToken[] {
       tokens.push({ type: 'em', children: parseInlineMarkdown(match[10]) })
     }
 
-    lastIndex = INLINE_PATTERN.lastIndex
+    lastIndex = pattern.lastIndex
   }
 
   if (lastIndex < text.length) {

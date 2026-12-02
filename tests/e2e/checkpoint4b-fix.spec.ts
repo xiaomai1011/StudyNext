@@ -152,6 +152,11 @@ test.beforeAll(async () => {
   page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
   await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 20_000 })
+  await page.evaluate(async () => {
+    await window.studynext.demo.reset()
+  })
+  await page.reload()
+  await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 20_000 })
   dbPath = join(DATA_DIR, 'workspaces', 'local.sqlite')
   await waitForFile(dbPath)
 })

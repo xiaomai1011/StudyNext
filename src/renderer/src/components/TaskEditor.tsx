@@ -293,7 +293,8 @@ export function TaskEditor({
                 <BellPlus size={13} /> 截止提醒
               </span>
               <span className="field-hint" style={{ marginTop: -2 }}>
-                仅在本应用进程运行时触发系统通知；应用完全退出后不会定时。未勾选则表示不提醒。
+                应用运行期间由本地调度器实时提醒；安装版退出后也可由 Windows
+                任务计划程序继续检查，重新打开时会自动补发最近 10 分钟内错过的提醒。
               </span>
               <div className="reminder-options" style={{ marginTop: 4 }}>
                 {allOffsets.map((minutes) => (

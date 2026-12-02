@@ -31,7 +31,12 @@ export function recoverDownloads(
       }
     }
     const record: PortalDownload = stale
-      ? { ...item, state: 'interrupted', completedAt: now }
+      ? {
+          ...item,
+          state: 'interrupted',
+          completedAt: now,
+          failureReason: item.failureReason ?? '应用重启，下载任务已中断'
+        }
       : item
     downloads.set(record.id, record)
     if (stale && !store.readOnly) store.upsertDownload(record)

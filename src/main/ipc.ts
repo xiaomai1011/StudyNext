@@ -1,16 +1,27 @@
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { existsSync, statSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { app, dialog, ipcMain, Notification, shell } from 'electron'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { IPC } from '@shared/ipc'
+import { serializeRedactedDiagnostics } from '@shared/diagnostics'
+import { MAX_HOMEWORK_ATTACHMENT_BYTES } from '@shared/homework-submission'
+import { exportCoursesScheduleToIcs, sanitizeIcsFilename } from '@shared/ics-export'
 import { sanitizeExportFilename } from '@shared/notes'
 import type {
   AppNotice,
   AppSettings,
+  BatchMaterialDownloadResult,
   BootstrapData,
   ChaoxingSessionStatus,
+  CourseActivitiesSnapshot,
+  DiagnosticExportResult,
+  HomeworkDraftLocalFile,
+  HomeworkStageRequest,
+  HomeworkSubmissionDraftUpsertInput,
   OfficialEntryInput,
+  ScheduleIcsExportResult,
   StudyNoteExportResult,
   StudyNoteUpsertInput,
   SyncStatus,
@@ -18,8 +29,16 @@ import type {
   TaskUpsertInput
 } from '@shared/types'
 import {
+  activityCourseKeySchema,
+  activityIgnoreSchema,
+  ananasObjectIdSchema,
+  batchMaterialDownloadSchema,
   entryInputSchema,
+  homeworkDroppedFilePathsSchema,
+  homeworkStageRequestSchema,
+  homeworkSubmissionDraftUpsertSchema,
   importPayloadSchema,
+  scheduleIcsExportSchema,
   settingsPatchSchema,
   studyNoteExportSchema,
   studyNoteIdSchema,
@@ -31,16 +50,25 @@ import {
 } from '@shared/validation'
 import type { StudyNextStore } from './storage/store'
 import type { NotificationScheduler } from './notifications/scheduler'
-import type { SystemReminderService } from './notifications/system-reminder'
+import {
+  resolveSystemNotificationSettingsUri,
+  type SystemReminderService
+} from './notifications/system-reminder'
 import { findNextReminderAt } from './notifications/scheduler'
 import { earliestIso } from './notifications/retry-policy'
 import type { SyncService } from './integrations/sync'
 import type { PortalService } from './portal/service'
+import { probeHomeworkPage, stageHomeworkToPortal } from './portal/homework-staging'
 import type { ChaoxingSessionService } from './integrations/chaoxing/service'
 import type { ChaoxingCredentialStore } from './integrations/chaoxing/credentials'
+import {
+  activityCoursesFromCourses,
+  type ChaoxingActivityService
+} from './integrations/chaoxing/activities'
 import { importTasksFromFile } from './integrations/import'
 import { importStudySnapshot } from './integrations/snapshot'
 import { isAllowedPortalUrl } from './portal/security'
+import { planBatchMaterialDownload, runBatchMaterialDownloads } from './materials/batch-download'
 import { resolveMaterialDownloadSource } from './materials/download-source'
 import { resolveEffectiveSyncStatus } from './integrations/sync-status'
 import { errorMessage, UserFacingError } from './lib/errors'
@@ -75,8 +103,14 @@ const READ_ONLY_BLOCKED_CHANNELS = new Set<string>([
   IPC.portalDeleteDownload,
   IPC.portalClearDownloads,
   IPC.portalChooseDownloadDirectory,
+  IPC.homeworkDraftSave,
+  IPC.homeworkDraftClear,
+  IPC.homeworkStageToPortal,
   IPC.materialsDownload,
+  IPC.materialsDownloadBatch,
   IPC.notificationsRepairSystemTask,
+  IPC.activitiesRefresh,
+  IPC.activitiesSetCourseIgnored,
   IPC.entriesCreate,
   IPC.entriesUpdateEnabled,
   IPC.entriesRemove
@@ -88,6 +122,7 @@ interface RegisterIpcOptions {
   systemReminder: SystemReminderService | null
   sync: SyncService
   chaoxing: ChaoxingSessionService
+  activities?: ChaoxingActivityService
   credentials: ChaoxingCredentialStore
   workspaces: WorkspaceManager
   portal: PortalService
@@ -150,6 +185,96 @@ function toStudyNoteUpsertInput(parsed: ParsedStudyNoteUpsert): StudyNoteUpsertI
   }
 }
 
+const homeworkTaskIdSchema = z.string().trim().min(1).max(120)
+
+const HOMEWORK_FILE_UNAUTHORIZED_MESSAGE = '存在未通过文件选择器或拖拽授权的本地路径，已拒绝保存'
+
+function describeHomeworkFile(filePath: string): { sizeBytes: number; exists: boolean } {
+  try {
+    const stat = statSync(filePath)
+    if (!stat.isFile()) return { sizeBytes: 0, exists: false }
+    return { sizeBytes: stat.size, exists: true }
+  } catch {
+    return { sizeBytes: 0, exists: false }
+  }
+}
+
+/**
+ * 将渲染进程提交的附件映射回主进程授权登记表中的规范路径。
+ * `fileId` 优先（重启后从 SQLite 恢复的草稿也能命中），否则只接受已在
+ * 授权集合中的真实路径；任何伪造路径一律拒绝。
+ */
+function resolveAuthorizedHomeworkFile(
+  store: StudyNextStore,
+  file: { id: string; filePath: string; name: string; sizeBytes: number }
+): HomeworkDraftLocalFile {
+  const byId = store.resolveAuthorizedHomeworkFilePath(file.id)
+  const byPath = store.resolveAuthorizedHomeworkPath(file.filePath)
+  const canonical = byId ?? byPath
+  if (!canonical) {
+    throw new UserFacingError('HOMEWORK_FILE_UNAUTHORIZED', HOMEWORK_FILE_UNAUTHORIZED_MESSAGE)
+  }
+  const canonicalPath = byId ?? store.authorizeHomeworkFile(file.id, canonical)
+  const stat = describeHomeworkFile(canonicalPath)
+  return {
+    id: file.id,
+    filePath: canonicalPath,
+    name: basename(canonicalPath) || file.name,
+    sizeBytes: stat.exists ? stat.sizeBytes : file.sizeBytes,
+    exists: stat.exists
+  }
+}
+
+function toAuthorizedHomeworkDraftUpsertInput(
+  store: StudyNextStore,
+  parsed: z.infer<typeof homeworkSubmissionDraftUpsertSchema>
+): HomeworkSubmissionDraftUpsertInput {
+  return {
+    answers: parsed.answers.map((answer) => ({
+      questionKey: answer.questionKey,
+      questionIndex: answer.questionIndex,
+      contentMarkdown: answer.contentMarkdown,
+      writeMode: answer.writeMode,
+      files: answer.files.map((file) => resolveAuthorizedHomeworkFile(store, file))
+    })),
+    autoSaveCloudDraft: parsed.autoSaveCloudDraft,
+    ...(parsed.sourceNoteId !== undefined ? { sourceNoteId: parsed.sourceNoteId } : {})
+  }
+}
+
+/** 暂存请求中的附件只允许来自授权登记表（fileId 或已验证的真实路径）。 */
+function resolveAuthorizedStageAnswers(
+  store: StudyNextStore,
+  answers: z.infer<typeof homeworkStageRequestSchema>['answers']
+): HomeworkStageRequest['answers'] {
+  return answers.map((answer) => {
+    const fileIds: string[] = []
+    const filePaths: string[] = []
+    for (const fileId of answer.fileIds ?? []) {
+      const canonical = store.resolveAuthorizedHomeworkFilePath(fileId)
+      if (!canonical) {
+        throw new UserFacingError('HOMEWORK_FILE_UNAUTHORIZED', HOMEWORK_FILE_UNAUTHORIZED_MESSAGE)
+      }
+      fileIds.push(fileId)
+      if (!filePaths.includes(canonical)) filePaths.push(canonical)
+    }
+    for (const rawPath of answer.filePaths ?? []) {
+      const canonical = store.resolveAuthorizedHomeworkPath(rawPath)
+      if (!canonical) {
+        throw new UserFacingError('HOMEWORK_FILE_UNAUTHORIZED', HOMEWORK_FILE_UNAUTHORIZED_MESSAGE)
+      }
+      if (!filePaths.includes(canonical)) filePaths.push(canonical)
+    }
+    return {
+      questionKey: answer.questionKey,
+      contentMarkdown: answer.contentMarkdown,
+      writeMode: answer.writeMode,
+      fileIds,
+      filePaths
+    }
+  })
+}
+
 function requireTask(store: StudyNextStore, id: string): Task {
   const task = store.getTask(id)
   if (!task) throw new UserFacingError('TASK_NOT_FOUND', '任务不存在')
@@ -181,6 +306,16 @@ function toSettingsPatch(parsed: z.infer<typeof settingsPatchSchema>): Partial<A
   if (parsed.downloadDirectory !== undefined) patch.downloadDirectory = parsed.downloadDirectory
   if (parsed.autoRefreshMinutes !== undefined) patch.autoRefreshMinutes = parsed.autoRefreshMinutes
   if (parsed.uiZoom !== undefined) patch.uiZoom = Math.round(parsed.uiZoom * 100) / 100
+  if (parsed.scheduleAdjustments !== undefined) {
+    patch.scheduleAdjustments = parsed.scheduleAdjustments.map((item) => ({
+      id: item.id,
+      date: item.date,
+      kind: item.kind,
+      label: item.label,
+      ...(item.sourceWeekday !== undefined ? { sourceWeekday: item.sourceWeekday } : {}),
+      ...(item.sourceWeek !== undefined ? { sourceWeek: item.sourceWeek } : {})
+    }))
+  }
   return patch
 }
 
@@ -191,6 +326,7 @@ export function registerIpc(options: RegisterIpcOptions): void {
     systemReminder,
     sync,
     chaoxing,
+    activities,
     credentials,
     workspaces,
     portal,
@@ -228,7 +364,16 @@ export function registerIpc(options: RegisterIpcOptions): void {
         return await handler(event, ...args)
       } catch (error) {
         if (!(error instanceof UserFacingError)) {
-          console.error(`[ipc:${channel}] ${errorMessage(error)}`)
+          const code =
+            error &&
+            typeof error === 'object' &&
+            'code' in error &&
+            typeof (error as { code?: unknown }).code === 'string'
+              ? (error as { code: string }).code
+              : error instanceof Error
+                ? error.name
+                : 'UNKNOWN_ERROR'
+          console.error(`[ipc:${channel}] failed (${code})`)
         }
         throw new Error(errorMessage(error))
       }
@@ -277,6 +422,49 @@ export function registerIpc(options: RegisterIpcOptions): void {
       throw new UserFacingError(
         'CHAOXING_IDENTITY_MISMATCH',
         '当前学习通登录身份与目标账号不一致，已停止同步写库。'
+      )
+    }
+  }
+
+  /**
+   * 写入官方作业提交区前的实时身份校验。
+   *
+   * 已保存并完成身份校验的账号：工作区必须匹配，且当前 Portal 登录身份必须是
+   * 同一 platformUid；否则拒绝上传。匿名/本地工作区（没有已验证账号）保持无操作，
+   * 以支持本地手动会话与 E2E。
+   */
+  const verifyLiveHomeworkAccount = async (): Promise<void> => {
+    const credentialStatus = await credentials.status()
+    if (!credentialStatus.activeAccountId) return
+    const activeAccount = credentialStatus.accounts.find(
+      (item) => item.id === credentialStatus.activeAccountId
+    )
+    // 失败关闭：身份未经校验的账号绝不允许把作业写入/上传到官方提交区，
+    // 而不是像旧实现那样静默放行。
+    if (!activeAccount || !activeAccount.platformUid) {
+      throw new UserFacingError(
+        'CHAOXING_IDENTITY_UNVERIFIED',
+        '当前学习通账号尚未完成身份校验，请重新登录后再上传作业。'
+      )
+    }
+    if (store.accountId !== activeAccount.id) {
+      throw new UserFacingError(
+        'CHAOXING_WORKSPACE_MISMATCH',
+        '当前数据库不属于该学习通账号，已停止上传到官方提交区。请重启应用以载入账号工作区。'
+      )
+    }
+    const { status: live, liveUid: freshUid } = await chaoxing.checkLiveIdentity()
+    if (live.authState !== 'authenticated') {
+      throw new UserFacingError(
+        'CHAOXING_NOT_AUTHENTICATED',
+        live.message || '学习通登录状态已失效，请先重新登录后再上传到提交区。'
+      )
+    }
+    // 只接受本次 checkLiveIdentity() 原子返回的实时 UID；缓存的 studentId 可能属于旧账号。
+    if (!freshUid || freshUid !== activeAccount.platformUid) {
+      throw new UserFacingError(
+        'CHAOXING_IDENTITY_MISMATCH',
+        '当前学习通登录身份与目标账号不一致，已停止上传到提交区。'
       )
     }
   }
@@ -367,7 +555,8 @@ export function registerIpc(options: RegisterIpcOptions): void {
       settings: store.getSettings(),
       notices: (() => {
         const providerNotices = store.listNotices()
-        return providerNotices.length > 0 ? providerNotices : notices
+        if (providerNotices.length > 0) return providerNotices
+        return store.hasDemoData() ? notices : []
       })(),
       syncStatus: effectiveSyncStatus(),
       chaoxing: chaoxing.getStatus(),
@@ -417,6 +606,128 @@ export function registerIpc(options: RegisterIpcOptions): void {
     })
     scheduler.refresh()
     return status
+  })
+
+  handle(IPC.notificationsOpenSystemSettings, async () => {
+    const uri = resolveSystemNotificationSettingsUri()
+    if (!uri) return false
+    await shell.openExternal(uri)
+    return true
+  })
+
+  handle(IPC.scheduleExportIcs, async (_event, rawOptions): Promise<ScheduleIcsExportResult> => {
+    const parsed = parseInput(scheduleIcsExportSchema, rawOptions)
+    const adjustments = store.getSettings().scheduleAdjustments
+    const exported = exportCoursesScheduleToIcs(store.listCourses(), {
+      ...(parsed?.courseId !== undefined ? { courseId: parsed.courseId } : {}),
+      ...(parsed?.reminderMinutes !== undefined ? { reminderMinutes: parsed.reminderMinutes } : {}),
+      ...(adjustments && adjustments.length > 0 ? { adjustments } : {})
+    })
+    if (exported.eventCount === 0) {
+      return {
+        saved: false,
+        filePath: null,
+        eventCount: 0,
+        courseCount: exported.courseCount,
+        skippedCourses: exported.skippedCourses
+      }
+    }
+    const window = getWindow()
+    const baseName = sanitizeIcsFilename(exported.suggestedFilename.replace(/\.ics$/i, ''))
+    const defaultPath = join(app.getPath('documents'), `${baseName}.ics`)
+    const dialogOptions: Electron.SaveDialogOptions = {
+      title: '导出课表日历（.ics）',
+      defaultPath,
+      filters: [{ name: 'iCalendar 日历文件', extensions: ['ics'] }]
+    }
+    const result = window
+      ? await dialog.showSaveDialog(window, dialogOptions)
+      : await dialog.showSaveDialog(dialogOptions)
+    if (result.canceled || !result.filePath) {
+      return {
+        saved: false,
+        filePath: null,
+        eventCount: exported.eventCount,
+        courseCount: exported.courseCount,
+        skippedCourses: exported.skippedCourses
+      }
+    }
+    writeFileSync(result.filePath, exported.content, 'utf8')
+    return {
+      saved: true,
+      filePath: result.filePath,
+      eventCount: exported.eventCount,
+      courseCount: exported.courseCount,
+      skippedCourses: exported.skippedCourses
+    }
+  })
+
+  const buildActivitiesSnapshot = (courseKey?: string): CourseActivitiesSnapshot => {
+    const trackedCourses = activityCoursesFromCourses(store.listCourses())
+    const trackedKeys = courseKey ? [courseKey] : trackedCourses.map((item) => item.courseKey)
+    if (!activities) {
+      return {
+        activities: [],
+        scans: [],
+        health: {
+          totalScannedCourses: 0,
+          okCourses: 0,
+          partialCourses: 0,
+          unavailableCourses: 0,
+          hasIncompleteScans: false,
+          latestCheckedAt: null,
+          incompleteCourseKeys: [],
+          warnings: []
+        },
+        ignoredCourseKeys: [],
+        checkedAt: null
+      }
+    }
+    const list = activities.getActivities(courseKey ? { courseKey } : {})
+    const scans = activities.listScans()
+    const health = activities.getScanHealth(trackedKeys)
+    return {
+      activities: list,
+      scans: courseKey ? scans.filter((scan) => scan.courseKey === courseKey) : scans,
+      health,
+      ignoredCourseKeys: activities.getIgnoredCourseKeys(),
+      checkedAt: health.latestCheckedAt
+    }
+  }
+
+  handle(IPC.activitiesList, (_event, rawCourseKey?: unknown) => {
+    const courseKey =
+      rawCourseKey === undefined || rawCourseKey === null || rawCourseKey === ''
+        ? undefined
+        : parseInput(activityCourseKeySchema, rawCourseKey)
+    return buildActivitiesSnapshot(courseKey)
+  })
+
+  handle(IPC.activitiesRefresh, async (_event, rawCourseKey?: unknown) => {
+    if (!activities) return buildActivitiesSnapshot()
+    const courseKey =
+      rawCourseKey === undefined || rawCourseKey === null || rawCourseKey === ''
+        ? undefined
+        : parseInput(activityCourseKeySchema, rawCourseKey)
+    const trackedCourses = activityCoursesFromCourses(store.listCourses())
+    if (courseKey) {
+      const target = trackedCourses.find((item) => item.courseKey === courseKey)
+      if (!target) {
+        throw new UserFacingError('ACTIVITY_COURSE_NOT_FOUND', '未找到对应的学习通课程')
+      }
+      await activities.refreshCourse(target)
+      return buildActivitiesSnapshot(courseKey)
+    }
+    if (trackedCourses.length > 0) {
+      await activities.refreshAll(trackedCourses, { skipIgnored: true })
+    }
+    return buildActivitiesSnapshot()
+  })
+
+  handle(IPC.activitiesSetCourseIgnored, (_event, rawPayload) => {
+    const parsed = parseInput(activityIgnoreSchema, rawPayload)
+    activities?.setCourseIgnored(parsed.courseKey, parsed.ignored)
+    return buildActivitiesSnapshot()
   })
 
   handle(IPC.tasksCreate, (_event, input) => {
@@ -583,6 +894,12 @@ export function registerIpc(options: RegisterIpcOptions): void {
   })
   handle(IPC.chaoxingCancel, (_event, operationId?: unknown) =>
     chaoxing.cancel(parseOperationId(operationId))
+  )
+  handle(IPC.chaoxingCourseScoreOverview, (_event, courseId) =>
+    chaoxing.fetchCourseScoreOverview(parseInput(z.string().trim().min(1).max(120), courseId))
+  )
+  handle(IPC.chaoxingPdfPreview, (_event, objectId) =>
+    chaoxing.fetchPdfPreview(parseInput(ananasObjectIdSchema, objectId))
   )
 
   handle(IPC.chaoxingCredentialsStatus, () => credentials.status())
@@ -811,17 +1128,267 @@ export function registerIpc(options: RegisterIpcOptions): void {
   handle(IPC.portalDownloadDirectory, () => portal.getDownloadDirectoryPath())
   handle(IPC.portalChooseDownloadDirectory, () => portal.chooseDownloadDirectory())
 
+  handle(IPC.homeworkDraftGet, (_event, taskId) => {
+    return store.getHomeworkSubmissionDraft(parseInput(homeworkTaskIdSchema, taskId))
+  })
+  handle(IPC.homeworkDraftSave, (_event, taskId, input) => {
+    const parsedTaskId = parseInput(homeworkTaskIdSchema, taskId)
+    const parsedInput = parseInput(homeworkSubmissionDraftUpsertSchema, input)
+    return store.saveHomeworkSubmissionDraft(
+      parsedTaskId,
+      toAuthorizedHomeworkDraftUpsertInput(store, parsedInput)
+    )
+  })
+  handle(IPC.homeworkDraftClear, (_event, taskId) => {
+    store.clearHomeworkSubmissionDraft(parseInput(homeworkTaskIdSchema, taskId))
+  })
+
+  /**
+   * 把用户真实选中的文件登记到工作区授权表，并返回不透明 fileId。
+   * 超过单文件上限的文件不登记（仍然回传大小，由界面提示并丢弃）。
+   */
+  const registerAuthorizedHomeworkFile = (
+    filePath: string,
+    options: { rejectOversized: boolean }
+  ): HomeworkDraftLocalFile | null => {
+    if (!existsSync(filePath)) return null
+    let stat: ReturnType<typeof statSync>
+    try {
+      stat = statSync(filePath)
+    } catch {
+      return null
+    }
+    if (!stat.isFile()) return null
+    const name = basename(filePath)
+    if (stat.size > MAX_HOMEWORK_ATTACHMENT_BYTES) {
+      if (options.rejectOversized) {
+        throw new UserFacingError(
+          'HOMEWORK_FILE_TOO_LARGE',
+          `文件「${name}」超过学习通单文件 500 MB 上限`
+        )
+      }
+      return { id: randomUUID(), filePath, name, sizeBytes: stat.size, exists: true }
+    }
+    const id = randomUUID()
+    const canonical = store.authorizeHomeworkFile(id, filePath)
+    return {
+      id,
+      filePath: canonical,
+      name: basename(canonical) || name,
+      sizeBytes: stat.size,
+      exists: true
+    }
+  }
+
+  handle(IPC.homeworkPickFiles, async (): Promise<HomeworkDraftLocalFile[]> => {
+    const window = getWindow()
+    const dialogOptions: Electron.OpenDialogOptions = {
+      title: '选择要上传到提交区的本地文件',
+      properties: ['openFile', 'multiSelections']
+    }
+    const result = window
+      ? await dialog.showOpenDialog(window, dialogOptions)
+      : await dialog.showOpenDialog(dialogOptions)
+    if (result.canceled || result.filePaths.length === 0) return []
+    const files: HomeworkDraftLocalFile[] = []
+    for (const filePath of result.filePaths) {
+      const file = registerAuthorizedHomeworkFile(filePath, { rejectOversized: true })
+      if (file) files.push(file)
+    }
+    return files
+  })
+  handle(
+    IPC.homeworkRegisterDroppedFiles,
+    async (_event, rawPaths): Promise<HomeworkDraftLocalFile[]> => {
+      const paths = parseInput(homeworkDroppedFilePathsSchema, rawPaths)
+      const files: HomeworkDraftLocalFile[] = []
+      for (const filePath of paths) {
+        const file = registerAuthorizedHomeworkFile(filePath, { rejectOversized: false })
+        if (file) files.push(file)
+      }
+      return files
+    }
+  )
+  handle(IPC.homeworkProbePage, (_event, taskId) => {
+    return probeHomeworkPage({ store, portal }, parseInput(homeworkTaskIdSchema, taskId))
+  })
+  handle(IPC.homeworkStageToPortal, (_event, rawRequest) => {
+    const parsed = parseInput(homeworkStageRequestSchema, rawRequest)
+    const stageRequest: HomeworkStageRequest = {
+      taskId: parsed.taskId,
+      ...(parsed.confirmedReview !== undefined ? { confirmedReview: parsed.confirmedReview } : {}),
+      ...(parsed.reviewedFingerprint !== undefined
+        ? { reviewedFingerprint: parsed.reviewedFingerprint }
+        : {}),
+      autoSaveCloudDraft: parsed.autoSaveCloudDraft,
+      answers: resolveAuthorizedStageAnswers(store, parsed.answers)
+    }
+    return stageHomeworkToPortal(
+      { store, portal },
+      stageRequest,
+      (progress) => {
+        const win = getWindow()
+        if (win && !win.isDestroyed()) {
+          win.webContents.send(IPC.homeworkStageProgress, progress)
+        }
+      },
+      verifyLiveHomeworkAccount
+    )
+  })
+
   handle(IPC.materialsDownload, (_event, id) => {
     const materialId = parseInput(z.string().min(1).max(120), id)
     const source = resolveMaterialDownloadSource(store, materialId)
     return portal.downloadFile(source.url, source.materialName, source.referer, source.materialId)
   })
+  handle(
+    IPC.materialsDownloadBatch,
+    async (_event, rawRequest): Promise<BatchMaterialDownloadResult> => {
+      const parsed = parseInput(batchMaterialDownloadSchema, rawRequest)
+      const plan = planBatchMaterialDownload({
+        materials: store.listMaterials(),
+        localFiles: portal.listMaterialLocalFiles(),
+        activeDownloads: portal.listDownloads(),
+        request: {
+          ...(parsed.courseId !== undefined ? { courseId: parsed.courseId } : {}),
+          ...(parsed.folderPath !== undefined ? { folderPath: parsed.folderPath } : {}),
+          ...(parsed.materialIds !== undefined ? { materialIds: parsed.materialIds } : {}),
+          ...(parsed.includeSubfolders !== undefined
+            ? { includeSubfolders: parsed.includeSubfolders }
+            : {})
+        }
+      })
+      return runBatchMaterialDownloads(
+        plan,
+        (material) => {
+          const source = resolveMaterialDownloadSource(store, material.id)
+          return portal.downloadFile(
+            source.url,
+            source.materialName,
+            source.referer,
+            source.materialId
+          )
+        },
+        { concurrency: 2 }
+      )
+    }
+  )
   handle(IPC.materialsLocalFiles, () => portal.listMaterialLocalFiles())
   handle(IPC.materialsOpenLocal, (_event, materialId) => {
     return portal.openMaterialLocalFile(parseInput(z.string().min(1).max(120), materialId))
   })
   handle(IPC.materialsRevealLocal, (_event, materialId) => {
     return portal.revealMaterialLocalFile(parseInput(z.string().min(1).max(120), materialId))
+  })
+
+  handle(IPC.diagnosticsExport, async (): Promise<DiagnosticExportResult> => {
+    const settings = store.getSettings()
+    const courses = store.listCourses()
+    const materials = store.listMaterials()
+    const downloads = portal.listDownloads()
+    const cxStatus = chaoxing.getStatus()
+    const systemStatus = systemReminder ? systemReminder.getStatus() : null
+    const activitiesSnap = activities ? buildActivitiesSnapshot() : null
+    const failureReasons: Record<string, number> = {}
+    let completed = 0
+    let interrupted = 0
+    let cancelled = 0
+    let progressing = 0
+    for (const item of downloads) {
+      if (item.state === 'completed') completed += 1
+      else if (item.state === 'interrupted') interrupted += 1
+      else if (item.state === 'cancelled') cancelled += 1
+      else if (item.state === 'progressing') progressing += 1
+      if (item.failureReason) {
+        failureReasons[item.failureReason] = (failureReasons[item.failureReason] ?? 0) + 1
+      }
+    }
+    const content = serializeRedactedDiagnostics({
+      app: {
+        version: appInfo.version,
+        platform: appInfo.platform,
+        isPackaged: appInfo.isPackaged,
+        workspaceMode: appInfo.workspace.mode
+      },
+      counts: {
+        courses: courses.length,
+        tasks: store.listTasks().length,
+        chapters: store.listChapters().length,
+        studyPoints: store.listStudyPoints().length,
+        materials: materials.length,
+        materialFolders: materials.filter((item) => item.kind === 'folder').length,
+        nestedMaterials: materials.filter((item) => Boolean(item.folderPath)).length,
+        exams: store.listExams().length,
+        notices: store.listNotices().length,
+        notes: store.listStudyNotes().length,
+        downloads: downloads.length,
+        activities: activitiesSnap ? activitiesSnap.activities.length : 0
+      },
+      sync: {
+        authState: cxStatus.authState,
+        transport: cxStatus.transport,
+        cookieDomainCount: cxStatus.cookieDomainCount,
+        lastSyncAt: cxStatus.lastSyncAt,
+        lastCompleteSyncAt: cxStatus.lastCompleteSyncAt ?? null,
+        lastOutcome: cxStatus.lastOutcome ?? null,
+        lastOutcomeMessage: cxStatus.lastOutcomeMessage ?? null,
+        lastOutcomeDetail: cxStatus.lastOutcomeDetail ?? null,
+        lastError: cxStatus.detail ?? null
+      },
+      activitiesHealth: activitiesSnap
+        ? {
+            totalScannedCourses: activitiesSnap.health.totalScannedCourses,
+            okCourses: activitiesSnap.health.okCourses,
+            partialCourses: activitiesSnap.health.partialCourses,
+            unavailableCourses: activitiesSnap.health.unavailableCourses,
+            hasIncompleteScans: activitiesSnap.health.hasIncompleteScans,
+            latestCheckedAt: activitiesSnap.health.latestCheckedAt,
+            warnings: activitiesSnap.health.warnings
+          }
+        : null,
+      downloads: {
+        total: downloads.length,
+        completed,
+        interrupted,
+        cancelled,
+        progressing,
+        failureReasons
+      },
+      reminders: {
+        notificationsEnabled: settings.notificationsEnabled,
+        systemSupported: systemStatus?.supported ?? false,
+        systemRegistered: systemStatus?.registered ?? false,
+        needsReregister: systemStatus?.needsReregister ?? false,
+        lastCheckAt: systemStatus?.lastCheckAt ?? null,
+        lastDeliveryAt: systemStatus?.lastDeliveryAt ?? null,
+        lastError: systemStatus?.lastError ?? null
+      },
+      settings: {
+        theme: settings.theme,
+        autoRefreshMinutes: settings.autoRefreshMinutes,
+        uiZoom: settings.uiZoom,
+        closeToTray: settings.closeToTray,
+        launchAtLogin: settings.launchAtLogin,
+        trustedSsoDomainCount: settings.trustedSsoDomains.length,
+        scheduleAdjustmentCount: settings.scheduleAdjustments?.length ?? 0
+      }
+    })
+    const window = getWindow()
+    const stamp = new Date().toISOString().slice(0, 10)
+    const defaultPath = join(app.getPath('documents'), `studynext-diagnostics-${stamp}.json`)
+    const dialogOptions: Electron.SaveDialogOptions = {
+      title: '导出脱敏诊断包（JSON）',
+      defaultPath,
+      filters: [{ name: 'JSON 诊断文件', extensions: ['json'] }]
+    }
+    const result = window
+      ? await dialog.showSaveDialog(window, dialogOptions)
+      : await dialog.showSaveDialog(dialogOptions)
+    if (result.canceled || !result.filePath) {
+      return { saved: false, filePath: null, bytes: 0 }
+    }
+    writeFileSync(result.filePath, content, 'utf8')
+    return { saved: true, filePath: result.filePath, bytes: Buffer.byteLength(content, 'utf8') }
   })
 
   handle(IPC.notesList, () => store.listStudyNotes())

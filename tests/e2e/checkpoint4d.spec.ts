@@ -179,11 +179,10 @@ function seed(): void {
 test.beforeAll(async () => {
   await launch()
   await waitForFile(DB_PATH)
-  courses = await page.evaluate(() => {
-    const api = window.studynext as unknown as {
-      bootstrap: () => Promise<{ courses: Array<{ id: string; name: string }> }>
-    }
-    return api.bootstrap().then((data) => data.courses.slice(0, 2))
+  courses = await page.evaluate(async () => {
+    await window.studynext.demo.reset()
+    const data = await window.studynext.bootstrap()
+    return data.courses.slice(0, 2)
   })
   await app.close()
   seed()

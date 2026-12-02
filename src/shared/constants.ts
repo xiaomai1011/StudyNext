@@ -35,7 +35,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   trustedSsoDomains: [],
   downloadDirectory: '',
   autoRefreshMinutes: 5,
-  uiZoom: 1
+  uiZoom: 1,
+  scheduleAdjustments: []
 }
 
 export const TASK_PRIORITY_LABEL: Record<TaskPriority, string> = {
@@ -130,6 +131,16 @@ export const BUILTIN_ENTRIES = [
     kind: 'calendar' as const,
     enabled: true,
     sortOrder: 60,
+    isBuiltin: true
+  },
+  {
+    id: 'entry-pan',
+    label: '个人云盘',
+    description: '查看学习通个人云盘与课件备份',
+    url: 'https://pan-yz.chaoxing.com/',
+    kind: 'custom' as const,
+    enabled: true,
+    sortOrder: 70,
     isBuiltin: true
   }
 ]

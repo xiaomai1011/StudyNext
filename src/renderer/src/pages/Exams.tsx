@@ -1,4 +1,4 @@
-import { useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { CalendarClock, ExternalLink, FileText, LogIn, NotebookPen, Timer } from 'lucide-react'
 import type { Course, Exam } from '@shared/types'
 import { findUniqueCourseByName } from '@shared/course-context'
@@ -16,6 +16,8 @@ interface ExamsProps {
   embedded?: boolean
   authenticated?: boolean
   noteCountByExamId?: ReadonlyMap<string, number> | undefined
+  focusedExamId?: string | null | undefined
+  onConsumeFocusedExam?: (() => void) | undefined
   onConnectChaoxing?: () => void
   onOpenCourse: (course: Course) => void
   onOpenExamReviewNote?: ((exam: Exam, course: Course | null) => void) | undefined
@@ -42,18 +44,36 @@ function statusTone(exam: Exam, bucket: ExamBucket): string {
   return 'exam-tone-unknown'
 }
 
+function examMatchesKeyword(exam: Exam, keyword: string): boolean {
+  if (!keyword) return true
+  const normalizedCourse = exam.courseName?.trim() ?? ''
+  return (
+    exam.title.toLowerCase().includes(keyword) ||
+    normalizedCourse.toLowerCase().includes(keyword) ||
+    exam.examStatus.toLowerCase().includes(keyword) ||
+    exam.answerStatus.toLowerCase().includes(keyword)
+  )
+}
+
+const FOCUS_HIGHLIGHT_MS = 2400
+
 export function Exams({
   exams,
   courses,
   embedded = false,
   authenticated = false,
   noteCountByExamId,
+  focusedExamId,
+  onConsumeFocusedExam,
   onConnectChaoxing,
   onOpenCourse,
   onOpenExamReviewNote
 }: ExamsProps): JSX.Element {
   const [query, setQuery] = useState('')
   const [courseFilter, setCourseFilter] = useState('all')
+  const [highlightedExamId, setHighlightedExamId] = useState<string | null>(null)
+  const highlightTimerRef = useRef<number | null>(null)
+  const lastFocusedExamRef = useRef<string | null>(null)
   const now = Date.now()
   const courseFilterNames = useMemo(() => {
     const names = new Set<string>()
@@ -79,15 +99,58 @@ export function Exams({
       } else if (courseFilter !== 'all' && normalizedCourse !== courseFilter) {
         return false
       }
-      if (!keyword) return true
-      return (
-        exam.title.toLowerCase().includes(keyword) ||
-        normalizedCourse.toLowerCase().includes(keyword) ||
-        exam.examStatus.toLowerCase().includes(keyword) ||
-        exam.answerStatus.toLowerCase().includes(keyword)
-      )
+      return examMatchesKeyword(exam, keyword)
     })
   }, [courseFilter, exams, query])
+
+  // One-shot deep-link focus (4A-01): consume the request, reveal the card behind any
+  // active filter/search, then clear the highlight after a short pulse.
+  useEffect(() => {
+    if (!focusedExamId) {
+      lastFocusedExamRef.current = null
+      return
+    }
+    if (lastFocusedExamRef.current === focusedExamId) return
+    lastFocusedExamRef.current = focusedExamId
+    onConsumeFocusedExam?.()
+
+    const target = exams.find((exam) => exam.id === focusedExamId)
+    if (!target) return
+
+    const normalizedCourse = target.courseName?.trim() ?? ''
+    const hiddenByCourseFilter =
+      courseFilter !== 'all' &&
+      (courseFilter === '__unassigned__'
+        ? normalizedCourse !== ''
+        : normalizedCourse !== courseFilter)
+    if (hiddenByCourseFilter) setCourseFilter('all')
+    if (!examMatchesKeyword(target, query.trim().toLowerCase())) setQuery('')
+
+    setHighlightedExamId(focusedExamId)
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current)
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedExamId(null)
+      highlightTimerRef.current = null
+    }, FOCUS_HIGHLIGHT_MS)
+
+    window.requestAnimationFrame(() => {
+      const card = document.querySelector<HTMLElement>(
+        `.exam-card[data-exam-id="${CSS.escape(focusedExamId)}"]`
+      )
+      card?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
+  }, [courseFilter, exams, focusedExamId, onConsumeFocusedExam, query])
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current)
+        highlightTimerRef.current = null
+      }
+    }
+  }, [])
 
   const counts = useMemo(() => {
     const next = { upcoming: 0, ongoing: 0, past: 0, unknown: 0 }
@@ -182,8 +245,14 @@ export function Exams({
         <div className="exam-grid">
           {visible.map((exam) => {
             const bucket = examBucket(exam, now)
+            const isHighlighted = highlightedExamId === exam.id
             return (
-              <article className="card exam-card" key={exam.id}>
+              <article
+                className={isHighlighted ? 'card exam-card is-focused' : 'card exam-card'}
+                key={exam.id}
+                data-exam-id={exam.id}
+                data-focused={isHighlighted ? 'true' : 'false'}
+              >
                 <div className="exam-card-head">
                   <span className={`exam-status ${statusTone(exam, bucket)}`}>
                     {BUCKET_LABEL[bucket]}

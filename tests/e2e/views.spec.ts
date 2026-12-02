@@ -33,6 +33,14 @@ test.beforeAll(async () => {
   })
   page = await app.firstWindow()
   await page.waitForSelector('.studio-shell')
+  await page.evaluate(async () => {
+    await (
+      window as unknown as { studynext: { demo: { reset: () => Promise<void> } } }
+    ).studynext.demo.reset()
+  })
+  await page.reload()
+  await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 20_000 })
+  await page.waitForSelector('.studio-shell')
 })
 
 test.afterAll(async () => {

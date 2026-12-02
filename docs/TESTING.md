@@ -16,6 +16,7 @@
 
 ```powershell
 npm install
+npm run lint
 npm run typecheck
 npm test
 npm run test:e2e
@@ -23,6 +24,7 @@ npm run build
 npm run build:win
 npm run verify:release
 npm run format:check
+npm run clean:tmp
 ```
 
 环境注意事项：
@@ -36,12 +38,12 @@ npm run format:check
 
 覆盖的主要模块：
 
-- 领域与任务：`domain`、`task-state`、`task-workflow`、`task-activation`、`task-protection`、`dashboard-tasks`、`dashboard-empty`、`today-schedule`、`week-timetable`、`semesters`。
-- 课程与学习：`course-context`、`course-workflow`、`study-progress`、`study-search`、`markdown`、`notes`、`materials`、`material-local-files`、`material-download-source`、`attachment-download`、`download-state`、`download-recovery`。
+- 领域与任务：`domain`、`task-state`、`task-workflow`、`task-activation`、`task-protection`、`dashboard-tasks`、`dashboard-empty`、`today-schedule`、`week-timetable`、`semesters`、`schedule-rules`、`ics-export`、`diagnostics`。
+- 课程与学习：`course-context`、`course-workflow`、`study-progress`、`study-search`、`markdown`、`notes`、`materials`、`materials-folder`、`materials-objectid`、`batch-download`、`material-local-files`、`material-download-source`、`attachment-download`、`download-state`、`download-error`、`download-recovery`。
 - 同步与快照：`sync`、`sync-service`、`sync-status`、`sync-feedback`、`sync-lifecycle`、`d005-sync-regression`、`d006-sync-operation`、`d006-transaction`、`d006-portal-guard`、`snapshot`、`import`。
-- 学习通：`chaoxing`、`chaoxing-identity`、`chaoxing-transport-abort`、`credentials`、`portal-guards`、`portal-navigation`、`security`。
+- 学习通：`chaoxing`、`chaoxing-sync-perf`、`chaoxing-service-perf`、`chaoxing-cookie-api`、`chaoxing-stat2-score`、`chaoxing-activities`、`chaoxing-activity-client`、`chaoxing-activity-repository`、`chaoxing-activity-service`、`chaoxing-identity`、`chaoxing-transport-abort`、`homework-submission`、`credentials`、`portal-guards`、`portal-navigation`、`security`。
 - 提醒：`scheduler`、`notification-retry`、`stale-delivery-retry`、`headless-reminders`、`system-reminder`。
-- 存储与工作区：`storage`、`workspaces`、`user-data`。
+- 存储与工作区：`storage`、`storage-migration-v05`、`workspaces`、`user-data`。
 - UI/其他：`settings-scroll-spy`、`command-search`、`modal-focus`（如存在对应单测）、`release-integrity`、`upload-events`、`ipc-sync-run`。
 
 新增领域函数必须配单测；修复提醒/导入/安全/快照/同步逻辑必须加回归测试；新增 IPC 必须覆盖输入校验。
@@ -61,11 +63,47 @@ npm run format:check
 - `task-activation.spec.ts`：`studynext://task/<id>` 深链激活。
 - `download-init-failure.spec.ts`、`checkpoint4d-download-fix.spec.ts`：下载失败与修复。
 - `checkpoint4a/4b/4c/4d/4e-*`：历史 checkpoint 回归（保留作回归覆盖，不新增同类过程报告）。
+- `v05-enhancements.spec.ts`：v0.5 迭代回归（课程工作台第 6 个“课堂活动”只读页、考试/通知页渲染、课表 `.ics` 导出入口、Windows 系统通知设置入口、`Ctrl+K` 活动/快捷命令、设置页脱敏诊断导出与课表调休规则增删）。
+- `homework-submission.spec.ts`、`ux-improvements.spec.ts`：作业草稿一键暂存工作台、Portal 同作业锚点安全校验、`TaskDetail` 精简交互与关键 UX 回归。
 - `modal-focus.spec.ts`：模态框焦点管理。
 
-E2E 使用 `demo` 数据或临时数据库；涉及真实学习通账号的流程必须手动执行并记录在 [STATUS.md](STATUS.md)。
+E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-teardown.ts` 自动清理 `.tmp-*`；涉及真实学习通账号的流程必须手动执行并记录在 [STATUS.md](STATUS.md)。
 
 ## 5. 带日期的基线
+
+### 2026-12-02（真号两轮全页面只读验收、作业提交工作台与今天页/任务详情 UX 定稿）
+
+- `npm run format:check`：通过（全仓 Prettier 3.8.1）。
+- `npm run lint`：通过（ESLint 9 flat config，0 errors）。
+- `npm run typecheck`：通过（主进程 + 渲染进程）。
+- `npm test`：72 文件 / 899 项通过（Vitest 5.1.0，15.37s；含 `homework-submission.test.ts` 41 项，覆盖 `/work/task` → `/work/dowork`/`/work/view` 同作业兼容重定向与防跨作业漂移校验）。
+- `npm run test:e2e`：全部 125/125 一次通过（Playwright Electron，2.0m）。
+- `npm run build`：通过；`main 878.21 kB`、`preload 14.54 kB`、`renderer 1,721.54 kB`、`CSS 281.48 kB`。
+- `npm run build:win`、`npm run verify:release`、`node scripts/verify-packaged.cjs`：**全部通过**（`StudyNext-Setup-0.5.0.exe` `125,459,142` 字节、`blockmap` 6,044 块与 SHA256 12/12 校验全绿，打包版 `StudyNext.exe` 冷启动与截图 `test-results/packaged.png` 正常）。
+- **真实账号隔离克隆两轮只读验收（2026-12-02，未触碰原始 `%LOCALAPPDATA%\StudyNext`）**：全量同步 **9.12s**，14 课（0 未命名）/ 20 作业（0 未交虚分）/ 18 章节 / 47 学习点 / 32 通知 / 230 资料 / 197 活动（14/14 完整扫描）；覆盖 1440×920 浅/深色 + 1024×768 全 9 视图、PC `stat2-ans` 成绩学情与真实作业页探测；修复 7 项实机缺陷并复验闭环（0 console/page errors、0 横向溢出）。仍未覆盖：开放期真实作业最终点击提交回读、会话过期/风控恢复、真实双击安装/升级/卸载与 Task Scheduler 定时触发。
+
+### 2026-11-28（实机纯 HTTP 快路径修补、流式流水线“边读边落库边刷新”与真号耗时实测）
+
+- `npm run format:check`：通过（全仓 Prettier 3.8.1）。
+- `npm run lint`：通过（ESLint 9 flat config，0 errors）。
+- `npm run typecheck`：通过（主进程 + 渲染进程）。
+- `npm test`：69 文件 / 843 项通过（Vitest 5.1.0，8.81s；`chaoxing-sync-perf.test.ts` 91 项 + `chaoxing-service-perf.test.ts` 54 项，覆盖 Electron 45 `Redirect was cancelled` 移交、全 6 类纯 HTTP 路径、无栅栏流式切片、单飞修订号防回卷、课程未落库延后作业切片、外部取消优先于内部熔断与根资料 401/403 止损）。
+- `npm run test:e2e`：全部 118/118 一次通过（Playwright Electron，1.8m，零抖动）。
+- `npm run build`：通过；`main 749.29 kB`、`preload 13.10 kB`、`renderer 1,613.96 kB`、`CSS 247.35 kB`。
+- **真实账号 Electron 45 只读端到端实测（2026-11-28，内存 SQLite 无副作用）**：
+  - **冷全量同步（`force = true`）**：总耗时 **7.97 秒**（`7,969ms`），133 次请求，全局峰值并发严格 **4**，Portal 浏览器回退 **0/0/0/0/0/0**，0 错误 / 0 警告；完整同步 14 课 / 20 作业 / 18 章节 / 0 考试 / 20 通知 / 22 周课表 / 230 资料（3 层递归）；**736ms** 首批课程即落库推送，全程 24 次渐进 UI 更新。
+  - **常规增量同步（`force = false`）**：请求数由 133 降至 **96**（−28%），**380ms** 首次更新，Portal 浏览器回退 **0/0/0/0/0/0**，0 错误 / 0 警告。
+  - 仍未覆盖：真实作业提交回读、会话过期/风控恢复、真实大分页资料页、真实 NSIS 安装器与 Task Scheduler 定时触发。
+
+### 2026-11-27（学习通数据同步全链路性能优化与安全加固 + v0.5 全栈功能包）
+
+- `npm run format:check`：通过（全仓 Prettier 3.8.1）。
+- `npm run lint`：通过（ESLint 9 flat config，0 errors）。
+- `npm run typecheck`：通过（主进程 + 渲染进程）。
+- `npm test`：69 文件 / 820 项通过（Vitest 5.1.0，8.73s；新增 `chaoxing-sync-perf.test.ts` 75 项与 `chaoxing-service-perf.test.ts` 47 项，覆盖纯 HTTP 快路径、全局 ≤4 并发限流、单轮独立中止、逐跳重定向白名单、同操作绑定鉴权、课表课程集合签名 TTL、终态作业无损跳过、资料分页截断保护与目标帧空态早停）。
+- `npm run test:e2e`：118/118 通过（Playwright Electron；全量跑中 `views.spec.ts` 因焦点竞争出现 1 次 Ctrl+0 缩放瞬态抖动，独立重跑 4.4s 1/1 通过）。
+- `npm run build`：通过；`main 731.21 kB`、`preload 12.95 kB`、`renderer 1,611.99 kB`、`CSS 247.35 kB`。
+- 真实账号实测（2026-11-27，v0.5.0；同步优化改造前实机基线）：`authenticated` / `session_fetch` / `lastOutcome=success`；14 门课程、20 项作业、18 个章节、29 条通知、230 个资料（含 3 层递归文件夹）、197 条只读课堂活动（14/14 课程扫描 OK）、`ananas/status` PDF 预览、真实课表 `.ics` 导出与 PC `stat2-ans` 成绩学情均已实测通过。本次同步提速改造已完成全量自动化单测/E2E 覆盖，待用户在桌面上对真实账号做实际耗时对比复验；仍未覆盖：真实作业提交回读、会话过期/风控恢复、真实 NSIS 安装器与 Task Scheduler 定时触发。
 
 ### 2026-11-26（N-001 课程学习笔记与复习闭环）
 

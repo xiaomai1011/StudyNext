@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buildPortalSecurityState,
   buildPortalWebPreferences,
@@ -26,6 +26,7 @@ describe('官方页面隔离层', () => {
   it('只允许学习通官方域名的 HTTPS 页面', () => {
     expect(isAllowedPortalUrl('https://i.chaoxing.com/')).toBe(true)
     expect(isAllowedPortalUrl('https://mooc1.chaoxing.com/visit/interaction')).toBe(true)
+    expect(isAllowedPortalUrl('https://pan-yz.chaoxing.com/')).toBe(true)
     expect(isAllowedPortalUrl('https://www.xuexitong.com/')).toBe(true)
     expect(isAllowedPortalUrl('https://chaoxing.com.evil.example/')).toBe(false)
     expect(isAllowedPortalUrl('http://i.chaoxing.com/')).toBe(false)
@@ -87,6 +88,27 @@ describe('官方页面隔离层', () => {
       isPortalNavigationAllowed('https://sso.example.edu.cn/cas/login', ['sso.example.edu.cn'])
     ).toBe(true)
     expect(isPortalNavigationAllowed('https://i.chaoxing.com/', ['sso.example.edu.cn'])).toBe(true)
+  })
+})
+
+describe('官方页面 DevTools 开关', () => {
+  it('开发模式默认允许 DevTools，显式选项优先', () => {
+    expect(buildPortalWebPreferences().devTools).toBe(true)
+    expect(buildPortalWebPreferences({ allowDevTools: true }).devTools).toBe(true)
+    expect(buildPortalWebPreferences({ allowDevTools: false }).devTools).toBe(false)
+  })
+
+  it('打包后默认关闭 DevTools，仅在显式允许时开启', async () => {
+    vi.resetModules()
+    vi.doMock('electron', () => ({ app: { isPackaged: true } }))
+    try {
+      const security = await import('../../src/main/portal/security')
+      expect(security.buildPortalWebPreferences().devTools).toBe(false)
+      expect(security.buildPortalWebPreferences({ allowDevTools: true }).devTools).toBe(true)
+    } finally {
+      vi.doUnmock('electron')
+      vi.resetModules()
+    }
   })
 })
 

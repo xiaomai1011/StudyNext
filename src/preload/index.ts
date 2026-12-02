@@ -1,13 +1,26 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from '@shared/ipc'
 import type {
+  AnanasPdfPreviewDto,
   AppSettings,
+  BatchMaterialDownloadRequest,
+  BatchMaterialDownloadResult,
   BatchRetryResult,
   BootstrapData,
   ChaoxingCredentialStatus,
   ChaoxingSessionStatus,
   ChaoxingAvatarUpdatedEvent,
   Course,
+  CourseActivitiesSnapshot,
+  CourseScoreOverviewDto,
+  DiagnosticExportResult,
+  HomeworkDraftLocalFile,
+  HomeworkPageProbeResult,
+  HomeworkStageProgressEvent,
+  HomeworkStageRequest,
+  HomeworkStageResult,
+  HomeworkSubmissionDraft,
+  HomeworkSubmissionDraftUpsertInput,
   ImportResult,
   MaterialLocalFile,
   OfficialEntry,
@@ -19,11 +32,13 @@ import type {
   PortalSubmitEvent,
   PortalUploadEvent,
   ReminderFiredEvent,
+  ScheduleIcsExportResult,
   SnapshotImportResult,
   StudyNextApi,
   StudyNote,
   StudyNoteExportResult,
   StudyNoteUpsertInput,
+  SyncDataUpdatedEvent,
   SyncProgressEvent,
   SyncStatus,
   SystemReminderStatus,
@@ -60,6 +75,11 @@ const api: StudyNextApi = {
   materials: {
     download: (id: string) =>
       ipcRenderer.invoke(IPC.materialsDownload, id) as Promise<PortalDownload>,
+    downloadBatch: (request: BatchMaterialDownloadRequest) =>
+      ipcRenderer.invoke(
+        IPC.materialsDownloadBatch,
+        request
+      ) as Promise<BatchMaterialDownloadResult>,
     localFiles: () => ipcRenderer.invoke(IPC.materialsLocalFiles) as Promise<MaterialLocalFile[]>,
     openLocal: (materialId: string) =>
       ipcRenderer.invoke(IPC.materialsOpenLocal, materialId) as Promise<void>,
@@ -67,6 +87,9 @@ const api: StudyNextApi = {
       ipcRenderer.invoke(IPC.materialsRevealLocal, materialId) as Promise<void>,
     onLocalFilesChanged: (callback: (files: MaterialLocalFile[]) => void) =>
       subscribe<MaterialLocalFile[]>(IPC.materialsLocalFilesEvent, callback)
+  },
+  diagnostics: {
+    exportBundle: () => ipcRenderer.invoke(IPC.diagnosticsExport) as Promise<DiagnosticExportResult>
   },
   study: {
     setPointCompleted: (id: string, completed: boolean) =>
@@ -94,7 +117,24 @@ const api: StudyNextApi = {
     systemStatus: () =>
       ipcRenderer.invoke(IPC.notificationsSystemStatus) as Promise<SystemReminderStatus>,
     repairSystemTask: () =>
-      ipcRenderer.invoke(IPC.notificationsRepairSystemTask) as Promise<SystemReminderStatus>
+      ipcRenderer.invoke(IPC.notificationsRepairSystemTask) as Promise<SystemReminderStatus>,
+    openSystemSettings: () =>
+      ipcRenderer.invoke(IPC.notificationsOpenSystemSettings) as Promise<boolean>
+  },
+  schedule: {
+    exportIcs: (options?: { courseId?: string | null; reminderMinutes?: number | null }) =>
+      ipcRenderer.invoke(IPC.scheduleExportIcs, options) as Promise<ScheduleIcsExportResult>
+  },
+  activities: {
+    list: (courseKey?: string) =>
+      ipcRenderer.invoke(IPC.activitiesList, courseKey) as Promise<CourseActivitiesSnapshot>,
+    refresh: (courseKey?: string) =>
+      ipcRenderer.invoke(IPC.activitiesRefresh, courseKey) as Promise<CourseActivitiesSnapshot>,
+    setCourseIgnored: (courseKey: string, ignored: boolean) =>
+      ipcRenderer.invoke(IPC.activitiesSetCourseIgnored, {
+        courseKey,
+        ignored
+      }) as Promise<CourseActivitiesSnapshot>
   },
   demo: {
     reset: () => ipcRenderer.invoke(IPC.demoReset) as Promise<void>
@@ -137,6 +177,8 @@ const api: StudyNextApi = {
         ipcRenderer.removeListener(IPC.chaoxingSyncProgress, listener)
       }
     },
+    onSyncDataUpdated: (callback: (event: SyncDataUpdatedEvent) => void) =>
+      subscribe<SyncDataUpdatedEvent>(IPC.chaoxingSyncDataUpdated, callback),
     onAvatarUpdated: (callback: (event: ChaoxingAvatarUpdatedEvent) => void) => {
       const listener = (
         _event: Electron.IpcRendererEvent,
@@ -168,7 +210,14 @@ const api: StudyNextApi = {
     activateAccount: (id: string) =>
       ipcRenderer.invoke(IPC.chaoxingCredentialsActivate, id) as Promise<ChaoxingCredentialStatus>,
     switchAccount: (id: string) =>
-      ipcRenderer.invoke(IPC.chaoxingSwitchAccount, id) as Promise<ChaoxingCredentialStatus>
+      ipcRenderer.invoke(IPC.chaoxingSwitchAccount, id) as Promise<ChaoxingCredentialStatus>,
+    courseScoreOverview: (courseId: string) =>
+      ipcRenderer.invoke(
+        IPC.chaoxingCourseScoreOverview,
+        courseId
+      ) as Promise<CourseScoreOverviewDto>,
+    pdfPreview: (objectId: string) =>
+      ipcRenderer.invoke(IPC.chaoxingPdfPreview, objectId) as Promise<AnanasPdfPreviewDto | null>
   },
   portal: {
     open: (entryId: string) => ipcRenderer.invoke(IPC.portalOpen, entryId) as Promise<void>,
@@ -211,6 +260,36 @@ const api: StudyNextApi = {
       subscribe<PortalSubmitEvent>(IPC.portalSubmitDetected, callback),
     onState: (callback: (state: PortalState) => void) =>
       subscribe<PortalState>(IPC.eventPortalState, callback)
+  },
+  homeworkSubmission: {
+    getDraft: (taskId: string) =>
+      ipcRenderer.invoke(IPC.homeworkDraftGet, taskId) as Promise<HomeworkSubmissionDraft | null>,
+    saveDraft: (taskId: string, input: HomeworkSubmissionDraftUpsertInput) =>
+      ipcRenderer.invoke(IPC.homeworkDraftSave, taskId, input) as Promise<HomeworkSubmissionDraft>,
+    clearDraft: (taskId: string) =>
+      ipcRenderer.invoke(IPC.homeworkDraftClear, taskId) as Promise<void>,
+    pickFiles: () => ipcRenderer.invoke(IPC.homeworkPickFiles) as Promise<HomeworkDraftLocalFile[]>,
+    registerDroppedFiles: (files: File[]) => {
+      const paths: string[] = []
+      for (const file of files) {
+        try {
+          const resolved = webUtils.getPathForFile(file)
+          if (resolved) paths.push(resolved)
+        } catch {
+          // Non-file drop payloads are ignored safely.
+        }
+      }
+      if (paths.length === 0) return Promise.resolve([])
+      return ipcRenderer.invoke(IPC.homeworkRegisterDroppedFiles, paths) as Promise<
+        HomeworkDraftLocalFile[]
+      >
+    },
+    probePage: (taskId: string) =>
+      ipcRenderer.invoke(IPC.homeworkProbePage, taskId) as Promise<HomeworkPageProbeResult>,
+    stageToPortal: (request: HomeworkStageRequest) =>
+      ipcRenderer.invoke(IPC.homeworkStageToPortal, request) as Promise<HomeworkStageResult>,
+    onProgress: (callback: (event: HomeworkStageProgressEvent) => void) =>
+      subscribe<HomeworkStageProgressEvent>(IPC.homeworkStageProgress, callback)
   },
   entries: {
     create: (input: OfficialEntryInput) =>

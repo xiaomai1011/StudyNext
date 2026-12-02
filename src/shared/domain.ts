@@ -9,6 +9,7 @@ import type {
   TaskStatus
 } from './types'
 import { UNKNOWN_DUE_AT } from './constants'
+import { matchesScheduleWeek } from './schedule-rules'
 
 export function isPlatformTaskDone(kind: PlatformStatusKind): boolean {
   return kind === 'reviewed' || kind === 'done'
@@ -172,20 +173,11 @@ export function computeTaskStats(tasks: Task[], now = new Date()): TaskStats {
   }
 }
 
-/** 判断课表周次串（"1-16"、"1,3,5-8"）是否包含某一周。空串视为每周。 */
+/** 判断课表周次串（"1-16"、"1,3,5-8"、"1-16(单)"、"2-14(双)"）是否包含某一周。空串视为每周。 */
 export function weekInSchedule(spec: string, week: number): boolean {
   const text = spec.trim()
   if (!text) return true
-  for (const part of text.split(',')) {
-    const token = part.trim()
-    if (!token) continue
-    const [fromText, toText] = token.split('-')
-    const from = Number(fromText)
-    const to = Number(toText ?? fromText)
-    if (!Number.isFinite(from) || !Number.isFinite(to)) continue
-    if (week >= from && week <= to) return true
-  }
-  return false
+  return matchesScheduleWeek(text, week)
 }
 
 /** 以学期第 1 周周一（YYYY-MM-DD，北京时间）为锚点计算某天是第几周。 */

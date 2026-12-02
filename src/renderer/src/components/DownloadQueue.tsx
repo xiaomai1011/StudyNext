@@ -211,7 +211,11 @@ export function DownloadQueue({
               onLocateMaterial && origin.kind === 'material' && origin.courseId && origin.materialId
             )
             return (
-              <li className="download-queue-item" key={item.id}>
+              <li
+                className="download-queue-item"
+                key={item.id}
+                data-failure-reason={item.failureReason ?? undefined}
+              >
                 <div className="download-queue-main">
                   <div className="download-queue-title" title={item.filename}>
                     {item.filename}
@@ -220,6 +224,11 @@ export function DownloadQueue({
                     <span className={`download-state ${item.state}`}>
                       {downloadStateLabel(item)}
                     </span>
+                    {item.state === 'interrupted' && item.failureReason ? (
+                      <span className="download-failure-reason" title={item.failureReason}>
+                        {item.failureReason}
+                      </span>
+                    ) : null}
                     {origin.label ? (
                       <span className="download-origin-chip" title={origin.label}>
                         {origin.label}

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import type { AppNotice, Course, Exam, Task } from '@shared/types'
+import type { AppNotice, Course, Exam, ScheduleAdjustment, Task } from '@shared/types'
 import { UNKNOWN_DUE_AT } from '@shared/constants'
 import {
   buildCourseDisplayMap,
+  buildDayAgenda,
   buildDaySessions,
   classifyExamBucket,
   findNextUpcomingClass,
+  getSessionsForDate,
   getUpcomingDashboardExams,
   groupExamsByLocalDay,
   groupTasksByLocalDay,
@@ -668,5 +670,97 @@ describe('today-schedule', () => {
       '2027春'
     )
     expect(resolveEffectiveCalendarSemesterKey(boundaryCourses, null, pinnedFallDate)).toBeNull()
+  })
+
+  it('honors odd/even week notation and holiday/swap schedule adjustments across sessions and next class', () => {
+    // 2026-09-07 is Week 1 Monday -> 2026-11-25 (Wed) is Week 12 (even), 2026-11-27 (Fri) is Week 12,
+    // 2026-11-28 (Sat) is Week 12, 2026-12-02 (Wed) is Week 13 (odd).
+    const oddEvenCourse = makeCourse({
+      id: 'c-parity',
+      name: '概率论',
+      semesterStart: '2026-09-07',
+      maxWeek: 18,
+      schedule: [
+        {
+          id: 's-odd',
+          weekday: 3,
+          startTime: '08:20',
+          endTime: '10:00',
+          location: '单周教室',
+          weeks: '1-16(单)'
+        },
+        {
+          id: 's-even',
+          weekday: 3,
+          startTime: '10:20',
+          endTime: '12:00',
+          location: '双周教室',
+          weeks: '2-16（双）'
+        },
+        {
+          id: 's-fri',
+          weekday: 5,
+          startTime: '14:00',
+          endTime: '15:40',
+          location: '周五教室',
+          weeks: '1-16'
+        }
+      ]
+    })
+
+    // Week 12 Wednesday (even): only even session appears
+    const week12Wed = new Date('2026-11-25T09:00:00+08:00')
+    expect(getSessionsForDate([oddEvenCourse], week12Wed).map((s) => s.session.id)).toEqual([
+      's-even'
+    ])
+
+    // Week 13 Wednesday (odd): only odd session appears
+    const week13Wed = new Date('2026-12-02T09:00:00+08:00')
+    expect(getSessionsForDate([oddEvenCourse], week13Wed).map((s) => s.session.id)).toEqual([
+      's-odd'
+    ])
+
+    // Holiday on 2026-11-25 suppresses classes; swap on Saturday 2026-11-28 runs Friday classes
+    const adjustments: ScheduleAdjustment[] = [
+      { id: 'adj-1', date: '2026-11-25', kind: 'holiday', label: '校运会停课' },
+      {
+        id: 'adj-2',
+        date: '2026-11-28',
+        kind: 'swap',
+        sourceWeekday: 5,
+        sourceWeek: null,
+        label: '调休补周五课'
+      }
+    ]
+    const holidayAgenda = buildDayAgenda(
+      week12Wed,
+      [oddEvenCourse],
+      new Map(),
+      new Map(),
+      [],
+      week12Wed,
+      adjustments
+    )
+    expect(holidayAgenda.sessions).toEqual([])
+    expect(holidayAgenda.adjustment?.kind).toBe('holiday')
+
+    const saturdaySwap = new Date('2026-11-28T09:00:00+08:00')
+    const swapAgenda = buildDayAgenda(
+      saturdaySwap,
+      [oddEvenCourse],
+      new Map(),
+      new Map(),
+      [],
+      saturdaySwap,
+      adjustments
+    )
+    expect(swapAgenda.sessions.map((s) => s.session.id)).toEqual(['s-fri'])
+    expect(swapAgenda.adjustment?.kind).toBe('swap')
+
+    // Next class from holiday Wednesday morning skips Wednesday and finds Friday
+    const nextFromHoliday = findNextUpcomingClass([oddEvenCourse], week12Wed, 7, adjustments)
+    expect(nextFromHoliday?.kind).toBe('upcoming_day')
+    expect(nextFromHoliday?.dayOffset).toBe(2)
+    expect(nextFromHoliday?.session.id).toBe('s-fri')
   })
 })

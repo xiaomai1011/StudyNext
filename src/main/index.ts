@@ -43,6 +43,12 @@ import { SyncService } from './integrations/sync'
 import { ChaoxingSessionService } from './integrations/chaoxing/service'
 import { ChaoxingSessionAdapter } from './integrations/chaoxing/adapter'
 import { ChaoxingCredentialStore } from './integrations/chaoxing/credentials'
+import { PortalSessionHttpClient } from './integrations/chaoxing/session-client'
+import {
+  ChaoxingActivityClient,
+  ChaoxingActivityService,
+  CourseActivityRepository
+} from './integrations/chaoxing/activities'
 import { PortalService } from './portal/service'
 import { registerIpc } from './ipc'
 import { errorMessage } from './lib/errors'
@@ -392,6 +398,12 @@ async function initialize(): Promise<void> {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send(IPC.chaoxingAvatarUpdated, event)
       }
+    },
+    (event) => {
+      // 同步过程中每个切片落库后都通知界面静默刷新：不清空 loading 骨架屏。
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC.chaoxingSyncDataUpdated, event)
+      }
     }
   )
   chaoxingService = chaoxing
@@ -439,12 +451,21 @@ async function initialize(): Promise<void> {
   const settings = store.getSettings()
   applySettings(settings)
 
+  const activityRepository = new CourseActivityRepository(store.db, {
+    readOnly: store.readOnly
+  })
+  const activities = new ChaoxingActivityService(
+    new ChaoxingActivityClient(new PortalSessionHttpClient()),
+    activityRepository
+  )
+
   registerIpc({
     store,
     scheduler: notificationScheduler,
     systemReminder: systemReminderService,
     sync,
     chaoxing,
+    activities,
     credentials,
     workspaces: workspaceManager ?? workspaces,
     portal,
@@ -855,9 +876,12 @@ function showTestNotification(): void {
   if (!Notification.isSupported()) {
     throw new Error('当前系统不支持桌面通知')
   }
+  const body = systemReminderService?.getStatus().supported
+    ? '通知可用。应用运行期间实时提醒，完全退出后由 Windows 任务计划程序继续检查到期任务。'
+    : '通知可用。应用运行期间自动调度提醒，重新打开时会补发最近 10 分钟内错过的提醒。'
   const notification = new Notification({
     title: 'StudyNext 通知测试',
-    body: '通知可用。DDL 提醒仅在应用运行期间调度，完全退出后不会触发。',
+    body,
     icon: resourcePath('icon.png')
   })
   notification.show()

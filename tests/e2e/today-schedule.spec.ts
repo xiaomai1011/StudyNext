@@ -509,6 +509,11 @@ async function withIsolatedCrossSemesterApp(
     })
     isolatedApp = boot.app
     await waitForFile(dbPath)
+    await boot.page.evaluate(async () => {
+      await (
+        window as unknown as { studynext: { demo: { reset: () => Promise<void> } } }
+      ).studynext.demo.reset()
+    })
     const bootCloseErr = await closeElectronSafely(isolatedApp, dataDir)
     isolatedApp = undefined
     if (bootCloseErr) throw bootCloseErr
@@ -781,8 +786,10 @@ test.describe('今日页与多视图日程', () => {
     await waitForFile(dbPath)
     const courses = await page.evaluate(async () => {
       const api = window.studynext as unknown as {
+        demo: { reset: () => Promise<void> }
         bootstrap: () => Promise<{ courses: Array<{ id: string; name: string }> }>
       }
+      await api.demo.reset()
       const result = await api.bootstrap()
       return result.courses.slice(0, 3)
     })

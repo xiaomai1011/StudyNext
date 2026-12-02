@@ -87,6 +87,11 @@ async function chapterFixture(): Promise<{
 
 test.beforeAll(async () => {
   await launch()
+  await page.evaluate(async () => {
+    await window.studynext.demo.reset()
+  })
+  await page.reload()
+  await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 20_000 })
 })
 
 test.afterEach(async () => {

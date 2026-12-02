@@ -28,16 +28,16 @@ StudyNext 是学习通桌面客户端，目标是把课程、章节、学习点�
         ▲ ipcRenderer.invoke / send                  │ load https only
         │                                            ▼
 ┌──────── Renderer (sandboxed) ────────┐   ┌──── Official website ────────────┐
-│ React 19 / Vite / Tailwind + studio  │   │ untrusted remote content          │
-│ no Node.js, no direct fetch          │   │ sandbox, contextIsolation, no     │
-│ window.studynext typed API           │   │ preload, no nodeIntegration       │
-└──────────────────────────────────────┘   └───────────────────────────────────┘
+│ React 19 / Vite / Studio CSS         │   │ untrusted remote content         │
+│ no Node.js, no direct fetch          │   │ sandbox, contextIsolation, no    │
+│ window.studynext typed API           │   │ preload, no nodeIntegration      │
+└──────────────────────────────────────┘   └──────────────────────────────────┘
 ```
 
 关键点：
 
 - Renderer 只能通过 preload 暴露的 `window.studynext` 访问主进程能力；所有 IPC 输入由主进程 Zod 校验，并校验发送者是否为应用主窗口。
-- Portal 使用独立持久分区 `persist:studynext-portal`，`WebContentsView` 的 `webPreferences` 为 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`、`nodeIntegrationInWorker: false`、`nodeIntegrationInSubFrames: false`、`webviewTag: false`、无 preload。
+- Portal 使用独立持久分区 `persist:studynext-portal`，`WebContentsView` 的 `webPreferences` 为 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`、`nodeIntegrationInWorker: false`、`nodeIntegrationInSubFrames: false`、`webviewTag: false`、无 preload，打包版默认关闭 `devTools`（`!app.isPackaged`）。
 - 主进程可直接复用 Portal Session 发起 `net.request` 下载，但不会把 Cookie 复制到默认 Session，也不向 Renderer 暴露 Cookie/Token。
 
 ## 3. 目录与模块
@@ -49,53 +49,60 @@ src/main/
   account-switch.ts           多账号切换与受控重启
   startup-workspace.ts        启动工作区选择/迁移
   window-state.ts             窗口位置与尺寸
-  storage/store.ts            schema、迁移、DAO、演示数据、投递 claim
-  storage/workspaces.ts       每账号工作区注册表、备份与迁移
+  storage/
+    store.ts                  AppStore 门面（432 行，统一组装各子域仓储）
+    schema.ts / migrations.ts / rows.ts / mappers.ts / demo-seed.ts
+    domain/                   按领域拆分的只读/写入仓储（courses/tasks/deliveries/materials-downloads/notes-notices-exams/settings/meta）
+    workspaces.ts             每账号工作区注册表、备份与迁移
   notifications/scheduler.ts  提醒候选、去重、启动补发
   notifications/headless.ts   --check-reminders 无头检查
-  notifications/system-reminder.ts  Task Scheduler 注册/查询/删除
+  notifications/system-reminder.ts  Task Scheduler 注册/查询/删除与系统通知设置深链
   notifications/retry-policy.ts     失败退避
   integrations/import.ts      CSV/ICS 导入
   integrations/snapshot.ts    JSON 快照导入
   integrations/sync.ts        同步状态机与旧 Provider 接口
   integrations/sync-status.ts 同步状态持久化
-  integrations/chaoxing/      Web Session 适配器、解析器、凭据、下载
-  materials/                  资料下载来源与本地文件核验
+  integrations/chaoxing/      Web Session 适配器、受控并发与全局请求限流（concurrency.ts）、逐跳重定向白名单客户端（session-client.ts）、DOM 解析器、cookie-only 协议层（cookie-api.ts）、只读课堂活动引擎（activities/）、凭据、下载
+  materials/                  资料下载来源、批量下载并发编排（batch-download.ts）与本地文件核验
   portal/                     URL 白名单、WebContentsView、安全、下载、上传事件
 src/preload/                  contextBridge 类型化 API
-src/shared/                   领域类型、IPC 合约、纯函数
+src/shared/                   领域类型、IPC 合约、Zod 校验、单双周与调休规则（schedule-rules.ts）、RFC 5545 课表导出（ics-export.ts）、固定错误码脱敏诊断（diagnostics.ts）、下载错误分类（download-error.ts）、资料文件夹纯函数（materials.ts）
 src/renderer/src/
-  App.tsx                     三顶层标签、全局缩放、同步协调、Portal 浮层
-  pages/                      Dashboard、CourseWorkspace、Tasks、Calendar、Records、Exams、Notices、Portal、Settings
-  components/                 CommandPalette、TaskDetail、TaskEditor、DownloadQueue、LoginDialog、Modal、Toast
-  ui/studio.css               Studio 设计 token 与全局样式
+  App.tsx                     三顶层标签、全局缩放、同步协调、细粒度定位与 Portal 浮层（1,510 行，由 2,321 行拆分 4 个 Hook 与 TopbarMenus 减重）
+  hooks/                      useSyncScheduler、usePortalAndDownloads、useStudyNotesWorkflow、useActivitiesAndScores、useAccountMenu
+  pages/                      Dashboard、CourseWorkspace（+ course-workspace/ 子模块）、Tasks、Calendar、Records、Exams、Notices、Settings
+  components/                 CommandPalette、TopbarMenus、TaskDetail、TaskEditor、DownloadQueue、CourseNotebook、CourseActivitiesPanel、TodayActivitiesCard、CourseScorePanel、LoginDialog、Modal、Toast
+  styles.css + ui/            11 份原生 CSS（tokens/primitives/pages/redesign/settings/studio/notebook/activities/score-panel/calendar），已移除未使用的 Tailwind，由 lightningcss 压缩
 tests/unit/                   Vitest 单元测试
-tests/e2e/                    Playwright Electron E2E
+tests/e2e/                    Playwright Electron E2E（含 global-teardown.ts 自动清理 .tmp-*）
 ```
 
 ## 4. 数据模型
 
 SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `foreign_keys = ON`。核心表：
 
-| 表                               | 用途                                               |
-| -------------------------------- | -------------------------------------------------- |
-| `courses`                        | 课程、学期、教学班、教师、颜色、收藏               |
-| `course_chapters`                | 章节与小节、平台 chapter id、任务点统计            |
-| `study_points`                   | 学习点/任务点、完成状态、来源                      |
-| `tasks`                          | 作业/本地任务、平台六态、截止、成绩、批语、附件    |
-| `exams`                          | 考试安排                                           |
-| `materials`                      | 课程资料、类型、大小、来源 URL                     |
-| `study_notes`                    | 课程 Markdown 学习笔记、复习状态、标签与上下文关联 |
-| `downloads`                      | 下载记录、状态、进度、保存路径、附件身份           |
-| `material_local_files`           | 本地文件核验表                                     |
-| `app_notices`                    | 学校/课程通知                                      |
-| `task_change_log`                | 任务字段变更审计                                   |
-| `task_reminders`                 | 提醒规则与偏移量                                   |
-| `notification_deliveries`        | 通知投递 claim 与幂等去重                          |
-| `notification_delivery_failures` | 失败重试队列与 `last_error`                        |
-| `settings`                       | 应用设置                                           |
-| `official_entries`               | 课程官方入口 URL                                   |
-| `app_meta`                       | schema 版本、迁移标记等                            |
+| 表                               | 用途                                                                        |
+| -------------------------------- | --------------------------------------------------------------------------- |
+| `courses`                        | 课程、学期、教学班、教师、颜色、收藏                                        |
+| `course_chapters`                | 章节与小节、平台 chapter id、任务点统计                                     |
+| `study_points`                   | 学习点/任务点、完成状态、来源                                               |
+| `tasks`                          | 作业/本地任务、平台六态、截止、成绩、批语、附件                             |
+| `exams`                          | 考试安排                                                                    |
+| `materials`                      | 课程资料、类型、大小、来源 URL、`object_id`、文件夹层级（`folder_path` 等） |
+| `study_notes`                    | 课程 Markdown 学习笔记、复习状态、标签与上下文关联                          |
+| `downloads`                      | 下载记录、状态、进度、保存路径、附件身份、持久化 `failure_reason`           |
+| `material_local_files`           | 本地文件核验表                                                              |
+| `app_notices`                    | 学校/课程通知                                                               |
+| `course_activities`              | 只读课堂活动缓存（签到/测验/问卷/选人/讨论等状态快照）                      |
+| `course_activity_scans`          | 按课程课堂活动扫描健康度与不完整告警状态                                    |
+| `course_activity_ignored`        | 用户按课程设置的课堂活动忽略名单                                            |
+| `task_change_log`                | 任务字段变更审计                                                            |
+| `task_reminders`                 | 提醒规则与偏移量                                                            |
+| `notification_deliveries`        | 通知投递 claim 与幂等去重                                                   |
+| `notification_delivery_failures` | 失败重试队列与 `last_error`                                                 |
+| `settings`                       | 应用设置                                                                    |
+| `official_entries`               | 课程官方入口 URL                                                            |
+| `app_meta`                       | schema 版本、迁移标记等                                                     |
 
 数据不变量：
 
@@ -124,13 +131,16 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 - tasks：CRUD、完成、历史、附件下载；
 - courses/study：课程收藏、学习点；
 - notes：课程学习笔记 CRUD 与原生 Markdown 文件导出；
+- schedule：课表 RFC 5545 `.ics` 文件导出；
+- activities：只读课堂活动列表、单课/全课刷新、按课程忽略切换与扫描健康度查询；
 - settings：读取/更新、测试通知；
-- notifications：系统提醒状态、重新注册/修复；
+- notifications：系统提醒状态、重新注册/修复、打开 Windows 系统通知设置（`ms-settings:notifications`）；
 - imports：CSV、ICS、JSON 快照；
 - sync：状态、全量/手动同步、取消；
-- chaoxing：登录检查、同步、重试、进度、头像、凭据 CRUD、自动登录、账号切换；
+- chaoxing：登录检查、同步、重试、进度、头像、凭据 CRUD、自动登录、账号切换、cookie-only 课程成绩构成与 PDF 预览解析；
 - portal：打开/隐藏/关闭、前进后退、刷新、清会话、安全状态、下载/上传/提交事件；
-- materials：下载、本地文件核验；
+- materials：单文件下载、可见/目录批量下载（`materials:download-batch`，限流并发 2、只读拦截）、本地文件核验；
+- diagnostics：零自由文本固定错误码脱敏诊断包导出（`diagnostics:export`）；
 - events：导航、提醒、聚焦任务、窗口最大化、Portal 状态。
 
 新增 IPC 必须同时更新合约、preload、main handler 与 Zod 校验，并为输入校验补单测。
@@ -143,7 +153,7 @@ Renderer 触发
   → ChaoxingSessionService.checkWithOperation / syncWithAuthCheck
   → PortalService 导航到官方页面（登录态检测）
   → ChaoxingSessionAdapter.pull()
-  → parsers（课程/作业/考试/章节/通知/资料/课表）
+  → cookie-api.ts（cookie-only 结构化 JSON 优先）+ parsers.ts（DOM/HTML 自动回退）
   → Normalizer 写入领域模型
   → SyncService.recordSessionResult()
   → SQLite + Renderer 刷新
@@ -151,10 +161,14 @@ Renderer 触发
 
 要点：
 
-- 认证状态四态：`unknown`、`logged_out`、`authenticated`、`expired`。401/403/安全验证页立即停止同步并保留失败原因。
+- 认证状态四态：`unknown`、`logged_out`、`authenticated`、`expired`。401/403/安全验证页（`detectSecurityChallenge`）立即停止同步并保留失败原因。
 - 同步状态五态：`not_configured`、`syncing`、`success`、`partial`、`failure`。
-- 全量同步由主进程串行执行；`useSyncScheduler` 在启动、前台周期、后台恢复、失败退避时触发，间隔可配置 3/5/10/15 分钟或关闭。
-- 单课程重试是局部操作，不覆盖全局同步状态；partial 不更新 `lastCompleteSyncAt`。
+- 全量同步由主进程串行执行，单轮拉取采用**无阶段栅栏的流式流水线 + 请求级全局并发上限 4**（`concurrency.ts`：课程列表先出，随后课表/考试/通知与各门课程的作业→章节&资料共享同一配额并发推进）及单轮独立 `AbortController`，任一分支遇到用户取消（始终优先于内部熔断）、安全验证 9010 或登录失效即立刻中止同轮全部兄弟分支并等待退出后再释放 Portal 守卫。
+- **边读边落库、边落库边刷新界面**：`ChaoxingSessionAdapter` 按 `ChaoxingPullChunk` 实时产出课程/课表/考试/通知与单课作业/章节/资料切片，`ChaoxingSessionService` 逐片在独立短事务中落库（课程未落库时延后作业切片防 `courseId=null`，并保留非流式适配器的 D-006 完整回滚语义），经 200ms 节流发送 `event:chaoxing-sync-data-updated`；`App.tsx` 使用单飞尾随合并 + 数据修订号与账号/工作区身份校验做静默增量刷新，既实时呈现新数据又绝不回卷用户本地操作或切号状态。
+- 课程列表（`mooc2-ans/visit/courses/list`）、课表（`kb.chaoxing.com`）、考试（识别明确“暂无符合条件的考试”空态）、通知（`notice.chaoxing.com`）、章节（`mooc2-ans/mycourse/studentcourse` 小写 `courseid` 复用 `t/enc/openc`）与根资料（`mooc2-ans/coursedata/stu-datalist?dataId=0`）全部优先走同源纯 HTTP 快路径，仅在纯 HTTP 失败或检出根资料分页时经串行 `portalQueue` 回退至 `PortalService`；`PortalSessionHttpClient` 在 `session.fetch` 与 `net.request` 双传输上逐跳校验重定向白名单并返回真实最终 URL（并在 Electron 45 `session.fetch` 抛出 `Redirect was cancelled` 时无缝移交 `net.request`）。
+- `ChaoxingSessionService` 仅对同一操作内的实时鉴权跳过重复 `/base` 探测（绑定操作 ID、代次与平台 UID），并在常规（`!force`）同步中启用按课程集合签名校验的 6 小时课表 TTL 与基于 DATA-012 三态合并的无损终态作业详情跳过；强制同步与单课程重试始终全量重读。
+- `useSyncScheduler` 在启动、前台周期、后台恢复、失败退避时触发，间隔可配置 3/5/10/15 分钟或关闭；单课程重试是局部操作，不覆盖全局同步状态；partial、课表缺周或资料分页截断均如实告警且不更新 `lastCompleteSyncAt`。
+- 章节目录与任务点优先纯 HTTP `mooc2-ans/mycourse/studentcourse`（复用课程 `enc`），必要时回退 `gas/clazz`（401/403 单轮熔断）或 Portal 视图；课堂活动引擎（`activities/`）与成绩权重接口同样严格保持只读，不做任何签到提交、签名逆向或学习进度上报。
 - 页面解析依赖平台 DOM/HTML，解析器必须保持可观测、可回退；任何页面打开成功都不等于同步成功。
 
 详细能力矩阵与授权边界见 [CHAOXING_INTEGRATION.md](CHAOXING_INTEGRATION.md)。
@@ -218,7 +232,7 @@ Renderer 触发
 ## 13. 后续演进
 
 - 官方 API/机构授权接入：必须先获得书面授权、接口文档、scope 与测试账号。
-- 资料分页、下载失败原因持久化、复杂课表与单双周建模。
+- 资料多页分页真实账号回归、复杂课表与单双周建模、`App.tsx` 顶层状态进一步拆分。
 - 更细粒度的同步进度与错误分类。
 - 多 Provider 抽象：保留学习通深度集成，同时支持其他教育平台适配器。
 - 代码签名、自动更新与正式品牌视觉。

@@ -729,3 +729,164 @@ export function downloadInlineText(download: PortalDownload): string {
   }
   return downloadStateLabel(download)
 }
+
+export type FolderAwareMaterial = Material & { folderPath?: string | null }
+export type MaterialFolderPathInput = Material | { folderPath?: string | null | undefined }
+
+export interface MaterialFolderEntry {
+  path: string
+  name: string
+  depth: number
+  directItemCount: number
+  totalItemCount: number
+}
+
+export function normalizeMaterialFolderPath(path: string | null | undefined): string {
+  if (!path) return ''
+  const segments = path
+    .split(/[/\\]+/)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0 && segment !== '.' && segment !== '..')
+  return segments.join(' / ')
+}
+
+export function getMaterialFolderSegments(material: MaterialFolderPathInput): string[] {
+  const normalized = normalizeMaterialFolderPath(material.folderPath)
+  return normalized ? normalized.split(' / ') : []
+}
+
+function resolveFolderItemPath(item: FolderAwareMaterial): string {
+  const baseSegments = getMaterialFolderSegments(item)
+  const name = item.name.trim()
+  if (!name) return baseSegments.join(' / ')
+  if (baseSegments.length > 0 && baseSegments[baseSegments.length - 1] === name) {
+    return baseSegments.join(' / ')
+  }
+  return [...baseSegments, name].join(' / ')
+}
+
+function resolveFolderItemParentPath(item: FolderAwareMaterial): string {
+  const fullPath = resolveFolderItemPath(item)
+  const segments = fullPath ? fullPath.split(' / ') : []
+  return segments.slice(0, -1).join(' / ')
+}
+
+export function listMaterialFolders(
+  materials: readonly FolderAwareMaterial[],
+  currentPath: string | null | undefined
+): MaterialFolderEntry[] {
+  const current = normalizeMaterialFolderPath(currentPath)
+  const currentSegments = current ? current.split(' / ') : []
+  const targetDepth = currentSegments.length + 1
+
+  const entries = new Map<string, MaterialFolderEntry>()
+  const ensureFolder = (segments: string[]): void => {
+    if (segments.length < targetDepth) return
+    for (let i = 0; i < currentSegments.length; i += 1) {
+      if (segments[i] !== currentSegments[i]) return
+    }
+    const childSegments = segments.slice(0, targetDepth)
+    const childPath = childSegments.join(' / ')
+    const name = childSegments[targetDepth - 1] ?? ''
+    if (!name) return
+    if (!entries.has(childPath)) {
+      entries.set(childPath, {
+        path: childPath,
+        name,
+        depth: targetDepth,
+        directItemCount: 0,
+        totalItemCount: 0
+      })
+    }
+  }
+
+  for (const item of materials) {
+    if (item.kind === 'folder') {
+      const fullPath = resolveFolderItemPath(item)
+      const segments = fullPath ? fullPath.split(' / ') : []
+      ensureFolder(segments)
+      continue
+    }
+    const segments = getMaterialFolderSegments(item)
+    if (segments.length < targetDepth) continue
+    let matchesPrefix = true
+    for (let i = 0; i < currentSegments.length; i += 1) {
+      if (segments[i] !== currentSegments[i]) {
+        matchesPrefix = false
+        break
+      }
+    }
+    if (!matchesPrefix) continue
+    ensureFolder(segments)
+    const childPath = segments.slice(0, targetDepth).join(' / ')
+    const entry = entries.get(childPath)
+    if (!entry) continue
+    entry.totalItemCount += 1
+    if (segments.length === targetDepth) {
+      entry.directItemCount += 1
+    }
+  }
+
+  return [...entries.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+}
+
+function isWithinSubtree(itemPath: string, rootPath: string): boolean {
+  if (!rootPath) return true
+  return itemPath === rootPath || itemPath.startsWith(`${rootPath} / `)
+}
+
+function materialSortCompare(a: FolderAwareMaterial, b: FolderAwareMaterial): number {
+  const aFolder = a.kind === 'folder' ? 0 : 1
+  const bFolder = b.kind === 'folder' ? 0 : 1
+  if (aFolder !== bFolder) return aFolder - bFolder
+  const aPath = normalizeMaterialFolderPath(a.folderPath)
+  const bPath = normalizeMaterialFolderPath(b.folderPath)
+  if (aPath !== bPath) return aPath.localeCompare(bPath, 'zh-CN')
+  return a.name.localeCompare(b.name, 'zh-CN')
+}
+
+export function filterMaterialsInFolder(
+  materials: readonly FolderAwareMaterial[],
+  currentPath: string | null | undefined,
+  recursiveSearchQuery?: string | null
+): FolderAwareMaterial[] {
+  const current = normalizeMaterialFolderPath(currentPath)
+  const query = recursiveSearchQuery?.trim().toLocaleLowerCase() ?? ''
+  const seen = new Set<string>()
+  const matched: FolderAwareMaterial[] = []
+
+  for (const item of materials) {
+    if (seen.has(item.id)) continue
+    seen.add(item.id)
+
+    if (query) {
+      const itemScopePath =
+        item.kind === 'folder'
+          ? resolveFolderItemPath(item)
+          : normalizeMaterialFolderPath(item.folderPath)
+      if (!isWithinSubtree(itemScopePath, current)) continue
+      const haystack = [item.name, item.fileType ?? '', itemScopePath].join(' ').toLocaleLowerCase()
+      if (!haystack.includes(query)) continue
+      matched.push(item)
+      continue
+    }
+
+    const parentPath =
+      item.kind === 'folder'
+        ? resolveFolderItemParentPath(item)
+        : normalizeMaterialFolderPath(item.folderPath)
+    if (parentPath !== current) continue
+    matched.push(item)
+  }
+
+  return matched.sort(materialSortCompare)
+}
+
+export function searchMaterialsAcrossFolders(
+  materials: readonly FolderAwareMaterial[],
+  query: string | null | undefined
+): FolderAwareMaterial[] {
+  const normalized = query?.trim() ?? ''
+  if (!normalized) return []
+  return filterMaterialsInFolder(materials, '', normalized)
+}

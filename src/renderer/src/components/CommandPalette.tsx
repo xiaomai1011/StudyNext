@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BellRing,
   BookOpen,
+  Calendar,
   CalendarClock,
   ChevronRight,
   Download,
@@ -13,6 +14,7 @@ import {
   Moon,
   NotebookPen,
   Plus,
+  Radio,
   RefreshCw,
   Search,
   Settings as SettingsIcon,
@@ -26,6 +28,7 @@ import type {
   AppNotice,
   Chapter,
   Course,
+  CourseActivityDto,
   Exam,
   Material,
   NavigateTarget,
@@ -51,6 +54,7 @@ interface CommandPaletteProps {
   materials: Material[]
   notes?: StudyNote[]
   notices: AppNotice[]
+  activities?: CourseActivityDto[] | undefined
   chapters: Chapter[]
   onNavigate: (target: NavigateTarget) => void
   onOpenTask: (task: Task) => void
@@ -60,10 +64,13 @@ interface CommandPaletteProps {
   onOpenNote?: (note: StudyNote) => void
   onOpenNotice: (notice: AppNotice) => void
   onOpenExam?: (exam: Exam) => void
+  onOpenActivity?: ((activity: CourseActivityDto) => void) | undefined
   onCreateTask: () => void
   onCreateNote?: () => void
   onOpenDownloads: () => void
   onRefresh: () => void
+  onExportIcs?: (() => void) | undefined
+  onRefreshActivities?: (() => void) | undefined
   onToggleTheme: () => void
   onZoomIn?: () => void
   onZoomOut?: () => void
@@ -107,6 +114,10 @@ function getItemIcon(item: PaletteResultItem): typeof Search {
           return ZoomOut
         case 'zoom-reset':
           return Sun
+        case 'export-ics':
+          return Calendar
+        case 'refresh-activities':
+          return RefreshCw
       }
       break
     case 'course':
@@ -123,6 +134,8 @@ function getItemIcon(item: PaletteResultItem): typeof Search {
       return CalendarClock
     case 'notice':
       return BellRing
+    case 'activity':
+      return Radio
     case 'expand_scope':
     case 'load_more':
       return ChevronRight
@@ -159,6 +172,7 @@ export function CommandPalette({
   materials,
   notes = [],
   notices,
+  activities = [],
   chapters,
   onNavigate,
   onOpenTask,
@@ -168,10 +182,13 @@ export function CommandPalette({
   onOpenNote,
   onOpenNotice,
   onOpenExam,
+  onOpenActivity,
   onCreateTask,
   onCreateNote,
   onOpenDownloads,
   onRefresh,
+  onExportIcs,
+  onRefreshActivities,
   onToggleTheme,
   onZoomIn,
   onZoomOut,
@@ -204,9 +221,11 @@ export function CommandPalette({
       'create-note': Boolean(onCreateNote),
       'zoom-in': Boolean(onZoomIn),
       'zoom-out': Boolean(onZoomOut),
-      'zoom-reset': Boolean(onZoomReset)
+      'zoom-reset': Boolean(onZoomReset),
+      'export-ics': Boolean(onExportIcs),
+      'refresh-activities': Boolean(onRefreshActivities)
     }),
-    [onCreateNote, onZoomIn, onZoomOut, onZoomReset]
+    [onCreateNote, onExportIcs, onRefreshActivities, onZoomIn, onZoomOut, onZoomReset]
   )
 
   const searchResult = useMemo(
@@ -220,6 +239,7 @@ export function CommandPalette({
         materials,
         notes,
         notices,
+        activities,
         chapters,
         availableActions,
         scopeLimit
@@ -233,6 +253,7 @@ export function CommandPalette({
       materials,
       notes,
       notices,
+      activities,
       chapters,
       availableActions,
       scopeLimit
@@ -278,6 +299,8 @@ export function CommandPalette({
           else if (target.actionId === 'zoom-in') onZoomIn?.()
           else if (target.actionId === 'zoom-out') onZoomOut?.()
           else if (target.actionId === 'zoom-reset') onZoomReset?.()
+          else if (target.actionId === 'export-ics') onExportIcs?.()
+          else if (target.actionId === 'refresh-activities') onRefreshActivities?.()
           break
         case 'course':
           onOpenCourse(target.course)
@@ -302,6 +325,10 @@ export function CommandPalette({
         case 'notice':
           onOpenNotice(target.notice)
           break
+        case 'activity':
+          if (onOpenActivity) onOpenActivity(target.activity)
+          else onNavigate('courses')
+          break
       }
       onClose()
     },
@@ -310,6 +337,7 @@ export function CommandPalette({
       onCreateNote,
       onCreateTask,
       onNavigate,
+      onOpenActivity,
       onOpenChapter,
       onOpenCourse,
       onOpenDownloads,
@@ -319,6 +347,8 @@ export function CommandPalette({
       onOpenNotice,
       onOpenTask,
       onRefresh,
+      onExportIcs,
+      onRefreshActivities,
       onToggleTheme,
       onZoomIn,
       onZoomOut,

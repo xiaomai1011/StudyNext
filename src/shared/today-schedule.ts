@@ -20,6 +20,12 @@ import {
   UNKNOWN_SEMESTER
 } from './semesters'
 import { isTaskActionable } from './task-state'
+import {
+  findAdjustmentForDate,
+  resolveAdjustedDateSpec,
+  type ScheduleAdjustment,
+  type ScheduleWeekday
+} from './schedule-rules'
 
 export type ExamScheduleBucket = 'ongoing' | 'upcoming' | 'past' | 'unknown'
 export type SessionLiveState = 'live' | 'next' | 'later' | 'done'
@@ -78,6 +84,7 @@ export interface DayAgenda {
   sessions: ScheduledCourseSession[]
   exams: DayExamItem[]
   tasks: Task[]
+  adjustment?: ScheduleAdjustment | null
 }
 
 export interface PartitionedTimelineTasks {
@@ -325,17 +332,27 @@ export function countActionableTasksByCourse(tasks: readonly Task[]): Map<string
 
 export function getSessionsForDate(
   courses: readonly Course[],
-  date: Date
+  date: Date,
+  adjustments?: readonly ScheduleAdjustment[]
 ): Array<{ course: Course; session: CourseSession }> {
-  const weekday = date.getDay() === 0 ? 7 : date.getDay()
+  const defaultWeekday = (date.getDay() === 0 ? 7 : date.getDay()) as ScheduleWeekday
+  const dateKey = formatLocalDateKey(date)
+  const dayAdjustment = findAdjustmentForDate(adjustments, dateKey)
+  if (dayAdjustment?.kind === 'holiday') return []
+
   return dedupeCourseSessions(
     courses.flatMap((course) => {
       if (!isCourseActiveAt(course, date)) return []
-      const week = getCourseWindow(course, date).currentWeek
+      const rawWeek = getCourseWindow(course, date).currentWeek
+      const adjusted = resolveAdjustedDateSpec(dateKey, defaultWeekday, rawWeek, adjustments)
+      if (adjusted.suppressed) return []
+      const effectiveWeekday = adjusted.effectiveWeekday
+      const effectiveWeek = adjusted.effectiveWeek
       return course.schedule
         .filter(
           (session) =>
-            session.weekday === weekday && (week === null || weekInSchedule(session.weeks, week))
+            session.weekday === effectiveWeekday &&
+            (effectiveWeek === null || weekInSchedule(session.weeks, effectiveWeek))
         )
         .map((session) => ({ course, session }))
     })
@@ -346,9 +363,10 @@ export function buildDaySessions(
   courses: readonly Course[],
   tasks: readonly Task[],
   date: Date,
-  now = new Date()
+  now = new Date(),
+  adjustments?: readonly ScheduleAdjustment[]
 ): ScheduledCourseSession[] {
-  const raw = getSessionsForDate(courses, date)
+  const raw = getSessionsForDate(courses, date, adjustments)
   const pendingByCourse = countActionableTasksByCourse(tasks)
   const todayMatch = isSameLocalDay(date, now)
   const nowMinutes = now.getHours() * 60 + now.getMinutes()
@@ -401,11 +419,12 @@ export function buildDaySessions(
 export function findNextUpcomingClass(
   courses: readonly Course[],
   now = new Date(),
-  lookaheadDays = 7
+  lookaheadDays = 7,
+  adjustments?: readonly ScheduleAdjustment[]
 ): NextClassSummary | null {
   const nowMinutes = now.getHours() * 60 + now.getMinutes()
   const todayCandidates = selectCoursesActiveAt(courses, now)
-  const todaySessions = getSessionsForDate(todayCandidates, now)
+  const todaySessions = getSessionsForDate(todayCandidates, now, adjustments)
   for (const entry of todaySessions) {
     const start = parseTimeToMinutes(entry.session.startTime)
     const end = parseTimeToMinutes(entry.session.endTime)
@@ -437,7 +456,7 @@ export function findNextUpcomingClass(
   for (let offset = 1; offset <= lookaheadDays; offset += 1) {
     const targetDate = addLocalDays(todayStart, offset)
     const activeForDay = selectCoursesActiveAt(courses, targetDate)
-    const sessions = getSessionsForDate(activeForDay, targetDate)
+    const sessions = getSessionsForDate(activeForDay, targetDate, adjustments)
     if (sessions.length === 0) continue
     const first = sessions[0]!
     const wd = targetDate.getDay() === 0 ? 7 : targetDate.getDay()
@@ -684,15 +703,17 @@ export function buildDayAgenda(
   tasksByDay: ReadonlyMap<string, Task[]>,
   examsByDay: ReadonlyMap<string, DayExamItem[]>,
   allTasks: readonly Task[],
-  now = new Date()
+  now = new Date(),
+  adjustments?: readonly ScheduleAdjustment[]
 ): DayAgenda {
   const key = formatLocalDateKey(date)
   return {
     date,
     dateKey: key,
-    sessions: buildDaySessions(semesterCourses, allTasks, date, now),
+    sessions: buildDaySessions(semesterCourses, allTasks, date, now, adjustments),
     exams: examsByDay.get(key) ?? [],
-    tasks: tasksByDay.get(key) ?? []
+    tasks: tasksByDay.get(key) ?? [],
+    adjustment: findAdjustmentForDate(adjustments, key)
   }
 }
 

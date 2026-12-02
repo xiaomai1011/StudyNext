@@ -30,6 +30,14 @@ test('最小窗口尺寸下主要页面无横向溢出', async () => {
     })
     const page: Page = await app.firstWindow()
     await page.waitForSelector('.studio-shell')
+    await page.evaluate(async () => {
+      await (
+        window as unknown as { studynext: { demo: { reset: () => Promise<void> } } }
+      ).studynext.demo.reset()
+    })
+    await page.reload()
+    await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 20_000 })
+    await page.waitForSelector('.studio-shell')
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0]?.setSize(1080, 700)
     })

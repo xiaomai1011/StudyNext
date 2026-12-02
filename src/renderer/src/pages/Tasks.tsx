@@ -70,6 +70,8 @@ interface TasksProps {
   autoSyncError?: string | null
   autoRefreshMinutes?: number
   focusCourseId?: string | null
+  focusedExamId?: string | null | undefined
+  onConsumeFocusedExam?: (() => void) | undefined
   initialView?: TasksHubView
   onFocusHandled?: () => void
   onCreate: () => void
@@ -97,6 +99,8 @@ export function Tasks({
   autoSyncError = null,
   autoRefreshMinutes = 5,
   focusCourseId,
+  focusedExamId,
+  onConsumeFocusedExam,
   initialView = 'list',
   onFocusHandled,
   onCreate,
@@ -129,6 +133,11 @@ export function Tasks({
   useEffect(() => {
     setHubView(initialView)
   }, [initialView])
+
+  useEffect(() => {
+    if (!focusedExamId) return
+    setHubView('exams')
+  }, [focusedExamId])
 
   useEffect(() => {
     if (!focusCourseId) return
@@ -586,6 +595,8 @@ export function Tasks({
           courses={courses}
           authenticated={authenticated}
           noteCountByExamId={noteCountByExamId}
+          focusedExamId={focusedExamId}
+          onConsumeFocusedExam={onConsumeFocusedExam}
           {...(onConnectChaoxing ? { onConnectChaoxing } : {})}
           embedded
           onOpenCourse={(course) => onOpenCourse?.(course)}

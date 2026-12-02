@@ -54,6 +54,14 @@ test.describe.configure({ mode: 'serial' })
 test.beforeAll(async () => {
   await launch()
   await waitForFile(DB_PATH)
+  await page.evaluate(async () => {
+    await (
+      window as unknown as { studynext: { demo: { reset: () => Promise<void> } } }
+    ).studynext.demo.reset()
+  })
+  await page.reload()
+  await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 20_000 })
+  await page.waitForSelector('.studio-shell')
 })
 
 test.afterAll(async () => {

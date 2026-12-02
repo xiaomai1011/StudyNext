@@ -1,0 +1,107 @@
+/* Batch B2 — 单双周徽标与课表调休标记。
+   Loaded from Calendar.tsx; shared by the timetable, day view and dashboard ribbon.
+   All colors come from tokens.css so light/dark themes stay in sync. */
+
+.week-parity-badge {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-muted);
+  font-family: var(--ds-font-mono);
+  font-size: 10px;
+  font-weight: 620;
+  line-height: 15px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* Timetable session cards: keep the parity chip grouped with the pending counter. */
+.studio-full-week-table .week-session-tags {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+/* Day-column header badge for 放假停课 / 调休补课. */
+.week-table-day-badge.holiday {
+  border: 1px solid var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.week-table-day-badge.swap {
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+/* Day view + dashboard pills: reuse the week pill shape with semantic tones. */
+.studio-timetable-bar .studio-timetable-nav {
+  flex-wrap: wrap;
+}
+
+.studio-today .today-date-line {
+  flex-wrap: wrap;
+}
+
+.day-adjustment-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 9px;
+  overflow: hidden;
+  border: 1px solid var(--ds-border);
+  border-radius: 999px;
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-family: var(--ds-font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.day-adjustment-pill.is-holiday {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.day-adjustment-pill.is-swap {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+.today-week-pill.today-adjustment-pill {
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--ds-font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.today-week-pill.today-adjustment-pill.is-holiday {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.today-week-pill.today-adjustment-pill.is-swap {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+/* Dashboard 今日课程 ribbon: time on the left, parity chip + state on the right. */
+.today-ribbon-card-top .week-parity-badge {
+  margin-left: auto;
+}

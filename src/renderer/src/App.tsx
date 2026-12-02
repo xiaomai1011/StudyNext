@@ -1,76 +1,59 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type JSX,
+  type SetStateAction
+} from 'react'
+import {
+  AlertTriangle,
   ArrowLeft,
+  Atom,
   BellRing,
   BookOpen,
-  Download,
-  Eye,
-  EyeOff,
-  ExternalLink,
-  Atom,
   LayoutDashboard,
   ListChecks,
   LogIn,
   Maximize2,
   Minimize2,
   Minus,
-  Moon,
-  Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Settings as SettingsIcon,
-  Sun,
-  X,
-  ZoomIn
+  X
 } from 'lucide-react'
 import type {
   AppNotice,
   AppSettings,
   BootstrapData,
-  ChaoxingCredentialStatus,
   ChaoxingSessionStatus,
-  Chapter,
-  ChapterResource,
   Course,
   Exam,
+  HomeworkStageResult,
   Material,
-  MaterialLocalFile,
   NavigateTarget,
-  PortalDownload,
   StudyNote,
-  StudyNoteUpsertInput,
   StudyPoint,
   SyncStatus,
   Task,
   TaskUpsertInput
 } from '@shared/types'
-import { UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_PRESETS, UI_ZOOM_STEP } from '@shared/constants'
-import { getChapterOfficialUrl, getCourseOfficialUrl } from '@shared/course-context'
-import { materialPreviewKind, materialTarget } from '@shared/materials'
-import {
-  buildChapterNoteTemplate,
-  buildExamReviewTemplate,
-  buildMaterialNoteTemplate,
-  buildNoticeNoteTemplate,
-  buildNoticeTaskDraft,
-  buildTaskNoteTemplate,
-  type NoticeTaskDraft
-} from '@shared/notes'
-import { normalizePortalTargetUrl } from '@shared/portal-url'
-import {
-  buildRecentOpenedTaskContext,
-  resolveLastCompleteSyncAt,
-  resolveTopbarSyncIndicator,
-  type RecentOpenedTaskContext
-} from '@shared/sync-feedback'
+import { UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_STEP } from '@shared/constants'
+import { getCourseOfficialUrl } from '@shared/course-context'
+import type { NoticeTaskDraft } from '@shared/notes'
+import { resolveLastCompleteSyncAt, resolveTopbarSyncIndicator } from '@shared/sync-feedback'
 import {
   SyncController,
   type ManualSyncResult,
   type SyncCoordinatorSnapshot,
   type SyncRunResult
 } from '@shared/sync-controller'
-import { getTaskPortalAction, resolveTaskPortalOpenFeedback } from '@shared/task-state'
+import { useAccountMenu } from './hooks/useAccountMenu'
+import { useActivitiesAndScores } from './hooks/useActivitiesAndScores'
+import { usePortalAndDownloads } from './hooks/usePortalAndDownloads'
+import { useStudyNotesWorkflow } from './hooks/useStudyNotesWorkflow'
 import { useSyncScheduler } from './hooks/useSyncScheduler'
 import { Dashboard } from './pages/Dashboard'
 import { CourseWorkspace, type CourseWorkspaceTab } from './pages/CourseWorkspace'
@@ -80,9 +63,11 @@ import { Portal } from './pages/Portal'
 import { Settings } from './pages/Settings'
 import { TaskEditor } from './components/TaskEditor'
 import { TaskDetail } from './components/TaskDetail'
+import { HomeworkSubmissionModal } from './components/HomeworkSubmissionModal'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { LoginDialog } from './components/LoginDialog'
 import { CommandPalette } from './components/CommandPalette'
+import { TopbarAccountMenu, TopbarZoomMenu } from './components/TopbarMenus'
 import { hasOpenModal } from './components/modal-focus'
 import { ToastStack, type ToastItem, type ToastKind } from './components/ToastStack'
 import {
@@ -114,35 +99,50 @@ const ROUTE_TITLE: Record<NavigateTarget, string> = {
   settings: '设置'
 }
 
-function SidebarAccountAvatar({
-  src,
-  name
-}: {
-  src: string | null | undefined
-  name: string | null | undefined
-}): JSX.Element {
-  const [failed, setFailed] = useState(false)
-  useEffect(() => setFailed(false), [src])
-  if (src && !failed) {
-    return (
-      <img
-        className="sidebar-avatar"
-        src={src}
-        alt=""
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-      />
-    )
-  }
-  return <span className="sidebar-avatar fallback">{name?.trim().slice(0, 1) || '学'}</span>
+interface FocusableActivityLike {
+  id?: string | undefined
+  externalId?: string | undefined
+  activeId?: string | undefined
+  courseKey: string
+  title?: string | undefined
+  startAt?: string | null | undefined
+}
+
+function snapshotIdentity(snapshot: BootstrapData | null): string | null {
+  if (!snapshot) return null
+  const workspaceId = snapshot.appInfo.workspace.id
+  const accountId = snapshot.appInfo.workspace.accountId ?? ''
+  const studentId = snapshot.chaoxing.studentId ?? ''
+  if (!workspaceId && !accountId && !studentId) return null
+  return `${workspaceId}|${accountId}|${studentId}`
 }
 
 export default function App(): JSX.Element {
-  const [data, setData] = useState<BootstrapData | null>(null)
+  const [data, setDataState] = useState<BootstrapData | null>(null)
+  const dataRevisionRef = useRef(0)
+  const setData = useCallback<Dispatch<SetStateAction<BootstrapData | null>>>((updater) => {
+    dataRevisionRef.current += 1
+    setDataState(updater)
+  }, [])
   const [loading, setLoading] = useState(true)
   const [fatal, setFatal] = useState<string | null>(null)
   const [route, setRoute] = useState<NavigateTarget>('dashboard')
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
+  const [submissionModal, setSubmissionModal] = useState<{
+    taskId: string
+    initialImportNote?: StudyNote | null
+  } | null>(null)
+  const [portalStagedBanner, setPortalStagedBanner] = useState<{
+    taskId: string
+    taskTitle: string
+    message: string
+    cloudDraftSaved: boolean
+    uploadedCount: number
+    failedCount: number
+    tone?: 'success' | 'warning' | undefined
+    failedFiles?: Array<{ name: string; reason: string }> | undefined
+    warnings?: string[] | undefined
+  } | null>(null)
   const [editor, setEditor] = useState<{
     task: Task | null
     defaultCourseId?: string | null
@@ -159,56 +159,190 @@ export default function App(): JSX.Element {
     cancelling: false
   })
   const [maximized, setMaximized] = useState(false)
-  const [portalLaunch, setPortalLaunch] = useState<string | null>(null)
-  const [portalOverlayOpen, setPortalOverlayOpen] = useState(false)
-  const [credentialStatus, setCredentialStatus] = useState<ChaoxingCredentialStatus | null>(null)
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
-  const [accountBusy, setAccountBusy] = useState(false)
-  const [loginDialogOpen, setLoginDialogOpen] = useState(false)
-  const [loginAccountId, setLoginAccountId] = useState<string | null>(null)
-  const [loginAccountLabel, setLoginAccountLabel] = useState<string | null>(null)
-  const [quickUsername, setQuickUsername] = useState('')
-  const [quickPassword, setQuickPassword] = useState('')
-  const [showQuickPassword, setShowQuickPassword] = useState(false)
-  const [quickSaving, setQuickSaving] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false)
   const [courseFocusId, setCourseFocusId] = useState<string | null>(null)
   const [courseFocusTab, setCourseFocusTab] = useState<CourseWorkspaceTab | null>(null)
   const [courseFocusNoteId, setCourseFocusNoteId] = useState<string | null>(null)
+  const [courseFocusMaterialId, setCourseFocusMaterialId] = useState<string | null>(null)
+  const [courseFocusActivityId, setCourseFocusActivityId] = useState<string | null>(null)
   const [materialFocusCourseId, setMaterialFocusCourseId] = useState<string | null>(null)
   const [materialDownloadsOpen, setMaterialDownloadsOpen] = useState(false)
-  const [downloads, setDownloads] = useState<PortalDownload[]>([])
-  const [materialLocalFiles, setMaterialLocalFiles] = useState<MaterialLocalFile[]>([])
   const [taskFocusCourseId, setTaskFocusCourseId] = useState<string | null>(null)
+  const [focusedExamId, setFocusedExamId] = useState<string | null>(null)
+  const [focusedNoticeId, setFocusedNoticeId] = useState<string | null>(null)
   const [studyCourseId, setStudyCourseId] = useState<string | null>(null)
   const [studyFocusCourseId, setStudyFocusCourseId] = useState<string | null>(null)
   const [studyFocusChapterId, setStudyFocusChapterId] = useState<string | null>(null)
   const [noticeFocusCourseName, setNoticeFocusCourseName] = useState<string | null>(null)
   const [canGoBack, setCanGoBack] = useState(false)
+
   const routeHistoryRef = useRef<NavigateTarget[]>([])
   const mainScrollRef = useRef<HTMLDivElement | null>(null)
   const scrollPositionsRef = useRef<Partial<Record<NavigateTarget, number>>>({})
   const courseReturnFocusRef = useRef<string | null>(null)
-  const accountMenuRef = useRef<HTMLDivElement | null>(null)
   const zoomMenuRef = useRef<HTMLDivElement | null>(null)
   const toastSeq = useRef(0)
   const toastTimers = useRef<number[]>([])
   const dataRef = useRef<BootstrapData | null>(null)
   const routeRef = useRef<NavigateTarget>(route)
-  const loginDialogOpenRef = useRef(loginDialogOpen)
   const syncSuspendUntilRef = useRef(0)
-  const accountCheckRequestedRef = useRef(false)
-  const startupAutoLoginAttemptedRef = useRef(false)
-  const startupAutoLoginPendingRef = useRef(false)
   const pendingMissingFocusRef = useRef<string | null>(null)
   const verificationTimers = useRef<number[]>([])
-  const lastOpenedTaskRef = useRef<RecentOpenedTaskContext | null>(null)
+  const syncControllerRef = useRef<SyncController | null>(null)
+  const incrementalRefreshInFlightRef = useRef(false)
+  const incrementalRefreshQueuedRef = useRef(false)
   const api = window.studynext
 
   useEffect(() => {
     dataRef.current = data
   }, [data])
+
+  const dismissToast = useCallback((id: number): void => {
+    setToasts((current) => current.filter((toast) => toast.id !== id))
+  }, [])
+
+  const notify = useCallback((kind: ToastKind, message: string): void => {
+    const id = ++toastSeq.current
+    setToasts((current) => [...current.slice(-3), { id, kind, message }])
+    const timer = window.setTimeout(() => {
+      setToasts((current) => current.filter((toast) => toast.id !== id))
+    }, 5000)
+    toastTimers.current.push(timer)
+  }, [])
+
+  const openNewTaskEditor = useCallback(
+    (options?: {
+      defaultCourseId?: string | null
+      initialDraft?: NoticeTaskDraft | null
+    }): void => {
+      if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
+        notify('info', '当前为只读历史工作区，请先登录学习通进入独立工作区后再新建任务。')
+        return
+      }
+      setEditor({
+        task: null,
+        ...(options?.defaultCourseId !== undefined
+          ? { defaultCourseId: options.defaultCourseId }
+          : {}),
+        ...(options?.initialDraft !== undefined ? { initialDraft: options.initialDraft } : {})
+      })
+    },
+    [notify]
+  )
+
+  useEffect(() => {
+    const timers = toastTimers.current
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer)
+      for (const timer of verificationTimers.current) window.clearTimeout(timer)
+    }
+  }, [])
+
+  const refreshBootstrap = useCallback(async (): Promise<BootstrapData> => {
+    const requestRevision = ++dataRevisionRef.current
+    const next = await api.bootstrap()
+    // 只有在此期间没有更新的快照或本地修改发生时才覆盖，防止慢请求回卷界面状态。
+    if (requestRevision === dataRevisionRef.current) {
+      setDataState(next)
+    }
+    return next
+  }, [api])
+
+  const refreshBootstrapIncremental = useCallback(async (): Promise<void> => {
+    const startRevision = dataRevisionRef.current
+    const startIdentity = snapshotIdentity(dataRef.current)
+    const next = await api.bootstrap()
+    // 中途切片刷新期间若发生了正式刷新、切号或本地修改（收藏/缩放等），丢弃陈旧中间快照。
+    if (startRevision !== dataRevisionRef.current) return
+    if (startIdentity && snapshotIdentity(next) !== startIdentity) return
+    dataRevisionRef.current += 1
+    setDataState(next)
+  }, [api])
+
+  const handleBeforePortalOpen = useCallback(async (): Promise<void> => {
+    syncSuspendUntilRef.current = Date.now() + 60_000
+    await syncControllerRef.current?.cancelForPortalOpen()
+  }, [])
+
+  const {
+    downloads,
+    setDownloads,
+    materialLocalFiles,
+    portalLaunch,
+    setPortalLaunch,
+    portalOverlayOpen,
+    setPortalOverlayOpen,
+    portalOverlayOpenRef,
+    lastOpenedTaskRef,
+    refreshMaterialLocalFiles,
+    recordTrackedDownload,
+    closePortal,
+    openPortal,
+    handleLaunchHandled,
+    handleMaterialDownload,
+    handleDownloadAction,
+    openPortalUrlWithFeedback,
+    handlePreviewMaterial,
+    handleOpenTaskInPortal,
+    handleOpenChapterInPortal,
+    handleOpenResourceInPortal
+  } = usePortalAndDownloads({
+    api,
+    dataRef,
+    notify,
+    onBeforePortalOpen: handleBeforePortalOpen,
+    onCloseTaskDetail: () => setSelectedTaskId(null)
+  })
+
+  const {
+    credentialStatus,
+    accountMenuOpen,
+    setAccountMenuOpen,
+    accountBusy,
+    loginDialogOpen,
+    setLoginDialogOpen,
+    loginAccountId,
+    setLoginAccountId,
+    loginAccountLabel,
+    setLoginAccountLabel,
+    quickUsername,
+    setQuickUsername,
+    quickPassword,
+    setQuickPassword,
+    showQuickPassword,
+    setShowQuickPassword,
+    quickSaving,
+    accountMenuRef,
+    loginDialogOpenRef,
+    startupAutoLoginPendingRef,
+    refreshCredentialStatus,
+    handleSaveQuickAccount,
+    handleOpenChaoxingHome,
+    handleStartLogin,
+    handleSwitchAccount,
+    handleLoginAuthenticated
+  } = useAccountMenu({
+    api,
+    data,
+    setData,
+    commandOpen,
+    setAutoSyncError,
+    refreshBootstrap,
+    openPortal,
+    notify
+  })
+
+  const {
+    activitiesSnapshot,
+    activitiesLoading,
+    scoreOverviewByCourse,
+    scoreLoadingCourseId,
+    handleRefreshActivities,
+    handleToggleCourseActivityIgnored,
+    handleRefreshCourseScore,
+    handleExportScheduleIcs
+  } = useActivitiesAndScores({ api, notify })
 
   useEffect(() => {
     routeRef.current = route
@@ -218,11 +352,42 @@ export default function App(): JSX.Element {
       mainScrollRef.current.scrollTop = scrollPositionsRef.current[route] ?? 0
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [route])
+  }, [route, setAccountMenuOpen])
 
-  useEffect(() => {
-    loginDialogOpenRef.current = loginDialogOpen
-  }, [loginDialogOpen])
+  const navigate = useCallback(
+    (target: NavigateTarget): void => {
+      closePortal()
+      const current = routeRef.current
+      if (current && current !== target) {
+        scrollPositionsRef.current[current] = mainScrollRef.current?.scrollTop ?? 0
+        routeHistoryRef.current = [...routeHistoryRef.current.slice(-19), current]
+        setCanGoBack(true)
+      }
+      routeRef.current = target
+      setRoute(target)
+      setPortalLaunch(null)
+      if (target === 'courses') courseReturnFocusRef.current = null
+    },
+    [closePortal, setPortalLaunch]
+  )
+
+  const goBack = useCallback((): void => {
+    if (portalOverlayOpenRef.current) {
+      closePortal()
+      return
+    }
+    const previous = routeHistoryRef.current.pop()
+    if (!previous) return
+    scrollPositionsRef.current[routeRef.current] = mainScrollRef.current?.scrollTop ?? 0
+    routeRef.current = previous
+    setRoute(previous)
+    setCanGoBack(routeHistoryRef.current.length > 0)
+    setPortalLaunch(null)
+    if (previous === 'courses' && courseReturnFocusRef.current) {
+      setCourseFocusId(courseReturnFocusRef.current)
+      courseReturnFocusRef.current = null
+    }
+  }, [closePortal, portalOverlayOpenRef, setPortalLaunch])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -256,7 +421,7 @@ export default function App(): JSX.Element {
           }
           if (event.key.toLowerCase() === 'n') {
             event.preventDefault()
-            setEditor({ task: null })
+            openNewTaskEditor()
             return
           }
         }
@@ -298,155 +463,7 @@ export default function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [api])
-
-  const refreshCredentialStatus = useCallback(async (): Promise<void> => {
-    try {
-      setCredentialStatus(await api.chaoxing.credentialsStatus())
-    } catch {
-      // The account card is optional; a read failure must not block the app.
-    }
-  }, [api])
-
-  useEffect(() => {
-    void refreshCredentialStatus()
-  }, [refreshCredentialStatus])
-
-  const applyMaterialLocalFiles = useCallback((files: MaterialLocalFile[]): void => {
-    setMaterialLocalFiles((previous) => {
-      if (
-        previous.length === files.length &&
-        previous.every((item, index) => {
-          const next = files[index]
-          return (
-            next &&
-            item.materialId === next.materialId &&
-            item.courseId === next.courseId &&
-            item.downloadId === next.downloadId &&
-            item.savePath === next.savePath &&
-            item.fileSize === next.fileSize &&
-            item.downloadedAt === next.downloadedAt
-          )
-        })
-      ) {
-        return previous
-      }
-      return files
-    })
-  }, [])
-
-  const refreshMaterialLocalFiles = useCallback((): void => {
-    void api.materials
-      .localFiles()
-      .then((files) => {
-        applyMaterialLocalFiles(files)
-      })
-      .catch(() => {
-        // 本地资料索引是辅助信息，不应阻塞主流程。
-      })
-  }, [api, applyMaterialLocalFiles])
-
-  const recordTrackedDownload = useCallback((item: PortalDownload): void => {
-    setDownloads((previous) => [item, ...previous.filter((entry) => entry.id !== item.id)])
-  }, [])
-
-  useEffect(() => {
-    let alive = true
-    void api.portal
-      .downloads()
-      .then((items) => {
-        if (alive) setDownloads(items)
-      })
-      .catch(() => {
-        // 下载记录是辅助信息，不应阻塞应用启动。
-      })
-    void api.materials
-      .localFiles()
-      .then((files) => {
-        if (alive) applyMaterialLocalFiles(files)
-      })
-      .catch(() => undefined)
-    const unsubscribe = api.portal.onDownload((item) => {
-      if (alive) recordTrackedDownload(item)
-    })
-    const unsubscribeLocalFiles = api.materials.onLocalFilesChanged((files) => {
-      if (alive) applyMaterialLocalFiles(files)
-    })
-    const handleWindowFocus = (): void => {
-      if (!alive) return
-      void api.materials
-        .localFiles()
-        .then((files) => {
-          if (alive) applyMaterialLocalFiles(files)
-        })
-        .catch(() => undefined)
-    }
-    window.addEventListener('focus', handleWindowFocus)
-    return () => {
-      alive = false
-      unsubscribe()
-      unsubscribeLocalFiles()
-      window.removeEventListener('focus', handleWindowFocus)
-    }
-  }, [api, applyMaterialLocalFiles, recordTrackedDownload])
-
-  useEffect(() => {
-    if (startupAutoLoginAttemptedRef.current) return
-    if (!data || !credentialStatus?.saved) return
-    if (data.chaoxing.userDisconnected) return
-    if (data.chaoxing.authState !== 'logged_out' && data.chaoxing.authState !== 'expired') return
-    if (loginDialogOpen || accountBusy) return
-    startupAutoLoginAttemptedRef.current = true
-    startupAutoLoginPendingRef.current = true
-    let alive = true
-    void (async () => {
-      try {
-        const result = await api.chaoxing.autoLogin(undefined, undefined, true)
-        if (!alive || !result.ok) return
-        const next = await api.chaoxing.check()
-        if (alive) {
-          setAutoSyncError(null)
-          setData((previous) => (previous ? { ...previous, chaoxing: next } : previous))
-        }
-      } catch {
-        // A saved account can still be used from the account menu if silent login fails.
-      } finally {
-        startupAutoLoginPendingRef.current = false
-      }
-    })()
-    return () => {
-      alive = false
-    }
-  }, [api, accountBusy, credentialStatus?.saved, data, loginDialogOpen])
-
-  useEffect(() => {
-    if (!accountMenuOpen) {
-      setQuickUsername('')
-      setQuickPassword('')
-      setShowQuickPassword(false)
-    }
-  }, [accountMenuOpen])
-
-  useEffect(() => {
-    if (!accountMenuOpen) return
-    const onPointerDown = (event: MouseEvent): void => {
-      if (accountMenuRef.current && !accountMenuRef.current.contains(event.target as Node)) {
-        setAccountMenuOpen(false)
-      }
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || hasOpenModal() || commandOpen) return
-      event.preventDefault()
-      event.stopPropagation()
-      setAccountMenuOpen(false)
-    }
-    document.addEventListener('mousedown', onPointerDown)
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown)
-      document.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [accountMenuOpen, commandOpen])
+  }, [api, navigate, openNewTaskEditor, setData])
 
   useEffect(() => {
     if (!zoomMenuOpen) return
@@ -469,99 +486,12 @@ export default function App(): JSX.Element {
     }
   }, [zoomMenuOpen, commandOpen])
 
-  useEffect(() => {
-    if (
-      !data ||
-      data.chaoxing.authState !== 'authenticated' ||
-      data.chaoxing.studentId ||
-      accountCheckRequestedRef.current
-    ) {
-      return
-    }
-    accountCheckRequestedRef.current = true
-    let alive = true
-    void api.chaoxing
-      .check()
-      .then((next) => {
-        if (alive) setData((previous) => (previous ? { ...previous, chaoxing: next } : previous))
-      })
-      .catch(() => undefined)
-    return () => {
-      alive = false
-    }
-  }, [api, data])
-
-  const dismissToast = useCallback((id: number): void => {
-    setToasts((current) => current.filter((toast) => toast.id !== id))
-  }, [])
-
-  const notify = useCallback((kind: ToastKind, message: string): void => {
-    const id = ++toastSeq.current
-    setToasts((current) => [...current.slice(-3), { id, kind, message }])
-    const timer = window.setTimeout(() => {
-      setToasts((current) => current.filter((toast) => toast.id !== id))
-    }, 5000)
-    toastTimers.current.push(timer)
-  }, [])
-
-  const handleSaveQuickAccount = useCallback(async (): Promise<void> => {
-    if (quickSaving) return
-    if (!quickUsername.trim() || !quickPassword) {
-      notify('error', '请输入学习通账号和密码')
-      return
-    }
-    setQuickSaving(true)
-    try {
-      const status = await api.chaoxing.saveCredentials({
-        username: quickUsername.trim(),
-        password: quickPassword
-      })
-      setCredentialStatus(status)
-      setQuickUsername('')
-      setQuickPassword('')
-      const saved = status.accounts.find(
-        (account) => account.username.toLowerCase() === quickUsername.trim().toLowerCase()
-      )
-      if (saved) {
-        setLoginAccountId(saved.id)
-        setLoginAccountLabel(saved.displayName || saved.username)
-        setAccountMenuOpen(false)
-        setLoginDialogOpen(true)
-      }
-      notify('success', '账号已保存，正在尝试自动登录')
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setQuickSaving(false)
-    }
-  }, [api, notify, quickPassword, quickSaving, quickUsername])
-
-  useEffect(() => {
-    const timers = toastTimers.current
-    return () => {
-      for (const timer of timers) window.clearTimeout(timer)
-      for (const timer of verificationTimers.current) window.clearTimeout(timer)
-    }
-  }, [])
-
-  const refreshBootstrap = useCallback(async (): Promise<BootstrapData> => {
-    const next = await api.bootstrap()
-    setData(next)
-    return next
-  }, [api])
-
   const handleSessionCleared = useCallback(async (): Promise<void> => {
     // 主动清会话后立即阻断自动调度，避免在 bootstrap 返回前又用旧身份拉起操作。
     syncSuspendUntilRef.current = Date.now() + 60_000
     await refreshBootstrap()
   }, [refreshBootstrap])
 
-  const portalOverlayOpenRef = useRef(portalOverlayOpen)
-  useEffect(() => {
-    portalOverlayOpenRef.current = portalOverlayOpen
-  }, [portalOverlayOpen])
-
-  const syncControllerRef = useRef<SyncController | null>(null)
   if (!syncControllerRef.current) {
     syncControllerRef.current = new SyncController({
       api: {
@@ -610,6 +540,36 @@ export default function App(): JSX.Element {
     })
   }, [api])
 
+  // 同步中途的切片落库信号：静默刷新 bootstrap（不动 loading，界面不闪骨架屏）。
+  // 单飞 + 尾随合并：任何时刻最多一个 bootstrap() 在途，期间的信号合并成一次补刷；
+  // 中间刷新的瞬时错误静默忽略，最终同步完成仍会走原有的正式刷新。
+  useEffect(() => {
+    let mounted = true
+    const runCoalescedRefresh = (): void => {
+      if (incrementalRefreshInFlightRef.current) {
+        incrementalRefreshQueuedRef.current = true
+        return
+      }
+      incrementalRefreshInFlightRef.current = true
+      void refreshBootstrapIncremental()
+        .catch(() => undefined)
+        .finally(() => {
+          incrementalRefreshInFlightRef.current = false
+          if (!mounted || !incrementalRefreshQueuedRef.current) return
+          incrementalRefreshQueuedRef.current = false
+          runCoalescedRefresh()
+        })
+    }
+    // 旧版 preload 或最小测试 mock 可能没有该订阅：可选链保证不会崩。
+    const unsubscribe = api.chaoxing.onSyncDataUpdated?.(() => {
+      runCoalescedRefresh()
+    })
+    return () => {
+      mounted = false
+      unsubscribe?.()
+    }
+  }, [api, refreshBootstrapIncremental])
+
   useEffect(() => {
     return api.chaoxing.onAvatarUpdated((event) => {
       setData((previous) => {
@@ -620,7 +580,7 @@ export default function App(): JSX.Element {
         }
       })
     })
-  }, [api])
+  }, [api, setData])
 
   const runAutoSync = useCallback(
     (reason: 'startup' | 'interval' | 'resume'): Promise<boolean> =>
@@ -666,7 +626,7 @@ export default function App(): JSX.Element {
     return () => {
       alive = false
     }
-  }, [api])
+  }, [api, setData])
 
   useEffect(() => {
     const unsubNavigate = api.app.onNavigate((target) => {
@@ -696,7 +656,7 @@ export default function App(): JSX.Element {
       unsubFocus()
       unsubMaximized()
     }
-  }, [api, notify])
+  }, [api, notify, setPortalLaunch])
 
   useEffect(() => {
     const taskId = pendingMissingFocusRef.current
@@ -712,9 +672,16 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     return api.portal.onSubmitDetected((event) => {
+      setPortalStagedBanner(null)
       void syncControllerRef.current?.handleSubmitDetected(event)
     })
   }, [api])
+
+  useEffect(() => {
+    if (!portalOverlayOpen) {
+      setPortalStagedBanner(null)
+    }
+  }, [portalOverlayOpen])
 
   const theme = data?.settings.theme
   useEffect(() => {
@@ -734,154 +701,39 @@ export default function App(): JSX.Element {
     if (!data.tasks.some((task) => task.id === selectedTaskId)) setSelectedTaskId(null)
   }, [data, selectedTaskId])
 
-  const selectedTask = selectedTaskId
-    ? (data?.tasks.find((task) => task.id === selectedTaskId) ?? null)
-    : null
-  const selectedCourse = selectedTask?.courseId
-    ? (data?.courses.find((course) => course.id === selectedTask.courseId) ?? null)
-    : null
-
-  const openCount =
-    data?.tasks.filter(
-      (task) =>
-        task.status === 'todo' &&
-        task.platformStatusKind !== 'pending_review' &&
-        task.platformStatusKind !== 'submitted' &&
-        task.platformStatusKind !== 'reviewed' &&
-        task.platformStatusKind !== 'done'
-    ).length ?? 0
-
-  const accountAuthenticated = data?.chaoxing.authState === 'authenticated'
-  const accountName = data?.chaoxing.displayName?.trim() || '学习通账号'
-  const accountSchool = data?.chaoxing.school?.trim() || '未连接学习通'
-  const accountId = data?.chaoxing.studentId?.trim() || null
-  const hasSavedAccounts = (credentialStatus?.accounts.length ?? 0) > 0
-
-  const closePortal = useCallback((): void => {
-    if (!portalOverlayOpenRef.current) return
-    setPortalOverlayOpen(false)
-    setPortalLaunch(null)
-    void api.portal.hide().catch(() => undefined)
-  }, [api.portal])
-
-  const navigate = useCallback(
-    (target: NavigateTarget): void => {
-      closePortal()
-      const current = routeRef.current
-      if (current && current !== target) {
-        scrollPositionsRef.current[current] = mainScrollRef.current?.scrollTop ?? 0
-        routeHistoryRef.current = [...routeHistoryRef.current.slice(-19), current]
-        setCanGoBack(true)
+  const {
+    handleCreateNote,
+    handleUpdateNote,
+    handleDeleteNote,
+    handleExportNoteMarkdown,
+    focusNoteInWorkspace,
+    handleOpenChapterNote,
+    handleOpenMaterialNote,
+    handleCreateTaskNote,
+    handleOpenExamReviewNote,
+    handleCreateTaskFromNotice,
+    handleSaveNoticeAsNote,
+    handlePaletteCreateNote
+  } = useStudyNotesWorkflow({
+    api,
+    dataRef,
+    setData,
+    studyCourseId,
+    notify,
+    onFocusNote: (targetCourseId, noteId) => {
+      if (targetCourseId) {
+        setStudyCourseId(targetCourseId)
+        setCourseFocusId(targetCourseId)
       }
-      routeRef.current = target
-      setRoute(target)
-      setPortalLaunch(null)
-      if (target === 'courses') courseReturnFocusRef.current = null
+      setCourseFocusTab('notes')
+      setCourseFocusNoteId(noteId)
+      setSelectedTaskId(null)
+      navigate('courses')
     },
-    [closePortal]
-  )
-
-  const goBack = useCallback((): void => {
-    if (portalOverlayOpenRef.current) {
-      closePortal()
-      return
+    onOpenNoticeTaskEditor: (draft) => {
+      openNewTaskEditor({ defaultCourseId: draft.courseId, initialDraft: draft })
     }
-    const previous = routeHistoryRef.current.pop()
-    if (!previous) return
-    scrollPositionsRef.current[routeRef.current] = mainScrollRef.current?.scrollTop ?? 0
-    routeRef.current = previous
-    setRoute(previous)
-    setCanGoBack(routeHistoryRef.current.length > 0)
-    setPortalLaunch(null)
-    if (previous === 'courses' && courseReturnFocusRef.current) {
-      setCourseFocusId(courseReturnFocusRef.current)
-      courseReturnFocusRef.current = null
-    }
-  }, [closePortal])
-
-  const openPortal = useCallback((entryId: string): void => {
-    syncSuspendUntilRef.current = Date.now() + 60_000
-    void syncControllerRef.current?.cancelForPortalOpen()
-    setPortalLaunch(entryId)
-    setPortalOverlayOpen(true)
-  }, [])
-
-  const handleOpenChaoxingHome = useCallback(async (): Promise<void> => {
-    if (accountBusy) return
-    setAccountBusy(true)
-    setAccountMenuOpen(false)
-    try {
-      openPortal('entry-home')
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setAccountBusy(false)
-    }
-  }, [accountBusy, notify, openPortal])
-
-  const handleStartLogin = useCallback(
-    async (forceClear = false, accountId: string | null = null): Promise<void> => {
-      if (accountBusy) return
-      setAccountBusy(true)
-      try {
-        if (forceClear) await api.portal.clearSession()
-        const account = accountId
-          ? (credentialStatus?.accounts.find((item) => item.id === accountId) ?? null)
-          : null
-        setLoginAccountId(account?.id ?? null)
-        setLoginAccountLabel(account ? account.displayName || account.username : null)
-        setAccountMenuOpen(false)
-        setLoginDialogOpen(true)
-      } catch (error) {
-        notify('error', errorMessage(error))
-      } finally {
-        setAccountBusy(false)
-      }
-    },
-    [accountBusy, api, credentialStatus, notify]
-  )
-
-  const handleSwitchAccount = useCallback(
-    async (accountId: string): Promise<void> => {
-      if (accountBusy) return
-      setAccountBusy(true)
-      try {
-        const status = await api.chaoxing.switchAccount(accountId)
-        setCredentialStatus(status)
-        const account = status.accounts.find((item) => item.id === accountId) ?? null
-        setLoginAccountId(accountId)
-        setLoginAccountLabel(account ? account.displayName || account.username : null)
-        setAccountMenuOpen(false)
-        await refreshBootstrap()
-        setLoginDialogOpen(true)
-        notify('info', '已切换学习通账号，请完成登录。')
-      } catch (error) {
-        notify('error', errorMessage(error))
-      } finally {
-        setAccountBusy(false)
-      }
-    },
-    [accountBusy, api, notify, refreshBootstrap]
-  )
-
-  const handleLoginAuthenticated = useCallback(async (): Promise<void> => {
-    setLoginDialogOpen(false)
-    setLoginAccountId(null)
-    setLoginAccountLabel(null)
-    setAutoSyncError(null)
-    try {
-      const status = await api.chaoxing.check()
-      setData((current) => (current ? { ...current, chaoxing: status } : current))
-      await refreshBootstrap()
-      notify('success', '学习通登录成功，账号信息已刷新。')
-    } catch (error) {
-      notify('error', errorMessage(error))
-    }
-  }, [api, notify, refreshBootstrap])
-
-  const handleLaunchHandled = useCallback((): void => {
-    setPortalLaunch(null)
-  }, [])
+  })
 
   const handleToggleTask = async (task: Task): Promise<void> => {
     if (task.source === 'chaoxing') {
@@ -1009,6 +861,8 @@ export default function App(): JSX.Element {
     setRoute('dashboard')
     setSelectedTaskId(null)
     setEditor(null)
+    setSubmissionModal(null)
+    setPortalStagedBanner(null)
   }
 
   const handleSyncRun = async (options?: { silent?: boolean }): Promise<SyncRunResult> => {
@@ -1039,156 +893,6 @@ export default function App(): JSX.Element {
     await syncControllerRef.current!.runCourseRetry(course)
   }
 
-  const handleMaterialDownload = (material: Material): void => {
-    notify('info', `正在发起下载 ${material.name}`)
-    // 下载完成前 IPC 不会返回；保留在当前课程资料视图中并用行内进度与左侧下载角标反馈。
-    void api.materials.download(material.id).catch((error: unknown) => {
-      notify('error', errorMessage(error))
-    })
-  }
-
-  const handleDownloadAction = async (
-    label: string,
-    action: () => Promise<void>
-  ): Promise<void> => {
-    try {
-      await action()
-      notify('success', label)
-    } catch (error) {
-      notify('error', errorMessage(error))
-    }
-  }
-
-  const openPortalUrlWithFeedback = async (
-    rawUrl: string,
-    successMessage: string,
-    loginMessage = '学习通登录状态已失效，已跳转至登录页；请先完成登录'
-  ): Promise<void> => {
-    const safeUrl = normalizePortalTargetUrl(rawUrl)
-    if (!safeUrl) {
-      notify('error', '该链接不属于学习通官方域名，无法在应用内打开')
-      return
-    }
-    try {
-      syncSuspendUntilRef.current = Date.now() + 60_000
-      await syncControllerRef.current?.cancelForPortalOpen()
-      setPortalLaunch(null)
-      setPortalOverlayOpen(true)
-      await new Promise((resolve) => setTimeout(resolve, 300))
-      await api.portal.openUrl(safeUrl)
-      const state = await api.portal.state()
-      const feedback = resolveTaskPortalOpenFeedback('course', state)
-      if (feedback.status === 'error') {
-        throw new Error(feedback.message)
-      }
-      notify('info', feedback.status === 'login_required' ? loginMessage : successMessage)
-    } catch (error) {
-      setPortalOverlayOpen(false)
-      void api.portal.hide().catch(() => undefined)
-      notify('error', errorMessage(error))
-    }
-  }
-
-  const handlePreviewMaterial = async (material: Material): Promise<void> => {
-    const target = materialTarget(material)
-    if (!target) {
-      notify('info', '该资料没有可预览的地址，请从官方页面打开。')
-      return
-    }
-    const previewKind = materialPreviewKind(material)
-    if (previewKind === 'external' && !normalizePortalTargetUrl(target)) {
-      try {
-        await api.app.openExternal(target)
-        notify('info', '已在系统浏览器中打开该链接')
-      } catch (error) {
-        notify('error', errorMessage(error))
-      }
-      return
-    }
-    await openPortalUrlWithFeedback(
-      target,
-      previewKind === 'external'
-        ? '已在学习通官方页面打开该文件。'
-        : '已打开资料预览；若浏览器不支持该文件类型，请下载后打开。',
-      '学习通登录状态已失效，已跳转至登录页；请先登录后再查看资料'
-    )
-  }
-
-  const handleOpenTaskInPortal = async (task: Task, course?: Course | null): Promise<void> => {
-    const effectiveCourse =
-      course ??
-      (task.courseId ? (data?.courses.find((item) => item.id === task.courseId) ?? null) : null)
-    const action = getTaskPortalAction(task, effectiveCourse)
-    if (!action.target || action.kind === 'unavailable') {
-      notify('info', action.title)
-      return
-    }
-    lastOpenedTaskRef.current = buildRecentOpenedTaskContext(task, effectiveCourse)
-    try {
-      setSelectedTaskId(null)
-      syncSuspendUntilRef.current = Date.now() + 60_000
-      await syncControllerRef.current?.cancelForPortalOpen()
-      setPortalLaunch(null)
-      setPortalOverlayOpen(true)
-      await new Promise((resolve) => setTimeout(resolve, 300))
-      await api.portal.openUrl(action.target.url)
-      const state = await api.portal.state()
-      const feedback = resolveTaskPortalOpenFeedback(action.kind, state)
-      if (feedback.status === 'error') {
-        throw new Error(feedback.message)
-      }
-      notify('info', feedback.message)
-    } catch (error) {
-      setPortalOverlayOpen(false)
-      void api.portal.hide().catch(() => undefined)
-      notify('error', errorMessage(error))
-    }
-  }
-
-  const handleOpenChapterInPortal = async (course: Course, chapter: Chapter): Promise<void> => {
-    const target = getChapterOfficialUrl(course, chapter)
-    if (!target) {
-      notify('error', '该章节没有可用的学习通页面地址，请先同步课程')
-      return
-    }
-    await openPortalUrlWithFeedback(
-      target,
-      '已在学习通打开章节页面',
-      '学习通登录状态已失效，已跳转至登录页；请先登录后再继续学习'
-    )
-  }
-
-  const handleOpenResourceInPortal = async (resource: ChapterResource): Promise<void> => {
-    const extension = resource.type?.startsWith('.')
-      ? resource.type
-      : resource.type
-        ? `.${resource.type}`
-        : (resource.name.match(/\.[^.]+$/)?.[0] ?? '')
-    const target =
-      resource.url ??
-      (resource.objectId && extension
-        ? `https://p.ananas.chaoxing.com/star3/origin/${resource.objectId}${extension}`
-        : null)
-    if (!target) {
-      notify('info', '平台只返回了文件信息，没有可打开的下载地址')
-      return
-    }
-    if (!normalizePortalTargetUrl(target)) {
-      try {
-        await api.app.openExternal(target)
-        notify('info', `已在系统浏览器中打开 ${resource.name}`)
-      } catch (error) {
-        notify('error', errorMessage(error))
-      }
-      return
-    }
-    await openPortalUrlWithFeedback(
-      target,
-      `已在应用内打开 ${resource.name}`,
-      '学习通登录状态已失效，已跳转至登录页；请先登录后再查看章节附件'
-    )
-  }
-
   const handlePaletteCourse = (course: Course): void => {
     setStudyCourseId(course.id)
     setCourseFocusId(course.id)
@@ -1200,202 +904,57 @@ export default function App(): JSX.Element {
     setStudyCourseId(material.courseId)
     setCourseFocusId(material.courseId)
     setCourseFocusTab('materials')
+    setCourseFocusMaterialId(material.id)
     navigate('courses')
+  }
+
+  const handlePaletteExam = (exam: Exam): void => {
+    setFocusedExamId(exam.id)
+    navigate('exams')
   }
 
   const handlePaletteNotice = (notice: AppNotice): void => {
-    if (notice.url) {
-      void window.studynext.app.openExternal(notice.url)
-      return
-    }
+    setFocusedNoticeId(notice.id)
     navigate('notices')
   }
 
-  const handleCreateNote = async (input: StudyNoteUpsertInput): Promise<StudyNote> => {
-    const created = await api.notes.create(input)
-    setData((current) =>
-      current ? { ...current, studyNotes: [created, ...current.studyNotes] } : current
+  const resolveCourseByActivityKey = (courseKey: string): Course | null => {
+    const courses = dataRef.current?.courses ?? []
+    return (
+      courses.find((course) => {
+        if (course.externalId === courseKey) return true
+        const [courseId, clazzId] = courseKey.split(':')
+        return (
+          course.externalId?.split(':')[0] === courseId &&
+          (course.clazzId === clazzId || course.externalId?.split(':')[1] === clazzId)
+        )
+      }) ?? null
     )
-    notify('success', `已创建笔记「${created.title}」`)
-    return created
   }
 
-  const handleUpdateNote = async (id: string, input: StudyNoteUpsertInput): Promise<StudyNote> => {
-    const updated = await api.notes.update(id, input)
-    setData((current) =>
-      current
-        ? {
-            ...current,
-            studyNotes: current.studyNotes.map((note) => (note.id === updated.id ? updated : note))
-          }
-        : current
-    )
-    return updated
-  }
-
-  const handleDeleteNote = async (id: string): Promise<void> => {
-    await api.notes.remove(id)
-    setData((current) =>
-      current
-        ? { ...current, studyNotes: current.studyNotes.filter((note) => note.id !== id) }
-        : current
-    )
-    notify('success', '学习笔记已删除')
-  }
-
-  const handleExportNoteMarkdown = async (
-    suggestedName: string,
-    content: string
-  ): Promise<void> => {
-    try {
-      const result = await api.notes.exportMarkdown({ suggestedName, content })
-      if (result.saved && result.filePath) {
-        notify('success', `已导出 Markdown：${result.filePath}`)
-      }
-    } catch (error) {
-      notify('error', errorMessage(error))
+  const handleOpenCourseByActivityKey = (courseKey: string): void => {
+    const target = resolveCourseByActivityKey(courseKey)
+    if (target) {
+      setStudyCourseId(target.id)
+      setCourseFocusId(target.id)
+      setCourseFocusTab('activities')
     }
-  }
-
-  const focusNoteInWorkspace = (note: StudyNote): void => {
-    const targetCourseId = note.courseId ?? dataRef.current?.courses[0]?.id ?? null
-    if (targetCourseId) {
-      setStudyCourseId(targetCourseId)
-      setCourseFocusId(targetCourseId)
-    }
-    setCourseFocusTab('notes')
-    setCourseFocusNoteId(note.id)
-    setSelectedTaskId(null)
     navigate('courses')
   }
 
-  const handleOpenChapterNote = (
-    course: Course,
-    chapter: Chapter,
-    chapterPoints: StudyPoint[]
-  ): void => {
-    const existing = dataRef.current?.studyNotes.find(
-      (note) => note.courseId === course.id && note.chapterId === chapter.id
-    )
-    if (existing) {
-      focusNoteInWorkspace(existing)
-      return
+  const handleOpenActivity = (activity: FocusableActivityLike): void => {
+    const target = resolveCourseByActivityKey(activity.courseKey)
+    const activityKey =
+      activity.id ??
+      activity.externalId ??
+      `${activity.courseKey}:${activity.activeId ?? activity.title ?? ''}:${activity.startAt ?? ''}`
+    if (target) {
+      setStudyCourseId(target.id)
+      setCourseFocusId(target.id)
+      setCourseFocusTab('activities')
+      setCourseFocusActivityId(activityKey)
     }
-    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
-      notify('info', '当前为只读历史工作区，无法新建学习笔记。')
-      return
-    }
-    const template = buildChapterNoteTemplate(course, chapter, chapterPoints)
-    void handleCreateNote(template)
-      .then((created) => focusNoteInWorkspace(created))
-      .catch((error: unknown) => notify('error', errorMessage(error)))
-  }
-
-  const handleOpenMaterialNote = (course: Course, material: Material): void => {
-    const existing = dataRef.current?.studyNotes.find(
-      (note) => note.courseId === course.id && note.materialId === material.id
-    )
-    if (existing) {
-      focusNoteInWorkspace(existing)
-      return
-    }
-    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
-      notify('info', '当前为只读历史工作区，无法新建学习笔记。')
-      return
-    }
-    const template = buildMaterialNoteTemplate(material, course)
-    void handleCreateNote(template)
-      .then((created) => focusNoteInWorkspace(created))
-      .catch((error: unknown) => notify('error', errorMessage(error)))
-  }
-
-  const handleCreateTaskNote = (task: Task): void => {
-    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
-      notify('info', '当前为只读历史工作区，无法新建学习笔记。')
-      return
-    }
-    const fallbackCourse = dataRef.current?.courses[0] ?? null
-    const linkedCourse = task.courseId
-      ? (dataRef.current?.courses.find((course) => course.id === task.courseId) ?? null)
-      : null
-    const template = buildTaskNoteTemplate(task, linkedCourse)
-    const normalizedTemplate: StudyNoteUpsertInput = {
-      ...template,
-      courseId: linkedCourse?.id ?? fallbackCourse?.id ?? null
-    }
-    void handleCreateNote(normalizedTemplate)
-      .then((created) => focusNoteInWorkspace(created))
-      .catch((error: unknown) => notify('error', errorMessage(error)))
-  }
-
-  const handleOpenExamReviewNote = (exam: Exam, course: Course | null): void => {
-    const existing = dataRef.current?.studyNotes.find((note) => note.examId === exam.id)
-    if (existing) {
-      focusNoteInWorkspace(existing)
-      return
-    }
-    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
-      notify('info', '当前为只读历史工作区，无法新建备考笔记。')
-      return
-    }
-    const targetCourse = course ?? dataRef.current?.courses[0] ?? null
-    const template = buildExamReviewTemplate(exam, targetCourse, dataRef.current?.chapters ?? [])
-    void handleCreateNote(template)
-      .then((created) => focusNoteInWorkspace(created))
-      .catch((error: unknown) => notify('error', errorMessage(error)))
-  }
-
-  const handleCreateTaskFromNotice = (notice: AppNotice, course: Course | null): void => {
-    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
-      notify('info', '当前为只读历史工作区，无法创建任务。')
-      return
-    }
-    const draft = buildNoticeTaskDraft(notice, course)
-    setEditor({ task: null, defaultCourseId: draft.courseId, initialDraft: draft })
-  }
-
-  const handleSaveNoticeAsNote = (notice: AppNotice, course: Course | null): void => {
-    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
-      notify('info', '当前为只读历史工作区，无法保存学习笔记。')
-      return
-    }
-    const targetCourse = course ?? dataRef.current?.courses[0] ?? null
-    const template = buildNoticeNoteTemplate(notice, targetCourse)
-    void handleCreateNote(template)
-      .then((created) => focusNoteInWorkspace(created))
-      .catch((error: unknown) => notify('error', errorMessage(error)))
-  }
-
-  const handlePaletteCreateNote = (): void => {
-    const targetCourse =
-      (studyCourseId
-        ? dataRef.current?.courses.find((course) => course.id === studyCourseId)
-        : null) ??
-      dataRef.current?.courses[0] ??
-      null
-    if (!targetCourse) {
-      notify('info', '请先同步或导入课程后再新建课程笔记')
-      return
-    }
-    if (dataRef.current?.appInfo.workspace.mode === 'readonly') {
-      notify('info', '当前为只读历史工作区，无法新建学习笔记。')
-      return
-    }
-    const nowLabel = new Intl.DateTimeFormat('zh-CN', {
-      month: 'numeric',
-      day: 'numeric'
-    }).format(new Date())
-    void handleCreateNote({
-      courseId: targetCourse.id,
-      title: `${nowLabel} 课堂笔记`,
-      content: `# ${targetCourse.name} · ${nowLabel} 课堂笔记\n\n## 核心要点\n\n- \n\n## 待复习问题\n\n- [ ] `,
-      kind: 'lecture',
-      tags: ['课堂笔记'],
-      pinned: false,
-      reviewState: 'none'
-    })
-      .then((created) => focusNoteInWorkspace(created))
-      .catch((error: unknown) => notify('error', errorMessage(error)))
+    navigate('courses')
   }
 
   const handlePaletteTheme = (): void => {
@@ -1439,7 +998,27 @@ export default function App(): JSX.Element {
     )
   }
 
-  const chaoxingConnected = data.chaoxing.authState === 'authenticated'
+  const selectedTask = selectedTaskId
+    ? (data.tasks.find((task) => task.id === selectedTaskId) ?? null)
+    : null
+  const selectedCourse = selectedTask?.courseId
+    ? (data.courses.find((course) => course.id === selectedTask.courseId) ?? null)
+    : null
+
+  const openCount = data.tasks.filter(
+    (task) =>
+      task.status === 'todo' &&
+      task.platformStatusKind !== 'pending_review' &&
+      task.platformStatusKind !== 'submitted' &&
+      task.platformStatusKind !== 'reviewed' &&
+      task.platformStatusKind !== 'done'
+  ).length
+
+  const accountAuthenticated = data.chaoxing.authState === 'authenticated'
+  const accountName = data.chaoxing.displayName?.trim() || '学习通账号'
+  const accountSchool = data.chaoxing.school?.trim() || '未连接学习通'
+  const accountId = data.chaoxing.studentId?.trim() || null
+  const chaoxingConnected = accountAuthenticated
   const syncProgress = syncSnapshot.progress
   const cancellingSync = syncSnapshot.cancelling
   const isSyncingNow = syncSnapshot.isSyncing || data.syncStatus.state === 'syncing'
@@ -1463,6 +1042,15 @@ export default function App(): JSX.Element {
   const isCourseRoute = route === 'courses' || route === 'study' || route === 'materials'
   const isTasksRoute = route === 'tasks' || route === 'records' || route === 'exams'
   const isWorkspaceReadOnly = data.appInfo.workspace.mode === 'readonly'
+  const portalSuspended =
+    commandOpen ||
+    accountMenuOpen ||
+    zoomMenuOpen ||
+    Boolean(editor) ||
+    Boolean(selectedTask) ||
+    Boolean(submissionModal) ||
+    Boolean(confirmTask) ||
+    loginDialogOpen
   const noteCountByExamId = new Map<string, number>()
   for (const note of data.studyNotes) {
     if (!note.examId) continue
@@ -1470,6 +1058,15 @@ export default function App(): JSX.Element {
   }
   const selectedTaskLinkedNotes = selectedTask
     ? data.studyNotes.filter((note) => note.taskId === selectedTask.id)
+    : []
+  const submissionTask = submissionModal
+    ? (data.tasks.find((task) => task.id === submissionModal.taskId) ?? null)
+    : null
+  const submissionCourse = submissionTask?.courseId
+    ? (data.courses.find((course) => course.id === submissionTask.courseId) ?? null)
+    : null
+  const submissionLinkedNotes = submissionTask
+    ? data.studyNotes.filter((note) => note.taskId === submissionTask.id)
     : []
   const activePrimaryNav: NavigateTarget | null =
     route === 'dashboard' || route === 'calendar'
@@ -1497,19 +1094,33 @@ export default function App(): JSX.Element {
         exams={data.exams}
         studyNotes={data.studyNotes}
         notices={data.notices}
+        activitiesSnapshot={activitiesSnapshot}
+        activitiesLoading={activitiesLoading}
+        readOnly={isWorkspaceReadOnly}
         syncStatus={effectiveSyncStatus}
         chaoxing={data.chaoxing}
         autoSyncError={autoSyncError}
         autoRefreshMinutes={data.settings.autoRefreshMinutes}
         weekStartsOn={data.settings.calendarWeekStartsOn}
+        scheduleAdjustments={data.settings.scheduleAdjustments}
         onOpenTask={(task) => setSelectedTaskId(task.id)}
         onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
         onOpenCourse={handlePaletteCourse}
+        onOpenCourseByKey={handleOpenCourseByActivityKey}
+        onOpenActivity={handleOpenActivity}
         onOpenNote={focusNoteInWorkspace}
         onToggleTask={(task) => void handleToggleTask(task)}
-        onCreateTask={() => setEditor({ task: null })}
+        onCreateTask={() => openNewTaskEditor()}
         onQuickSync={handleTopSync}
+        onRefreshActivities={() => void handleRefreshActivities()}
+        onOpenActivityOfficial={(url) =>
+          void openPortalUrlWithFeedback(url, '已在官方页面打开课堂活动')
+        }
+        onExportScheduleIcs={() => void handleExportScheduleIcs()}
         onConnectChaoxing={() => void handleStartLogin(true)}
+        onLoadDemoData={() =>
+          void handleResetDemo().catch((error: unknown) => notify('error', errorMessage(error)))
+        }
         onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
         onNavigate={navigate}
       />
@@ -1525,6 +1136,9 @@ export default function App(): JSX.Element {
         notices={data.notices}
         downloads={downloads}
         readOnly={isWorkspaceReadOnly}
+        authenticated={chaoxingConnected}
+        onConnectChaoxing={() => void handleStartLogin(true)}
+        onQuickSync={handleTopSync}
         localFiles={materialLocalFiles}
         onOpenLocalMaterial={(materialId) =>
           void handleDownloadAction('已打开文件', () => api.materials.openLocal(materialId))
@@ -1540,6 +1154,8 @@ export default function App(): JSX.Element {
         focusChapterId={studyFocusChapterId}
         focusTab={courseFocusTab ?? (route === 'materials' ? 'materials' : null)}
         focusNoteId={courseFocusNoteId}
+        focusMaterialId={courseFocusMaterialId}
+        focusActivityId={courseFocusActivityId}
         onFocusHandled={() => {
           setCourseFocusId(null)
           setStudyFocusCourseId(null)
@@ -1548,6 +1164,8 @@ export default function App(): JSX.Element {
         onFocusChapterHandled={() => setStudyFocusChapterId(null)}
         onFocusTabHandled={() => setCourseFocusTab(null)}
         onFocusNoteHandled={() => setCourseFocusNoteId(null)}
+        onFocusMaterialHandled={() => setCourseFocusMaterialId(null)}
+        onFocusActivityHandled={() => setCourseFocusActivityId(null)}
         downloadPanelOpen={materialDownloadsOpen}
         onDownloadPanelHandled={() => setMaterialDownloadsOpen(false)}
         onToggleFavorite={(course) => handleToggleFavorite(course.id, course.favorite)}
@@ -1606,7 +1224,7 @@ export default function App(): JSX.Element {
             setDownloads((previous) => previous.filter((item) => item.state === 'progressing'))
           })
         }
-        onCreateTaskForCourse={(courseId) => setEditor({ task: null, defaultCourseId: courseId })}
+        onCreateTaskForCourse={(courseId) => openNewTaskEditor({ defaultCourseId: courseId })}
         onCreateNote={handleCreateNote}
         onUpdateNote={handleUpdateNote}
         onDeleteNote={handleDeleteNote}
@@ -1614,10 +1232,22 @@ export default function App(): JSX.Element {
         onOpenChapterNote={handleOpenChapterNote}
         onOpenMaterialNote={handleOpenMaterialNote}
         onOpenExamReviewNote={handleOpenExamReviewNote}
+        onSendNoteToHomeworkSubmission={(task, note) =>
+          setSubmissionModal({ taskId: task.id, initialImportNote: note })
+        }
         onCreateTaskFromNotice={handleCreateTaskFromNotice}
         onSaveNoticeAsNote={handleSaveNoticeAsNote}
         onViewAllExams={() => navigate('exams')}
         onViewAllNotices={() => navigate('notices')}
+        activitiesSnapshot={activitiesSnapshot}
+        activitiesLoading={activitiesLoading}
+        onRefreshActivities={(courseKey) => void handleRefreshActivities(courseKey)}
+        onToggleCourseActivityIgnored={(courseKey, ignored) =>
+          void handleToggleCourseActivityIgnored(courseKey, ignored)
+        }
+        scoreOverviewByCourse={scoreOverviewByCourse}
+        scoreLoadingCourseId={scoreLoadingCourseId}
+        onRefreshCourseScore={(course) => void handleRefreshCourseScore(course)}
         notify={notify}
       />
     ) : isTasksRoute ? (
@@ -1632,9 +1262,11 @@ export default function App(): JSX.Element {
         autoSyncError={autoSyncError}
         autoRefreshMinutes={data.settings.autoRefreshMinutes}
         focusCourseId={taskFocusCourseId}
+        focusedExamId={focusedExamId}
         initialView={route === 'records' ? 'records' : route === 'exams' ? 'exams' : 'list'}
         onFocusHandled={() => setTaskFocusCourseId(null)}
-        onCreate={() => setEditor({ task: null })}
+        onConsumeFocusedExam={() => setFocusedExamId(null)}
+        onCreate={() => openNewTaskEditor()}
         onOpen={(task) => setSelectedTaskId(task.id)}
         onOpenInPortal={(task) => void handleOpenTaskInPortal(task)}
         onOpenCourse={handlePaletteCourse}
@@ -1651,8 +1283,13 @@ export default function App(): JSX.Element {
       <Notices
         notices={data.notices}
         courses={data.courses}
+        authenticated={chaoxingConnected}
+        onConnectChaoxing={() => void handleStartLogin(true)}
+        onQuickSync={handleTopSync}
         focusCourseName={noticeFocusCourseName}
+        focusedNoticeId={focusedNoticeId}
         onFocusHandled={() => setNoticeFocusCourseName(null)}
+        onConsumeFocusedNotice={() => setFocusedNoticeId(null)}
         onOpenCourse={handlePaletteCourse}
         onCreateTaskFromNotice={handleCreateTaskFromNotice}
         onSaveNoticeAsNote={handleSaveNoticeAsNote}
@@ -1773,228 +1410,51 @@ export default function App(): JSX.Element {
             <span className={`studio-status-dot ${topbarSyncIndicator.tone}`} />
           </button>
 
-          <div className="titlebar-zoom-wrap" ref={zoomMenuRef}>
-            <button
-              type="button"
-              className={
-                zoomMenuOpen || Math.abs(data.settings.uiZoom - 1) > 0.005
-                  ? 'titlebar-zoom-trigger active'
-                  : 'titlebar-zoom-trigger'
-              }
-              onClick={() => setZoomMenuOpen((open) => !open)}
-              aria-label={`界面缩放比例 ${Math.round(data.settings.uiZoom * 100)}%`}
-              aria-expanded={zoomMenuOpen}
-              title="调整界面缩放比例（Ctrl + / Ctrl - / Ctrl 0）"
-            >
-              <ZoomIn size={11} />
-              <span>{Math.round(data.settings.uiZoom * 100)}%</span>
-            </button>
-            {zoomMenuOpen ? (
-              <div className="titlebar-zoom-popover" role="dialog" aria-label="调整界面缩放比例">
-                <div className="titlebar-zoom-head">
-                  <span>界面缩放</span>
-                  <button
-                    type="button"
-                    className="titlebar-zoom-reset"
-                    disabled={Math.abs(data.settings.uiZoom - 1) < 0.005}
-                    onClick={() => handleSetUiZoom(1)}
-                  >
-                    <RotateCcw size={11} /> 100%
-                  </button>
-                </div>
-                <div className="titlebar-zoom-stepper">
-                  <button
-                    type="button"
-                    className="zoom-step-btn"
-                    aria-label="缩小界面"
-                    disabled={data.settings.uiZoom <= UI_ZOOM_MIN + 0.001}
-                    onClick={() => handleSetUiZoom(data.settings.uiZoom - UI_ZOOM_STEP)}
-                  >
-                    <Minus size={12} />
-                  </button>
-                  <strong className="titlebar-zoom-value">
-                    {Math.round(data.settings.uiZoom * 100)}%
-                  </strong>
-                  <button
-                    type="button"
-                    className="zoom-step-btn"
-                    aria-label="放大界面"
-                    disabled={data.settings.uiZoom >= UI_ZOOM_MAX - 0.001}
-                    onClick={() => handleSetUiZoom(data.settings.uiZoom + UI_ZOOM_STEP)}
-                  >
-                    <Plus size={12} />
-                  </button>
-                </div>
-                <div className="titlebar-zoom-presets">
-                  {UI_ZOOM_PRESETS.map((preset) => {
-                    const active = Math.abs(data.settings.uiZoom - preset) < 0.005
-                    return (
-                      <button
-                        key={preset}
-                        type="button"
-                        className={active ? 'zoom-preset-btn active' : 'zoom-preset-btn'}
-                        aria-pressed={active}
-                        onClick={() => handleSetUiZoom(preset)}
-                      >
-                        {Math.round(preset * 100)}%
-                      </button>
-                    )
-                  })}
-                </div>
-                <div className="titlebar-zoom-hint">快捷键 Ctrl - / Ctrl + / Ctrl 0</div>
-              </div>
-            ) : null}
-          </div>
+          <TopbarZoomMenu
+            uiZoom={data.settings.uiZoom}
+            open={zoomMenuOpen}
+            menuRef={zoomMenuRef}
+            onToggleOpen={() => setZoomMenuOpen((open) => !open)}
+            onSetUiZoom={handleSetUiZoom}
+          />
 
-          <div className="studio-account-wrap" ref={accountMenuRef}>
-            <button
-              type="button"
-              className="studio-account-btn"
-              onClick={() => {
-                setAccountMenuOpen((open) => !open)
-                void refreshCredentialStatus()
-              }}
-              aria-label={accountAuthenticated ? `学习通账号 ${accountName}` : '登录或管理账号'}
-              aria-expanded={accountMenuOpen}
-            >
-              <SidebarAccountAvatar
-                src={data.chaoxing.avatarUrl}
-                name={data.chaoxing.displayName}
-              />
-              <span className="studio-account-label">
-                {accountAuthenticated ? accountName : '未登录'}
-              </span>
-            </button>
-
-            {accountMenuOpen ? (
-              <div className="studio-account-popover">
-                <div className="studio-account-profile">
-                  <SidebarAccountAvatar
-                    src={data.chaoxing.avatarUrl}
-                    name={data.chaoxing.displayName}
-                  />
-                  <div className="studio-account-profile-copy">
-                    <strong>{accountAuthenticated ? accountName : '未登录学习通'}</strong>
-                    <span>
-                      {accountAuthenticated
-                        ? `${accountSchool}${accountId ? ` · ${accountId}` : ''}`
-                        : '登录后自动同步课程、作业与课件'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="studio-popover-actions">
-                  {credentialStatus && credentialStatus.accounts.length > 0
-                    ? credentialStatus.accounts.map((account) => (
-                        <button
-                          key={account.id}
-                          type="button"
-                          className="studio-popover-item"
-                          onClick={() => void handleSwitchAccount(account.id)}
-                          disabled={accountBusy}
-                        >
-                          <LogIn size={12} />
-                          <span>{account.displayName || account.username}</span>
-                          {account.id === credentialStatus.activeAccountId ? <em>当前</em> : null}
-                        </button>
-                      ))
-                    : null}
-                </div>
-
-                <form
-                  className="sidebar-account-form"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    void handleSaveQuickAccount()
-                  }}
-                >
-                  <input
-                    value={quickUsername}
-                    onChange={(event) => setQuickUsername(event.target.value)}
-                    placeholder="学习通手机号或邮箱"
-                    autoComplete="username"
-                    disabled={quickSaving}
-                  />
-                  <div className="password-field">
-                    <input
-                      type={showQuickPassword ? 'text' : 'password'}
-                      value={quickPassword}
-                      onChange={(event) => setQuickPassword(event.target.value)}
-                      placeholder="密码"
-                      autoComplete="current-password"
-                      disabled={quickSaving}
-                    />
-                    <button
-                      type="button"
-                      className="password-toggle"
-                      onClick={() => setShowQuickPassword((visible) => !visible)}
-                      aria-label={showQuickPassword ? '隐藏密码' : '显示密码'}
-                    >
-                      {showQuickPassword ? <EyeOff size={13} /> : <Eye size={13} />}
-                    </button>
-                  </div>
-                  <button type="submit" className="btn small" disabled={quickSaving}>
-                    {quickSaving ? '保存中…' : '保存账号'}
-                  </button>
-                </form>
-
-                <div className="studio-popover-divider" />
-
-                <div className="studio-popover-actions">
-                  <button
-                    type="button"
-                    className="studio-popover-item"
-                    onClick={() => void handleStartLogin(true)}
-                    disabled={accountBusy}
-                  >
-                    <LogIn size={13} />
-                    <span>{accountAuthenticated ? '登录其他学习通账号' : '立即登录学习通'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="studio-popover-item"
-                    onClick={() => {
-                      setAccountMenuOpen(false)
-                      setMaterialDownloadsOpen(true)
-                      navigate('courses')
-                    }}
-                  >
-                    <Download size={13} />
-                    <span>下载管理</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="studio-popover-item"
-                    onClick={() => {
-                      handlePaletteTheme()
-                    }}
-                  >
-                    {data.settings.theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-                    <span>
-                      切换主题（当前：
-                      {data.settings.theme === 'system'
-                        ? '跟随系统'
-                        : data.settings.theme === 'dark'
-                          ? '深色'
-                          : '浅色'}
-                      ）
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="studio-popover-item"
-                    onClick={() => {
-                      setAccountMenuOpen(false)
-                      void window.studynext.app.openExternal('https://i.chaoxing.com/base')
-                    }}
-                  >
-                    <ExternalLink size={13} />
-                    <span>在浏览器打开学习通</span>
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
+          <TopbarAccountMenu
+            open={accountMenuOpen}
+            menuRef={accountMenuRef}
+            authenticated={accountAuthenticated}
+            avatarUrl={data.chaoxing.avatarUrl}
+            displayName={data.chaoxing.displayName}
+            accountName={accountName}
+            accountSchool={accountSchool}
+            accountId={accountId}
+            theme={data.settings.theme}
+            credentialStatus={credentialStatus}
+            accountBusy={accountBusy}
+            quickUsername={quickUsername}
+            quickPassword={quickPassword}
+            showQuickPassword={showQuickPassword}
+            quickSaving={quickSaving}
+            onToggleOpen={() => {
+              setAccountMenuOpen((open) => !open)
+              void refreshCredentialStatus()
+            }}
+            onQuickUsernameChange={setQuickUsername}
+            onQuickPasswordChange={setQuickPassword}
+            onToggleShowQuickPassword={() => setShowQuickPassword((visible) => !visible)}
+            onSaveQuickAccount={() => void handleSaveQuickAccount()}
+            onSwitchAccount={(id) => void handleSwitchAccount(id)}
+            onStartLogin={() => void handleStartLogin(true)}
+            onOpenDownloads={() => {
+              setAccountMenuOpen(false)
+              setMaterialDownloadsOpen(true)
+              navigate('courses')
+            }}
+            onToggleTheme={handlePaletteTheme}
+            onOpenExternalHome={() => {
+              setAccountMenuOpen(false)
+              void window.studynext.app.openExternal('https://i.chaoxing.com/base')
+            }}
+          />
 
           <button
             type="button"
@@ -2059,6 +1519,25 @@ export default function App(): JSX.Element {
         </div>
       ) : null}
 
+      {isWorkspaceReadOnly ? (
+        <div className="readonly-workspace-banner" role="status" aria-live="polite">
+          <div className="readonly-workspace-banner-main">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <strong>只读历史工作区</strong>
+            <span>
+              当前仅可浏览历史数据，无法新建或修改任务、笔记、提醒与设置；登录学习通后将进入独立可写工作区。
+            </span>
+          </div>
+          <button
+            type="button"
+            className="studio-strip-cta"
+            onClick={() => void handleStartLogin(true)}
+          >
+            <LogIn size={12} /> 登录学习通
+          </button>
+        </div>
+      ) : null}
+
       <main className="main-scroll studio-main" ref={mainScrollRef} aria-label={ROUTE_TITLE[route]}>
         {page}
       </main>
@@ -2072,6 +1551,7 @@ export default function App(): JSX.Element {
         materials={data.materials}
         notes={data.studyNotes}
         notices={data.notices}
+        activities={activitiesSnapshot?.activities}
         chapters={data.chapters}
         onNavigate={navigate}
         onOpenTask={(task) => setSelectedTaskId(task.id)}
@@ -2086,13 +1566,17 @@ export default function App(): JSX.Element {
         onOpenMaterial={handlePaletteMaterial}
         onOpenNote={focusNoteInWorkspace}
         onOpenNotice={handlePaletteNotice}
-        onCreateTask={() => setEditor({ task: null })}
+        onOpenExam={handlePaletteExam}
+        onOpenActivity={handleOpenActivity}
+        onCreateTask={() => openNewTaskEditor()}
         onCreateNote={handlePaletteCreateNote}
         onOpenDownloads={() => {
           setMaterialDownloadsOpen(true)
           navigate('courses')
         }}
         onRefresh={() => void handleChaoxingSync(true).catch(() => undefined)}
+        onExportIcs={() => void handleExportScheduleIcs()}
+        onRefreshActivities={() => void handleRefreshActivities()}
         onToggleTheme={handlePaletteTheme}
         onZoomIn={() => handleSetUiZoom((dataRef.current?.settings.uiZoom ?? 1) + UI_ZOOM_STEP)}
         onZoomOut={() => handleSetUiZoom((dataRef.current?.settings.uiZoom ?? 1) - UI_ZOOM_STEP)}
@@ -2107,10 +1591,14 @@ export default function App(): JSX.Element {
             entries={data.officialEntries}
             launchEntryId={portalLaunch}
             uiZoom={data.settings.uiZoom}
+            suspended={portalSuspended}
+            stagedBanner={portalStagedBanner}
+            onDismissStagedBanner={() => setPortalStagedBanner(null)}
             onLaunchHandled={handleLaunchHandled}
             onClose={() => {
               setPortalOverlayOpen(false)
               setPortalLaunch(null)
+              setPortalStagedBanner(null)
               void api.portal.hide()
             }}
             onSessionCleared={handleSessionCleared}
@@ -2155,8 +1643,13 @@ export default function App(): JSX.Element {
           task={selectedTask}
           course={selectedCourse}
           linkedNotes={selectedTaskLinkedNotes}
+          readOnly={isWorkspaceReadOnly}
           onClose={() => setSelectedTaskId(null)}
           onOpenInPortal={() => void handleOpenTaskInPortal(selectedTask)}
+          onOpenSubmissionWorkbench={(task) => {
+            setSelectedTaskId(null)
+            setSubmissionModal({ taskId: task.id })
+          }}
           onOpenNote={focusNoteInWorkspace}
           onCreateTaskNote={isWorkspaceReadOnly ? undefined : handleCreateTaskNote}
           onOpenCourse={
@@ -2174,6 +1667,74 @@ export default function App(): JSX.Element {
           }}
           onDelete={() => requestDelete(selectedTask)}
           onToggle={() => handleToggleTask(selectedTask)}
+        />
+      ) : null}
+
+      {submissionTask ? (
+        <HomeworkSubmissionModal
+          task={submissionTask}
+          course={submissionCourse}
+          linkedNotes={submissionLinkedNotes}
+          {...(submissionModal?.initialImportNote
+            ? { initialImportNote: submissionModal.initialImportNote }
+            : {})}
+          readOnly={isWorkspaceReadOnly}
+          onClose={() => setSubmissionModal(null)}
+          onStaged={(result: HomeworkStageResult, task: Task) => {
+            setSubmissionModal(null)
+            setSelectedTaskId(null)
+            setPortalLaunch(null)
+            const failedFiles = result.failedFiles.map((file) => ({
+              name: file.name,
+              reason: file.reason
+            }))
+            const hasFailedFiles = failedFiles.length > 0
+            const warnings = [...result.warnings]
+            const hasIssues = result.status === 'partial' || hasFailedFiles || warnings.length > 0
+            setPortalStagedBanner({
+              taskId: task.id,
+              taskTitle: task.title,
+              message: result.message,
+              cloudDraftSaved: result.cloudDraftSaved,
+              uploadedCount: result.uploadedFiles.length,
+              failedCount: failedFiles.length,
+              tone: hasIssues ? 'warning' : 'success',
+              ...(hasFailedFiles ? { failedFiles } : {}),
+              ...(warnings.length > 0 ? { warnings } : {})
+            })
+            setPortalOverlayOpen(true)
+            // Never claim success when attachments failed or the body fill / cloud
+            // save reported warnings: surface the exact details instead.
+            if (hasIssues) {
+              if (hasFailedFiles) {
+                const preview = failedFiles
+                  .slice(0, 3)
+                  .map((file) => `${file.name}（${file.reason}）`)
+                  .join('、')
+                const warningSuffix =
+                  warnings.length > 0 ? `；另有提示：${warnings.join('；')}` : ''
+                notify(
+                  'error',
+                  `已填入 ${result.uploadedFiles.length} 个附件，${failedFiles.length} 个附件上传失败：${preview}${
+                    failedFiles.length > 3 ? ` 等 ${failedFiles.length} 个文件` : ''
+                  }${warningSuffix}`
+                )
+              } else {
+                const detail =
+                  warnings.length > 0
+                    ? warnings.join('；')
+                    : result.message || '本次上传仅部分完成，请前往学习通核对'
+                notify('info', `提交区仅部分填入，请核对：${detail}`)
+              }
+            } else {
+              notify('success', result.message)
+            }
+          }}
+          onNeedsLogin={() => {
+            setSubmissionModal(null)
+            void handleStartLogin(true)
+          }}
+          notify={notify}
         />
       ) : null}
 

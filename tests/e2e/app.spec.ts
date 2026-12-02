@@ -51,12 +51,33 @@ test.afterAll(async () => {
   rmSync(DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
-test('无账号启动、仪表盘、任务 CRUD、重启持久化与渲染进程隔离', async () => {
+test('无账号冷启动引导、任务 CRUD、重启持久化与渲染进程隔离', async () => {
   await expect(page.locator('.titlebar-brand')).toContainText('StudyNext')
   await expect(page.locator('.studio-today')).toBeVisible()
-  await expect(page.locator('.today-sync-strip')).toBeVisible()
-  await expect(page.locator('.studio-full-week-table')).toBeVisible()
-  await expect(page.locator('.notice-item').first()).toBeVisible()
+  const onboardingCard = page.locator('.today-onboarding-card')
+  await expect(onboardingCard).toBeVisible()
+  await expect(onboardingCard).toContainText('需要登录学习通')
+  await expect(onboardingCard.getByRole('button', { name: '登录学习通' })).toBeVisible()
+
+  const coldBootstrap = await page.evaluate(async () => {
+    const api = (
+      window as unknown as {
+        studynext: {
+          bootstrap: () => Promise<{
+            courses: unknown[]
+            tasks: unknown[]
+            notices: unknown[]
+            studyNotes: unknown[]
+          }>
+        }
+      }
+    ).studynext
+    return api.bootstrap()
+  })
+  expect(coldBootstrap.courses).toHaveLength(0)
+  expect(coldBootstrap.tasks).toHaveLength(0)
+  expect(coldBootstrap.notices).toHaveLength(0)
+  expect(coldBootstrap.studyNotes).toHaveLength(0)
   await page.screenshot({ path: join(ROOT, 'test-results', 'dashboard.png') })
 
   const exposedKeys = await page.evaluate(() =>
@@ -74,7 +95,7 @@ test('无账号启动、仪表盘、任务 CRUD、重启持久化与渲染进程
 
   await openTasks()
   const initialTaskCount = await page.locator('.task-row').count()
-  expect(initialTaskCount).toBeGreaterThan(0)
+  expect(initialTaskCount).toBe(0)
 
   await page.getByRole('button', { name: '新建任务' }).click()
   await page.getByPlaceholder('例如：完成第 3 章在线作业').fill(TASK_TITLE)

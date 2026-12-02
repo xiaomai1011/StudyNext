@@ -4,12 +4,14 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   SystemReminderService,
+  WINDOWS_NOTIFICATION_SETTINGS_URI,
   buildQueryTaskScript,
   buildRegisterTaskScript,
   buildLegacySystemReminderTaskName,
   buildRemoveTaskScript,
   buildSystemReminderTaskName,
   parseTaskQuery,
+  resolveSystemNotificationSettingsUri,
   type PowerShellExecutor
 } from '../../src/main/notifications/system-reminder'
 
@@ -29,6 +31,16 @@ afterEach(() => {
 })
 
 describe('system reminder scripts', () => {
+  it('resolves the Windows notification settings deep link only on win32', () => {
+    expect(WINDOWS_NOTIFICATION_SETTINGS_URI).toBe('ms-settings:notifications')
+    expect(resolveSystemNotificationSettingsUri('win32')).toBe('ms-settings:notifications')
+    expect(resolveSystemNotificationSettingsUri('darwin')).toBeNull()
+    expect(resolveSystemNotificationSettingsUri('linux')).toBeNull()
+    expect(resolveSystemNotificationSettingsUri()).toBe(
+      process.platform === 'win32' ? WINDOWS_NOTIFICATION_SETTINGS_URI : null
+    )
+  })
+
   it('derives a stable task name from the SID, not the display name', () => {
     const a = buildSystemReminderTaskName('S-1-5-21-111-222-333-1001', 'DESKTOP-1')
     expect(a).toBe(buildSystemReminderTaskName('S-1-5-21-111-222-333-1001', 'DESKTOP-1'))
@@ -100,11 +112,11 @@ describe('system reminder scripts', () => {
     expect(
       parseTaskQuery(
         '{"exists":true,"execute":"C:\\\\StudyNext.exe","arguments":"--check-reminders",' +
-          '"principalUserId":"45181","principalSid":"S-1-5-21-111-222-333-1001",' +
+          '"principalUserId":"student","principalSid":"S-1-5-21-111-222-333-1001",' +
           '"nextRunAt":null,"lastRunAt":null,"lastTaskResult":0}'
       )
     ).toMatchObject({
-      principalUserId: '45181',
+      principalUserId: 'student',
       principalSid: 'S-1-5-21-111-222-333-1001'
     })
   })
@@ -120,7 +132,7 @@ describe('system reminder scripts', () => {
         return {
           stdout:
             '{"exists":true,"execute":"C:\\\\StudyNext.exe","arguments":"--check-reminders",' +
-            '"principalUserId":"45181","principalSid":"S-1-5-21-999-888-777-1009",' +
+            '"principalUserId":"student","principalSid":"S-1-5-21-999-888-777-1009",' +
             '"nextRunAt":null,"lastRunAt":null,"lastTaskResult":0}',
           stderr: ''
         }

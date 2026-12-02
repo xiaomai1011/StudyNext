@@ -20,12 +20,27 @@ function dueIn(hours: number): string {
 }
 
 describe('SQLite 持久化', () => {
-  it('首次启动写入 5 门演示课程与 15 项演示任务', () => {
+  it('首次冷启动默认不预置演示数据，按需载入演示数据后写入 5 门课程与 15 项任务', () => {
+    expect(store.hasDemoData()).toBe(false)
+    expect(store.listCourses()).toHaveLength(0)
+    expect(store.listTasks()).toHaveLength(0)
+    expect(store.listStudyNotes()).toHaveLength(0)
+    expect(store.listOfficialEntries().length).toBeGreaterThan(0)
+
+    store.resetDemoData()
+    expect(store.hasDemoData()).toBe(true)
     expect(store.listCourses()).toHaveLength(5)
     expect(store.listTasks()).toHaveLength(15)
+    expect(store.listStudyNotes()).toHaveLength(3)
+
+    store.clearDemoData()
+    expect(store.hasDemoData()).toBe(false)
+    expect(store.listCourses()).toHaveLength(0)
+    expect(store.listTasks()).toHaveLength(0)
   })
 
   it('清理学习通学习点时不删除其他来源的学习点', () => {
+    store.resetDemoData()
     const course = store.listCourses()[0]
     if (!course) throw new Error('demo course missing')
     const chapter = store.upsertSnapshotChapter(
@@ -272,6 +287,7 @@ describe('SQLite 持久化', () => {
   })
 
   it('课程收藏与设置修改会写入数据库', () => {
+    store.resetDemoData()
     const course = store.listCourses()[0]!
     expect(store.setCourseFavorite(course.id, true).favorite).toBe(true)
     const settings = store.updateSettings({
@@ -305,7 +321,7 @@ describe('SQLite 持久化', () => {
 
     const second = new StudyNextStore(file)
     try {
-      expect(second.listTasks()).toHaveLength(16)
+      expect(second.listTasks()).toHaveLength(1)
       expect(second.listTasks().some((task) => task.title === '重启后仍然存在的任务')).toBe(true)
       expect(second.getSettings().theme).toBe('light')
       expect(second.getSettings().calendarWeekStartsOn).toBe(0)
@@ -400,7 +416,7 @@ describe('SQLite 持久化', () => {
       dueAt: dueIn(12),
       reminderOffsets: []
     })
-    expect(store.listTasks()).toHaveLength(16)
+    expect(store.listTasks()).toHaveLength(1)
     store.resetDemoData()
     expect(store.listCourses()).toHaveLength(5)
     expect(store.listTasks()).toHaveLength(15)
@@ -475,6 +491,7 @@ describe('SQLite 持久化', () => {
     const dir = mkdtempSync(join(tmpdir(), 'studynext-legacy-q-'))
     const file = join(dir, 'legacy.sqlite')
     const seeded = new StudyNextStore(file)
+    seeded.resetDemoData()
     seeded.close()
 
     const rawDb = new DatabaseSync(file)

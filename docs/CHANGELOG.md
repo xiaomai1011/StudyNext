@@ -4,6 +4,47 @@
 
 ## v0.5.0 — 2026-11-18
 
+### 作业提交工作台、今天页/任务详情 UX 改版与真号两轮验收修复（2026-12-02）
+
+- **本地草稿与一键暂存工作台（Homework Submission Workbench）**：新增主进程作业探测与暂存引擎（`src/main/portal/homework-staging.ts`）与渲染端交互工作台，支持自动探测学习通作答页题型/输入框、关联本地学习笔记草稿与附件、一键填充并暂存至官方页，最终提交按钮始终交由用户人工确认。
+- **今天页与任务详情视觉精简**：`Dashboard` 扩展至 1440px 宽屏，将“待交作业”置于“等待批阅”上方、右侧通知由 4 条增至 5 条、课堂活动卡片移至本周课表下方以全宽双列展示（≤860px 自动单列），并修复任务/通知行负边距未对齐问题；`TaskDetail` 重构为单屏 3 层动作布局，新增即将截止待办项的行内提醒提示（过期/已交自动隐藏）、隐藏占位说明与多余提示横幅，并将同步状态/变更记录收纳进可折叠抽屉。
+- **真实学习通账号解析与两轮全页面验收修复**：修复嵌套下拉菜单课程解析与未交作业虚分自愈；**关键修复**学习通真实作业 URL `/mooc-ans/mooc2/work/task` 302 重定向至 `/work/dowork` 或 `/work/view` 被原路径守卫误判为导航中断（新增同作业 ID 强绑定白名单 `isCompatibleHomeworkPath` 与 `/work/view` 只读提示）；修复弹窗打开时 `.toast-stack` 被遮罩虚化遮挡（`z-index` 300→500）、日历时间轴周一作业标签与课程块重叠、无章节课程继续学习条误标 `[章节目录]` 与空章节失效工具栏、课程空间已完成/待审核平台作业图标与矛盾倒计时、设置页文案笔误，以及 `scripts/verify-packaged.cjs` 过时选择器。
+- **验证（2026-12-02）**：`npm run format:check`、`npm run lint`（0 errors）、`npm run typecheck`、`npm test`（**72 文件 / 899 项通过**）、`npm run test:e2e`（**125/125 全部通过**）、`npm run build`（`main 878.21 kB`、`preload 14.54 kB`、`renderer 1,721.54 kB`、`CSS 281.48 kB`）、`npm run build:win`、`npm run verify:release`（12/12 校验全绿，`StudyNext-Setup-0.5.0.exe` `125,459,142` 字节）与 `node scripts/verify-packaged.cjs`（打包版 `StudyNext.exe` 实启截图验证）全部通过；隔离真号克隆两轮全页面只读验收（14 课 / 20 作业 / 32 通知 / 230 资料 / 197 活动 / `stat2-ans` 成绩学情 / 真实作业探测）0 控制台报错、0 横向溢出。真实双击安装/覆盖升级及开放期作业最终点击提交仍留待桌面人工复验。
+
+### 实机纯 HTTP 零回退与流式“边读边落库边刷新”（2026-11-28）
+
+- **实机探针修补 5 项纯 HTTP 漏命中**：修复 Electron 45 `session.fetch({ redirect: 'manual' })` 遇 302 抛 `Redirect was cancelled` 问题（自动移交 `net.request` 逐跳白名单校验，且对 `stucoursemiddle` 直走 `net_request`）；课程列表优先纯 HTTP `mooc2-ans/visit/courses/list`（实测 175ms 返回 14 课）；根资料切至真实接口 `mooc2-ans/coursedata/stu-datalist?dataId=0`（消除死页面 `/mooc2-ans/coursedata` 导致的 14 课全回退，并对根资料 401/403 统一止损）；章节 HTTP 改为小写 `courseid` 并复用课程页 `t/enc/openc`；考试 HTTP 识别明确“暂无符合条件的考试”空态直返（Portal 回退未识别页面如实告警）。
+- **无阶段栅栏流式同步与渐进界面刷新**：移除 `adapter.pull()` 内部 4 道串行阶段栅栏，课程出齐后并行推进课表/考试/通知与单课 `homework → chapters & materials` 流水线（共享全局并发上限 4，外部取消始终优先于内部熔断）；`ChaoxingSessionService` 逐片短事务落库（课程未落库时延后作业切片防 `courseId=null`，并完整保留 D-006 非流式回滚语义）并经 200ms 节流推送 `event:chaoxing-sync-data-updated`；`App.tsx` 以单飞合并 + 数据修订号与账号/工作区身份校验执行静默增量刷新，杜绝陈旧中间快照覆盖本地操作或切号状态。
+- **验证与实号耗时对比（2026-11-28）**：`npm run format:check`、`npm run lint`（0 errors）、`npm run typecheck`、`npm test`（**69 文件 / 843 项通过**）、`npm run test:e2e`（**118/118 一次通过**）、`npm run build`（`main 749.29 kB`、`preload 13.10 kB`、`renderer 1,613.96 kB`、`CSS 247.35 kB`）全部通过；真实账号 Electron 45 只读端到端实测冷全量同步 **7.97 秒**（14 课 / 20 作业 / 18 章节 / 20 通知 / 22 周课表 / 230 资料）、**0 次浏览器回退**、**736ms** 首批数据入库推送（24 次渐进更新），常规增量同步请求再降 28%（133→96，**380ms** 首次更新）。
+
+### 学习通数据同步全链路提速、受控并发与安全加固（2026-11-27）
+
+- **纯 HTTP 优先快路径与跨阶段复用**：课表（`getMyLessons` 4 周分块全周拉取）、通知（`getNoticeList` JSON 3 页翻页）、章节（`mooc2-ans/mycourse/studentcourse`，直接复用课程页 `enc` 并对 `gas/clazz` 401/403 实施单轮熔断）与根资料（`mooc2-ans/coursedata?type=1`）全部改为纯 HTTP 优先，跳过绝大部分 `WebContentsView` 全页加载；仅在 HTTP 失败或检出根资料分页时经单通道 `portalQueue` 串行回退至 Portal 视图。
+- **请求级全局并发限流与单轮独立止损**：新增 `src/main/integrations/chaoxing/concurrency.ts`（`abortableDelay`、`createSerialQueue`、`mapWithConcurrency`、`createConcurrencyLimiter`）；全轮同步（课表/考试/通知并行、课程作业与详情并发、章节与子文件夹波次并发、Cookie 接口）共享**请求级全局并发上限 4**；每轮独立 `AbortController` 在遇到取消、WAF 9010 `BLOCKED`、`NOT_LOGGED_IN` 或会话失效时立即中止同轮全部兄弟分支并等待结算后才释放 Portal 守卫。
+- **Portal 兜底加速与安全/诚实语义加固**：`PortalService` 同步守卫持有期间跳过逐课重复 `restoreSyncPage`（改为 `guard.end()` 统一恢复一次，并在保有所有权时支持 1 次有界重试），章节/资料目标帧连续 2 帧明确空态即早停（6–8s → ~0.4–0.8s，且排除外层含 `iframe` 壳页误判），课表页面脚本按 4 周分块拉全周并上报 `failedWeeks`；`PortalSessionHttpClient` 在 `session.fetch` 与 `net.request` 双传输上均实现逐跳重定向白名单校验与真实 `finalUrl` 返回；`ChaoxingSessionService` 实现同操作绑定鉴权复用（绑定 `opId`、代次与 `verifiedUid`，杜绝换号窗）、按课程集合签名校验的 6 小时课表 TTL（仅全周无告警时写入）、基于 DATA-012 三态合并的无损终态作业详情跳过（含保留空描述 `''`；强制同步与单课重试全量重读）以及资料分页截断/不完整目录不覆盖本地完整列表保护。
+- **验证（2026-11-27）**：`npm run format:check`、`npm run lint`（0 errors）、`npm run typecheck`、`npm test`（**69 文件 / 820 项通过**，新增 `chaoxing-sync-perf.test.ts` 75 项与 `chaoxing-service-perf.test.ts` 47 项）、`npm run test:e2e`（118/118 通过）、`npm run build`（`main 731.21 kB`、`preload 12.95 kB`、`renderer 1,611.99 kB`、`CSS 247.35 kB`）全部通过。
+
+### 四大功能包深化：批量下载与在线 PDF、精准定位、PC `stat2-ans` 成绩学情、复杂课表与零自由文本诊断（2026-11-27）
+
+- **资料批量下载与 `objectId` 在线 PDF 预览**：`parseMaterialList` 提取并校验 `objectId` 持久化至 `materials.object_id`（`COALESCE` 保留）；新增 `src/main/materials/batch-download.ts` 与 `materials:download-batch` IPC（只读拦截、并发 2、重复/已下载/外部链接跳过分类），课程资料页新增一键按当前可见未下载资料 ID 分批提交下载与未下载文件「在线预览」（复用 `ananas/status`）。
+- **全局活动检索与细粒度定位（修复 I-08）**：`Ctrl+K` 命令面板新增课堂活动分组、嵌套资料目录检索及「导出课表（.ics）」「刷新课堂活动」快捷命令；点击嵌套资料自动切换 `folderPath` 并滚动高亮，点击考试/通知/活动一次性滚动高亮且在卸载时清理定时器。
+- **PC `stat2-ans` 只读成绩构成与学习数据统计**：`ChaoxingCookieApiClient` 新增 `stat2-ans.chaoxing.com`（`study-data/index` 取 `pEnc` → `score/job/work/sign`），修复 `PortalSessionHttpClient` 表单 POST 缺失 `Content-Type` 问题，实号只读实测 3 门课程全部拿到 100% 权重、总评、签到出勤率、作业均分与任务点排名；跨回退保留 `showScore:false` 隐藏决定、`weightList` 保留 0 分且以 `null` 表示未知权重、全程传播取消信号并在 `CourseScorePanel` 渲染「学习数据统计」紧凑指标条。
+- **复杂课表（单双周与放假/调休）、零自由文本脱敏诊断与 `App.tsx` 模块化**：新增 `src/shared/schedule-rules.ts`（支持分段单双周如 `1-4(单),5-8(双)`、放假停课/调休补课规则与同日最后一条优先），统一接入今日课程、日历周/日/月视图与 `.ics` 导出（跨学期安全过滤）并在设置页提供规则管理；新增 `src/shared/diagnostics.ts` 与 `diagnostics:export`（严格字段白名单 + 封闭固定错误码，绝不输出任何自由文本、课程名、任务标题或路径），同时收敛 IPC 异常日志仅记录通道与错误码；`App.tsx` 拆出 4 个独立 Hook 与 `TopbarMenus`（2,321→1,510 行，−34.9%）。
+- **验证（2026-11-27）**：`npm run format:check`、`npm run lint`（0 errors）、`npm run typecheck`、`npm test`（67 文件 / 698 项通过）、`npm run test:e2e`（118/118 通过）、`npm run build`（`main 682.48 kB`、`preload 12.95 kB`、`renderer 1,611.99 kB`、`CSS 247.35 kB`）全部通过。
+
+### 功能增强、Cookie-only 只读协议、工程化与架构/CSS 重构（2026-11-27）
+
+- **课表与资料增强**：新增零依赖 RFC 5545 课表 `.ics` 导出（`src/shared/ics-export.ts` 与今天页/日历页入口）；资料同步支持子文件夹递归读取（限深 3 层、单课上限 15 目录、环路与截断告警）及 `materials.folder_path`/`parent_external_id`/`folder_data_id` 持久化，资料标签页新增文件夹面包屑导航与跨子目录搜索；下载失败原因经 `src/shared/download-error.ts` 分类脱敏持久化到 `downloads.failure_reason` 并在下载队列如实展示（修复 I-06 持久化缺口）。
+- **只读课堂活动监测**：接通 `src/main/integrations/chaoxing/activities/` 到 IPC 与 UI（今天页 `TodayActivitiesCard` + 课程空间第 6 标签 `CourseActivitiesPanel`），新增 `course_activity_ignored` 按课程忽略与 `getScanHealth` 读取不完整告警；严格保持只读，绝不实现签到提交或位置/二维码伪造。
+- **Cookie-only 只读学习通协议（参考 `flutter_chaoxing` 净室实现）**：新增 `src/main/integrations/chaoxing/cookie-api.ts`，在章节同步中优先尝试 `gas/clazz` + `job/myjobsnodesmap` 结构化接口（失败自动回退原 HTML DOM 解析）；新增 `ananas/status/{objectId}` PDF 预览解析、课程平时分权重与成绩构成面板（`CourseScorePanel`）、课程公告与学期列表只读解析器；解析层补充作业待互评/已互评识别与只读安全验证页检测（`detectSecurityChallenge`）；严格排除任何私有签名逆向、验证码绕过与自动刷课上报。
+- **工程化与安全加固**：新增 `.github/workflows/ci.yml`（Windows Node 22 CI）、ESLint 9 flat config（`eslint.config.mjs` + `npm run lint`）；打包构建下 Portal `WebContentsView` 默认关闭 `devTools`（`!app.isPackaged`）；设置页补充 Windows 系统通知设置深链（`ms-settings:notifications`）与官方个人云盘入口（`pan-yz.chaoxing.com`）；新增 `tests/e2e/global-teardown.ts` 与 `npm run clean:tmp` 自动清理 `.tmp-*`，移除废弃 `scripts/notification-poc/`。
+- **架构模块化与样式减重**：`src/main/storage/store.ts` 由 3,564 行重构为 432 行门面 + `schema/migrations/rows/mappers/demo-seed/domain/*` 单向模块；`src/renderer/src/pages/CourseWorkspace.tsx` 由 3,197 行拆分为 812 行容器 + `course-workspace/*` 子模块；移除未使用的 `tailwindcss` 与 `@tailwindcss/vite` 并合并 4 份历史冗余样式表至 `pages.css`，CSS 源码由 22,907 行缩减至 15,184 行（−33.7%），生产 CSS 体积由 458.3 kB 缩减至 239.52 kB（−47.7%）。
+- **验证与真实账号实测（2026-11-27）**：`npm run format:check`、`npm run lint`（0 errors）、`npm run typecheck`、`npm test`（62 文件 / 608 项通过）、`npm run test:e2e`（116/116 通过）、`npm run build` 全部通过。同步完成本地真实学习通账号只读验收并顺带修复 5 项实机问题（`PortalSessionHttpClient` 跨源 Referer 拦截、`buildMaterialFolderUrl` 参数补齐、`PortalService` 同步后台视图懒初始化与并发/取消保护、`ananas/status` 同源 Referer 与 `*.cldisk.com` HTTPS 白名单、渲染进程 CSP `img-src` 补齐 `p.cldisk.com`/`p.ananas.chaoxing.com`）；实测全量同步 `success`（14 课 / 20 作业 / 18 章节 / 29 通知 / 230 资料含 3 层递归文件夹 / 197 条只读课堂活动 / `s3.cldisk.com` PDF 预览与真实课表 `.ics` 导出均通过）。真实作业提交回读与真实 Windows NSIS 安装器仍待后续验收。
+
+### 课程学习笔记与复习闭环（N-001，2026-11-26）
+
+- 新增课程空间双栏 Markdown 学习笔记、交互式待办清单、待复习/已掌握状态与置顶、章节/作业/考试/课件双向关联、批语复盘、考试章节复习清单生成、通知转任务/笔记、今天页待复习卡片、`Ctrl+K` 笔记检索与原生 `.md` 导出。
+
 ### Windows 系统级 DDL 提醒（NEXT-01，2026-11-21）
 
 - 新增 `StudyNext.exe --check-reminders` 无界面模式：不创建窗口/Renderer/Portal/同步，只读取当前工作区 SQLite、检查到期提醒、发送 Windows 通知并更新投递记录。

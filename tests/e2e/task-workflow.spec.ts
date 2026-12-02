@@ -246,8 +246,10 @@ test.beforeAll(async () => {
   await waitForFile(DB_PATH)
   const courseIds = await page.evaluate(async () => {
     const api = window.studynext as unknown as {
+      demo: { reset: () => Promise<void> }
       bootstrap: () => Promise<{ courses: Array<{ id: string }> }>
     }
+    await api.demo.reset()
     const result = await api.bootstrap()
     return result.courses.map((c) => c.id)
   })
@@ -302,17 +304,19 @@ test('列表直出零分成绩与教师批语，TaskDetail 主按钮优先应用
   await expect(reviewedRow.locator('.n7-row-score')).toHaveText('0 / 100')
   await expect(reviewedRow.locator('.n7-row-feedback')).toContainText('思路清晰')
 
-  // 下一步优先聚焦今晚截止作业，打开详情后“去作答”为主按钮，“在浏览器打开”为次按钮
+  // 下一步优先聚焦今晚截止作业，打开详情后本地提交区为主按钮，“去作答”为次按钮，“在浏览器打开”为轻按钮
   const nextSpotlight = page.locator('.n7-ddl-next')
   await expect(nextSpotlight).toContainText('N7 今晚截止作业')
   await nextSpotlight.locator('.n7-ddl-next-title').click()
 
   const modal = page.locator('.modal')
   await expect(modal).toBeVisible()
+  const stageBtn = modal.getByRole('button', { name: /准备提交|继续编辑并上传/ })
   const answerBtn = modal.getByRole('button', { name: /去作答/ })
   const externalBtn = modal.getByRole('button', { name: /在浏览器打开/ })
-  await expect(answerBtn).toHaveClass(/ds-button--primary/)
-  await expect(externalBtn).toHaveClass(/ds-button--secondary/)
+  await expect(stageBtn).toHaveClass(/ds-button--primary/)
+  await expect(answerBtn).toHaveClass(/ds-button--secondary/)
+  await expect(externalBtn).toHaveClass(/ds-button--ghost/)
   await page.locator('.modal-close').click()
 
   // 待审核且截止已过任务详情页使用中性已处理态，不渲染红色逾期警报
