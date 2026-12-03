@@ -21,9 +21,9 @@ import {
   sliceMonthCellEvents
 } from '@shared/today-schedule'
 
-// 2026-11-25 is Wednesday (weekday 3)
-const WED_MORNING = new Date('2026-11-25T09:10:00+08:00')
-const WED_EVENING = new Date('2026-11-25T21:30:00+08:00')
+// These clock times are local to the test process, as are the course session times.
+const WED_MORNING = new Date('2026-11-25T09:10:00')
+const WED_EVENING = new Date('2026-11-25T21:30:00')
 
 function makeCourse(overrides: Partial<Course> = {}): Course {
   return {
@@ -58,7 +58,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     priority: 'medium',
     kind: 'homework',
     status: 'todo',
-    dueAt: '2026-11-25T23:59:00+08:00',
+    dueAt: new Date('2026-11-25T23:59:00').toISOString(),
     completedAt: null,
     completionSource: null,
     source: 'chaoxing',
@@ -87,8 +87,8 @@ function makeExam(overrides: Partial<Exam> = {}): Exam {
     externalId: 'cx-exam-1',
     title: '数据结构期中考试',
     courseName: '数据结构',
-    startAt: '2026-11-27T14:00:00+08:00',
-    endAt: '2026-11-27T16:00:00+08:00',
+    startAt: new Date('2026-11-27T14:00:00').toISOString(),
+    endAt: new Date('2026-11-27T16:00:00').toISOString(),
     durationMinutes: 120,
     examStatus: '未开始',
     answerStatus: '',
@@ -261,7 +261,7 @@ describe('today-schedule', () => {
       id: 'e-old-no-end',
       title: '半年前无结束时间考试',
       courseName: '数据结构',
-      startAt: '2026-05-10T09:00:00+08:00',
+      startAt: new Date('2026-05-10T09:00:00').toISOString(),
       endAt: null,
       examStatus: '',
       answerStatus: ''
@@ -270,7 +270,7 @@ describe('today-schedule', () => {
       id: 'e-terminal',
       title: '已结束但无结束时间',
       courseName: '数据结构',
-      startAt: '2026-11-25T08:00:00+08:00',
+      startAt: new Date('2026-11-25T08:00:00').toISOString(),
       endAt: null,
       examStatus: '已结束',
       answerStatus: ''
@@ -279,8 +279,8 @@ describe('today-schedule', () => {
       id: 'e-submitted',
       title: '已交卷考试',
       courseName: '数据结构',
-      startAt: '2026-11-25T08:30:00+08:00',
-      endAt: '2026-11-25T10:30:00+08:00',
+      startAt: new Date('2026-11-25T08:30:00').toISOString(),
+      endAt: new Date('2026-11-25T10:30:00').toISOString(),
       examStatus: '进行中',
       answerStatus: '已提交',
       score: '92'
@@ -289,7 +289,7 @@ describe('today-schedule', () => {
       id: 'e-explicit-live',
       title: '平台明确进行中考试',
       courseName: '数据结构',
-      startAt: '2026-11-25T08:30:00+08:00',
+      startAt: new Date('2026-11-25T08:30:00').toISOString(),
       endAt: null,
       examStatus: '进行中',
       answerStatus: ''
@@ -298,15 +298,15 @@ describe('today-schedule', () => {
       id: 'e-up-1',
       title: '高数期中',
       courseName: '高等数学',
-      startAt: '2026-11-27T09:00:00+08:00',
-      endAt: '2026-11-27T11:00:00+08:00'
+      startAt: new Date('2026-11-27T09:00:00').toISOString(),
+      endAt: new Date('2026-11-27T11:00:00').toISOString()
     })
     const upcoming2 = makeExam({
       id: 'e-up-2',
       title: '数据结构小测',
       courseName: '数据结构',
-      startAt: '2026-11-29T14:00:00+08:00',
-      endAt: '2026-11-29T15:30:00+08:00'
+      startAt: new Date('2026-11-29T14:00:00').toISOString(),
+      endAt: new Date('2026-11-29T15:30:00').toISOString()
     })
 
     expect(classifyExamBucket(historicalNoEnd, WED_MORNING.getTime())).toBe('unknown')
@@ -433,11 +433,11 @@ describe('today-schedule', () => {
   it('partitions 23:59 evening deadlines into afterHours instead of dropping them and groups exams/tasks by day', () => {
     const afternoonTask = makeTask({
       id: 't-15',
-      dueAt: '2026-11-25T15:00:00+08:00'
+      dueAt: new Date('2026-11-25T15:00:00').toISOString()
     })
     const midnightTask = makeTask({
       id: 't-2359',
-      dueAt: '2026-11-25T23:59:00+08:00'
+      dueAt: new Date('2026-11-25T23:59:00').toISOString()
     })
     const unknownTask = makeTask({
       id: 't-unknown',
@@ -604,7 +604,7 @@ describe('today-schedule', () => {
     expect(resolveEffectiveCalendarSemesterKey(courses, undefined, inSpring)).toBe('2027春')
 
     // Auto mode uses viewed date (manualDate ?? now), so viewing an older Fall date after clock enters Spring keeps Fall
-    const pinnedFallDate = new Date('2027-01-10T10:00:00+08:00')
+    const pinnedFallDate = new Date('2027-01-10T10:00:00')
     const fallEnding = makeCourse({
       id: 'c-fall-end',
       name: '秋季数据结构',
@@ -640,7 +640,7 @@ describe('today-schedule', () => {
       ]
     })
     const boundaryCourses = [fallEnding, springNextDay]
-    const afterMidnightSpring = new Date('2027-01-11T00:10:00+08:00')
+    const afterMidnightSpring = new Date('2027-01-11T00:10:00')
 
     // With manualDate pinned to Jan 10, viewedDate stays Jan 10 -> semester stays 2026秋 and Fall class remains
     const viewedPinned = pinnedFallDate

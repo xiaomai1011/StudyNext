@@ -116,8 +116,8 @@ describe('TaskDetail distilled helpers', () => {
   })
 
   it('computes Option C inline reminder line for upcoming tasks and hides it for overdue/settled tasks', () => {
-    const now = new Date('2026-12-02T12:00:00+08:00')
-    const upcomingDue = new Date('2026-12-04T20:00:00+08:00').toISOString()
+    const now = new Date('2026-12-02T12:00:00')
+    const upcomingDue = new Date('2026-12-04T20:00:00').toISOString()
 
     // Upcoming with 3d (already passed), 1d (next -> tomorrow 20:00), 3h, 1h
     const scheduled = getTaskDetailReminderLine(
@@ -148,7 +148,7 @@ describe('TaskDetail distilled helpers', () => {
     expect(off?.actionLabel).toBe('开启')
 
     // All reminder nodes already fired before deadline
-    const soonDue = new Date('2026-12-02T12:25:00+08:00').toISOString()
+    const soonDue = new Date('2026-12-02T12:25:00').toISOString()
     const exhausted = getTaskDetailReminderLine(
       {
         status: 'todo',
