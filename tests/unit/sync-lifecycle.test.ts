@@ -311,7 +311,10 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
     )
     const gate = deferred<void>()
     let pullCalls = 0
-    let onProgressRef: ((event: SyncProgressEvent) => void) | undefined
+    const refs: {
+      onProgress?: (event: SyncProgressEvent) => void
+      controller?: SyncController
+    } = {}
 
     const adapter: ChaoxingAdapterLike = {
       checkSession: async () => ({
@@ -327,7 +330,7 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
         return emptyPull()
       },
       pullCourse: async () => {
-        onProgressRef?.({
+        refs.onProgress?.({
           phase: 'homework',
           message: '正在核验高等数学作业…',
           current: 1,
@@ -369,18 +372,17 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
     }
 
     const snapshots: SyncCoordinatorSnapshot[] = []
-    let controller!: SyncController
     const service = new ChaoxingSessionService(
       store,
       adapter,
       (o) => sync.recordSessionResult(o),
-      (event) => controller?.handleProgressEvent(event)
+      (event) => refs.controller?.handleProgressEvent(event)
     )
-    onProgressRef = (event) => controller.handleProgressEvent(event)
+    refs.onProgress = (event) => refs.controller?.handleProgressEvent(event)
 
     let currentData = makeBootstrap(store, service.getStatus(), sync)
     const toasts: Array<{ kind: string; message: string }> = []
-    controller = new SyncController({
+    const controller = new SyncController({
       api: {
         check: () => service.check(),
         autoLogin: async () => ({ ok: true, message: 'ok' }),
@@ -404,6 +406,7 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
       delay: async () => undefined,
       onStateChange: (s) => snapshots.push(s)
     })
+    refs.controller = controller
 
     // Start submit verification (blocks on gate)
     const verifyPromise = controller.handleSubmitDetected(

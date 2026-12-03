@@ -68,6 +68,7 @@ import { HomeworkSubmissionModal } from './components/HomeworkSubmissionModal'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { LoginDialog } from './components/LoginDialog'
 import { Modal } from './components/Modal'
+import { PdfPreviewModal, type PdfPreviewTarget } from './components/PdfPreviewModal'
 import { QuickStartGuide } from './components/QuickStartGuide'
 import { CommandPalette } from './components/CommandPalette'
 import { TopbarAccountMenu, TopbarZoomMenu } from './components/TopbarMenus'
@@ -164,6 +165,7 @@ export default function App(): JSX.Element {
   const [maximized, setMaximized] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
   const [quickStartOpen, setQuickStartOpen] = useState(false)
+  const [pdfPreviewTarget, setPdfPreviewTarget] = useState<PdfPreviewTarget | null>(null)
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false)
   const [courseFocusId, setCourseFocusId] = useState<string | null>(null)
   const [courseFocusTab, setCourseFocusTab] = useState<CourseWorkspaceTab | null>(null)
@@ -237,9 +239,10 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     const timers = toastTimers.current
+    const verTimers = verificationTimers.current
     return () => {
       for (const timer of timers) window.clearTimeout(timer)
-      for (const timer of verificationTimers.current) window.clearTimeout(timer)
+      for (const timer of verTimers) window.clearTimeout(timer)
     }
   }, [])
 
@@ -1057,6 +1060,7 @@ export default function App(): JSX.Element {
     quickStartOpen ||
     accountMenuOpen ||
     zoomMenuOpen ||
+    Boolean(pdfPreviewTarget) ||
     Boolean(editor) ||
     Boolean(selectedTask) ||
     Boolean(submissionModal) ||
@@ -1206,6 +1210,7 @@ export default function App(): JSX.Element {
         onArchiveTask={(task, archived) => void handleArchiveTask(task, archived)}
         onDownloadMaterial={handleMaterialDownload}
         onPreviewMaterial={(material) => void handlePreviewMaterial(material)}
+        onOpenPdfPreview={(target) => setPdfPreviewTarget(target)}
         onOpenDownload={(download) =>
           void handleDownloadAction('已打开文件', () => api.portal.openDownload(download.id))
         }
@@ -1771,6 +1776,10 @@ export default function App(): JSX.Element {
           onCancel={() => setConfirmTask(null)}
           onConfirm={() => void confirmDelete()}
         />
+      ) : null}
+
+      {pdfPreviewTarget ? (
+        <PdfPreviewModal target={pdfPreviewTarget} onClose={() => setPdfPreviewTarget(null)} />
       ) : null}
 
       {quickStartOpen ? (

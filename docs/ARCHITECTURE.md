@@ -44,15 +44,16 @@ StudyNext 是学习通桌面客户端，目标是把课程、章节、学习点�
 
 ```text
 src/main/
-  index.ts                    生命周期、窗口、托盘、通知、启动参数
+  index.ts                    生命周期、窗口、托盘、通知、启动参数（含 `STUDYNEXT_TEST_BACKGROUND=1` 静默后台测试模式）
   ipc.ts                      IPC 路由、校验、错误转换
   account-switch.ts           多账号切换与受控重启
   startup-workspace.ts        启动工作区选择/迁移
   window-state.ts             窗口位置与尺寸
+  lib/                        横切工具：errors、time、user-data、update-check（GitHub Release 只读版本检查）
   storage/
     store.ts                  AppStore 门面（432 行，统一组装各子域仓储）
     schema.ts / migrations.ts / rows.ts / mappers.ts / demo-seed.ts
-    domain/                   按领域拆分的只读/写入仓储（courses/tasks/deliveries/materials-downloads/notes-notices-exams/settings/meta）
+    domain/                   按领域拆分的只读/写入仓储（courses/tasks/deliveries/materials-downloads/notes-notices-exams/settings/meta/backup）
     workspaces.ts             每账号工作区注册表、备份与迁移
   notifications/scheduler.ts  提醒候选、去重、启动补发
   notifications/headless.ts   --check-reminders 无头检查
@@ -62,17 +63,28 @@ src/main/
   integrations/snapshot.ts    JSON 快照导入
   integrations/sync.ts        同步状态机与旧 Provider 接口
   integrations/sync-status.ts 同步状态持久化
-  integrations/chaoxing/      Web Session 适配器、受控并发与全局请求限流（concurrency.ts）、逐跳重定向白名单客户端（session-client.ts）、DOM 解析器、cookie-only 协议层（cookie-api.ts）、只读课堂活动引擎（activities/）、凭据、下载
-  materials/                  资料下载来源、批量下载并发编排（batch-download.ts）与本地文件核验
+  integrations/chaoxing/      Web Session 适配器、受控并发与全局请求限流（concurrency.ts）、逐跳重定向白名单客户端（session-client.ts）、DOM 解析器、只读课堂活动引擎（activities/）、凭据、下载
+    cookie-api.ts             cookie-only 协议门面（360 行，路由到 cookie-api/ 无环子模块）
+    cookie-api/               http、chapters、mobile-lists、notices-probes、stat2-score、score-weights、ananas-pdf、parse-utils、types
+  materials/                  资料下载来源、批量下载并发编排（batch-download.ts）、本地文件核验与只读 PDF 预览（pdf-preview.ts：官方域白名单 + 逐跳重定向 + 40 MB 上限 + %PDF- 魔数校验）
   portal/                     URL 白名单、WebContentsView、安全、下载、上传事件
+    service.ts                Portal 门面（1,915 行）
+    url-anchor.ts             导航目标与同作业锚点判定
+    download-helpers.ts       下载发起/重试/核验辅助
+    page-scrapers.ts          Portal 页面数据抓取
+    auto-login-scripts.ts     官方页面自动登录脚本
+    homework-staging.ts       作业一键暂存编排（967 行）
+    homework-dom-scripts.ts   作答页 DOM 探测与填报脚本（1,068 行）
+    homework-verification.ts  暂存结果校验（660 行）
+    homework-staging-types.ts 暂存类型定义（133 行）
 src/preload/                  contextBridge 类型化 API
-src/shared/                   领域类型、IPC 合约、Zod 校验、单双周与调休规则（schedule-rules.ts）、RFC 5545 课表导出（ics-export.ts）、固定错误码脱敏诊断（diagnostics.ts）、下载错误分类（download-error.ts）、资料文件夹纯函数（materials.ts）
+src/shared/                   领域类型、IPC 合约、Zod 校验、单双周与调休规则（schedule-rules.ts）、RFC 5545 课表导出（ics-export.ts）、固定错误码脱敏诊断（diagnostics.ts）、下载错误分类（download-error.ts）、资料文件夹纯函数（materials.ts）、个人备份 schema（backup.ts，`studynext-backup-v1`）、更新检查纯函数（update-check.ts）
 src/renderer/src/
   App.tsx                     三顶层标签、全局缩放、同步协调、细粒度定位与 Portal 浮层（1,510 行，由 2,321 行拆分 4 个 Hook 与 TopbarMenus 减重）
   hooks/                      useSyncScheduler、usePortalAndDownloads、useStudyNotesWorkflow、useActivitiesAndScores、useAccountMenu
   pages/                      Dashboard、CourseWorkspace（+ course-workspace/ 子模块）、Tasks、Calendar、Records、Exams、Notices、Settings
-  components/                 CommandPalette、TopbarMenus、TaskDetail、TaskEditor、DownloadQueue、CourseNotebook、CourseActivitiesPanel、TodayActivitiesCard、CourseScorePanel、LoginDialog、Modal、Toast
-  styles.css + ui/            11 份原生 CSS（tokens/primitives/pages/redesign/settings/studio/notebook/activities/score-panel/calendar），已移除未使用的 Tailwind，由 lightningcss 压缩
+  components/                 CommandPalette、TopbarMenus、TaskDetail、TaskEditor、DownloadQueue、CourseNotebook、CourseActivitiesPanel、TodayActivitiesCard、CourseScorePanel、LoginDialog、Modal、Toast、PdfPreviewModal（隔离只读 PDF 预览）、QuickStartGuide（5 步动画快速开始）、homework-submission/（9 个作业暂存工作台子模块）
+  styles.css + ui/            13 份原生 CSS（styles + tokens/primitives/pages/redesign/settings/studio/notebook/activities/score-panel/calendar/homework-submission/quick-start），已移除未使用的 Tailwind，由 lightningcss 压缩
 tests/unit/                   Vitest 单元测试
 tests/e2e/                    Playwright Electron E2E（含 global-teardown.ts 自动清理 .tmp-*）
 ```
@@ -139,7 +151,9 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 - sync：状态、全量/手动同步、取消；
 - chaoxing：登录检查、同步、重试、进度、头像、凭据 CRUD、自动登录、账号切换、cookie-only 课程成绩构成与 PDF 预览解析；
 - portal：打开/隐藏/关闭、前进后退、刷新、清会话、安全状态、下载/上传/提交事件；
-- materials：单文件下载、可见/目录批量下载（`materials:download-batch`，限流并发 2、只读拦截）、本地文件核验；
+- materials：单文件下载、可见/目录批量下载（`materials:download-batch`，限流并发 2、只读拦截）、本地文件核验、应用内只读 PDF 预览（`materials:fetch-pdf-preview` / `materials:read-local-pdf`，主进程匿名拉取 + 官方域白名单 + 40 MB 上限）；
+- backup：个人数据备份导出与非破坏合并导入（`backup:export` / `backup:import`，`studynext-backup-v1`，只读工作区在 `READ_ONLY_BLOCKED_CHANNELS` 中禁止导入）；
+- app：`app:check-update` 手动只读 GitHub Release 版本检查（严格限制发布页 URL 前缀）；
 - diagnostics：零自由文本固定错误码脱敏诊断包导出（`diagnostics:export`）；
 - events：导航、提醒、聚焦任务、窗口最大化、Portal 状态。
 
@@ -206,7 +220,7 @@ Renderer 触发
 - 顶层导航为 Studio 三标签：`今天`、`课程`、`作业`；标题栏同时提供全局搜索、缩放、通知、账号、设置与窗口控制。
 - 路由映射：`dashboard`/`calendar` → Dashboard/Calendar；`courses`/`study`/`materials` → CourseWorkspace；`tasks`/`records`/`exams` → Tasks；`notices` → Notices；`settings` → Settings。
 - 跨页状态集中在 `App.tsx`，页面通过 props 传递；不引入大型状态管理库。
-- 组件：`CommandPalette`（Ctrl+K）、`TaskDetail`、`TaskEditor`、`DownloadQueue`、`LoginDialog`、`Modal`、`ToastStack`。
+- 组件：`CommandPalette`（Ctrl+K）、`TaskDetail`、`TaskEditor`、`DownloadQueue`、`LoginDialog`、`Modal`、`ToastStack`、`PdfPreviewModal`（blob URL + CSP `frame-src blob:` 隔离只读预览）、`QuickStartGuide`（5 步动画引导）。
 - 设计 token 在 `src/renderer/src/ui/studio.css`；支持浅色/深色、100%/125%/150% 缩放与 `prefers-reduced-motion`。
 - 日期展示统一使用本机时区；渲染路径不做隐式日期解析。
 

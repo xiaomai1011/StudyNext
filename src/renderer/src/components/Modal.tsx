@@ -35,8 +35,10 @@ export function Modal({
   const sectionRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
   const closeOnEscapeRef = useRef(closeOnEscape)
+  const initialFocusRef = useRef(initialFocus)
   onCloseRef.current = onClose
   closeOnEscapeRef.current = closeOnEscape
+  initialFocusRef.current = initialFocus
 
   useEffect(() => {
     const element = sectionRef.current
@@ -46,10 +48,10 @@ export function Modal({
       element,
       onClose: () => onCloseRef.current(),
       closeOnEscape: () => closeOnEscapeRef.current,
-      initialFocus: initialFocus?.current ?? null,
+      initialFocus: initialFocusRef.current?.current ?? null,
       restoreTarget
     })
-  }, [id])
+  }, [id, restoreTarget])
 
   return createPortal(
     <div

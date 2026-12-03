@@ -32,6 +32,7 @@ import type {
   MaterialKindFilter
 } from '@shared/materials'
 import type { CourseProgress } from '@shared/study-progress'
+import type { PdfPreviewTarget } from '../../components/PdfPreviewModal'
 import type { ToastKind } from '../../components/ToastStack'
 
 export type CourseWorkspaceTab =
@@ -93,6 +94,7 @@ export interface CourseWorkspaceProps {
   onCreateTaskForCourse?: (courseId: string) => void
   onDownloadMaterial: (material: Material) => void
   onPreviewMaterial: (material: Material) => void
+  onOpenPdfPreview?: ((target: PdfPreviewTarget) => void) | undefined
   onOpenDownload: (download: PortalDownload) => void
   onRevealDownload: (download: PortalDownload) => void
   onCancelDownload: (download: PortalDownload) => void
@@ -338,6 +340,7 @@ export interface CourseMaterialsTabProps {
   onRetryDownload: (download: PortalDownload) => void
   onDownloadMaterial: (material: Material) => void
   onPreviewMaterial: (material: Material) => void
+  onOpenPdfPreview?: ((target: PdfPreviewTarget) => void) | undefined
   onOpenMaterialNote?: ((course: Course, material: Material) => void) | undefined
 }
 

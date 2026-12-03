@@ -1,22 +1,19 @@
-import { app, BrowserWindow, dialog, net, WebContentsView, session, shell } from 'electron'
+import { BrowserWindow, WebContentsView, session, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { createWriteStream, existsSync, mkdirSync, unlinkSync } from 'node:fs'
-import { basename, extname, isAbsolute, join } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import type {
   BatchRetryResult,
   MaterialLocalFile,
   PortalAutoLoginResult,
   PortalDownload,
-  PortalLoginState,
   PortalNavigationEvent,
   PortalState,
   PortalUploadEvent
 } from '@shared/types'
 import { PORTAL_PARTITION } from '@shared/constants'
-import { classifyDownloadFailure, formatDownloadFailureSummary } from '@shared/download-error'
 import { IPC } from '@shared/ipc'
 import { isPortalLoginUrl } from '@shared/portal-url'
-import { downloadSourceKey, selectRetryableFailedDownloads } from '@shared/materials'
 import type { StudyNextStore } from '../storage/store'
 import { errorMessage, UserFacingError } from '../lib/errors'
 import {
@@ -28,218 +25,70 @@ import {
   safeDisplayUrl,
   upgradePortalHttpUrl
 } from './security'
-import {
-  buildCredentialFillScript,
-  buildCredentialLoginScript,
-  buildLoginErrorScript,
-  isChaoxingLoginUrl
-} from './autofill'
+import { isChaoxingLoginUrl } from './autofill'
 import { describeUploadCompletion, describeUploadError } from './upload-events'
 import { recoverDownloads } from './download-recovery'
-import { resolveDownloadFinishState } from './download-state'
 import { isProtectedWorkUrl } from './guards'
 import { resolvePortalNavigation } from './navigation'
-import { resolveMaterialDownloadSource } from '../materials/download-source'
 import {
-  invalidateMissingDownloadLocalFile,
   recordCompletedMaterialLocalFile,
-  resolveVerifiedMaterialLocalFile,
   resolveVerifiedMaterialLocalFiles
 } from '../materials/local-files'
+import {
+  classifyHomeworkLanding,
+  extractSubmitDetectedIds,
+  isSyncGeneratedPage,
+  isUploadUrl,
+  isWorkPromptPageUrl,
+  isWorkSaveOrSubmitUrl
+} from './url-anchor'
+import {
+  delay,
+  EXAM_LIST_FETCH_SCRIPT,
+  NOTICE_LIST_FETCH_SCRIPT,
+  pollEntryPageScript,
+  SCHEDULE_FETCH_SCRIPT,
+  scrapeAvatarDataUrl,
+  scrapeChapterHtmlFromContents,
+  scrapeCoursePageHtml,
+  scrapeMaterialHtmlFromContents,
+  throwIfAborted,
+  waitWithSignal
+} from './page-scrapers'
+import {
+  assertNoActiveDownloadConflict,
+  attachSessionWillDownloadHandler,
+  buildFinishedDownloadRecord,
+  chooseDownloadDirectoryDialog,
+  executeBatchRetryDownloads,
+  fetchAttachmentDownloadUrl,
+  normalizeDownloadUrl,
+  openLocalDownloadFile,
+  openVerifiedMaterialLocalFile,
+  resolveDownloadDirectory,
+  resolveRetryDownloadTarget,
+  resolveTrackedDownloadPath,
+  revealLocalDownloadFile,
+  revealVerifiedMaterialLocalFile,
+  startNetDownloadTransfer,
+  uniqueFilename
+} from './download-helpers'
+import { fillCredentialsInTrustedFrames, runPortalAutoLogin } from './auto-login-scripts'
 
-function throwIfAborted(signal?: AbortSignal): void {
-  if (!signal?.aborted) return
-  const error = new Error('请求已取消')
-  error.name = 'AbortError'
-  throw error
-}
-
-/** 可取消的等待：取消时立即 reject，且清理定时器与监听，避免残留回调。 */
-function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const abort = (): void => {
-      if (timer !== null) clearTimeout(timer)
-      signal?.removeEventListener('abort', abort)
-      const error = new Error('请求已取消')
-      error.name = 'AbortError'
-      reject(error)
-    }
-    if (signal?.aborted) {
-      abort()
-      return
-    }
-    timer = setTimeout(() => {
-      signal?.removeEventListener('abort', abort)
-      resolve()
-    }, ms)
-    signal?.addEventListener('abort', abort, { once: true })
-  })
-}
-
-interface FrameProbe {
-  count: number
-  hasEmptyCopy: boolean
-}
-
-/** 兼容只返回数字的历史脚本（以及只关心计数的测试替身）。 */
-function normalizeFrameProbe(value: unknown): FrameProbe {
-  if (typeof value === 'number') return { count: value, hasEmptyCopy: false }
-  if (typeof value !== 'object' || value === null) return { count: 0, hasEmptyCopy: false }
-  const record = value as { count?: unknown; hasEmptyCopy?: unknown }
-  return {
-    count: typeof record.count === 'number' ? record.count : 0,
-    hasEmptyCopy: record.hasEmptyCopy === true
-  }
-}
+export {
+  collectAssignmentIdentityParams,
+  findAssignmentIdentityConflict,
+  findAssignmentIdentityDrift,
+  isCompatibleHomeworkPath,
+  normalizePortalPathname,
+  parsePortalUrlAnchor,
+  type PortalUrlAnchor
+} from './url-anchor'
 
 const SYNC_RESTORE_TIMEOUT_MS = 5_000
 
 /** 云端草稿保存窗口关闭后，仍视为“保存导航”的保护时长。 */
 const CLOUD_DRAFT_SAVE_GRACE_MS = 3_000
-
-/** 作业身份参数：同一作业页的任何跳转都必须保持这些取值一致。 */
-const ASSIGNMENT_IDENTITY_PARAM_NAMES = new Set([
-  'workid',
-  'answerid',
-  'courseid',
-  'clazzid',
-  'classid',
-  'taskrefid',
-  'workanswerid'
-])
-
-/**
- * 用于导航/上传前核验的 URL 锚点。`origin` 保留协议、主机与显式端口；
- * 默认端口（80/443）由 `URL.origin` 规范化为同一形式，两端比较口径一致。
- */
-export interface PortalUrlAnchor {
-  origin: string
-  path: string
-  assignmentIds: Map<string, string>
-}
-
-export function normalizePortalPathname(pathname: string): string {
-  const lowered = pathname.toLocaleLowerCase()
-  const trimmed = lowered.replace(/\/+$/, '')
-  return trimmed === '' ? '/' : trimmed
-}
-
-export function collectAssignmentIdentityParams(
-  searchParams: URLSearchParams
-): Map<string, string> {
-  const identities = new Map<string, string>()
-  for (const [key, value] of searchParams.entries()) {
-    const name = key.toLocaleLowerCase()
-    if (!ASSIGNMENT_IDENTITY_PARAM_NAMES.has(name)) continue
-    const trimmed = value.trim()
-    if (!trimmed || identities.has(name)) continue
-    identities.set(name, trimmed)
-  }
-  return identities
-}
-
-export function parsePortalUrlAnchor(rawUrl: string): PortalUrlAnchor | null {
-  if (!rawUrl) return null
-  try {
-    const parsed = new URL(rawUrl)
-    return {
-      origin: parsed.origin.toLocaleLowerCase(),
-      path: normalizePortalPathname(parsed.pathname),
-      assignmentIds: collectAssignmentIdentityParams(parsed.searchParams)
-    }
-  } catch {
-    return null
-  }
-}
-
-/**
- * 只在双方都携带同一作业参数时比较：返回第一个取值冲突的参数名。
- * 平台重定向可能丢掉部分查询参数，缺失本身不视为冲突。
- */
-export function findAssignmentIdentityConflict(
-  current: PortalUrlAnchor,
-  expected: PortalUrlAnchor
-): string | null {
-  for (const [name, value] of expected.assignmentIds) {
-    const currentValue = current.assignmentIds.get(name)
-    if (currentValue !== undefined && currentValue !== value) return name
-  }
-  return null
-}
-
-/**
- * 更严格的漂移检查：目标锚点携带的作业参数必须在当前页面存在且完全一致。
- * 用于“即将写入/上传”前的最后一次核对。
- */
-export function findAssignmentIdentityDrift(
-  current: PortalUrlAnchor,
-  expected: PortalUrlAnchor
-): string | null {
-  for (const [name, value] of expected.assignmentIds) {
-    if (current.assignmentIds.get(name) !== value) return name
-  }
-  return null
-}
-
-/**
- * 学习通作业入口 URL 通常是分发路径 `/mooc-ans/mooc2/work/task`，携带有效会话打开后
- * 服务端会 302 跳转到同源、同作业 ID 的 `/mooc-ans/mooc2/work/dowork`（可作答）或
- * `/mooc-ans/mooc2/work/view`（只读查看/已截止/已提交）或旧版 `/work/doHomeWorkNew`。
- */
-const CHAOXING_HOMEWORK_DISPATCH_PATHS = new Set([
-  '/mooc-ans/mooc2/work/task',
-  '/mooc2/work/task',
-  '/mooc-ans/work/task',
-  '/work/task',
-  '/mooc-ans/mooc2/work/dowork',
-  '/mooc2/work/dowork',
-  '/mooc-ans/work/dohomeworknew',
-  '/work/dohomeworknew'
-])
-
-const CHAOXING_HOMEWORK_TARGET_PATHS = new Set([
-  '/mooc-ans/mooc2/work/task',
-  '/mooc2/work/task',
-  '/mooc-ans/work/task',
-  '/work/task',
-  '/mooc-ans/mooc2/work/dowork',
-  '/mooc2/work/dowork',
-  '/mooc-ans/mooc2/work/view',
-  '/mooc2/work/view',
-  '/mooc-ans/work/dohomeworknew',
-  '/work/dohomeworknew',
-  '/mooc-ans/work/selectworkquestionyipiyue',
-  '/work/selectworkquestionyipiyue'
-])
-
-const SPECIFIC_ASSIGNMENT_ID_KEYS = ['workid', 'answerid', 'workanswerid', 'taskrefid'] as const
-
-/**
- * 判断 `landed` 是否是 `expected`（任务 `sourceUrl`）合法的同作业落地路径：
- * - 路径完全相同；或
- * - `expected` 携带具体作业 ID（workId/answerId/workAnswerId/taskrefId），且双方均为学习通
- *   官方作业分发/答题/查看路径（调用方仍须同步校验 origin 与全量作业 ID 不漂移）。
- */
-export function isCompatibleHomeworkPath(
-  landed: PortalUrlAnchor,
-  expected: PortalUrlAnchor
-): boolean {
-  if (landed.path === expected.path) return true
-  const hasSpecificAssignmentId = SPECIFIC_ASSIGNMENT_ID_KEYS.some((key) =>
-    expected.assignmentIds.has(key)
-  )
-  if (!hasSpecificAssignmentId) return false
-  return (
-    CHAOXING_HOMEWORK_DISPATCH_PATHS.has(expected.path) &&
-    CHAOXING_HOMEWORK_TARGET_PATHS.has(landed.path)
-  )
-}
-import {
-  buildAttachmentPreviewUrl,
-  parseAttachmentDownloadUrl,
-  resolveTaskAttachmentSource
-} from '../integrations/chaoxing/attachment-download'
 
 interface Rect {
   x: number
@@ -312,6 +161,7 @@ export class PortalService {
     this.userNavigationVersion += 1
     this.lastUserNavigationAt = Date.now()
   }
+
   private bounds: Rect = { x: 0, y: 0, width: 0, height: 0 }
   private portalSurfaceActive = false
   private sessionConfigured = false
@@ -596,15 +446,7 @@ export class PortalService {
   }
 
   private isSyncGeneratedPage(url: string): boolean {
-    return [
-      /mooc2-ans\.chaoxing\.com\/mooc2-ans\/mycourse\/stu\b/i,
-      /mooc2-ans\.chaoxing\.com\/mooc2-ans\/mycourse\/studentcourse\b/i,
-      /kb\.chaoxing\.com\/res\/pc\/curriculum\/schedule\.html/i,
-      /exam-ans\/exam\/test\/examcode\/examlist/i,
-      /notice\.chaoxing\.com\/pc\/notice\/myNotice/i,
-      /mooc2-ans\.chaoxing\.com\/mooc2-ans\/coursedata\/stu-datalist/i,
-      /i\.chaoxing\.com\/base/i
-    ].some((pattern) => pattern.test(url))
+    return isSyncGeneratedPage(url)
   }
 
   getSecurityState() {
@@ -629,81 +471,7 @@ export class PortalService {
   }
 
   async readAvatarDataUrl(uid: string): Promise<string | null> {
-    if (!/^\d{1,32}$/.test(uid)) return null
-    const target = `https://photo.chaoxing.com/p/${uid}_80?temp=${Date.now()}`
-    if (!isAllowedPortalUrl(target)) return null
-    try {
-      const portalSession = session.fromPartition(PORTAL_PARTITION)
-      const response = await portalSession.fetch(target, {
-        credentials: 'include',
-        cache: 'no-store',
-        headers: { Referer: 'https://i.chaoxing.com/base' }
-      })
-      if (response.ok) {
-        const contentType = response.headers.get('content-type') ?? ''
-        if (contentType.startsWith('image/')) {
-          const buffer = Buffer.from(await response.arrayBuffer())
-          if (buffer.length >= 32 && buffer.length <= 2 * 1024 * 1024) {
-            return `data:${contentType};base64,${buffer.toString('base64')}`
-          }
-        }
-      }
-      const fromNet = await new Promise<string | null>((resolve) => {
-        const request = net.request({
-          url: target,
-          session: portalSession,
-          useSessionCookies: true,
-          redirect: 'follow'
-        })
-        request.setHeader('Referer', 'https://i.chaoxing.com/base')
-        request.on('response', (avatarResponse) => {
-          const contentType = String(avatarResponse.headers['content-type'] ?? '')
-          if (avatarResponse.statusCode !== 200 || !contentType.startsWith('image/')) {
-            avatarResponse.on('data', () => undefined)
-            avatarResponse.on('end', () => resolve(null))
-            return
-          }
-          const chunks: Buffer[] = []
-          avatarResponse.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-          avatarResponse.on('end', () => {
-            const buffer = Buffer.concat(chunks)
-            resolve(
-              buffer.length >= 32 && buffer.length <= 2 * 1024 * 1024
-                ? `data:${contentType};base64,${buffer.toString('base64')}`
-                : null
-            )
-          })
-          avatarResponse.on('error', () => resolve(null))
-        })
-        request.on('error', () => resolve(null))
-        request.end()
-      })
-      if (fromNet) return fromNet
-      const contents = this.view?.webContents
-      if (!contents || contents.isDestroyed()) return null
-      try {
-        const rect = (await contents.executeJavaScript(
-          `(() => {
-            const image = document.querySelector('img.icon-head, img.head-img')
-            if (!image) return null
-            const box = image.getBoundingClientRect()
-            return {
-              x: Math.max(0, Math.floor(box.x)),
-              y: Math.max(0, Math.floor(box.y)),
-              width: Math.max(1, Math.floor(box.width)),
-              height: Math.max(1, Math.floor(box.height))
-            }
-          })()`
-        )) as { x: number; y: number; width: number; height: number } | null
-        if (!rect) return null
-        const image = await contents.capturePage(rect)
-        return image.isEmpty() ? null : image.toDataURL()
-      } catch {
-        return null
-      }
-    } catch {
-      return null
-    }
+    return scrapeAvatarDataUrl(uid, () => this.view?.webContents)
   }
 
   async openUrl(url: string): Promise<void> {
@@ -971,34 +739,11 @@ export class PortalService {
     return contents
   }
 
-  /**
-   * 判定作业页加载的最终落地点：
-   * - `login`：学习通登录页或用户配置的受信任校园 SSO 登录域名，调用方按“需要登录”处理；
-   * - `expected`：完整 origin（协议 + 主机 + 端口）与规范化路径一致，且目标作业 URL 携带的
-   *   全部作业身份参数（workId/answerId/courseId/clazzId/classId/taskrefId/workAnswerId）
-   *   均在落地页完整保留且取值一致；
-   * - `unexpected`：其它任何页面（包括丢掉或篡改作业 ID 的跳转），说明当前视图已偏离目标作业。
-   */
   private classifyHomeworkLanding(
     landedUrl: string,
     target: string
   ): 'expected' | 'login' | 'unexpected' {
-    if (!landedUrl) return 'unexpected'
-    if (
-      isChaoxingLoginUrl(landedUrl) ||
-      isPortalLoginUrl(landedUrl) ||
-      this.isTrustedSsoLoginUrl(landedUrl)
-    ) {
-      return 'login'
-    }
-    if (!isAllowedPortalUrl(landedUrl) || !isAllowedPortalUrl(target)) return 'unexpected'
-    const landed = parsePortalUrlAnchor(landedUrl)
-    const expected = parsePortalUrlAnchor(target)
-    if (!landed || !expected) return 'unexpected'
-    if (landed.origin !== expected.origin) return 'unexpected'
-    if (!isCompatibleHomeworkPath(landed, expected)) return 'unexpected'
-    if (findAssignmentIdentityDrift(landed, expected) !== null) return 'unexpected'
-    return 'expected'
+    return classifyHomeworkLanding(landedUrl, target, this.store.getSettings().trustedSsoDomains)
   }
 
   isCurrentPageLogin(): boolean {
@@ -1190,36 +935,12 @@ export class PortalService {
     if (!isChaoxingLoginUrl(contents.getURL())) return false
     const credentials = await this.getCredentials?.()
     if (!credentials) return false
-    const script = buildCredentialFillScript(credentials.username, credentials.password)
-    for (const frame of this.listTrustedLoginFrames(contents)) {
-      try {
-        if ((await frame.executeJavaScript(script, true)) === true) return true
-      } catch {
-        // Try the next frame; the login form may live in a nested frame.
-      }
-    }
-    return false
-  }
-
-  /**
-   * Only frames that are still on a Chaoxing passport/login page or on a
-   * user-configured trusted campus SSO domain may ever receive credentials.
-   * An official Portal content frame embedded inside the login page, and any
-   * third-party iframe, must never be inspected or filled.
-   */
-  private listTrustedLoginFrames(contents: Electron.WebContents): Electron.WebFrameMain[] {
-    const mainFrame = contents.mainFrame
-    const frames = [mainFrame, ...mainFrame.framesInSubtree.filter((frame) => frame !== mainFrame)]
-    return frames.filter((frame) => {
-      let url = ''
-      try {
-        url = frame.url
-      } catch {
-        return false
-      }
-      if (!url) return false
-      return isChaoxingLoginUrl(url) || this.isTrustedSsoLoginUrl(url)
-    })
+    return fillCredentialsInTrustedFrames(
+      contents,
+      credentials.username,
+      credentials.password,
+      this.store.getSettings().trustedSsoDomains
+    )
   }
 
   /**
@@ -1228,137 +949,26 @@ export class PortalService {
    * Chaoxing asks for a captcha or another manual verification step.
    */
   async autoLogin(accountId?: string, signal?: AbortSignal): Promise<PortalAutoLoginResult> {
-    throwIfAborted(signal)
-    const generation = ++this.autoLoginGeneration
-    const stale = (): PortalAutoLoginResult => ({
-      ok: false,
-      message: '登录请求已被更新的登录操作替代，本次结果已丢弃。',
-      needsManual: true
-    })
-    const credentials = await this.getCredentials?.(accountId)
-    throwIfAborted(signal)
-    if (!credentials) {
-      throw new UserFacingError(
-        'CHAOXING_CREDENTIAL_MISSING',
-        '请先在账号菜单中保存学习通账号和密码'
-      )
-    }
-    // SEC-002: 不能因为 Portal 仍处于 logged_in 就把当前会话当作目标账号。
-    // 每次明确发起自动登录前都先清除隔离会话，再让目标账号重新登录。
-    if (this.state.loginState === 'logged_in' || this.view) {
-      const safety = this.canSwitchAccount()
-      if (!safety.ok) {
-        return { ok: false, message: safety.reason ?? '当前页面不适宜切换账号', needsManual: true }
-      }
-      await this.clearSession(signal)
-    }
-    throwIfAborted(signal)
-    if (generation !== this.autoLoginGeneration) return stale()
-    const contents = this.view?.webContents
-    if (!contents || contents.isDestroyed() || !isChaoxingLoginUrl(contents.getURL())) {
-      await this.open('entry-home', { visible: false, ...(signal ? { signal } : {}) })
-    }
-    throwIfAborted(signal)
-    if (generation !== this.autoLoginGeneration) return stale()
-    if (!(await this.waitForLoginPage(12_000, signal))) {
-      return {
-        ok: false,
-        message: '未能打开学习通登录页，请手动完成登录。',
-        needsManual: true
-      }
-    }
-    throwIfAborted(signal)
-    if (generation !== this.autoLoginGeneration) return stale()
-    if (!(await this.fillAndSubmitLogin(credentials.username, credentials.password, signal))) {
-      return {
-        ok: false,
-        message: '未找到学习通登录表单，请手动完成登录。',
-        needsManual: true
-      }
-    }
-    throwIfAborted(signal)
-    const result = await this.waitForLoginResult(25_000, signal)
-    throwIfAborted(signal)
-    return generation === this.autoLoginGeneration ? result : stale()
-  }
-
-  private async waitForLoginPage(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      throwIfAborted(signal)
-      const contents = this.view?.webContents
-      if (contents && !contents.isDestroyed() && isChaoxingLoginUrl(contents.getURL())) return true
-      if (this.state.loginState === 'logged_in') return false
-      await delay(250)
-    }
-    throwIfAborted(signal)
-    return false
-  }
-
-  private async fillAndSubmitLogin(
-    username: string,
-    password: string,
-    signal?: AbortSignal
-  ): Promise<boolean> {
-    throwIfAborted(signal)
-    const contents = this.view?.webContents
-    if (!contents || contents.isDestroyed()) return false
-    const script = buildCredentialLoginScript(username, password)
-    for (const frame of this.listTrustedLoginFrames(contents)) {
-      throwIfAborted(signal)
-      try {
-        if ((await frame.executeJavaScript(script, true)) === true) {
-          throwIfAborted(signal)
-          return true
-        }
-      } catch (error) {
-        if (signal?.aborted) throw error
-        // The login form may live in a nested frame; try the next one.
-      }
-    }
-    return false
-  }
-
-  private async waitForLoginResult(
-    timeoutMs: number,
-    signal?: AbortSignal
-  ): Promise<PortalAutoLoginResult> {
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      throwIfAborted(signal)
-      if (this.state.loginState === 'logged_in') {
-        return { ok: true, message: '学习通登录成功', needsManual: false }
-      }
-      const error = await this.readLoginError(signal)
-      throwIfAborted(signal)
-      if (error) return { ok: false, message: error, needsManual: true }
-      await delay(500)
-    }
-    throwIfAborted(signal)
-    return {
-      ok: false,
-      message: '登录未完成，可能需要验证码或二次验证，请在官方页面完成。',
-      needsManual: true
-    }
-  }
-
-  private async readLoginError(signal?: AbortSignal): Promise<string | null> {
-    throwIfAborted(signal)
-    const contents = this.view?.webContents
-    if (!contents || contents.isDestroyed()) return null
-    const script = buildLoginErrorScript()
-    for (const frame of this.listTrustedLoginFrames(contents)) {
-      throwIfAborted(signal)
-      try {
-        const text = (await frame.executeJavaScript(script, true)) as unknown
-        throwIfAborted(signal)
-        if (typeof text === 'string' && text.trim().length > 0) return text.trim()
-      } catch (error) {
-        if (signal?.aborted) throw error
-        // Ignore inaccessible frames.
-      }
-    }
-    return null
+    return runPortalAutoLogin(
+      {
+        nextGeneration: () => ++this.autoLoginGeneration,
+        isCurrentGeneration: (generation) => generation === this.autoLoginGeneration,
+        getCredentials: async (id) => (await this.getCredentials?.(id)) ?? null,
+        getLoginState: () => this.state.loginState,
+        hasView: () => this.view !== null,
+        getContents: () => this.view?.webContents,
+        getTrustedSsoDomains: () => this.store.getSettings().trustedSsoDomains,
+        canSwitchAccount: () => this.canSwitchAccount(),
+        clearSession: (abortSignal) => this.clearSession(abortSignal),
+        openHomeHidden: (abortSignal) =>
+          this.open('entry-home', {
+            visible: false,
+            ...(abortSignal ? { signal: abortSignal } : {})
+          })
+      },
+      accountId,
+      signal
+    )
   }
 
   /**
@@ -1371,32 +981,7 @@ export class PortalService {
     throwIfAborted(signal)
     const contents = this.view?.webContents
     if (!contents || contents.isDestroyed()) return null
-    const mainFrame = contents.mainFrame
-    const frames = [mainFrame, ...mainFrame.framesInSubtree.filter((frame) => frame !== mainFrame)]
-    let best: string | null = null
-    let bestCount = 0
-    for (const frame of frames) {
-      throwIfAborted(signal)
-      try {
-        const count = (await frame.executeJavaScript(
-          '(document.body ? (document.body.innerHTML.match(/stucoursemiddle/g) || []).length : 0)',
-          true
-        )) as number
-        if (typeof count === 'number' && count > bestCount) {
-          const html = (await frame.executeJavaScript(
-            'document.documentElement.outerHTML',
-            true
-          )) as string
-          if (typeof html === 'string' && html.length > 0) {
-            best = html
-            bestCount = count
-          }
-        }
-      } catch {
-        // Frame may be detached or still loading; try the next one.
-      }
-    }
-    return best
+    return scrapeCoursePageHtml(contents, signal)
   }
 
   private async ensureSyncBackgroundView(signal?: AbortSignal): Promise<{
@@ -1459,12 +1044,15 @@ export class PortalService {
     )
   }
 
-  /**
-   * 打开某门课程的章节页，读取已渲染的章节目录 DOM。
-   * 章节页在 mooc2-ans 子 frame 中，主进程 HTTP 请求会被 Chromium 拦截；
-   * 这里只读取 Portal 已经渲染的 frame，不提交、不点击任务点。
-   */
-  async readChapterHtml(courseUrl: string, signal?: AbortSignal): Promise<string | null> {
+  private async readCourseSubpageHtml(
+    courseUrl: string,
+    scraper: (
+      contents: Electron.WebContents,
+      isStillOwned: () => boolean,
+      signal?: AbortSignal
+    ) => Promise<string | null>,
+    signal?: AbortSignal
+  ): Promise<string | null> {
     throwIfAborted(signal)
     if (this.userNavigationRecent() || this.syncUserInteracted || !isAllowedPortalUrl(courseUrl)) {
       return null
@@ -1487,102 +1075,22 @@ export class PortalService {
       return null
     }
     try {
-      let emptyStreak = 0
-      let emptyHtml: string | null = null
-      for (let attempt = 0; attempt < 15; attempt += 1) {
-        throwIfAborted(signal)
-        if (!this.isSyncReadStillOwned(guard)) return null
-        if (attempt === 0 || attempt === 4) {
-          try {
-            await contents.mainFrame.executeJavaScript(
-              "(() => { const el = Array.from(document.querySelectorAll('span.nav_content, a')).find((item) => item.textContent.trim() === '章节'); if (el) { el.click(); return true } return false })()",
-              true
-            )
-          } catch {
-            // Navigation may be mid-load; the next attempt retries.
-          }
-        }
-        const frames = [
-          contents.mainFrame,
-          ...contents.mainFrame.framesInSubtree.filter((frame) => frame !== contents.mainFrame)
-        ]
-        let best: string | null = null
-        let bestCount = 0
-        let bestUrl = ''
-        let frameEmptyHtml: string | null = null
-        for (const frame of frames) {
-          try {
-            const probe = normalizeFrameProbe(
-              await frame.executeJavaScript(
-                `(() => {
-                  const count = document.querySelectorAll('.chapter_item, .catalog_name').length
-                  const text = (document.body && document.body.innerText) || ''
-                  // 外层课程壳页面常常包着一个仍在加载的子 iframe；它自己永远不会
-                  // 变成“章节页”，所以这类帧绝不能宣布空结果。
-                  const hasChildFrame = document.querySelectorAll('iframe').length > 0
-                  const chapterLikePage =
-                    /(?:studentcourse|chapter|coursetree)/i.test(location.href) ||
-                    document.querySelector('.chapter_td, .catalog_box, .chapter_unit, #coursetree') !== null
-                  const explicitEmpty =
-                    /暂无(?:章节|目录|学习内容|课程内容)|没有(?:章节|目录)|课程暂无章节/.test(text)
-                  const genericEmpty =
-                    chapterLikePage && /暂无(?:内容|数据)|没有内容/.test(text)
-                  const hasEmptyCopy =
-                    count === 0 &&
-                    document.readyState === 'complete' &&
-                    !hasChildFrame &&
-                    (explicitEmpty || genericEmpty)
-                  return { count, hasEmptyCopy }
-                })()`,
-                true
-              )
-            )
-            if (probe.hasEmptyCopy && probe.count === 0) {
-              const emptyPage = (await frame.executeJavaScript(
-                'document.documentElement.outerHTML',
-                true
-              )) as unknown
-              if (typeof emptyPage === 'string' && emptyPage.length > 0) {
-                frameEmptyHtml = emptyPage
-              }
-            }
-            if (probe.count > bestCount) {
-              const html = (await frame.executeJavaScript(
-                'document.documentElement.outerHTML',
-                true
-              )) as string
-              if (typeof html === 'string' && html.length > 0) {
-                best = html
-                bestCount = probe.count
-                bestUrl = /^https?:\/\//.test(frame.url) ? frame.url : ''
-              }
-            }
-          } catch {
-            // Frame may be detached or still loading.
-          }
-        }
-        if (best && bestCount > 0) {
-          return `<div data-studynext-chapter-url="${encodeURIComponent(bestUrl)}"></div>${best}`
-        }
-        // 页面明确提示“暂无章节/目录”时，连续两帧即为真实空结果，
-        // 不必等满 15 轮（约 6 秒）；直接返回 HTML 让上层按“确实为空”处理。
-        if (frameEmptyHtml !== null) {
-          emptyStreak += 1
-          emptyHtml = frameEmptyHtml
-        } else {
-          emptyStreak = 0
-          emptyHtml = null
-        }
-        if (emptyStreak >= 2 && emptyHtml !== null) return emptyHtml
-        await waitWithSignal(400, signal)
-      }
-      return null
+      return await scraper(contents, () => this.isSyncReadStillOwned(guard), signal)
     } finally {
       // 同步会话内的 guard.end() 会统一恢复一次用户原页面；这里只在独立调用时恢复。
       if (this.isSyncReadStillOwned(guard) && guard.syncOwner === null) {
         await this.restoreSyncPage(previous, signal)
       }
     }
+  }
+
+  /**
+   * 打开某门课程的章节页，读取已渲染的章节目录 DOM。
+   * 章节页在 mooc2-ans 子 frame 中，主进程 HTTP 请求会被 Chromium 拦截；
+   * 这里只读取 Portal 已经渲染的 frame，不提交、不点击任务点。
+   */
+  async readChapterHtml(courseUrl: string, signal?: AbortSignal): Promise<string | null> {
+    return this.readCourseSubpageHtml(courseUrl, scrapeChapterHtmlFromContents, signal)
   }
 
   /**
@@ -1591,194 +1099,7 @@ export class PortalService {
    * 只读取行内容，不打开、不下载任何文件。
    */
   async readMaterialHtml(courseUrl: string, signal?: AbortSignal): Promise<string | null> {
-    throwIfAborted(signal)
-    if (this.userNavigationRecent() || this.syncUserInteracted || !isAllowedPortalUrl(courseUrl)) {
-      return null
-    }
-    const guard = await this.ensureSyncBackgroundView(signal)
-    if (!guard) return null
-    const { contents } = guard
-    let previous = ''
-    try {
-      previous = contents.getURL()
-    } catch {
-      return null
-    }
-    throwIfAborted(signal)
-    if (!this.isSyncReadStillOwned(guard)) return null
-    try {
-      await contents.loadURL(courseUrl)
-    } catch {
-      throwIfAborted(signal)
-      return null
-    }
-    try {
-      let lastCount = 0
-      let stableRounds = 0
-      let emptyStreak = 0
-      let emptyHtml: string | null = null
-      for (let attempt = 0; attempt < 20; attempt += 1) {
-        throwIfAborted(signal)
-        if (!this.isSyncReadStillOwned(guard)) return null
-        if (attempt === 0 || attempt === 4) {
-          try {
-            await contents.mainFrame.executeJavaScript(
-              "(() => { const el = Array.from(document.querySelectorAll('span.nav_content, a')).find((item) => item.textContent.trim() === '资料'); if (el) { el.click(); return true } return false })()",
-              true
-            )
-          } catch {
-            // Navigation may be mid-load; retry below.
-          }
-        }
-        const frames = [
-          contents.mainFrame,
-          ...contents.mainFrame.framesInSubtree.filter((frame) => frame !== contents.mainFrame)
-        ]
-        let best: string | null = null
-        let bestFrame: {
-          executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>
-        } | null = null
-        let bestCount = 0
-        let bestTotal = 0
-        let frameEmptyHtml: string | null = null
-        for (const frame of frames) {
-          try {
-            const info = (await frame.executeJavaScript(
-              `(() => {
-                const count = document.querySelectorAll('ul.dataBody_td').length
-                const text = (document.body && document.body.innerText) || ''
-                const match = text.match(/当前页共\\s*(\\d+)\\s*个/)
-                // 外层壳页面（自己包着 iframe）不能凭“暂无内容”判定资料为空。
-                const hasChildFrame = document.querySelectorAll('iframe').length > 0
-                const materialLikePage =
-                  /(?:coursedata|stu-datalist)/i.test(location.href) ||
-                  document.querySelector('.dataBody, .dataHead') !== null
-                const explicitEmpty =
-                  /暂无(?:资料|课件|文件)|没有(?:资料|课件|文件)|无资料|无需资料/.test(text)
-                const genericEmpty =
-                  materialLikePage && /暂无(?:内容|数据)|没有内容/.test(text)
-                const hasEmptyCopy =
-                  count === 0 &&
-                  document.readyState === 'complete' &&
-                  !hasChildFrame &&
-                  (explicitEmpty || genericEmpty)
-                return { count, total: match ? Number(match[1]) : 0, hasEmptyCopy }
-              })()`,
-              true
-            )) as unknown
-            const probe = normalizeFrameProbe(info)
-            const total =
-              typeof info === 'object' &&
-              info !== null &&
-              typeof (info as { total?: unknown }).total === 'number'
-                ? (info as { total: number }).total
-                : 0
-            if (probe.hasEmptyCopy && probe.count === 0) {
-              const emptyPage = (await frame.executeJavaScript(
-                'document.documentElement.outerHTML',
-                true
-              )) as unknown
-              if (typeof emptyPage === 'string' && emptyPage.length > 0) {
-                frameEmptyHtml = emptyPage
-              }
-            }
-            if (probe.count > bestCount) {
-              const html = (await frame.executeJavaScript(
-                'document.documentElement.outerHTML',
-                true
-              )) as string
-              if (typeof html === 'string' && html.length > 0) {
-                best = html
-                bestCount = probe.count
-                bestFrame = frame
-                bestTotal = total
-              }
-            }
-          } catch {
-            // Frame may be detached or still loading.
-          }
-        }
-        if (best && bestCount > 0) {
-          stableRounds = bestCount === lastCount ? stableRounds + 1 : 0
-          lastCount = bestCount
-          if ((bestTotal > 0 && bestCount >= bestTotal) || stableRounds >= 1) {
-            const extra = bestFrame ? await this.collectMaterialPages(bestFrame) : ''
-            return extra ? `${best}<div data-studynext-more="1">${extra}</div>` : best
-          }
-        }
-        // 页面明确提示“暂无资料/文件”时，连续两帧即为真实空结果，
-        // 不必等满 20 轮（约 8 秒）；直接返回 HTML 让上层按“确实为空”处理。
-        if (frameEmptyHtml !== null) {
-          emptyStreak += 1
-          emptyHtml = frameEmptyHtml
-        } else {
-          emptyStreak = 0
-          emptyHtml = null
-        }
-        if (emptyStreak >= 2 && emptyHtml !== null) return emptyHtml
-        await waitWithSignal(400, signal)
-      }
-      return null
-    } finally {
-      // 同步会话内的 guard.end() 会统一恢复一次用户原页面；这里只在独立调用时恢复。
-      if (this.isSyncReadStillOwned(guard) && guard.syncOwner === null) {
-        await this.restoreSyncPage(previous, signal)
-      }
-    }
-  }
-
-  /**
-   * 资料列表可能分页。只在当前 iframe 内点击页码并合并后续页的条目，
-   * 不访问新的域名，也不触发下载。
-   * 超过 10 页或任一页点击/读取失败时，在结果末尾追加截断标记，
-   * 让上层知道这份资料列表不完整，不能用它覆盖更大的本地列表。
-   */
-  private async collectMaterialPages(frame: {
-    executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>
-  }): Promise<string> {
-    try {
-      const extra = (await frame.executeJavaScript(
-        `(async () => {
-          const numeric = (el) => /^\\s*\\d+\\s*$/.test((el && el.textContent) || '')
-          const pageNumbers = Array.from(document.querySelectorAll('a, button, li'))
-            .filter((el) => numeric(el) && Number(el.textContent.trim()) > 1 && Number(el.textContent.trim()) <= 30)
-            .map((el) => Number(el.textContent.trim()))
-          const allUnique = Array.from(new Set(pageNumbers)).sort((a, b) => a - b)
-          const unique = allUnique.slice(0, 10)
-          if (unique.length === 0) return ''
-          // 还有没读完的页码：结果必须标记为截断，不能假称完整。
-          let truncated = allUnique.length > unique.length
-          let html = ''
-          for (const page of unique) {
-            const target = Array.from(document.querySelectorAll('a, button, li')).find(
-              (el) => numeric(el) && Number(el.textContent.trim()) === page
-            )
-            if (!target) {
-              truncated = true
-              continue
-            }
-            try {
-              target.click()
-              await new Promise((resolve) => setTimeout(resolve, 900))
-              const rows = Array.from(document.querySelectorAll('ul.dataBody_td'))
-              if (rows.length === 0) {
-                truncated = true
-                continue
-              }
-              html += rows.map((el) => el.outerHTML).join('')
-            } catch {
-              truncated = true
-            }
-          }
-          if (truncated) html += '<div data-studynext-materials-truncated="1"></div>'
-          return html
-        })()`,
-        true
-      )) as string
-      return typeof extra === 'string' ? extra : ''
-    } catch {
-      return ''
-    }
+    return this.readCourseSubpageHtml(courseUrl, scrapeMaterialHtmlFromContents, signal)
   }
 
   /**
@@ -1815,119 +1136,45 @@ export class PortalService {
     return null
   }
 
+  private readEntryPageWithScript(
+    entryId: string,
+    isAlreadyOpenUrl: (url: string) => boolean,
+    isPollReadyUrl: (url: string) => boolean,
+    script: string,
+    maxAttempts: number,
+    signal?: AbortSignal
+  ): Promise<string | null> {
+    return pollEntryPageScript({
+      entryId,
+      isAlreadyOpenUrl,
+      isPollReadyUrl,
+      script,
+      maxAttempts,
+      signal,
+      listOfficialEntries: () => this.store.listOfficialEntries(false),
+      getContents: () => this.view?.webContents,
+      isUserNavigationRecent: () => this.userNavigationRecent(),
+      openEntry: (id, abortSignal) =>
+        this.open(id, { visible: false, ...(abortSignal ? { signal: abortSignal } : {}) })
+    })
+  }
+
   /**
    * 课表页与个人空间同属学习通登录态。HTTP 客户端请求 kb.chaoxing.com 会被
    * Chromium 拦截（ERR_BLOCKED_BY_CLIENT），但课表页自身的同源 fetch 可用；
    * 这里在课表页上下文内分块并行逐周拉取，返回不含 Cookie 的 JSON 字符串。
    */
   async readScheduleFromPage(signal?: AbortSignal): Promise<string | null> {
-    throwIfAborted(signal)
-    if (this.userNavigationRecent()) return null
-    const entries = this.store.listOfficialEntries(false)
-    const calendar = entries.find((entry) => entry.id === 'entry-calendar')
-    if (!calendar) return null
-    const contents = this.view?.webContents
-    const alreadyOpen =
-      contents &&
-      !contents.isDestroyed() &&
-      contents.getURL().startsWith('https://kb.chaoxing.com/res/pc/curriculum/schedule.html')
-    if (!alreadyOpen) {
-      if (this.userNavigationRecent()) return null
-      try {
-        await this.open(calendar.id, { visible: false, ...(signal ? { signal } : {}) })
-      } catch {
-        return null
-      }
-    }
-    for (let attempt = 0; attempt < 30; attempt += 1) {
-      throwIfAborted(signal)
-      const current = this.view?.webContents
-      if (!current || current.isDestroyed()) return null
-      if (current.getURL().startsWith('https://kb.chaoxing.com/res/pc/curriculum/schedule.html')) {
-        const abortPageLoop = (): void => {
-          try {
-            void current
-              .executeJavaScript(
-                'window.__studyNextSyncAbort = true; window.__studyNextSyncController?.abort()'
-              )
-              .catch(() => {})
-          } catch {
-            // The page may already be gone while a sync is being cancelled.
-          }
-        }
-        signal?.addEventListener('abort', abortPageLoop, { once: true })
-        try {
-          const result = (await current.executeJavaScript(
-            `(async () => {
-              window.__studyNextSyncAbort = false
-              window.__studyNextSyncController = new AbortController()
-              const post = async (body) => {
-                if (window.__studyNextSyncAbort) return null
-                const response = await fetch('/pc/curriculum/getMyLessons', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
-                  body,
-                  credentials: 'include',
-                  signal: window.__studyNextSyncController.signal
-                })
-                return response.json()
-              }
-              const first = await post('')
-              const maxWeek = Math.min(Number(first && first.data && first.data.curriculum && first.data.curriculum.maxWeek) || 20, 30)
-              const weeks = []
-              // 读取失败（含被取消）的周次必须显式报告，而不是静默当成“没有课”。
-              const failedWeeks = []
-              // 各周查询彼此独立：按 4 周一块并行读取以缩短总耗时，
-              // 结果仍按周次升序回填，输出与串行实现完全一致。
-              const CHUNK_SIZE = 4
-              for (let start = 1; start <= maxWeek; start += CHUNK_SIZE) {
-                if (window.__studyNextSyncAbort) break
-                const end = Math.min(start + CHUNK_SIZE - 1, maxWeek)
-                const chunkWeeks = []
-                for (let week = start; week <= end; week += 1) chunkWeeks.push(week)
-                const chunkResults = await Promise.all(
-                  chunkWeeks.map(async (week) => {
-                    // 取消标记在这里也要检查：分块并行时不能在取消后继续发请求。
-                    if (window.__studyNextSyncAbort) return null
-                    try {
-                      const payload = await post('week=' + week)
-                      if (payload && payload.result === 1) {
-                        return { week, lessons: (payload.data && payload.data.lessonArray) || [], failed: false }
-                      }
-                    } catch {
-                      // 单周失败不阻断其他周；上层会按 failedWeeks 提示。
-                    }
-                    // 主动取消不是“失败周”：不要把取消污染成课表不完整。
-                    return { week, lessons: [], failed: !window.__studyNextSyncAbort }
-                  })
-                )
-                for (const entry of chunkResults) {
-                  if (!entry) continue
-                  if (entry.failed) {
-                    failedWeeks.push(entry.week)
-                    continue
-                  }
-                  weeks.push({ week: entry.week, lessons: entry.lessons })
-                }
-              }
-              return JSON.stringify({
-                curriculum: (first && first.data && first.data.curriculum) || {},
-                weeks,
-                failedWeeks
-              })
-            })()`,
-            true
-          )) as unknown
-          if (typeof result === 'string' && result.length > 0) return result
-        } catch {
-          // Page may still be loading; retry below.
-        } finally {
-          signal?.removeEventListener('abort', abortPageLoop)
-        }
-      }
-      await waitWithSignal(400, signal)
-    }
-    return null
+    const isScheduleUrl = (url: string): boolean =>
+      url.startsWith('https://kb.chaoxing.com/res/pc/curriculum/schedule.html')
+    return this.readEntryPageWithScript(
+      'entry-calendar',
+      isScheduleUrl,
+      isScheduleUrl,
+      SCHEDULE_FETCH_SCRIPT,
+      30,
+      signal
+    )
   }
 
   /**
@@ -1936,140 +1183,27 @@ export class PortalService {
    * 不点击“进入考试”，不读取或提交任何答案。
    */
   async readExamListFromPage(signal?: AbortSignal): Promise<string | null> {
-    throwIfAborted(signal)
-    if (this.userNavigationRecent()) return null
-    const entries = this.store.listOfficialEntries(false)
-    const exams = entries.find((entry) => entry.id === 'entry-exams')
-    if (!exams) return null
-    const contents = this.view?.webContents
-    const alreadyOpen =
-      contents &&
-      !contents.isDestroyed() &&
-      contents.getURL().includes('/exam-ans/exam/test/examcode/examlist')
-    if (!alreadyOpen) {
-      if (this.userNavigationRecent()) return null
-      try {
-        await this.open(exams.id, { visible: false, ...(signal ? { signal } : {}) })
-      } catch {
-        return null
-      }
-    }
-    for (let attempt = 0; attempt < 25; attempt += 1) {
-      throwIfAborted(signal)
-      const current = this.view?.webContents
-      if (!current || current.isDestroyed()) return null
-      if (current.getURL().includes('/exam-ans/exam/test/examcode/examlist')) {
-        const abortPageLoop = (): void => {
-          try {
-            void current
-              .executeJavaScript(
-                'window.__studyNextSyncAbort = true; window.__studyNextSyncController?.abort()'
-              )
-              .catch(() => {})
-          } catch {
-            // The page may already be gone while a sync is being cancelled.
-          }
-        }
-        signal?.addEventListener('abort', abortPageLoop, { once: true })
-        try {
-          const html = (await current.executeJavaScript(
-            `(async () => {
-              window.__studyNextSyncAbort = false
-              window.__studyNextSyncController = new AbortController()
-              const response = await fetch('/exam-ans/exam/test/examcode/examlist?status=-1', {
-                method: 'GET',
-                credentials: 'include',
-                headers: { Accept: 'text/html' },
-                signal: window.__studyNextSyncController.signal
-              })
-              return response.text()
-            })()`,
-            true
-          )) as unknown
-          if (typeof html === 'string' && html.length > 0) return html
-        } catch {
-          // Page may still be loading; retry below.
-        } finally {
-          signal?.removeEventListener('abort', abortPageLoop)
-        }
-      }
-      await new Promise((resolve) => setTimeout(resolve, 400))
-    }
-    return null
+    const isExamUrl = (url: string): boolean =>
+      url.includes('/exam-ans/exam/test/examcode/examlist')
+    return this.readEntryPageWithScript(
+      'entry-exams',
+      isExamUrl,
+      isExamUrl,
+      EXAM_LIST_FETCH_SCRIPT,
+      25,
+      signal
+    )
   }
 
   async readNoticeListFromPage(signal?: AbortSignal): Promise<string | null> {
-    throwIfAborted(signal)
-    if (this.userNavigationRecent()) return null
-    const entry = this.store.listOfficialEntries(false).find((item) => item.id === 'entry-notices')
-    if (!entry) return null
-    const contents = this.view?.webContents
-    const alreadyOpen =
-      contents &&
-      !contents.isDestroyed() &&
-      contents.getURL().includes('notice.chaoxing.com/pc/notice/myNotice')
-    if (!alreadyOpen) {
-      if (this.userNavigationRecent()) return null
-      try {
-        await this.open(entry.id, { visible: false, ...(signal ? { signal } : {}) })
-      } catch {
-        return null
-      }
-    }
-    for (let attempt = 0; attempt < 25; attempt += 1) {
-      throwIfAborted(signal)
-      const current = this.view?.webContents
-      if (!current || current.isDestroyed()) return null
-      if (current.getURL().includes('notice.chaoxing.com')) {
-        const abortPageLoop = (): void => {
-          try {
-            void current
-              .executeJavaScript(
-                'window.__studyNextSyncAbort = true; window.__studyNextSyncController?.abort()'
-              )
-              .catch(() => {})
-          } catch {
-            // The page may already be gone while a sync is being cancelled.
-          }
-        }
-        signal?.addEventListener('abort', abortPageLoop, { once: true })
-        try {
-          const raw = (await current.executeJavaScript(
-            `(async () => {
-              window.__studyNextSyncAbort = false
-              window.__studyNextSyncController = new AbortController()
-              const all = [];
-              let lastValue = 0;
-              for (let page = 0; page < 3; page += 1) {
-                if (window.__studyNextSyncAbort) break
-                const response = await fetch('/pc/notice/getNoticeList', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  credentials: 'include',
-                  signal: window.__studyNextSyncController.signal,
-                  body: JSON.stringify({ type: 0, notice_type: 0, lastValue, sort: 0, folderUUID: '', kw: '', startTime: '', endTime: '', gKw: '', gName: '', year: '', tag: '', fidsCode: '', filterSenderPuids: '', filterTags: '' })
-                });
-                const data = await response.json();
-                const list = Array.isArray(data?.notices?.list) ? data.notices.list : [];
-                all.push(...list);
-                const next = Number(data?.notices?.lastGetId ?? 0);
-                if (list.length === 0 || !Number.isFinite(next) || next <= 0 || next === lastValue) break;
-                lastValue = next;
-              }
-              return JSON.stringify({ notices: { list: all } });
-            })()`,
-            true
-          )) as unknown
-          if (typeof raw === 'string' && raw.length > 0) return raw
-        } catch {
-          // Page may still be loading; retry below.
-        } finally {
-          signal?.removeEventListener('abort', abortPageLoop)
-        }
-      }
-      await new Promise((resolve) => setTimeout(resolve, 400))
-    }
-    return null
+    return this.readEntryPageWithScript(
+      'entry-notices',
+      (url) => url.includes('notice.chaoxing.com/pc/notice/myNotice'),
+      (url) => url.includes('notice.chaoxing.com'),
+      NOTICE_LIST_FETCH_SCRIPT,
+      25,
+      signal
+    )
   }
 
   async clearSession(signal?: AbortSignal): Promise<void> {
@@ -2100,20 +1234,11 @@ export class PortalService {
   }
 
   async chooseDownloadDirectory(): Promise<string | null> {
-    const window = this.getWindow()
-    const options: { title: string; properties: Array<'openDirectory' | 'createDirectory'> } = {
-      title: '选择资料下载目录',
-      properties: ['openDirectory', 'createDirectory']
-    }
-    const result = window
-      ? await dialog.showOpenDialog(window, options)
-      : await dialog.showOpenDialog(options)
-    if (result.canceled || result.filePaths.length === 0) return null
-    return result.filePaths[0] ?? null
+    return chooseDownloadDirectoryDialog(this.getWindow())
   }
 
   async download(url: string): Promise<void> {
-    const target = this.normalizeDownloadUrl(url)
+    const target = normalizeDownloadUrl(url)
     const contents = this.view?.webContents
     if (contents && !contents.isDestroyed()) {
       contents.downloadURL(target)
@@ -2137,28 +1262,9 @@ export class PortalService {
       } | null
     } = {}
   ): Promise<PortalDownload> {
-    if (materialId) {
-      const active = [...this.downloads.values()].find(
-        (item) => item.materialId === materialId && item.state === 'progressing'
-      )
-      if (active) {
-        throw new UserFacingError('DOWNLOAD_BUSY', '该资料正在下载，请等待当前任务完成')
-      }
-    }
-    if (options.attachment) {
-      const attachment = options.attachment
-      const active = [...this.downloads.values()].find(
-        (item) =>
-          item.attachmentTaskId === attachment.taskId &&
-          item.attachmentObjectId === attachment.objectId &&
-          item.state === 'progressing'
-      )
-      if (active) {
-        throw new UserFacingError('DOWNLOAD_BUSY', '该附件正在下载，请等待当前任务完成')
-      }
-    }
-    const target = this.normalizeDownloadUrl(url, { allowCdn: options.allowCdn === true })
-    const normalizedReferer = this.normalizeDownloadUrl(referer)
+    assertNoActiveDownloadConflict(this.downloads.values(), materialId, options.attachment)
+    const target = normalizeDownloadUrl(url, { allowCdn: options.allowCdn === true })
+    const normalizedReferer = normalizeDownloadUrl(referer)
     // 学习通下载接口依赖 Portal 分区内的登录 Cookie。入口预热不能阻塞下载
     // 任务的创建：网络较慢或处于离线状态时，等待页面加载会让用户看不到任何
     // 进度。会话 Cookie 本身已持久化，预热只是补充页面上下文。
@@ -2196,114 +1302,23 @@ export class PortalService {
     this.recordDownload(record)
     this.downloadRetryUrls.set(id, target)
     this.downloadRetryReferers.set(id, normalizedReferer)
-    const portalSession = session.fromPartition(PORTAL_PARTITION)
-    const request = net.request({
-      url: target,
-      session: portalSession,
-      useSessionCookies: true,
-      redirect: 'follow'
+    startNetDownloadTransfer({
+      id,
+      target,
+      normalizedReferer,
+      directory,
+      filename,
+      savePath,
+      cdnReferers: this.cdnReferers,
+      downloadRequests: this.downloadRequests,
+      downloadRetryUrls: this.downloadRetryUrls,
+      downloadRetryReferers: this.downloadRetryReferers,
+      reservedFilenames: this.reservedFilenames,
+      getDownload: (downloadId) => this.downloads.get(downloadId),
+      recordDownload: (item) => this.recordDownload(item),
+      finishDownload: (downloadId, state, receivedBytes, failureReason) =>
+        this.finishDownload(downloadId, state, receivedBytes, failureReason)
     })
-    request.setHeader(
-      'User-Agent',
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
-    )
-    request.setHeader('Accept', '*/*')
-    request.setHeader('Accept-Language', 'zh-CN,zh;q=0.9,en;q=0.8')
-    const cdnDownload = new URL(target).hostname.toLowerCase().endsWith('cldisk.com')
-    if (cdnDownload) {
-      // Electron net.request 直接设置跨源 Referer 会被 Chromium 以
-      // ERR_BLOCKED_BY_CLIENT 拒绝；在 session 层注入，既保留防盗链语义，
-      // 又不影响其他下载目标。
-      this.cdnReferers.set(target, normalizedReferer)
-    } else {
-      request.setHeader('Referer', normalizedReferer)
-    }
-    this.downloadRequests.set(id, request)
-    const completion = new Promise<void>((resolve) => {
-      let settled = false
-      let received = 0
-      let stream: ReturnType<typeof createWriteStream> | null = null
-      const fail = (reason?: string | null): void => {
-        if (settled) return
-        settled = true
-        if (stream) stream.destroy()
-        if (existsSync(savePath)) {
-          try {
-            unlinkSync(savePath)
-          } catch {
-            // 保留原始错误语义：下载失败时只清理临时文件。
-          }
-        }
-        this.finishDownload(id, 'interrupted', undefined, reason ?? '下载失败或中断')
-        resolve()
-      }
-      request.on('redirect', (_status, _method, redirectUrl) => {
-        try {
-          this.normalizeDownloadUrl(redirectUrl, { allowCdn: true })
-        } catch (error) {
-          request.abort()
-          const classified = classifyDownloadFailure({ error })
-          fail(formatDownloadFailureSummary(classified.message))
-        }
-      })
-      request.on('response', (response) => {
-        const status = response.statusCode
-        const contentType = String(response.headers['content-type'] ?? '').toLowerCase()
-        if (status >= 400 || contentType.includes('text/html')) {
-          ;(response as unknown as { resume: () => void }).resume()
-          if (contentType.includes('text/html') && status < 400) {
-            fail('登录状态已失效或返回网页内容，请重新登录学习通后重试')
-          } else {
-            const classified = classifyDownloadFailure({ httpStatus: status })
-            fail(formatDownloadFailureSummary(classified.message))
-          }
-          return
-        }
-        const total = Number(response.headers['content-length'] ?? 0)
-        const current = this.downloads.get(id)
-        if (current) this.recordDownload({ ...current, totalBytes: total || 0 })
-        if (!existsSync(directory)) mkdirSync(directory, { recursive: true })
-        stream = createWriteStream(savePath)
-        let lastEmitted = 0
-        response.on('data', (chunk: Buffer) => {
-          received += chunk.length
-          if (received - lastEmitted < 256 * 1024) return
-          lastEmitted = received
-          const item = this.downloads.get(id)
-          if (item) this.recordDownload({ ...item, receivedBytes: received })
-        })
-        response.on('error', (error) => {
-          const classified = classifyDownloadFailure({ error })
-          fail(formatDownloadFailureSummary(classified.message))
-        })
-        stream.on('error', (error) => {
-          const classified = classifyDownloadFailure({ error })
-          fail(formatDownloadFailureSummary(classified.message))
-        })
-        stream.on('finish', () => {
-          if (settled) return
-          settled = true
-          this.downloadRetryUrls.delete(id)
-          this.downloadRetryReferers.delete(id)
-          this.finishDownload(id, 'completed', received, null)
-          resolve()
-        })
-        ;(response as unknown as NodeJS.ReadableStream).pipe(stream)
-      })
-      request.on('error', (error) => {
-        const classified = classifyDownloadFailure({ error })
-        fail(formatDownloadFailureSummary(classified.message))
-      })
-      request.on('abort', () => fail('下载请求已中止'))
-      request.end()
-    })
-    void completion
-      .finally(() => {
-        this.downloadRequests.delete(id)
-        this.reservedFilenames.delete(filename)
-        this.cdnReferers.delete(target)
-      })
-      .catch(() => undefined)
     return record
   }
 
@@ -2319,22 +1334,11 @@ export class PortalService {
     fileName: string,
     referer: string
   ): Promise<PortalDownload> {
-    const previewUrl = buildAttachmentPreviewUrl(objectId, fileName)
-    const normalizedReferer = this.normalizeDownloadUrl(referer)
-    const portalSession = session.fromPartition(PORTAL_PARTITION)
-    const response = await portalSession.fetch(previewUrl, {
-      credentials: 'include',
-      cache: 'no-store',
-      headers: { Referer: normalizedReferer }
-    })
-    if (!response.ok) {
-      throw new UserFacingError(
-        'ATTACHMENT_PREVIEW_FAILED',
-        `附件预览页读取失败（HTTP ${response.status}），请确认登录状态后重试。`
-      )
-    }
-    const html = await response.text()
-    const downloadUrl = parseAttachmentDownloadUrl(html)
+    const { previewUrl, downloadUrl } = await fetchAttachmentDownloadUrl(
+      objectId,
+      fileName,
+      referer
+    )
     // downloadFile 现在只等待目录、记录和请求初始化，不等待整段传输；
     // 初始化失败会向上抛给 IPC，传输阶段由下载队列继续更新。
     return await this.downloadFile(downloadUrl, fileName, previewUrl, null, {
@@ -2353,64 +1357,25 @@ export class PortalService {
   }
 
   async openMaterialLocalFile(materialId: string): Promise<void> {
-    const local = resolveVerifiedMaterialLocalFile(
-      this.store,
-      this.resolveDownloadDirectory(),
-      materialId
-    )
-    if (!local) {
-      this.emitMaterialLocalFiles()
-      throw new UserFacingError('DOWNLOAD_FILE_MISSING', '文件已被移动或删除，请重新下载')
-    }
-    const error = await shell.openPath(local.savePath)
-    if (error) throw new UserFacingError('DOWNLOAD_OPEN_FAILED', error)
+    await openVerifiedMaterialLocalFile(this.store, materialId, () => this.emitMaterialLocalFiles())
   }
 
   async revealMaterialLocalFile(materialId: string): Promise<void> {
-    const local = resolveVerifiedMaterialLocalFile(
-      this.store,
-      this.resolveDownloadDirectory(),
-      materialId
-    )
-    if (!local) {
-      this.emitMaterialLocalFiles()
-      throw new UserFacingError('DOWNLOAD_FILE_MISSING', '文件已被移动或删除，请重新下载')
-    }
-    shell.showItemInFolder(local.savePath)
+    revealVerifiedMaterialLocalFile(this.store, materialId, () => this.emitMaterialLocalFiles())
   }
 
   async openDownload(id: string): Promise<void> {
     const item = this.downloads.get(id)
-    if (!item) throw new UserFacingError('DOWNLOAD_NOT_FOUND', '下载记录不存在')
-    if (item.state !== 'completed')
-      throw new UserFacingError('DOWNLOAD_NOT_READY', '文件尚未下载完成')
-    const path = this.downloadPath(id)
-    if (!existsSync(path)) {
-      if (
-        invalidateMissingDownloadLocalFile(this.store, this.resolveDownloadDirectory(), item, path)
-      ) {
-        this.emitMaterialLocalFiles()
-      }
-      throw new UserFacingError('DOWNLOAD_FILE_MISSING', '文件已被移动或删除，请重新下载')
-    }
-    const error = await shell.openPath(path)
-    if (error) throw new UserFacingError('DOWNLOAD_OPEN_FAILED', error)
+    await openLocalDownloadFile(this.store, item, this.downloadPath(id), () =>
+      this.emitMaterialLocalFiles()
+    )
   }
 
   async revealDownload(id: string): Promise<void> {
     const item = this.downloads.get(id)
-    if (!item) throw new UserFacingError('DOWNLOAD_NOT_FOUND', '下载记录不存在')
-    const path = this.downloadPath(id)
-    if (existsSync(path)) {
-      shell.showItemInFolder(path)
-    } else {
-      if (
-        invalidateMissingDownloadLocalFile(this.store, this.resolveDownloadDirectory(), item, path)
-      ) {
-        this.emitMaterialLocalFiles()
-      }
-      throw new UserFacingError('DOWNLOAD_FILE_MISSING', '文件已被移动或删除，请重新下载')
-    }
+    revealLocalDownloadFile(this.store, item, this.downloadPath(id), () =>
+      this.emitMaterialLocalFiles()
+    )
   }
 
   cancelDownload(id: string): void {
@@ -2429,51 +1394,27 @@ export class PortalService {
   async retryDownload(id: string): Promise<PortalDownload | null> {
     const item =
       this.downloads.get(id) ?? this.store.listDownloads().find((entry) => entry.id === id)
-    if (!item) throw new UserFacingError('DOWNLOAD_NOT_FOUND', '下载记录不存在')
-    if (item.state === 'progressing') {
-      throw new UserFacingError('DOWNLOAD_BUSY', '该下载仍在进行中')
-    }
-    if (item.materialId) {
-      // Retry / download-again resolves a fresh source from the current
-      // account workspace. Temporary signed URLs are never persisted and are
-      // not required after the original attempt or an application restart.
-      const source = resolveMaterialDownloadSource(this.store, item.materialId)
-      return await this.downloadFile(source.url, item.filename, source.referer, source.materialId)
-    }
-    if (item.attachmentTaskId) {
-      if (!item.attachmentObjectId) {
-        throw new UserFacingError(
-          'ATTACHMENT_SOURCE_UNVERIFIABLE',
-          '此下载记录缺少可验证的附件来源，请从任务详情重新发起下载。'
-        )
-      }
-      const source = resolveTaskAttachmentSource(
-        this.store.getTask(item.attachmentTaskId),
-        item.attachmentObjectId
-      )
-      if (!source) {
-        throw new UserFacingError(
-          'ATTACHMENT_SOURCE_EXPIRED',
-          '原附件已不存在或来源已变更，请返回任务详情重新选择附件。'
-        )
-      }
+    const resolved = resolveRetryDownloadTarget(
+      this.store,
+      item,
+      this.downloadRetryUrls,
+      this.downloadRetryReferers
+    )
+    if (resolved.kind === 'attachment') {
       return await this.downloadAttachment(
-        source.taskId,
-        source.index,
-        source.objectId,
-        source.fileName,
-        source.referer
+        resolved.taskId,
+        resolved.index,
+        resolved.objectId,
+        resolved.fileName,
+        resolved.referer
       )
     }
-    const target = this.downloadRetryUrls.get(id)
-    if (!target) {
-      throw new UserFacingError(
-        'DOWNLOAD_EXPIRED',
-        '该历史下载记录没有关联资料，且原下载地址已失效，请从资料中心重新下载'
-      )
-    }
-    const referer = this.downloadRetryReferers.get(id) ?? 'https://pan-yz.chaoxing.com/'
-    return await this.downloadFile(target, item.filename, referer, null)
+    return await this.downloadFile(
+      resolved.url,
+      resolved.filename,
+      resolved.referer,
+      resolved.materialId
+    )
   }
 
   /**
@@ -2490,95 +1431,14 @@ export class PortalService {
     } = {}
   ): Promise<BatchRetryResult> {
     this.hydrateDownloads()
-    const courseId = options.courseId?.trim() || null
-    const materials = this.store.listMaterials()
-    const localFiles = this.listMaterialLocalFiles()
-    const allDownloads = this.listDownloads()
-    const requestedIds = options.downloadIds ? new Set(options.downloadIds) : undefined
-
-    const eligible = selectRetryableFailedDownloads(allDownloads, localFiles, {
-      courseId,
-      materials,
-      requestedIds
+    return executeBatchRetryDownloads({
+      store: this.store,
+      allDownloads: this.listDownloads(),
+      localFiles: this.listMaterialLocalFiles(),
+      courseId: options.courseId,
+      downloadIds: options.downloadIds,
+      retryOne: (id) => this.retryDownload(id)
     })
-    const eligibleIdSet = new Set(eligible.map((item) => item.id))
-
-    const skipped: BatchRetryResult['skipped'] = []
-    if (requestedIds) {
-      const materialById = new Map(materials.map((item) => [item.id, item]))
-      const localMaterialIds = new Set(localFiles.map((item) => item.materialId))
-      const activeSources = new Set(
-        allDownloads
-          .filter((item) => item.state === 'progressing')
-          .map((item) => downloadSourceKey(item))
-      )
-      const eligibleSources = new Set(eligible.map((item) => downloadSourceKey(item)))
-      for (const reqId of requestedIds) {
-        if (eligibleIdSet.has(reqId)) continue
-        const record = allDownloads.find((item) => item.id === reqId)
-        if (!record || record.state !== 'interrupted') {
-          skipped.push({ id: reqId, reason: 'out_of_scope' })
-          continue
-        }
-        if (courseId) {
-          const mat = record.materialId ? materialById.get(record.materialId) : null
-          if (!mat || mat.courseId !== courseId) {
-            skipped.push({ id: reqId, reason: 'out_of_scope' })
-            continue
-          }
-        }
-        const key = downloadSourceKey(record)
-        if (activeSources.has(key)) {
-          skipped.push({ id: reqId, reason: 'in_progress' })
-          continue
-        }
-        if (record.materialId && localMaterialIds.has(record.materialId)) {
-          skipped.push({ id: reqId, reason: 'already_local' })
-          continue
-        }
-        if (eligibleSources.has(key)) {
-          skipped.push({ id: reqId, reason: 'duplicate_source' })
-          continue
-        }
-        skipped.push({ id: reqId, reason: 'already_recovered' })
-      }
-    }
-
-    const startedDownloadIds: string[] = []
-    const startedMaterialIds: string[] = []
-    const startedItems: BatchRetryResult['startedItems'] = []
-    const failed: BatchRetryResult['failed'] = []
-    const retriedSources = new Set<string>()
-
-    for (const item of eligible) {
-      const key = downloadSourceKey(item)
-      if (retriedSources.has(key)) {
-        skipped.push({ id: item.id, reason: 'duplicate_source' })
-        continue
-      }
-      retriedSources.add(key)
-      try {
-        const created = await this.retryDownload(item.id)
-        if (created) {
-          startedDownloadIds.push(created.id)
-          if (created.materialId) startedMaterialIds.push(created.materialId)
-          startedItems.push({
-            downloadId: created.id,
-            materialId: created.materialId ?? null,
-            filename: created.filename
-          })
-        }
-      } catch (error) {
-        failed.push({
-          id: item.id,
-          filename: item.filename,
-          materialId: item.materialId ?? null,
-          error: errorMessage(error)
-        })
-      }
-    }
-
-    return { startedDownloadIds, startedMaterialIds, startedItems, skipped, failed }
   }
 
   deleteDownload(id: string): void {
@@ -2607,38 +1467,11 @@ export class PortalService {
   }
 
   private downloadPath(id: string): string {
-    const item = this.downloads.get(id)
-    if (!item) return ''
-    return item.savePath ?? join(this.resolveDownloadDirectory(), item.filename)
+    return resolveTrackedDownloadPath(this.store, this.downloads.get(id))
   }
 
   private resolveDownloadDirectory(): string {
-    const configured = this.store.getSettings().downloadDirectory.trim()
-    const directory =
-      configured && isAbsolute(configured)
-        ? configured
-        : join(app.getPath('downloads'), 'StudyNext')
-    mkdirSync(directory, { recursive: true })
-    return directory
-  }
-
-  private normalizeDownloadUrl(raw: string, options: { allowCdn?: boolean } = {}): string {
-    const target = upgradePortalHttpUrl(raw) ?? raw
-    const parsed = new URL(target)
-    if (!target.startsWith('https://')) {
-      throw new UserFacingError('PORTAL_URL_BLOCKED', '仅支持从学习通官方 HTTPS 域名下载')
-    }
-    if (parsed.username || parsed.password || (parsed.port && parsed.port !== '443')) {
-      throw new UserFacingError('PORTAL_URL_BLOCKED', '下载地址包含不允许的凭据或端口')
-    }
-    const host = parsed.hostname.toLowerCase()
-    const allowed =
-      isAllowedPortalUrl(target) ||
-      (options.allowCdn === true && (host === 'cldisk.com' || host.endsWith('.cldisk.com')))
-    if (!allowed) {
-      throw new UserFacingError('PORTAL_URL_BLOCKED', '仅支持从学习通官方 HTTPS 域名下载')
-    }
-    return target
+    return resolveDownloadDirectory(this.store)
   }
 
   private hydrateDownloads(): void {
@@ -2730,18 +1563,13 @@ export class PortalService {
     const cancelledByUser = this.cancelledDownloads.delete(id)
     this.downloadRequests.delete(id)
     if (!current) return
-    const nextState = resolveDownloadFinishState(state, cancelledByUser)
-    const sanitizedReason =
-      nextState === 'interrupted'
-        ? formatDownloadFailureSummary(failureReason ?? current.failureReason)
-        : null
-    const next: PortalDownload = {
-      ...current,
-      state: nextState,
-      receivedBytes: receivedBytes ?? current.receivedBytes,
-      completedAt: new Date().toISOString(),
-      failureReason: sanitizedReason
-    }
+    const next = buildFinishedDownloadRecord(
+      current,
+      state,
+      cancelledByUser,
+      receivedBytes,
+      failureReason
+    )
     this.recordDownload(next)
     if (next.state === 'completed' && next.materialId) {
       recordCompletedMaterialLocalFile(this.store, next)
@@ -2838,58 +1666,13 @@ export class PortalService {
         callback({ requestHeaders: details.requestHeaders })
       }
     )
-    portalSession.on('will-download', (_event, item) => {
-      const directory = this.resolveDownloadDirectory()
-      const filename = uniqueFilename(directory, item.getFilename(), this.reservedFilenames)
-      this.reservedFilenames.add(filename)
-      const savePath = join(directory, filename)
-      item.setSavePath(savePath)
-      const id = randomUUID()
-      const record: PortalDownload = {
-        id,
-        filename,
-        url: safeDisplayUrl(item.getURL()),
-        state: 'progressing',
-        receivedBytes: item.getReceivedBytes(),
-        totalBytes: item.getTotalBytes(),
-        startedAt: new Date().toISOString(),
-        completedAt: null,
-        savePath
-      }
-      this.recordDownload(record)
-      this.downloadItems.set(id, item)
-      item.on('updated', (_event, state) => {
-        const current = this.downloads.get(id)
-        if (!current) return
-        const next: PortalDownload = {
-          ...current,
-          state: state === 'progressing' ? 'progressing' : 'interrupted',
-          receivedBytes: item.getReceivedBytes(),
-          totalBytes: item.getTotalBytes()
-        }
-        this.recordDownload(next)
-      })
-      item.once('done', (_event, state) => {
-        const current = this.downloads.get(id)
-        const cancelledByUser = this.cancelledDownloads.delete(id)
-        if (!current) return
-        const next: PortalDownload = {
-          ...current,
-          state: resolveDownloadFinishState(
-            state === 'completed'
-              ? 'completed'
-              : state === 'cancelled'
-                ? 'cancelled'
-                : 'interrupted',
-            cancelledByUser
-          ),
-          receivedBytes: item.getReceivedBytes(),
-          totalBytes: item.getTotalBytes(),
-          completedAt: new Date().toISOString()
-        }
-        this.recordDownload(next)
-        this.downloadItems.delete(id)
-      })
+    attachSessionWillDownloadHandler(portalSession, {
+      resolveDirectory: () => this.resolveDownloadDirectory(),
+      reservedFilenames: this.reservedFilenames,
+      downloads: this.downloads,
+      downloadItems: this.downloadItems,
+      cancelledDownloads: this.cancelledDownloads,
+      recordDownload: (item) => this.recordDownload(item)
     })
   }
 
@@ -2998,7 +1781,7 @@ export class PortalService {
   }
 
   private maybeEmitSubmitDetected(url: string, isSubmitPost = false): void {
-    const isPromptPage = url.includes('/mooc-ans/mooc2/work/prompt') || url.includes('/work/prompt')
+    const isPromptPage = isWorkPromptPageUrl(url)
     if (!isPromptPage && !isSubmitPost) return
     if (isSubmitPost && url.includes('saveStatus=1')) return
     const now = Date.now()
@@ -3019,29 +1802,7 @@ export class PortalService {
     }
     if (now - this.lastSubmitDetectedAt < 5000) return
     this.lastSubmitDetectedAt = now
-    let platformCourseId: string | null = null
-    let platformClazzId: string | null = null
-    let platformWorkId: string | null = null
-    try {
-      const parsed = new URL(url)
-      const params = new Map<string, string>()
-      for (const [key, value] of parsed.searchParams.entries()) {
-        const lower = key.toLowerCase()
-        if (!params.has(lower) && value.trim()) params.set(lower, value.trim())
-      }
-      platformCourseId = params.get('courseid') ?? null
-      platformClazzId = params.get('clazzid') ?? params.get('classid') ?? null
-      platformWorkId =
-        params.get('workid') ??
-        params.get('workanswerid') ??
-        params.get('answerid') ??
-        params.get('taskrefid') ??
-        null
-    } catch {
-      platformCourseId = null
-      platformClazzId = null
-      platformWorkId = null
-    }
+    const { platformCourseId, platformClazzId, platformWorkId } = extractSubmitDetectedIds(url)
     const window = this.getWindow()
     if (window && !window.isDestroyed()) {
       window.webContents.send(IPC.portalSubmitDetected, {
@@ -3151,35 +1912,4 @@ export class PortalService {
 function clampNumber(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min
   return Math.min(Math.max(Math.round(value), min), max)
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-/** 学习通作业保存/提交接口（暂时保存与真实提交共用同一 URL）。 */
-function isWorkSaveOrSubmitUrl(url: string): boolean {
-  return url.includes('/mooc-ans/work/addStudentWorkNewWeb')
-}
-
-/** 学习通附件上传接口。 */
-function isUploadUrl(url: string): boolean {
-  return url.includes('/upload-ans/')
-}
-
-function uniqueFilename(directory: string, raw: string, reserved: Set<string> = new Set()): string {
-  const trimmed = basename(raw || `download-${Date.now()}`).replace(
-    /[<>:"/\\|?*\u0000-\u001f]/g,
-    '_'
-  )
-  const safe = trimmed.trim().slice(0, 140) || `download-${Date.now()}`
-  const extension = extname(safe)
-  const stem = extension ? safe.slice(0, -extension.length) : safe
-  let candidate = safe
-  let index = 1
-  while (existsSync(join(directory, candidate)) || reserved.has(candidate)) {
-    candidate = `${stem} (${index})${extension}`
-    index += 1
-  }
-  return candidate
 }

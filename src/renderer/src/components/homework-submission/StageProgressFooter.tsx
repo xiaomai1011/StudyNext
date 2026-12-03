@@ -1,0 +1,119 @@
+import type { JSX } from 'react'
+import { Loader2, UploadCloud } from 'lucide-react'
+import type { HomeworkStageProgressEvent } from '@shared/types'
+import { Button } from '../../ui/primitives'
+
+export interface StageProgressFooterProps {
+  busy: boolean
+  staging: boolean
+  closing: boolean
+  probing: boolean
+  readOnly: boolean
+  hydrated: boolean
+  savingLocal: boolean
+  savedHint: string | null
+  autoSaveCloudDraft: boolean
+  hasReviewOrProbe: boolean
+  progress: HomeworkStageProgressEvent | null
+  onAutoSaveCloudDraftChange: (checked: boolean) => void
+  onClearDraft: () => void
+  onSaveDraft: () => void
+  onStageToPortal: () => void
+  onRequestClose: () => void
+}
+
+export function StageProgressFooter({
+  busy,
+  staging,
+  closing,
+  probing,
+  readOnly,
+  hydrated,
+  savingLocal,
+  savedHint,
+  autoSaveCloudDraft,
+  hasReviewOrProbe,
+  progress,
+  onAutoSaveCloudDraftChange,
+  onClearDraft,
+  onSaveDraft,
+  onStageToPortal,
+  onRequestClose
+}: StageProgressFooterProps): JSX.Element {
+  const primaryButtonLabel = staging
+    ? '正在上传到提交区…'
+    : hasReviewOrProbe
+      ? '确认上传并暂存，去提交'
+      : '一键上传到提交区并去确认'
+
+  const progressText =
+    progress?.message ||
+    (closing
+      ? '正在保存本地草稿并关闭…'
+      : probing
+        ? '正在后台打开学习通作业页并读取题目与模板…'
+        : '正在将正文与附件填入学习通提交区，请稍候…')
+
+  const actionDisabled = busy || readOnly || !hydrated
+
+  return (
+    <>
+      {busy ? (
+        <div className="hw-progress-strip hw-progress-bar" role="status" aria-live="polite">
+          <Loader2 size={14} className="spin" aria-hidden="true" />
+          <span className="hw-progress-text">{progressText}</span>
+          {progress?.fileTotal && progress.fileTotal > 0 ? (
+            <span className="hw-progress-file-pill">
+              附件 {progress.fileIndex ?? 0}/{progress.fileTotal}
+              {progress.currentFile ? ` · ${progress.currentFile}` : ''}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="hw-footer-row">
+        <div className="hw-footer-left">
+          <label className="hw-autosave-check">
+            <input
+              type="checkbox"
+              checked={autoSaveCloudDraft}
+              disabled={actionDisabled}
+              onChange={(event) => onAutoSaveCloudDraftChange(event.target.checked)}
+            />
+            <span>上传完成后自动点击一次「暂时保存」（推荐）</span>
+          </label>
+          {savingLocal || savedHint ? (
+            <span className="hw-saved-hint" aria-live="polite">
+              {savingLocal ? '正在保存本地草稿…' : savedHint}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="hw-footer-actions">
+          <Button variant="ghost" size="sm" onClick={onClearDraft} disabled={actionDisabled}>
+            清空本地草稿
+          </Button>
+          <Button variant="secondary" size="sm" onClick={onSaveDraft} disabled={actionDisabled}>
+            保存草稿
+          </Button>
+          <Button variant="primary" size="sm" onClick={onStageToPortal} disabled={actionDisabled}>
+            {staging ? (
+              <Loader2 size={14} className="spin" aria-hidden="true" />
+            ) : (
+              <UploadCloud size={14} aria-hidden="true" />
+            )}
+            {primaryButtonLabel}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onRequestClose}
+            disabled={savingLocal || closing}
+          >
+            关闭
+          </Button>
+        </div>
+      </div>
+    </>
+  )
+}

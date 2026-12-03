@@ -3,6 +3,7 @@ import { IPC } from '@shared/ipc'
 import type {
   AnanasPdfPreviewDto,
   AppSettings,
+  AppUpdateCheckResult,
   BatchMaterialDownloadRequest,
   BatchMaterialDownloadResult,
   BatchRetryResult,
@@ -23,8 +24,11 @@ import type {
   HomeworkSubmissionDraftUpsertInput,
   ImportResult,
   MaterialLocalFile,
+  MaterialPdfBytesResult,
   OfficialEntry,
   OfficialEntryInput,
+  PersonalBackupExportResult,
+  PersonalBackupImportResult,
   PortalAutoLoginResult,
   PortalDownload,
   PortalSecurityState,
@@ -87,11 +91,21 @@ const api: StudyNextApi = {
       ipcRenderer.invoke(IPC.materialsOpenLocal, materialId) as Promise<void>,
     revealLocal: (materialId: string) =>
       ipcRenderer.invoke(IPC.materialsRevealLocal, materialId) as Promise<void>,
+    fetchPdfPreview: (pdfUrl: string) =>
+      ipcRenderer.invoke(IPC.materialsFetchPdfPreview, pdfUrl) as Promise<MaterialPdfBytesResult>,
+    readLocalPdf: (materialId: string) =>
+      ipcRenderer.invoke(IPC.materialsReadLocalPdf, materialId) as Promise<MaterialPdfBytesResult>,
     onLocalFilesChanged: (callback: (files: MaterialLocalFile[]) => void) =>
       subscribe<MaterialLocalFile[]>(IPC.materialsLocalFilesEvent, callback)
   },
   diagnostics: {
     exportBundle: () => ipcRenderer.invoke(IPC.diagnosticsExport) as Promise<DiagnosticExportResult>
+  },
+  backup: {
+    exportPersonal: () =>
+      ipcRenderer.invoke(IPC.backupExport) as Promise<PersonalBackupExportResult>,
+    importPersonal: () =>
+      ipcRenderer.invoke(IPC.backupImport) as Promise<PersonalBackupImportResult>
   },
   study: {
     setPointCompleted: (id: string, completed: boolean) =>
@@ -317,7 +331,8 @@ const api: StudyNextApi = {
       subscribe<string>(IPC.eventFocusTask, callback),
     rendererReady: () => ipcRenderer.send(IPC.appRendererReady),
     openDataDirectory: () => ipcRenderer.invoke(IPC.appOpenDataDirectory) as Promise<void>,
-    openExternal: (url: string) => ipcRenderer.invoke(IPC.appOpenExternal, url) as Promise<void>
+    openExternal: (url: string) => ipcRenderer.invoke(IPC.appOpenExternal, url) as Promise<void>,
+    checkUpdate: () => ipcRenderer.invoke(IPC.appCheckUpdate) as Promise<AppUpdateCheckResult>
   }
 }
 

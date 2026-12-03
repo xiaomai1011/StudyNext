@@ -38,7 +38,7 @@ export function confirmedAbsent<T>(): ObservedField<T> {
  */
 export function resolveObservedField<T>(
   observed: ObservedField<T> | undefined,
-  fallback: T | null | undefined
+  _fallback: T | null | undefined
 ): T | null | undefined {
   if (!observed) return undefined
   if (observed.state === 'unread') return undefined
@@ -54,7 +54,7 @@ export function resolveObservedField<T>(
  */
 export function resolveObservedAttachments<T>(
   observed: ObservedField<T[]> | undefined,
-  fallback: T[] | undefined
+  _fallback: T[] | undefined
 ): T[] | undefined {
   if (!observed) return undefined
   if (observed.state === 'unread') return undefined

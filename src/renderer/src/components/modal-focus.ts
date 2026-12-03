@@ -114,7 +114,7 @@ function updateBackgroundInert(): void {
   for (const backdrop of document.querySelectorAll<HTMLElement>('.modal-backdrop')) {
     const owner = layers.find((layer) => backdrop.contains(layer.element))
     const shouldInert = Boolean(owner && owner !== top)
-    if (owner && owner !== top) {
+    if (shouldInert) {
       if (!previousInert.has(backdrop) && !backdrop.hasAttribute('inert')) {
         previousInert.set(backdrop, false)
       }

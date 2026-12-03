@@ -1,6 +1,24 @@
 import type { ScheduleAdjustment } from './schedule-rules'
+import type {
+  PersonalBackupExportResult,
+  PersonalBackupImportResult,
+  PersonalBackupPayload
+} from './backup'
+import type { AppUpdateCheckResult } from './update-check'
 
-export type { ScheduleAdjustment }
+export type {
+  AppUpdateCheckResult,
+  PersonalBackupExportResult,
+  PersonalBackupImportResult,
+  PersonalBackupPayload,
+  ScheduleAdjustment
+}
+
+export interface MaterialPdfBytesResult {
+  bytes: Uint8Array
+  sizeBytes: number
+  sourceUrl: string
+}
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type TaskPriority = 'high' | 'medium' | 'low'
@@ -976,10 +994,16 @@ export interface StudyNextApi {
     localFiles: () => Promise<MaterialLocalFile[]>
     openLocal: (materialId: string) => Promise<void>
     revealLocal: (materialId: string) => Promise<void>
+    fetchPdfPreview: (pdfUrl: string) => Promise<MaterialPdfBytesResult>
+    readLocalPdf: (materialId: string) => Promise<MaterialPdfBytesResult>
     onLocalFilesChanged: (callback: (files: MaterialLocalFile[]) => void) => () => void
   }
   diagnostics: {
     exportBundle: () => Promise<DiagnosticExportResult>
+  }
+  backup: {
+    exportPersonal: () => Promise<PersonalBackupExportResult>
+    importPersonal: () => Promise<PersonalBackupImportResult>
   }
   study: {
     setPointCompleted: (id: string, completed: boolean) => Promise<ToggleStudyPointResult>
@@ -1118,5 +1142,6 @@ export interface StudyNextApi {
     rendererReady: () => void
     openDataDirectory: () => Promise<void>
     openExternal: (url: string) => Promise<void>
+    checkUpdate: () => Promise<AppUpdateCheckResult>
   }
 }

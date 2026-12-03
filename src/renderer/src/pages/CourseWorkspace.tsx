@@ -94,6 +94,7 @@ export function CourseWorkspace({
   onCreateTaskForCourse,
   onDownloadMaterial,
   onPreviewMaterial,
+  onOpenPdfPreview,
   onOpenDownload,
   onRevealDownload,
   onCancelDownload,
@@ -832,6 +833,7 @@ export function CourseWorkspace({
                   onRetryDownload={onRetryDownload}
                   onDownloadMaterial={onDownloadMaterial}
                   onPreviewMaterial={onPreviewMaterial}
+                  onOpenPdfPreview={onOpenPdfPreview}
                   onOpenMaterialNote={onOpenMaterialNote}
                 />
               ) : activeTab === 'notes' &&

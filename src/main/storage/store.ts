@@ -27,6 +27,7 @@ import { migrateSchema } from './migrations'
 import * as demoSeed from './demo-seed'
 import * as coursesDomain from './domain/courses'
 import * as tasksDomain from './domain/tasks'
+import * as backupDomain from './domain/backup'
 import * as deliveriesDomain from './domain/deliveries'
 import * as materialsDomain from './domain/materials-downloads'
 import * as notesDomain from './domain/notes-notices-exams'
@@ -372,6 +373,14 @@ export class StudyNextStore {
 
   deleteTask(id: string): void {
     tasksDomain.deleteTask(this.db, this.tx, id)
+  }
+
+  exportPersonalBackup(appVersion: string) {
+    return backupDomain.buildPersonalBackup(this.db, appVersion, this.readOnly)
+  }
+
+  importPersonalBackup(rawJson: string) {
+    return backupDomain.importPersonalBackup(this.db, this.tx, rawJson)
   }
 
   claimDelivery(input: deliveriesDomain.ClaimDeliveryInput): string | null {

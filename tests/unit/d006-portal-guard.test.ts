@@ -45,7 +45,7 @@ describe('D-006 Portal navigation guard ownership', () => {
     const store = new StudyNextStore(':memory:')
     stores.push(store)
     const service = new PortalService(store, () => null)
-    let url = 'https://kb.chaoxing.com/res/pc/curriculum/schedule.html'
+    const url = 'https://kb.chaoxing.com/res/pc/curriculum/schedule.html'
     const stop = vi.fn()
     const loadURL = vi.fn(() => new Promise<void>(() => undefined))
     ;(service as unknown as { view: { webContents: unknown } }).view = {

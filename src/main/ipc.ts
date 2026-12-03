@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { app, dialog, ipcMain, Notification, shell } from 'electron'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { IPC } from '@shared/ipc'
+import { MAX_PERSONAL_BACKUP_BYTES } from '@shared/backup'
 import { serializeRedactedDiagnostics } from '@shared/diagnostics'
 import { MAX_HOMEWORK_ATTACHMENT_BYTES } from '@shared/homework-submission'
 import { exportCoursesScheduleToIcs, sanitizeIcsFilename } from '@shared/ics-export'
@@ -12,6 +13,7 @@ import { sanitizeExportFilename } from '@shared/notes'
 import type {
   AppNotice,
   AppSettings,
+  AppUpdateCheckResult,
   BatchMaterialDownloadResult,
   BootstrapData,
   ChaoxingSessionStatus,
@@ -20,7 +22,10 @@ import type {
   HomeworkDraftLocalFile,
   HomeworkStageRequest,
   HomeworkSubmissionDraftUpsertInput,
+  MaterialPdfBytesResult,
   OfficialEntryInput,
+  PersonalBackupExportResult,
+  PersonalBackupImportResult,
   ScheduleIcsExportResult,
   StudyNoteExportResult,
   StudyNoteUpsertInput,
@@ -70,6 +75,8 @@ import { importStudySnapshot } from './integrations/snapshot'
 import { isAllowedPortalUrl } from './portal/security'
 import { planBatchMaterialDownload, runBatchMaterialDownloads } from './materials/batch-download'
 import { resolveMaterialDownloadSource } from './materials/download-source'
+import { fetchVerifiedPdfBytes, readLocalVerifiedPdfBytes } from './materials/pdf-preview'
+import { checkForGithubUpdate } from './lib/update-check'
 import { resolveEffectiveSyncStatus } from './integrations/sync-status'
 import { errorMessage, UserFacingError } from './lib/errors'
 import type { WorkspaceManager } from './storage/workspaces'
@@ -109,6 +116,7 @@ const READ_ONLY_BLOCKED_CHANNELS = new Set<string>([
   IPC.homeworkStageToPortal,
   IPC.materialsDownload,
   IPC.materialsDownloadBatch,
+  IPC.backupImport,
   IPC.notificationsRepairSystemTask,
   IPC.activitiesRefresh,
   IPC.activitiesSetCourseIgnored,
@@ -1288,6 +1296,97 @@ export function registerIpc(options: RegisterIpcOptions): void {
   })
   handle(IPC.materialsRevealLocal, (_event, materialId) => {
     return portal.revealMaterialLocalFile(parseInput(z.string().min(1).max(120), materialId))
+  })
+  handle(IPC.materialsFetchPdfPreview, async (_event, rawUrl): Promise<MaterialPdfBytesResult> => {
+    const url = parseInput(z.string().url().max(4096), rawUrl)
+    return fetchVerifiedPdfBytes(url)
+  })
+  handle(
+    IPC.materialsReadLocalPdf,
+    async (_event, rawMaterialId): Promise<MaterialPdfBytesResult> => {
+      const materialId = parseInput(z.string().min(1).max(120), rawMaterialId)
+      const entry = portal.listMaterialLocalFiles().find((item) => item.materialId === materialId)
+      if (!entry || !entry.savePath) {
+        throw new UserFacingError('PDF_LOCAL_NOT_FOUND', '该资料暂无可用的本地下载文件')
+      }
+      return readLocalVerifiedPdfBytes(entry.savePath)
+    }
+  )
+
+  handle(IPC.backupExport, async (): Promise<PersonalBackupExportResult> => {
+    const payload = store.exportPersonalBackup(appInfo.version)
+    const content = JSON.stringify(payload, null, 2)
+    const window = getWindow()
+    const stamp = new Date().toISOString().slice(0, 10)
+    const defaultPath = join(app.getPath('documents'), `studynext-backup-${stamp}.json`)
+    const dialogOptions: Electron.SaveDialogOptions = {
+      title: '导出个人数据备份（JSON）',
+      defaultPath,
+      filters: [{ name: 'StudyNext 个人备份', extensions: ['json'] }]
+    }
+    const result = window
+      ? await dialog.showSaveDialog(window, dialogOptions)
+      : await dialog.showSaveDialog(dialogOptions)
+    if (result.canceled || !result.filePath) {
+      return {
+        saved: false,
+        noteCount: payload.notes.length,
+        taskCount: payload.manualTasks.length,
+        adjustmentCount: payload.settings.scheduleAdjustments?.length ?? 0
+      }
+    }
+    writeFileSync(result.filePath, content, 'utf8')
+    return {
+      saved: true,
+      path: result.filePath,
+      noteCount: payload.notes.length,
+      taskCount: payload.manualTasks.length,
+      adjustmentCount: payload.settings.scheduleAdjustments?.length ?? 0
+    }
+  })
+
+  handle(IPC.backupImport, async (): Promise<PersonalBackupImportResult> => {
+    const window = getWindow()
+    const dialogOptions: Electron.OpenDialogOptions = {
+      title: '导入并合并 StudyNext 个人备份（JSON）',
+      properties: ['openFile'],
+      filters: [{ name: 'StudyNext 个人备份', extensions: ['json'] }]
+    }
+    const result = window
+      ? await dialog.showOpenDialog(window, dialogOptions)
+      : await dialog.showOpenDialog(dialogOptions)
+    const filePath = result.filePaths[0]
+    if (result.canceled || !filePath) {
+      return {
+        cancelled: true,
+        importedNotes: 0,
+        skippedNotes: 0,
+        importedTasks: 0,
+        skippedTasks: 0,
+        restoredArchives: 0,
+        mergedAdjustments: 0,
+        settingsApplied: false,
+        warnings: []
+      }
+    }
+    if (!existsSync(filePath)) {
+      throw new UserFacingError('BACKUP_FILE_MISSING', '所选备份文件不存在或已被移动')
+    }
+    const stats = statSync(filePath)
+    if (stats.size > MAX_PERSONAL_BACKUP_BYTES) {
+      throw new UserFacingError('BACKUP_TOO_LARGE', '备份文件超过 10 MB 上限，无法导入')
+    }
+    const raw = readFileSync(filePath, 'utf8')
+    const importResult = store.importPersonalBackup(raw)
+    if (importResult.settingsApplied) {
+      onSettingsChanged(store.getSettings())
+    }
+    scheduler.refresh()
+    return importResult
+  })
+
+  handle(IPC.appCheckUpdate, async (): Promise<AppUpdateCheckResult> => {
+    return checkForGithubUpdate(appInfo.version)
   })
 
   handle(IPC.diagnosticsExport, async (): Promise<DiagnosticExportResult> => {

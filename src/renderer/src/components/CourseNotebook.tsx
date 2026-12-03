@@ -321,21 +321,25 @@ export function CourseNotebook({
     onFocusNoteHandled?.()
   }, [focusNoteId, onFocusNoteHandled])
 
-  // Sync draft when active note changes
+  // Sync draft only when activeNote identity changes (never overwrite live edits on autosave)
+  const activeNoteId = activeNote?.id ?? null
+  const activeNoteRef = useRef(activeNote)
+  activeNoteRef.current = activeNote
   useEffect(() => {
-    if (pendingSaveRef.current && pendingSaveRef.current.noteId !== activeNote?.id) {
+    const current = activeNoteRef.current
+    if (pendingSaveRef.current && pendingSaveRef.current.noteId !== activeNoteId) {
       flushPendingSaveRef.current()
     }
-    if (!activeNote) {
+    if (!current) {
       setDraft(null)
       setSaveState('idle')
       return
     }
-    setDraft(draftFromNote(activeNote))
+    setDraft(draftFromNote(current))
     setSaveState('idle')
     setTagInput('')
     setTagInputOpen(false)
-  }, [activeNote?.id])
+  }, [activeNoteId])
 
   // Flush pending autosave on window close and component unmount
   useEffect(() => {

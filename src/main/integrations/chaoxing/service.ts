@@ -1351,7 +1351,6 @@ export class ChaoxingSessionService {
     let navigationResult: SyncNavigationResult | null = null
     let failed = false
     let committedResult: ChaoxingSessionStatus | null = null
-    let terminalResult: ChaoxingSessionStatus | null = null
     let retryEvidence: {
       outcome: 'success' | 'partial'
       observedTaskExternalIds: string[]
@@ -1481,7 +1480,6 @@ export class ChaoxingSessionService {
         lastCourseRetryObservedTaskExternalIds: null,
         detail: error instanceof Error ? error.message : '未知错误'
       }
-      terminalResult = { ...this.status }
       if (cancelled) return this.getStatus()
       throw new UserFacingError('CHAOXING_RETRY_FAILED', this.status.message)
     } finally {

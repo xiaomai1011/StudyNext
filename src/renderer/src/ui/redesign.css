@@ -184,11 +184,6 @@
   background: var(--ds-surface-muted);
 }
 
-.c3-shell .ds-settings-page .settings-section .setting-row-danger {
-  border-color: color-mix(in srgb, var(--ds-danger) 22%, var(--c3-line));
-  background: color-mix(in srgb, var(--ds-danger-soft) 42%, var(--ds-surface));
-}
-
 /* Modal -------------------------------------------------------------------- */
 .c3-modal-backdrop {
   background: var(--ds-overlay);
@@ -474,10 +469,6 @@ body {
   font-size: 11.5px;
   font-weight: 500;
   gap: 6px;
-}
-
-.c3-shell .titlebar-status .dot.is-online {
-  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ds-success) 20%, transparent);
 }
 
 /* Titlebar Zoom Control */

@@ -21,12 +21,6 @@ interface StoredPayloadV2 {
   accounts: StoredAccountV2[]
 }
 
-interface StoredPayloadV1 {
-  version: 1
-  username: string
-  password: string
-}
-
 function cancelledError(): Error {
   const error = new Error('请求已取消')
   error.name = 'AbortError'

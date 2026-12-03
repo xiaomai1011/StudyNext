@@ -136,38 +136,6 @@
   }
 }
 
-:root {
-  color-scheme: light;
-  --bg: #f3f5fa;
-  --bg-soft: #eef1f8;
-  --surface: #ffffff;
-  --surface-muted: #f7f8fc;
-  --surface-hover: #f1f3f9;
-  --border: rgba(22, 32, 58, 0.09);
-  --border-strong: rgba(22, 32, 58, 0.16);
-  --text: #172033;
-  --text-soft: #5f6b82;
-  --text-faint: #616a7c;
-  --accent: #2558d9;
-  --accent-strong: #1d49b8;
-  --accent-soft: rgba(37, 88, 217, 0.1);
-  --teal: #0f9f8f;
-  --teal-soft: #e7f8f4;
-  --warning: #a85d00;
-  --warning-soft: #fff5df;
-  --danger: #c42b37;
-  --danger-soft: #ffeff0;
-  --success: #157a52;
-  --success-soft: #e8f8f2;
-  --shadow-sm: 0 1px 2px rgba(20, 30, 60, 0.04), 0 4px 14px rgba(20, 30, 60, 0.04);
-  --shadow-md: 0 16px 40px rgba(20, 30, 60, 0.11);
-  --radius-lg: 18px;
-  --radius-md: 13px;
-  --radius-sm: 9px;
-  --titlebar-height: 46px;
-  --sidebar-width: 228px;
-}
-
 html[data-theme='dark'] {
   --bg-subtle: #0f1218;
 }
@@ -2016,10 +1984,6 @@ button:disabled {
   overflow-x: auto;
 }
 
-.records-table th,
-.records-table td {
-}
-
 .records-class {
   display: block;
   margin-top: 3px;
@@ -2083,20 +2047,7 @@ html[data-theme='dark'] {
 .titlebar {
   min-height: var(--titlebar-height);
   padding-left: 12px;
-
   backdrop-filter: none;
-}
-
-.titlebar-brand {
-}
-
-.titlebar-status {
-}
-
-.window-control {
-}
-
-.nav-item {
 }
 
 .nav-item:hover {
@@ -2111,12 +2062,6 @@ html[data-theme='dark'] {
 
 .nav-item.active::before {
   display: none;
-}
-
-.nav-item svg {
-}
-
-.main-scroll {
 }
 
 .page-header {
@@ -2210,10 +2155,6 @@ html[data-theme='dark'] {
   padding: 0;
 }
 
-.card,
-.panel {
-}
-
 .card {
   padding: 16px;
 }
@@ -2271,10 +2212,6 @@ html[data-theme='dark'] {
 
 .panel {
   overflow: hidden;
-}
-
-.agenda-main {
-  min-width: 0;
 }
 
 .platform-tag {
@@ -2458,17 +2395,6 @@ html[data-theme='dark'] {
 .task-check.checked {
   background: var(--accent);
   border-color: var(--accent);
-}
-
-.course-name {
-  font-size: 14px;
-  line-height: 1.35;
-  font-weight: 600;
-  margin: 0;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
 
 .records-card {

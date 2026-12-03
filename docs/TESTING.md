@@ -30,6 +30,8 @@ npm run clean:tmp
 环境注意事项：
 
 - 本项目环境可能设置 `ELECTRON_RUN_AS_NODE=1`，启动 GUI/E2E 前必须清除。
+- 静默后台 E2E：设置 `STUDYNEXT_TEST_BACKGROUND=1`。Playwright 启动的 Electron 窗口会跳过任务栏、不抢焦点，并以 0 不透明度显示，因此在保持“完全不可见”的同时让 Chromium 正常推进渲染帧（否则 Windows 隐藏窗口不产生合成帧，`requestAnimationFrame`/平滑滚动会停滞，动画类断言假失败）。
+- CI 的 `Verify (Windows, Node 22)` job 在构建后以 `STUDYNEXT_TEST_BACKGROUND=1` 运行 E2E 冒烟子集（`app.spec.ts`、`overdue-archive.spec.ts`、`checkpoint4b-fix.spec.ts`、`ux-improvements.spec.ts`）。
 - Playwright 必须传 `--no-sandbox --disable-gpu --user-data-dir=<工作区内可写目录>`，并设置 `STUDYNEXT_DATA_DIR` 到同一目录，避免系统临时目录的 Chromium 锁权限问题。
 - 截图类 E2E 应等待 `page-in` 动画（≥300ms）结束后再拍，否则会出现过渡帧。
 - 测试数据使用临时工作区，不触碰真实 `%APPDATA%\StudyNext` / `%LOCALAPPDATA%\StudyNext`。
@@ -39,7 +41,8 @@ npm run clean:tmp
 覆盖的主要模块：
 
 - 领域与任务：`domain`、`task-state`、`task-workflow`、`task-activation`、`task-protection`、`dashboard-tasks`、`dashboard-empty`、`today-schedule`、`week-timetable`、`semesters`、`schedule-rules`、`ics-export`、`diagnostics`。
-- 课程与学习：`course-context`、`course-workflow`、`study-progress`、`study-search`、`markdown`、`notes`、`materials`、`materials-folder`、`materials-objectid`、`batch-download`、`material-local-files`、`material-download-source`、`attachment-download`、`download-state`、`download-error`、`download-recovery`。
+- 课程与学习：`course-context`、`course-workflow`、`study-progress`、`study-search`、`markdown`、`notes`、`materials`、`materials-folder`、`materials-objectid`、`batch-download`、`material-local-files`、`material-download-source`、`attachment-download`、`download-state`、`download-error`、`download-recovery`、`pdf-preview`（`isAllowedPdfPreviewUrl` 白名单与 `hasPdfMagicHeader` 魔数校验）。
+- 本地数据与发布：`personal-backup`（`studynext-backup-v1` 导出/导入 schema 与非破坏合并校验）、`update-check`（语义化版本比较、GitHub Release 响应解析与发布页 URL 白名单）。
 - 同步与快照：`sync`、`sync-service`、`sync-status`、`sync-feedback`、`sync-lifecycle`、`d005-sync-regression`、`d006-sync-operation`、`d006-transaction`、`d006-portal-guard`、`snapshot`、`import`。
 - 学习通：`chaoxing`、`chaoxing-sync-perf`、`chaoxing-service-perf`、`chaoxing-cookie-api`、`chaoxing-stat2-score`、`chaoxing-activities`、`chaoxing-activity-client`、`chaoxing-activity-repository`、`chaoxing-activity-service`、`chaoxing-identity`、`chaoxing-transport-abort`、`homework-submission`、`credentials`、`portal-guards`、`portal-navigation`、`security`。
 - 提醒：`scheduler`、`notification-retry`、`stale-delivery-retry`、`headless-reminders`、`system-reminder`。
@@ -63,13 +66,28 @@ npm run clean:tmp
 - `task-activation.spec.ts`：`studynext://task/<id>` 深链激活。
 - `download-init-failure.spec.ts`、`checkpoint4d-download-fix.spec.ts`：下载失败与修复。
 - `checkpoint4a/4b/4c/4d/4e-*`：历史 checkpoint 回归（保留作回归覆盖，不新增同类过程报告）。
-- `v05-enhancements.spec.ts`：v0.5 迭代回归（课程工作台第 6 个“课堂活动”只读页、考试/通知页渲染、课表 `.ics` 导出入口、Windows 系统通知设置入口、`Ctrl+K` 活动/快捷命令、设置页脱敏诊断导出与课表调休规则增删）。
-- `homework-submission.spec.ts`、`ux-improvements.spec.ts`：作业草稿一键暂存工作台、Portal 同作业锚点安全校验、`TaskDetail` 精简交互与关键 UX 回归。
+- `v05-enhancements.spec.ts`：v0.5 迭代回归（课程工作台第 6 个“课堂活动”只读页、考试/通知页渲染、课表 `.ics` 导出入口、Windows 系统通知设置入口、`Ctrl+K` 活动/快捷命令、设置页脱敏诊断导出与课表调休规则增删；2026-12-03 新增设置页“数据与关于”备份/更新区块渲染、preload 新 API 暴露与非白名单 PDF URL 主进程拒绝）。
+- `overdue-archive.spec.ts`：已截止逾期平台作业手动归档（不伪造 `status='done'`）、刷新持久化与从「已截止归档」恢复行为。
+- `homework-submission.spec.ts`、`ux-improvements.spec.ts`：作业草稿一键暂存工作台、Portal 同作业锚点安全校验、`TaskDetail` 精简交互与关键 UX 回归（含 5 步动画《快速开始》与预加载）。
 - `modal-focus.spec.ts`：模态框焦点管理。
 
 E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-teardown.ts` 自动清理 `.tmp-*`；涉及真实学习通账号的流程必须手动执行并记录在 [STATUS.md](STATUS.md)。
 
 ## 5. 带日期的基线
+
+### 2026-12-03（v0.5.0 新功能收口 + 架构拆分/CI 卫生 + Windows NSIS 打包签收）
+
+- `npm run format:check`：通过（全仓 Prettier 3.8.1）。
+- `npm run lint`：通过（`eslint src tests --max-warnings=0`，0 errors / 0 warnings）。
+- `npm run typecheck`：通过（主进程 + 渲染进程）。
+- `npm test`：76 文件 / 920 项通过（Vitest 5.1.0，15.32s；新增 `pdf-preview.test.ts` 5 项、`personal-backup.test.ts` 3 项、`update-check.test.ts` 4 项）。
+- `npm run test:e2e`：全部 **129/129** 一次通过（36 个 spec，Playwright Electron，2.1m，`STUDYNEXT_TEST_BACKGROUND=1` 静默后台模式）；`v05-enhancements.spec.ts` 7 项、`checkpoint4e-c1-supplement.spec.ts` 9 项（含尺寸/缩放/scroll-spy 动画类断言）、`today-schedule.spec.ts` 9 项。
+- `npm run build`：通过；`main 923.58 kB`、`preload 15.32 kB`、`renderer 1,813.87 kB`、`CSS 319.39 kB`。
+- `npm run build:win`、`npm run verify:release`、`node scripts/verify-packaged.cjs`：**全部通过**（`StudyNext-Setup-0.5.0.exe` `125,487,784` 字节 / `SHA256: AE63DAC25DCE70878EA3657816A9904A2A43646D911684717F789A6FC6113443`；`blockmap` `133,434` 字节 / `SHA256: E0FF09D6A984CA2D7CB067FF5947AC98544F6379B443084D34A6DE1CFBB1383D`，6,048 块校验通过；`release-manifest.json` 12/12 项全绿；打包版冷启动返回 `{"title":"快速开始 · StudyNext","version":"0.5.0","packaged":true}`）。
+- 本轮修复的两个测试基础设施根因：
+  1. **隐藏窗口无渲染帧**：Windows 上从未显示的隐藏窗口 500ms 仅推进 1 帧，平滑滚动与 `requestAnimationFrame` 停滞；后台测试模式改为 0 不透明度 + 鼠标穿透（`setIgnoreMouseEvents(true)`）+ `showInactive()` 后恢复 160 帧/500ms，`checkpoint4e-c1-supplement.spec.ts` 由 3 项失败转为 9/9 通过。
+  2. **夹具学期开学日平票**：`today-schedule.spec.ts` 中同一学期标签下混入两个开学日，`getSemesterWindow` 的多数派启发式在平票时选到较晚日期，周次少 1；夹具统一非未来学期课程的开学日，断言未放宽。
+- 仍未覆盖：开放期真实作业最终点击提交回读、会话过期/风控恢复、真实双击安装/升级/卸载与 Task Scheduler 定时触发。
 
 ### 2026-12-02（真号两轮全页面只读验收、作业提交工作台与今天页/任务详情 UX 定稿）
 

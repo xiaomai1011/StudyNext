@@ -156,6 +156,79 @@ test('命令面板支持活动分组、快捷命令（导出课表/刷新课堂�
   await expect(dialog).toHaveCount(0)
 })
 
+test('设置页「数据与关于」完整渲染个人备份与版本更新检查，且 preload 暴露新 API 并拦截非白名单 PDF', async () => {
+  const consoleErrors: string[] = []
+  const collectConsoleError = (message: { type: () => string; text: () => string }): void => {
+    if (message.type() === 'error') consoleErrors.push(message.text())
+  }
+  page.on('console', collectConsoleError)
+
+  await page.locator('button[aria-label="设置"]').click()
+  await expect(page.locator('.page-title')).toHaveText('偏好与数据')
+
+  const aboutSection = page.locator('#settings-about')
+  await expect(aboutSection).toBeVisible()
+
+  const backupRow = aboutSection.locator('.setting-row', { hasText: '个人数据备份与迁移' })
+  await expect(backupRow).toBeVisible()
+  await expect(backupRow.getByRole('button', { name: '导出备份 (.json)' })).toBeVisible()
+  await expect(backupRow.getByRole('button', { name: '导入并合并' })).toBeVisible()
+
+  const updateRow = aboutSection.locator('.setting-row', { hasText: '版本更新检查' })
+  await expect(updateRow).toBeVisible()
+  await expect(updateRow.getByRole('button', { name: '检查新版本' })).toBeVisible()
+
+  await expectNoHorizontalOverflow(page, '设置-数据与关于')
+
+  const exposed = await page.evaluate(() => {
+    const api = (
+      window as unknown as {
+        studynext: {
+          materials: Record<string, unknown>
+          backup: Record<string, unknown>
+          app: Record<string, unknown>
+        }
+      }
+    ).studynext
+    return {
+      fetchPdfPreview: typeof api.materials.fetchPdfPreview,
+      readLocalPdf: typeof api.materials.readLocalPdf,
+      exportPersonal: typeof api.backup.exportPersonal,
+      importPersonal: typeof api.backup.importPersonal,
+      checkUpdate: typeof api.app.checkUpdate
+    }
+  })
+  expect(exposed).toEqual({
+    fetchPdfPreview: 'function',
+    readLocalPdf: 'function',
+    exportPersonal: 'function',
+    importPersonal: 'function',
+    checkUpdate: 'function'
+  })
+
+  const blockedPreview = await page.evaluate(async () => {
+    try {
+      await (
+        window as unknown as {
+          studynext: { materials: { fetchPdfPreview: (url: string) => Promise<unknown> } }
+        }
+      ).studynext.materials.fetchPdfPreview('https://evil.example.com/a.pdf')
+      return { rejected: false, message: '' }
+    } catch (error) {
+      return {
+        rejected: true,
+        message: error instanceof Error ? error.message : String(error)
+      }
+    }
+  })
+  expect(blockedPreview.rejected, '非官方域 PDF 预览必须被主进程白名单拒绝').toBe(true)
+  expect(blockedPreview.message).toContain('不在受信任的官方域范围内')
+
+  page.off('console', collectConsoleError)
+  expect(consoleErrors, `控制台不应出现错误日志：${consoleErrors.join(' | ')}`).toEqual([])
+  expect(pageErrors, `页面不应出现未捕获异常：${pageErrors.join(' | ')}`).toEqual([])
+})
+
 test('设置页支持脱敏诊断包入口与课表调休规则增删', async () => {
   await page.locator('button[aria-label="设置"]').click()
   await expect(page.locator('.page-title')).toHaveText('偏好与数据')

@@ -63,7 +63,6 @@ function makePoint(id: string, courseId: string, chapterId: string, done = false
 
 describe('study progress', () => {
   it('有章节但没有任务点时返回 no_tasks，不虚构 100%', () => {
-    const course = makeCourse('a')
     const chapters = [makeChapter('c1', 'a'), makeChapter('c2', 'a')]
     const result = getCourseProgress('a', chapters, [])
     expect(result.chapterCount).toBe(2)
@@ -74,7 +73,6 @@ describe('study progress', () => {
   })
 
   it('一章多个任务点时以任务点数量为分母，而不是章节数量', () => {
-    const course = makeCourse('a')
     const chapters = [makeChapter('c1', 'a')]
     const points = [
       makePoint('p1', 'a', 'c1', true),
@@ -127,7 +125,6 @@ describe('study progress', () => {
 
   it('零任务点课程不会拉低或抬高全局进度', () => {
     const courses = [makeCourse('a'), makeCourse('b')]
-    const chapters = [makeChapter('a1', 'a'), makeChapter('b1', 'b')]
     const points = [makePoint('a1', 'a', 'a1', true)]
     expect(getGlobalProgress(courses, points)).toEqual({ total: 1, done: 1, percent: 100 })
   })

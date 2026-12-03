@@ -662,6 +662,7 @@ export function CourseMaterialsTab({
   onRetryDownload,
   onDownloadMaterial,
   onPreviewMaterial,
+  onOpenPdfPreview,
   onOpenMaterialNote
 }: CourseMaterialsTabProps): JSX.Element {
   const {
@@ -698,7 +699,7 @@ export function CourseMaterialsTab({
 
   const [previewingId, setPreviewingId] = useState<string | null>(null)
 
-  const handleOnlinePdfPreview = async (item: Material): Promise<void> => {
+  const handleOnlinePdfPreview = async (item: Material, hasLocalCopy: boolean): Promise<void> => {
     if (!item.objectId || previewingId) return
     const pdfPreview = window.studynext?.chaoxing?.pdfPreview
     if (!pdfPreview) {
@@ -711,7 +712,15 @@ export function CourseMaterialsTab({
       if (result && result.status === 'success' && result.pdfUrl) {
         const pdfUrl = result.pdfUrl
         const pageSuffix = result.pageCount ? `（共 ${result.pageCount} 页）` : ''
-        if (onOpenPortalUrl && normalizePortalTargetUrl(pdfUrl)) {
+        if (onOpenPdfPreview) {
+          onOpenPdfPreview({
+            title: item.name,
+            pdfUrl,
+            pageCount: result.pageCount,
+            canDownload: canDownloadMaterial(item) && !hasLocalCopy,
+            onDownload: () => onDownloadMaterial(item)
+          })
+        } else if (onOpenPortalUrl && normalizePortalTargetUrl(pdfUrl)) {
           onOpenPortalUrl(pdfUrl, `已打开「${item.name}」在线 PDF 预览${pageSuffix}`)
         } else {
           await window.studynext?.app?.openExternal(pdfUrl)
@@ -1245,6 +1254,22 @@ export function CourseMaterialsTab({
                   ) : null}
                   {hasLocalCopy ? (
                     <>
+                      {onOpenPdfPreview && /\.pdf$/i.test(localFile?.savePath || item.name) ? (
+                        <button
+                          type="button"
+                          className="studio-action-pill"
+                          aria-label={`应用内预览 PDF ${item.name}`}
+                          title="在应用内只读预览已下载的 PDF"
+                          onClick={() =>
+                            onOpenPdfPreview({
+                              title: item.name,
+                              localMaterialId: item.id
+                            })
+                          }
+                        >
+                          <Eye size={11} /> 应用内预览
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className={
@@ -1334,7 +1359,7 @@ export function CourseMaterialsTab({
                       disabled={previewingId === item.id}
                       aria-label={`在线预览 ${item.name}`}
                       title={`在线 PDF 预览 ${item.name}`}
-                      onClick={() => void handleOnlinePdfPreview(item)}
+                      onClick={() => void handleOnlinePdfPreview(item, hasLocalCopy)}
                     >
                       <Eye size={11} /> {previewingId === item.id ? '解析中…' : '在线预览'}
                     </button>

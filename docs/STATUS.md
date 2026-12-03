@@ -4,10 +4,10 @@
 
 ## 1. 当前基线
 
-- 日期：2026-12-02。
+- 日期：2026-12-03。
 - 分支：`v0.4.0-development`。
 - 版本：`package.json` 为 `0.5.0`。
-- 工作区：本地基线检查点 `1e6ad03`（N-001 学习笔记）；2026-11-27 至 2026-12-02 迭代改动（含流式同步提速、作业提交工作台、今天页与任务详情视觉改版及真号两轮验收修复）留在工作区待提交，尚未推送远程。
+- 工作区：远程 `origin/v0.4.0-development` 基线已推进至 `0ee749f`（含 `e0c0915` 流式同步/作业工作台/UX 改版与 `0ee749f` 5 步动画《快速开始》/逾期归档/静默后台 E2E 模式）；2026-12-03 本轮交付涵盖应用内只读 PDF 预览、个人数据备份/合并、手动 GitHub Release 更新检查，以及三条工程线（0 警告 ESLint + CI E2E 冒烟、4 大模块拆分与死 CSS 清理）。
 - 产品方向：Studio 三顶层标签“今天/课程/作业”、一站式课程空间、Dashboard 聚合、自由 UI 缩放 + Obsidian/Slate + Cobalt Blue、Portal 官方作答、本地草稿与一键暂存工作台、严格只读学习通 Web Session / cookie-only 协议兼容、AI 解题已彻底下线。
 
 ## 2. 已完成能力
@@ -16,11 +16,16 @@
 - 只读课堂活动与 PC `stat2-ans` 成绩/学情统计：独立只读课堂活动监测（今天页课表下方全宽双列汇总卡 + 课程空间“课堂活动”标签 + `Ctrl+K` 检索定位 + 按课程忽略 + 读取不完整告警，绝不提交签到）与官方 PC `stat2-ans.chaoxing.com` 平时分权重、总评、签到出勤率、作业均分与任务点排名面板（`CourseScorePanel`，已通过真实账号只读实测；保留 `showScore:false` 隐藏决定与 0 任务点诚实语义）。
 - 作业工作流与本地草稿一键暂存工作台（Homework Submission Workbench）：支持官方页面内编辑、附件上传、草稿保存、提交检测、作业记录、成绩与教师批语读取；新增“准备提交（草稿与附件）”工作台（探测官方作答页题型/模板、本地草稿与附件准备、一键填报暂存至学习通后由用户人工点击“提交”），并兼容学习通真实 `/mooc-ans/mooc2/work/task` → `/work/dowork`（可编辑）与 `/work/view`（已截止/已提交只读）同作业重定向；`TaskDetail` 已收敛为单屏 3 层动作结构（含未截止项行内截止提醒与折叠“更多详情与记录”）。
 - 资料中心与下载：按课程合并、文件夹层级与跨子目录搜索、一键按可见资料 ID 分批限流下载（`materials:download-batch`）、下载队列、进度、取消、重试、再次下载、`failure_reason` 分类脱敏持久化、本机文件核验、内嵌预览与 `object_id` 在线 PDF 预览（`ananas/status`）。
+- 应用内隔离只读 PDF 预览（2026-12-03）：`materials/fetch-pdf-preview` 由主进程以匿名只读方式拉取字节流（独立于登录 Portal 的官方域白名单，逐跳校验重定向，强制 40 MB 上限与 `%PDF-` 魔数校验），`materials/read-local-pdf` 允许预览已登记的本机 PDF；渲染层通过 blob URL 在隔离 iframe 中只读展示（CSP `frame-src blob:`），不向第三方 CDN 暴露登录 Cookie。
+- 个人数据备份与迁移（2026-12-03）：`studynext-backup-v1` JSON 导出学习笔记、手动任务、逾期归档标记与可移植设置（主题、提醒偏移、调休规则、缩放等），严格不含密码、Cookie、Token、学号、学校与本机绝对路径；导入采用非破坏合并（按稳定 ID 去重、跳过重复、恢复归档、合并调休规则），只读历史工作区禁止导入。
+- 手动 GitHub Release 更新检查（2026-12-03）：设置页“版本更新检查”经 `app:check-update` 只读查询最新公开 Release，语义化版本比较（正式版高于同号预发布版），仅接受 `https://github.com/xiaomai1011/StudyNext/releases` 前缀的发布页链接；不后台下载、不自动安装。
+- 首启 5 步动画《快速开始》导览与已截止逾期平台作业归档（`0ee749f`）：新用户按同步、课程空间、作业暂存工作台与快捷键顺序上手；同步与探测自动识别已截止关闭（`submission_closed`），逾期未交平台作业可手动归档到「已截止归档」视图并随时恢复（保留 `status='todo'` 与 `platform_status_kind='not_submitted'`，绝不伪造完成）。
 - 全局检索与精准定位（修复 I-08）：`Ctrl+K` 命令面板支持课堂活动分组、嵌套资料目录检索与“导出课表/刷新课堂活动”快捷命令；点击嵌套资料自动切换目录并滚动高亮，点击考试/通知/活动一次性滚动高亮且无陈旧重放。
 - 课程学习笔记与复习闭环：课程空间双栏 Markdown 笔记、交互式待办清单、待复习/已掌握状态与置顶、章节/作业/考试/课件双向关联、批语一键复盘、考试一键生成章节复习清单、通知一键转为任务或笔记、今天页待复习笔记卡片、`Ctrl+K` 笔记检索与原生 `.md` 单篇/全科汇总导出。
 - 多账号：DPAPI 凭据、账号切换、每账号独立 SQLite 工作区、只读历史库保护。
 - 系统级 DDL 提醒：进程内调度、Task Scheduler `--check-reminders` 无头检查、失败持久化退避、`studynext://task/<id>` 激活、Windows 系统通知设置快捷入口（`ms-settings:notifications`）。
 - 工程化、安全诊断与架构健康：GitHub Actions Windows CI、ESLint 9 flat config、打包版 Portal 关闭 `devTools`、设置页一键导出零自由文本固定错误码脱敏诊断包（`diagnostics:export`）、IPC 错误日志脱敏错误码、Playwright `global-teardown.ts` 与 `npm run clean:tmp`；`store.ts`（3,564→432 行）、`CourseWorkspace.tsx`（3,197→864 行）与 `App.tsx`（2,321→1,510 行，拆出 4 个 Hook 与 `TopbarMenus`）完成模块化；移除未使用的 Tailwind 并整合原生 CSS。
+- 2026-12-03 架构与卫生：`cookie-api.ts` 2,938→360 行（9 个无环子模块）、`homework-staging.ts` 2,308→967 行、`portal/service.ts` 3,185→1,915 行、`HomeworkSubmissionModal.tsx` 1,893→543 行；`src/` 与 `tests/` 的 23 条 ESLint 警告全部清零，`npm run lint` 固化为 `eslint src tests --max-warnings=0`；删除可证明为死代码/空规则/被完全覆盖的 CSS 块（`styles.css` −74 行、`settings.css` −28 行、`redesign.css` −9 行）；CI 增加后台静默 Playwright E2E 冒烟job（`STUDYNEXT_TEST_BACKGROUND=1`）。
 - Studio UI：三顶层标签、1440px 宽屏“今天”页（待交作业置顶、5 条通知、课表下方全宽双列课堂活动）、单屏精简 `TaskDetail`、命令面板、浅/深主题、自由缩放、单双周与防重叠时间轴/调休课表视图。
 
 ## 3. 当前未完成项
@@ -33,6 +38,19 @@
 4. 学习通页面解析随平台改版维护；多教师合班课表展示与大分页资料持续完善。
 
 ## 4. 最近验证记录
+
+### 2026-12-03（v0.5.0 新功能收口 + 架构拆分/CI 卫生 + Windows NSIS 打包签收）
+
+- `npm run format:check`：通过（全仓 Prettier 3.8.1）。
+- `npm run lint`：通过（`eslint src tests --max-warnings=0`，0 errors / 0 warnings）。
+- `npm run typecheck`：通过（主进程 + 渲染进程）。
+- `npm test`：76 文件 / 920 项通过（Vitest 5.1.0，15.32s；新增 `pdf-preview.test.ts` 5 项、`personal-backup.test.ts` 3 项、`update-check.test.ts` 4 项）。
+- `npm run test:e2e`：全部 **129/129** 通过（36 个 spec，Playwright Electron，2.1m，`STUDYNEXT_TEST_BACKGROUND=1` 静默后台模式）；新增/更新 `v05-enhancements.spec.ts`（7 项，含“数据与关于”备份/更新区块、preload 新 API 暴露与非白名单 PDF URL 拒绝）和 `overdue-archive.spec.ts`（2 项）。
+- `npm run build`：通过；`main 923.58 kB`、`preload 15.32 kB`、`renderer 1,813.87 kB`、`CSS 319.39 kB`。
+- `npm run build:win`、`npm run verify:release` 与 `node scripts/verify-packaged.cjs`：**全部通过**。`StudyNext-Setup-0.5.0.exe` `125,487,784` 字节 / `SHA256: AE63DAC25DCE70878EA3657816A9904A2A43646D911684717F789A6FC6113443`；`blockmap` `133,434` 字节 / `SHA256: E0FF09D6A984CA2D7CB067FF5947AC98544F6379B443084D34A6DE1CFBB1383D`，6,048 块校验通过；`release-manifest.json` 12/12 项全绿；打包版 `win-unpacked/StudyNext.exe` `249,295,360` 字节、`app.asar` `54,179,783` 字节，冷启动返回 `{"title":"快速开始 · StudyNext","version":"0.5.0","packaged":true}`。
+- 静默后台 E2E 根因修复：Windows 上从未显示的隐藏窗口不推进合成帧，`requestAnimationFrame`/平滑滚动会停滞（实测 500ms 仅 1 帧），导致设置页 scroll-spy 与平滑滚动类断言假失败；后台测试模式改为 0 不透明度 + 鼠标穿透（`setIgnoreMouseEvents(true)`）+ `showInactive()`（跳过任务栏、不拦截桌面点击且不抢焦点），实测 500ms 恢复 160 帧，129 项 E2E 全绿。
+- 修复 `today-schedule.spec.ts` 既有夹具歧义（0ee749f 上即可复现）：同一学期标签下混入两个开学日会让 `getSemesterWindow` 的“多数派开学日”启发式在平票时选到旧日期，周次少 1 周；夹具将非未来学期课程统一到当前开学日，断言不变。
+- 此前隔离真号全量只读验收基线见 2026-12-02 记录（同 14 课 / 20 作业 / 18 章节 / 47 学习点 / 32 通知 / 230 资料 / 197 活动，全量同步 9.12s，0 console/page error、0 横向溢出）。
 
 ### 2026-12-02（真号两轮全量只读验收、作业提交工作台、UX 定稿与 Windows NSIS 打包签收）
 

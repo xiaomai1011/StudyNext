@@ -550,13 +550,12 @@ async function withIsolatedCrossSemesterApp(
     const rmErr = await (options.removeTempDir ?? removeTempDirSafely)(dataDir)
     if (rmErr) cleanupErrors.push(rmErr)
 
-    if (cleanupErrors.length > 0) {
-      if (hasPrimaryError) {
-        recordCleanupDiagnostics(primaryError, cleanupErrors)
-      } else {
-        throw cleanupErrors[0]
-      }
+    if (cleanupErrors.length > 0 && hasPrimaryError) {
+      recordCleanupDiagnostics(primaryError, cleanupErrors)
     }
+  }
+  if (cleanupErrors.length > 0) {
+    throw cleanupErrors[0]
   }
 }
 
@@ -661,6 +660,15 @@ function seedTodaySchedule(dbPath: string, courses: Array<{ id: string; name: st
       ]),
       futureId
     )
+
+    // 其余 demo 课程同步为当前学期同一开学日：同一 semester 标签下混入多个开学日会让
+    // getSemesterWindow 的“多数派开学日”启发式把本周算成第 6 周、下周仍为第 6 周，
+    // 使周次断言依赖 data 插入顺序。对齐开学日后第 6 周/第 7 周的周次计算完全确定。
+    db.prepare(
+      `UPDATE courses
+         SET semester = '2026秋', semester_start = ?, max_week = 18
+       WHERE id <> ?`
+    ).run(curStart, futureId)
 
     // Seed two tasks today (including 23:59 evening deadline) to test timeline rail + month hidden count
     db.prepare('DELETE FROM tasks').run()
@@ -1110,6 +1118,7 @@ test('故障注入 A：首次启动后页面就绪检查失败时退出 Electron
 
   let testPrimaryError: unknown
   let hasTestPrimaryError = false
+  let cleanupFailure: Error | null = null
 
   try {
     try {
@@ -1153,10 +1162,11 @@ test('故障注入 A：首次启动后页面就绪检查失败时退出 Electron
       if (hasTestPrimaryError) {
         recordCleanupDiagnostics(testPrimaryError, [rmErr])
       } else {
-        throw rmErr
+        cleanupFailure = rmErr
       }
     }
   }
+  if (cleanupFailure) throw cleanupFailure
 })
 
 test('故障注入 B：写入夹具后第二次启动就绪检查失败时退出 Electron、删除临时目录并保留原始异常', async () => {
@@ -1167,6 +1177,7 @@ test('故障注入 B：写入夹具后第二次启动就绪检查失败时退出
   let caughtError: unknown
   let testPrimaryError: unknown
   let hasTestPrimaryError = false
+  let cleanupFailure: Error | null = null
 
   try {
     try {
@@ -1212,10 +1223,11 @@ test('故障注入 B：写入夹具后第二次启动就绪检查失败时退出
       if (hasTestPrimaryError) {
         recordCleanupDiagnostics(testPrimaryError, [rmErr])
       } else {
-        throw rmErr
+        cleanupFailure = rmErr
       }
     }
   }
+  if (cleanupFailure) throw cleanupFailure
 })
 
 test('安全清理 C：路径前缀重合的两实例强制终止 A 时仅退出 A 且不误伤 B 及其子进程，归属不符时拒绝强杀', async () => {
@@ -1230,6 +1242,7 @@ test('安全清理 C：路径前缀重合的两实例强制终止 A 时仅退出
   let pageB: Page | undefined
   let testPrimaryError: unknown
   let hasTestPrimaryError = false
+  let cleanupFailure: Error | null = null
 
   try {
     const sessionA = await launchElectron(dirA)
@@ -1301,10 +1314,11 @@ test('安全清理 C：路径前缀重合的两实例强制终止 A 时仅退出
       if (hasTestPrimaryError) {
         recordCleanupDiagnostics(testPrimaryError, cleanupErrors)
       } else {
-        throw cleanupErrors[0]
+        cleanupFailure = cleanupErrors[0] ?? null
       }
     }
   }
+  if (cleanupFailure) throw cleanupFailure
 })
 
 test('安全清理 D：冻结/不可扩展主异常与清理失败并存时原样传播主异常，且独立记录清理诊断', async () => {

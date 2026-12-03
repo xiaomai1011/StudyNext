@@ -23,8 +23,7 @@ import type {
   AppSettings,
   ChaoxingCredentialStatus,
   NavigateTarget,
-  ReminderFiredEvent,
-  SyncStatus
+  ReminderFiredEvent
 } from '@shared/types'
 import { StudyNextStore } from './storage/store'
 import { WorkspaceManager } from './storage/workspaces'
@@ -64,7 +63,6 @@ let portal: PortalService | null = null
 let credentialStore: ChaoxingCredentialStore | null = null
 let workspaceManager: WorkspaceManager | null = null
 let chaoxingService: ChaoxingSessionService | null = null
-let syncService: SyncService | null = null
 let isQuitting = false
 let switchingAccount = false
 let stopWindowStateTracking: (() => void) | null = null
@@ -371,7 +369,6 @@ async function initialize(): Promise<void> {
 
   const notices = buildDemoNotices()
   const sync = new SyncService(store)
-  syncService = sync
   const chaoxing = new ChaoxingSessionService(
     store,
     new ChaoxingSessionAdapter(
@@ -657,6 +654,15 @@ function createMainWindow(): void {
     if (!mainWindow) return
     if (initialZoom !== 1) {
       mainWindow.webContents.setZoomFactor(initialZoom)
+    }
+    if (backgroundTestMode) {
+      // Windows 上从未显示的隐藏窗口不会推进合成帧，导致 requestAnimationFrame /
+      // 平滑滚动在静默后台 E2E 中停滞。用 0 不透明度 + 鼠标穿透 + 非聚焦显示保持
+      // “完全不可见、不拦截桌面点击且不抢焦点”，同时让渲染帧正常推进。
+      mainWindow.setOpacity(0)
+      mainWindow.setIgnoreMouseEvents(true)
+      mainWindow.showInactive()
+      return
     }
     if (!startHidden) {
       if (state.maximized) mainWindow.maximize()

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   BellRing,
+  CheckCircle2,
   Compass,
   Database,
   Download,
@@ -21,15 +22,18 @@ import {
   ShieldCheck,
   Sun,
   Trash2,
-  TriangleAlert
+  TriangleAlert,
+  Upload
 } from 'lucide-react'
 import type {
   AppInfo,
   AppSettings,
+  AppUpdateCheckResult,
   BootstrapData,
   ChaoxingCredentialStatus,
   ChaoxingSessionStatus,
   ImportResult,
+  PersonalBackupImportResult,
   PortalSecurityState,
   SnapshotImportResult,
   SyncProgressEvent,
@@ -53,7 +57,7 @@ import {
 } from '@shared/schedule-rules'
 import type { ToastKind } from '../components/ToastStack'
 import { ConfirmDialog } from '../components/ConfirmDialog'
-import { errorMessage, formatOptionalDateTime, reminderOffsetLabel } from '../lib/format'
+import { errorMessage, formatOptionalDateTime } from '../lib/format'
 import { PageHeader } from '../ui/primitives'
 import { SETTINGS_SECTION_IDS, type SettingsSectionId } from '@shared/settings-scroll-spy'
 import type { ManualSyncResult, SyncRunResult } from '@shared/sync-controller'
@@ -182,6 +186,13 @@ export function Settings({
   const [credentialBusy, setCredentialBusy] = useState(false)
   const [showCredentialPassword, setShowCredentialPassword] = useState(false)
   const [exportingDiagnostics, setExportingDiagnostics] = useState(false)
+  const [backupExporting, setBackupExporting] = useState(false)
+  const [backupImporting, setBackupImporting] = useState(false)
+  const [backupImportResult, setBackupImportResult] = useState<PersonalBackupImportResult | null>(
+    null
+  )
+  const [updateChecking, setUpdateChecking] = useState(false)
+  const [updateResult, setUpdateResult] = useState<AppUpdateCheckResult | null>(null)
   const [adjustmentDate, setAdjustmentDate] = useState('')
   const [adjustmentKind, setAdjustmentKind] = useState<ScheduleAdjustmentKind>('holiday')
   const [adjustmentWeekday, setAdjustmentWeekday] = useState<ScheduleWeekday>(1)
@@ -209,6 +220,10 @@ export function Settings({
     return () => observer.disconnect()
   }, [activeId])
 
+  const initialAuthStateRef = useRef(chaoxing.authState)
+  const onChaoxingCheckRef = useRef(onChaoxingCheck)
+  onChaoxingCheckRef.current = onChaoxingCheck
+
   useEffect(() => {
     let alive = true
     void window.studynext.portal
@@ -223,9 +238,9 @@ export function Settings({
         if (alive) setCredential(status)
       })
       .catch(() => undefined)
-    if (chaoxing.authState === 'unknown') {
+    if (initialAuthStateRef.current === 'unknown') {
       // Opening Settings after a fresh login should not require an extra click.
-      void onChaoxingCheck()
+      void onChaoxingCheckRef.current()
     }
     return () => {
       alive = false
@@ -292,6 +307,65 @@ export function Settings({
       notify('error', errorMessage(error))
     } finally {
       setExportingDiagnostics(false)
+    }
+  }
+
+  const handleExportPersonalBackup = async (): Promise<void> => {
+    setBackupExporting(true)
+    try {
+      const result = await window.studynext.backup.exportPersonal()
+      if (result.saved) {
+        notify(
+          'success',
+          `已导出个人备份（笔记 ${result.noteCount} 篇、手动任务 ${result.taskCount} 条、调休规则 ${result.adjustmentCount} 条）`
+        )
+      }
+    } catch (error) {
+      notify('error', errorMessage(error))
+    } finally {
+      setBackupExporting(false)
+    }
+  }
+
+  const handleImportPersonalBackup = async (): Promise<void> => {
+    if (appInfo.workspace.mode === 'readonly') {
+      notify('info', '只读历史工作区不支持导入合并，请先切换到正常账号工作区。')
+      return
+    }
+    setBackupImporting(true)
+    try {
+      const result = await window.studynext.backup.importPersonal()
+      if (!result.cancelled) {
+        setBackupImportResult(result)
+        await onImported()
+        notify(
+          'success',
+          `已合并个人备份：新增笔记 ${result.importedNotes} 篇、任务 ${result.importedTasks} 条、恢复归档 ${result.restoredArchives} 项`
+        )
+      }
+    } catch (error) {
+      notify('error', errorMessage(error))
+    } finally {
+      setBackupImporting(false)
+    }
+  }
+
+  const handleCheckUpdate = async (): Promise<void> => {
+    setUpdateChecking(true)
+    try {
+      const result = await window.studynext.app.checkUpdate()
+      setUpdateResult(result)
+      if (result.status === 'update_available') {
+        notify('info', result.message)
+      } else if (result.status === 'error') {
+        notify('error', result.message)
+      } else {
+        notify('success', result.message)
+      }
+    } catch (error) {
+      notify('error', errorMessage(error))
+    } finally {
+      setUpdateChecking(false)
     }
   }
 
@@ -1668,6 +1742,59 @@ export function Settings({
                   <Database size={13} /> 打开目录
                 </button>
               </div>
+              <div className="setting-row setting-row-stack">
+                <div className="setting-copy">
+                  <div className="setting-label">个人数据备份与迁移</div>
+                  <div className="setting-desc">
+                    导出或非破坏合并学习笔记、手动任务、已归档状态与调休偏好（JSON
+                    格式，绝不含密码、Cookie 与学号）。
+                  </div>
+                </div>
+                <div
+                  className="setting-actions"
+                  style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
+                >
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={backupExporting}
+                    onClick={() => void handleExportPersonalBackup()}
+                  >
+                    <Download size={13} />
+                    {backupExporting ? '导出中…' : '导出备份 (.json)'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small ghost"
+                    disabled={backupImporting || appInfo.workspace.mode === 'readonly'}
+                    title={
+                      appInfo.workspace.mode === 'readonly'
+                        ? '只读历史工作区不支持导入合并'
+                        : '从 StudyNext 个人备份 JSON 非破坏合并数据'
+                    }
+                    onClick={() => void handleImportPersonalBackup()}
+                  >
+                    <Upload size={13} />
+                    {backupImporting ? '合并中…' : '导入并合并'}
+                  </button>
+                </div>
+                {backupImportResult ? (
+                  <div className="import-result success settings-inline-banner" role="status">
+                    <div>
+                      新增笔记 {backupImportResult.importedNotes}（跳过重复{' '}
+                      {backupImportResult.skippedNotes}）· 新增手动任务{' '}
+                      {backupImportResult.importedTasks}（跳过重复 {backupImportResult.skippedTasks}
+                      ）· 恢复归档 {backupImportResult.restoredArchives} · 合并调休规则{' '}
+                      {backupImportResult.mergedAdjustments}
+                    </div>
+                    {backupImportResult.warnings.length > 0 ? (
+                      <div className="import-warning">
+                        {backupImportResult.warnings.slice(0, 4).join('；')}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
               <div className="setting-row">
                 <div className="setting-copy">
                   <div className="setting-label">导出脱敏诊断包</div>
@@ -1685,6 +1812,68 @@ export function Settings({
                   <ShieldCheck size={13} />
                   {exportingDiagnostics ? '导出中…' : '导出诊断包'}
                 </button>
+              </div>
+              <div className="setting-row setting-row-stack">
+                <div className="setting-copy">
+                  <div className="setting-label">版本更新检查</div>
+                  <div className="setting-desc">
+                    手动向 GitHub Releases 查询最新公开版本（当前 v{appInfo.version}
+                    ），仅只读检测，不会在后台自动下载或安装。
+                  </div>
+                </div>
+                <div
+                  className="setting-actions"
+                  style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
+                >
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={updateChecking}
+                    onClick={() => void handleCheckUpdate()}
+                  >
+                    <RefreshCw size={13} className={updateChecking ? 'spin' : undefined} />
+                    {updateChecking ? '正在检查…' : '检查新版本'}
+                  </button>
+                  {updateResult?.status === 'update_available' && updateResult.releaseUrl ? (
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      onClick={() => {
+                        if (!updateResult.releaseUrl) return
+                        void window.studynext.app
+                          .openExternal(updateResult.releaseUrl)
+                          .catch((error: unknown) => notify('error', errorMessage(error)))
+                      }}
+                    >
+                      <ExternalLink size={13} /> 前往下载页
+                    </button>
+                  ) : null}
+                </div>
+                {updateResult ? (
+                  <div
+                    className={`import-result settings-inline-banner ${
+                      updateResult.status === 'error'
+                        ? 'failure'
+                        : updateResult.status === 'up_to_date' ||
+                            updateResult.status === 'update_available'
+                          ? 'success'
+                          : ''
+                    }`}
+                    role="status"
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {updateResult.status === 'up_to_date' ? (
+                        <CheckCircle2 size={13} aria-hidden="true" />
+                      ) : null}
+                      <span>{updateResult.message}</span>
+                    </div>
+                    {updateResult.notesPreview ? (
+                      <div className="settings-inline-note" style={{ marginTop: 4 }}>
+                        更新摘要：{updateResult.notesPreview}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
               <div className="setting-row">
                 <div className="setting-copy">
