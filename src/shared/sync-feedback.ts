@@ -6,7 +6,7 @@ import type {
   SyncStatus,
   Task
 } from './types'
-import { isTaskActionable, platformStatusLabel } from './task-state'
+import { isTaskActionable, isTaskClosedOrArchived, platformStatusLabel } from './task-state'
 
 export const SUBMIT_CONTEXT_WINDOW_MS = 30 * 60_000
 
@@ -516,6 +516,13 @@ export function describePostSubmitVerification(
       return {
         kind: 'info',
         message: `已刷新本课状态，但本次平台回读未包含「${afterTask.title}」，请以学习通页面为准或稍后手动同步`,
+        shouldRetryOnce: false
+      }
+    }
+    if (isTaskClosedOrArchived(afterTask)) {
+      return {
+        kind: 'info',
+        message: `「${afterTask.title}」在学习通已截止关闭作答（${platformStatusLabel(afterTask.platformStatusKind)}），已移出待交清单`,
         shouldRetryOnce: false
       }
     }

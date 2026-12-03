@@ -1332,6 +1332,65 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
   transform: none;
 }
 
+.today-archive-btn {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: 11.5px;
+  font-weight: 540;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-ease-standard),
+    border-color var(--ds-duration-fast) var(--ds-ease-standard),
+    color var(--ds-duration-fast) var(--ds-ease-standard),
+    transform var(--ds-duration-instant) var(--ds-ease-standard);
+}
+
+.today-archive-btn:hover {
+  border-color: var(--ds-border-strong);
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+
+.today-archive-btn:active {
+  transform: scale(0.96);
+}
+
+.b2-task-row.is-archived,
+.studio-work-row.is-archived {
+  opacity: 0.78;
+}
+
+.b2-task-row.is-archived:hover,
+.studio-work-row.is-archived:hover {
+  opacity: 1;
+}
+
+.b2-task-group.archived-group .b2-group-title {
+  color: var(--ds-text-soft);
+}
+
+.b2-archived-badge {
+  margin-left: 4px;
+}
+
+.task-check.is-static.is-archived {
+  color: var(--ds-text-faint);
+}
+
+.week-agenda-chip.is-archived,
+.calendar-event.is-archived {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
 .today-clear-state {
   padding: 22px 18px;
   border-radius: var(--ds-radius-lg);
@@ -4954,143 +5013,9 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   flex-shrink: 0;
 }
 
-.today-onboarding-card {
-  margin-top: 16px;
-  padding: 28px 30px;
-  border-radius: var(--ds-radius-lg, 14px);
-  border: 1px solid var(--ds-border);
-  background: var(--ds-surface);
-  box-shadow: var(--ds-shadow-sm, var(--ds-shadow-card));
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-}
-
-.today-onboarding-head {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 68ch;
-}
-
-.today-onboarding-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: fit-content;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--ds-accent-soft);
-  color: var(--ds-accent);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.today-onboarding-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 680;
-  letter-spacing: -0.02em;
-  color: var(--ds-text);
-  line-height: 1.3;
-}
-
-.today-onboarding-desc {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.6;
-  color: var(--ds-text-secondary);
-}
-
-.today-onboarding-conditions {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.today-onboarding-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
-  padding: 14px 15px;
-  border-radius: var(--ds-radius-md, 10px);
-  border: 1px solid var(--ds-border-subtle, var(--ds-border));
-  background: color-mix(in srgb, var(--ds-surface-muted) 55%, var(--ds-surface));
-}
-
-.today-onboarding-item-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: var(--ds-accent-soft);
-  color: var(--ds-accent);
-}
-
-.today-onboarding-item-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.today-onboarding-item-copy strong {
-  font-size: 13px;
-  font-weight: 620;
-  color: var(--ds-text);
-}
-
-.today-onboarding-item-copy span {
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--ds-text-secondary);
-}
-
-.today-onboarding-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.today-onboarding-demo-link {
-  margin-left: 4px;
-  font-size: 12.5px;
-  color: var(--ds-text-muted);
-  transition: color var(--ds-duration-fast) var(--ds-ease-standard);
-}
-
-.today-onboarding-demo-link:hover {
-  color: var(--ds-text);
-}
-
-.today-onboarding-footnote {
-  margin: 0;
-  padding-top: 14px;
-  border-top: 1px solid var(--ds-border-subtle, var(--ds-border));
-  font-size: 12px;
-  color: var(--ds-text-muted);
-  line-height: 1.55;
-}
-
 @media (max-width: 820px) {
   .readonly-workspace-banner {
     padding: 8px 14px;
     flex-wrap: wrap;
-  }
-
-  .today-onboarding-card {
-    padding: 22px 20px;
-    gap: 18px;
-  }
-
-  .today-onboarding-conditions {
-    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { REMINDER_MAX_MINUTES } from '@shared/constants'
-import { normalizeReminderOffsets } from '@shared/domain'
+import { isDueAtUnknown, isPlatformTaskSubmitted, normalizeReminderOffsets } from '@shared/domain'
 import type {
   DataSource,
   PlatformStatusKind,
@@ -39,6 +39,8 @@ export interface CreateTaskOptions {
   completionSource?: TaskCompletionSource | null
   platformStatus?: string | null
   platformStatusKind?: PlatformStatusKind
+  submissionClosed?: boolean
+  archivedAt?: string | null
   submittedAt?: string | null
   score?: string | null
   fullScore?: string | null
@@ -54,6 +56,7 @@ export interface UpsertImportedTaskOptions {
   sourceUpdatedAt?: string | null
   platformStatus?: string | null
   platformStatusKind?: PlatformStatusKind
+  submissionClosed?: boolean
   submittedAt?: string | null
   score?: string | null
   fullScore?: string | null
@@ -127,9 +130,10 @@ export function createTask(
           INSERT INTO tasks
             (id, title, description, course_id, priority, kind, status, due_at, completed_at,
              completion_source, source, external_id, source_updated_at, source_url, platform_status,
-             platform_status_kind, submitted_at, score, full_score, teacher_feedback,
-             attachments_json, manual_fields_json, field_sources_json, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             platform_status_kind, submission_closed, archived_at, submitted_at, score, full_score,
+             teacher_feedback, attachments_json, manual_fields_json, field_sources_json,
+             created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `
     ).run(
       id,
@@ -148,6 +152,8 @@ export function createTask(
       input.sourceUrl ?? null,
       options.platformStatus ?? null,
       options.platformStatusKind ?? 'unknown',
+      options.submissionClosed ? 1 : 0,
+      options.archivedAt ?? null,
       options.submittedAt ?? null,
       options.score ?? null,
       options.fullScore ?? null,
@@ -232,13 +238,19 @@ export function updateTask(
   for (const change of changes) fieldSources[change.field] = 'manual'
   const completionSource =
     status === 'done' ? (previous.status === 'done' ? previous.completionSource : 'local') : null
+  const dueExtendedToFuture =
+    previous.dueAt !== dueAt && !isDueAtUnknown(dueAt) && Date.parse(dueAt) > Date.now()
+  const nextSubmissionClosed =
+    status === 'done' || dueExtendedToFuture ? 0 : previous.submissionClosed ? 1 : 0
+  const nextArchivedAt =
+    status === 'done' || dueExtendedToFuture ? null : (previous.archivedAt ?? null)
   tx(() => {
     db.prepare(
       `
           UPDATE tasks SET
             title = ?, description = ?, course_id = ?, priority = ?, kind = ?, status = ?,
-            due_at = ?, completed_at = ?, completion_source = ?, manual_fields_json = ?,
-            field_sources_json = ?, updated_at = ?
+            due_at = ?, completed_at = ?, completion_source = ?, submission_closed = ?,
+            archived_at = ?, manual_fields_json = ?, field_sources_json = ?, updated_at = ?
           WHERE id = ?
         `
     ).run(
@@ -251,6 +263,8 @@ export function updateTask(
       dueAt,
       status === 'done' ? (previous.completedAt ?? now) : null,
       completionSource,
+      nextSubmissionClosed,
+      nextArchivedAt,
       JSON.stringify(manualFields),
       JSON.stringify(fieldSources),
       now,
@@ -296,6 +310,9 @@ export function upsertImportedTask(
         ...(options.platformStatus !== undefined ? { platformStatus: options.platformStatus } : {}),
         ...(options.platformStatusKind !== undefined
           ? { platformStatusKind: options.platformStatusKind }
+          : {}),
+        ...(options.submissionClosed !== undefined
+          ? { submissionClosed: options.submissionClosed }
           : {}),
         ...(options.submittedAt !== undefined ? { submittedAt: options.submittedAt } : {}),
         ...(options.score !== undefined ? { score: options.score } : {}),
@@ -351,19 +368,39 @@ export function upsertImportedTask(
     fieldSources[field] = source
   }
   if (source === 'chaoxing') fieldSources.status = 'chaoxing'
+  const effectiveStatus = nextValues.status as Task['status']
+  const effectiveDueAt = new Date(nextValues.dueAt).toISOString()
+  const deadlineChanged = changes.some((change) => change.field === 'dueAt')
+  const nextPlatformKind = options.platformStatusKind ?? existing.platformStatusKind
+  const settledOnPlatform = isPlatformTaskSubmitted(nextPlatformKind) || effectiveStatus === 'done'
+  const deadlineExtendedToFuture =
+    deadlineChanged && !isDueAtUnknown(effectiveDueAt) && Date.parse(effectiveDueAt) > Date.now()
+  const previousSubmissionClosed = Boolean(existing.submissionClosed)
+  let nextSubmissionClosed = previousSubmissionClosed
+  if (settledOnPlatform || deadlineExtendedToFuture) {
+    nextSubmissionClosed = false
+  } else if (options.submissionClosed !== undefined) {
+    nextSubmissionClosed = options.submissionClosed
+  }
+  const nextArchivedAt =
+    settledOnPlatform || deadlineExtendedToFuture ? null : (existing.archivedAt ?? null)
+
   if (changes.length === 0 && !manualFieldsDirty) {
     const platformChanged =
       options.platformStatus !== undefined && options.platformStatus !== existing.platformStatus
+    const closedStateChanged = nextSubmissionClosed !== previousSubmissionClosed
     db.prepare(
       `UPDATE tasks SET source_updated_at = ?, source_url = ?, platform_status = ?,
-             platform_status_kind = ?, submitted_at = ?, score = ?, full_score = ?, teacher_feedback = ?,
-             attachments_json = ?
+             platform_status_kind = ?, submission_closed = ?, archived_at = ?, submitted_at = ?,
+             score = ?, full_score = ?, teacher_feedback = ?, attachments_json = ?
            WHERE id = ?`
     ).run(
       options.sourceUpdatedAt ?? new Date().toISOString(),
       input.sourceUrl !== undefined ? input.sourceUrl : existing.sourceUrl,
       options.platformStatus !== undefined ? options.platformStatus : existing.platformStatus,
-      options.platformStatusKind ?? existing.platformStatusKind,
+      nextPlatformKind,
+      nextSubmissionClosed ? 1 : 0,
+      nextArchivedAt,
       options.submittedAt !== undefined ? options.submittedAt : existing.submittedAt,
       options.score !== undefined ? options.score : existing.score,
       options.fullScore !== undefined ? options.fullScore : existing.fullScore,
@@ -371,7 +408,14 @@ export function upsertImportedTask(
       JSON.stringify(options.attachments ?? existing.attachments),
       existing.id
     )
-    if (platformChanged) {
+    if (nextSubmissionClosed) {
+      deleteTaskDeliveryFailures(db, existing.id)
+    }
+    if (closedStateChanged && nextSubmissionClosed) {
+      recordTaskChange(db, existing.id, source, '学习通已关闭作答，自动移出待交', [])
+    } else if (closedStateChanged && !nextSubmissionClosed && !settledOnPlatform) {
+      recordTaskChange(db, existing.id, source, '学习通已重新开放作答，恢复待交', [])
+    } else if (platformChanged) {
       recordTaskChange(db, existing.id, source, '平台状态更新', [])
     }
     return {
@@ -381,9 +425,6 @@ export function upsertImportedTask(
       conflicts
     }
   }
-  const effectiveStatus = nextValues.status as Task['status']
-  const effectiveDueAt = new Date(nextValues.dueAt).toISOString()
-  const deadlineChanged = changes.some((change) => change.field === 'dueAt')
   const completionSource =
     effectiveStatus === 'done'
       ? source === 'chaoxing'
@@ -393,15 +434,17 @@ export function upsertImportedTask(
           : 'platform'
       : null
   const now = new Date().toISOString()
+  const reopenedByDeadline =
+    deadlineExtendedToFuture && (Boolean(existing.archivedAt) || previousSubmissionClosed)
   tx(() => {
     db.prepare(
       `
           UPDATE tasks SET
             title = ?, description = ?, course_id = ?, priority = ?, kind = ?, status = ?,
             due_at = ?, completed_at = ?, completion_source = ?, source_updated_at = ?,
-            source_url = ?, platform_status = ?, platform_status_kind = ?, field_sources_json = ?,
-            manual_fields_json = ?, submitted_at = ?, score = ?, full_score = ?,
-            teacher_feedback = ?, attachments_json = ?, updated_at = ?
+            source_url = ?, platform_status = ?, platform_status_kind = ?, submission_closed = ?,
+            archived_at = ?, field_sources_json = ?, manual_fields_json = ?, submitted_at = ?,
+            score = ?, full_score = ?, teacher_feedback = ?, attachments_json = ?, updated_at = ?
           WHERE id = ?
         `
     ).run(
@@ -417,7 +460,9 @@ export function upsertImportedTask(
       options.sourceUpdatedAt ?? now,
       input.sourceUrl !== undefined ? input.sourceUrl : existing.sourceUrl,
       options.platformStatus !== undefined ? options.platformStatus : existing.platformStatus,
-      options.platformStatusKind ?? existing.platformStatusKind,
+      nextPlatformKind,
+      nextSubmissionClosed ? 1 : 0,
+      nextArchivedAt,
       JSON.stringify(fieldSources),
       JSON.stringify(manualFields),
       options.submittedAt !== undefined ? options.submittedAt : existing.submittedAt,
@@ -432,8 +477,8 @@ export function upsertImportedTask(
       db.prepare('DELETE FROM notification_deliveries WHERE task_id = ?').run(existing.id)
     }
     // Imported tasks do not rewrite their reminder rules, but a platform
-    // deadline change or a completed status still makes an old retry stale.
-    if (effectiveStatus === 'done') {
+    // deadline change or a completed/closed status still makes an old retry stale.
+    if (effectiveStatus === 'done' || nextSubmissionClosed) {
       deleteTaskDeliveryFailures(db, existing.id)
     } else if (deadlineChanged) {
       deleteStaleDeliveryFailures(db, existing.id, effectiveDueAt)
@@ -442,7 +487,11 @@ export function upsertImportedTask(
       db,
       existing.id,
       source,
-      conflicts.length > 0 ? '快照更新任务（保留手动字段）' : '快照更新任务',
+      reopenedByDeadline
+        ? '快照更新任务（截止延长，已自动恢复待交）'
+        : conflicts.length > 0
+          ? '快照更新任务（保留手动字段）'
+          : '快照更新任务',
       changes
     )
   })
@@ -472,11 +521,15 @@ export function setTaskCompleted(
   tx(() => {
     db.prepare(
       `UPDATE tasks SET status = ?, completed_at = ?, completion_source = ?,
+             submission_closed = CASE WHEN ? = 'done' THEN 0 ELSE submission_closed END,
+             archived_at = CASE WHEN ? = 'done' THEN NULL ELSE archived_at END,
              manual_fields_json = ?, field_sources_json = ?, updated_at = ? WHERE id = ?`
     ).run(
       completed ? 'done' : 'todo',
       completed ? now : null,
       completed ? 'local' : null,
+      completed ? 'done' : 'todo',
+      completed ? 'done' : 'todo',
       JSON.stringify(manualFields),
       JSON.stringify(fieldSources),
       now,
@@ -488,6 +541,104 @@ export function setTaskCompleted(
     recordTaskChange(db, id, 'manual', completed ? '标记为本地完成' : '取消完成', [
       { field: 'status', from: previous.status, to: completed ? 'done' : 'todo' }
     ])
+  })
+  const task = getTask(db, id)
+  if (!task) throw new UserFacingError('TASK_NOT_FOUND', '任务不存在')
+  return task
+}
+
+/**
+ * 归档或恢复“已逾期且无法作答”的任务。
+ *
+ * 原则（CP4B 诚实状态）：
+ * - 绝不伪造 `status = 'done'` 或修改 `platform_status_kind`；
+ * - 未到截止时间且未被平台确认关闭作答的任务不允许提前归档，防止误隐藏待交 DDL；
+ * - 归档仅将任务移出「今天」/ 待交清单与提醒队列，随时可恢复；若平台后续延长截止时间或收到提交，同步会自动恢复/结算。
+ */
+export function setTaskArchived(
+  db: DatabaseSync,
+  tx: TransactionRunner,
+  id: string,
+  archived: boolean,
+  nowDate: Date = new Date()
+): Task {
+  const previous = getTask(db, id)
+  if (!previous) throw new UserFacingError('TASK_NOT_FOUND', '任务不存在')
+  if (archived) {
+    if (previous.status === 'done' || isPlatformTaskSubmitted(previous.platformStatusKind)) {
+      throw new UserFacingError(
+        'TASK_ALREADY_SETTLED',
+        '该任务已提交或已完成，无需作为逾期未交作业归档。'
+      )
+    }
+    const dueMs = Date.parse(previous.dueAt)
+    const pastDue =
+      !isDueAtUnknown(previous.dueAt) && Number.isFinite(dueMs) && dueMs < nowDate.getTime()
+    if (!pastDue && !previous.submissionClosed) {
+      throw new UserFacingError(
+        'TASK_NOT_OVERDUE',
+        '未到截止时间的任务不能提前归档，仅已逾期或平台已关闭作答的未交作业可移出待交。'
+      )
+    }
+    if (previous.archivedAt) return previous
+    const nowIso = nowDate.toISOString()
+    tx(() => {
+      db.prepare('UPDATE tasks SET archived_at = ?, updated_at = ? WHERE id = ?').run(
+        nowIso,
+        nowIso,
+        id
+      )
+      deleteTaskDeliveryFailures(db, id)
+      recordTaskChange(db, id, 'manual', '归档已截止未交作业（移出待交）', [])
+    })
+  } else {
+    if (!previous.archivedAt && !previous.submissionClosed) return previous
+    const nowIso = nowDate.toISOString()
+    tx(() => {
+      db.prepare(
+        'UPDATE tasks SET archived_at = NULL, submission_closed = 0, updated_at = ? WHERE id = ?'
+      ).run(nowIso, id)
+      recordTaskChange(db, id, 'manual', '恢复为待交作业', [])
+    })
+  }
+  const task = getTask(db, id)
+  if (!task) throw new UserFacingError('TASK_NOT_FOUND', '任务不存在')
+  return task
+}
+
+/**
+ * 由平台详情同步或提交探测写入“学习通已关闭作答入口”事实标记。
+ * 不改动 `status` 与 `platform_status_kind`，保留“未提交”原貌。
+ */
+export function setTaskSubmissionClosed(
+  db: DatabaseSync,
+  tx: TransactionRunner,
+  id: string,
+  closed: boolean
+): Task {
+  const previous = getTask(db, id)
+  if (!previous) throw new UserFacingError('TASK_NOT_FOUND', '任务不存在')
+  if (previous.status === 'done' || isPlatformTaskSubmitted(previous.platformStatusKind)) {
+    return previous
+  }
+  if (Boolean(previous.submissionClosed) === closed) return previous
+  const nowIso = new Date().toISOString()
+  tx(() => {
+    db.prepare('UPDATE tasks SET submission_closed = ?, updated_at = ? WHERE id = ?').run(
+      closed ? 1 : 0,
+      nowIso,
+      id
+    )
+    if (closed) {
+      deleteTaskDeliveryFailures(db, id)
+    }
+    recordTaskChange(
+      db,
+      id,
+      previous.source === 'chaoxing' ? 'chaoxing' : 'system',
+      closed ? '学习通已关闭作答入口，自动移出待交' : '学习通重新开放作答，恢复待交',
+      []
+    )
   })
   const task = getTask(db, id)
   if (!task) throw new UserFacingError('TASK_NOT_FOUND', '任务不存在')

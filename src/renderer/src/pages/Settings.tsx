@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   BellRing,
+  Compass,
   Database,
   Download,
   ExternalLink,
@@ -66,13 +67,13 @@ interface SettingsProps {
   appInfo: AppInfo
   reminderRuntime: BootstrapData['reminderRuntime']
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>
-  onResetDemo: () => Promise<void>
   onSyncRun: () => Promise<SyncRunResult>
   onChaoxingCheck: () => Promise<ChaoxingSessionStatus>
   onChaoxingSync: (force?: boolean) => Promise<ManualSyncResult>
   onCancelSync?: () => Promise<boolean>
   onSessionCleared?: () => Promise<void> | void
   onImported: () => Promise<void>
+  onOpenQuickStart?: (() => void) | undefined
   notify: (kind: ToastKind, message: string) => void
 }
 
@@ -153,13 +154,13 @@ export function Settings({
   appInfo,
   reminderRuntime,
   onUpdateSettings,
-  onResetDemo,
   onSyncRun,
   onChaoxingCheck,
   onChaoxingSync,
   onCancelSync,
   onSessionCleared,
   onImported,
+  onOpenQuickStart,
   notify
 }: SettingsProps) {
   const [security, setSecurity] = useState<PortalSecurityState | null>(null)
@@ -167,7 +168,7 @@ export function Settings({
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [snapshotImporting, setSnapshotImporting] = useState(false)
   const [snapshotResult, setSnapshotResult] = useState<SnapshotImportResult | null>(null)
-  const [confirm, setConfirm] = useState<'reset' | 'clear' | null>(null)
+  const [confirm, setConfirm] = useState<'clear' | null>(null)
   const [busy, setBusy] = useState(false)
   const [syncingChaoxing, setSyncingChaoxing] = useState(false)
   const [syncProgress, setSyncProgress] = useState<SyncProgressEvent | null>(null)
@@ -383,19 +384,6 @@ export function Settings({
     } finally {
       setSnapshotImporting(false)
       if (snapshotInput.current) snapshotInput.current.value = ''
-    }
-  }
-
-  const runReset = async (): Promise<void> => {
-    setBusy(true)
-    try {
-      await onResetDemo()
-      notify('success', '演示数据已载入：5 门示例课程、15 项任务')
-      setConfirm(null)
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -1619,7 +1607,7 @@ export function Settings({
           >
             <div className="settings-section-head">
               <h2 id="settings-about-title">数据与关于</h2>
-              <p>本地数据位置、演示数据载入和应用版本信息。</p>
+              <p>本地数据位置、快速开始指南、脱敏诊断与应用版本信息。</p>
             </div>
             <div className="settings-rows">
               <div className="info-grid">
@@ -1648,25 +1636,19 @@ export function Settings({
                   <strong>{appInfo.dataPath}</strong>
                 </div>
               </div>
-              <div className="settings-danger-zone">
-                <h3 className="settings-subhead">危险操作</h3>
-                <div className="setting-row setting-row-danger">
+              {onOpenQuickStart ? (
+                <div className="setting-row">
                   <div className="setting-copy">
-                    <div className="setting-label">载入演示数据</div>
+                    <div className="setting-label">快速开始与功能指南</div>
                     <div className="setting-desc">
-                      向当前本机工作区填充 5 门示例课程、15
-                      项任务与示例笔记以便预览体验（会清空本机现有课程、任务与笔记），不影响学习通云端真实数据与官方入口设置。
+                      重新打开 5 步快速上手导览，回顾学习通同步、课程空间、作业暂存工作台与快捷键。
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn small danger"
-                    onClick={() => setConfirm('reset')}
-                  >
-                    <RefreshCw size={13} /> 载入演示数据
+                  <button type="button" className="btn small" onClick={onOpenQuickStart}>
+                    <Compass size={13} /> 打开快速开始
                   </button>
                 </div>
-              </div>
+              ) : null}
               <div className="setting-row">
                 <div className="setting-copy">
                   <div className="setting-label">打开本地数据目录</div>
@@ -1719,18 +1701,6 @@ export function Settings({
         </div>
       </div>
 
-      {confirm === 'reset' ? (
-        <ConfirmDialog
-          title="载入演示数据？"
-          message="将在当前本机工作区填充 5 门示例课程、15 项任务与示例笔记以便预览体验；若当前工作区已有课程、任务、笔记或提醒规则，将被清空并替换，该操作无法撤销。"
-          warning="不会影响学习通云端真实数据；App 设置、官方入口与学习通隔离会话不受影响。"
-          confirmLabel="载入演示数据"
-          danger
-          busy={busy}
-          onCancel={() => setConfirm(null)}
-          onConfirm={() => void runReset()}
-        />
-      ) : null}
       {confirm === 'clear' ? (
         <ConfirmDialog
           title="清除学习通隔离会话？"

@@ -2,7 +2,12 @@ import { useMemo, useState, type JSX } from 'react'
 import { ClipboardList, ExternalLink, FileText, Search } from 'lucide-react'
 import type { Course, Task } from '@shared/types'
 import { getCourseClassLabel } from '@shared/course-identity'
-import { getTaskPortalAction, getTaskScoreView, platformStatusLabel } from '@shared/task-state'
+import {
+  getTaskPortalAction,
+  getTaskScoreView,
+  isTaskClosedOrArchived,
+  platformStatusLabel
+} from '@shared/task-state'
 import {
   filterAndSortRecords,
   isRecordTask,
@@ -274,6 +279,11 @@ export function Records({
                         >
                           {platformStatusLabel(task.platformStatusKind)}
                         </Badge>
+                        {isTaskClosedOrArchived(task) ? (
+                          <Badge tone="neutral" className="b2-archived-badge">
+                            {task.submissionClosed ? '已关闭作答' : '已归档'}
+                          </Badge>
+                        ) : null}
                         {task.platformStatus &&
                         task.platformStatus !== platformStatusLabel(task.platformStatusKind) ? (
                           <span className="b2-record-raw" title={task.platformStatus}>

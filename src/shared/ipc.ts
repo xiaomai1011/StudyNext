@@ -4,6 +4,7 @@ export const IPC = {
   tasksUpdate: 'tasks:update',
   tasksRemove: 'tasks:remove',
   tasksSetCompleted: 'tasks:set-completed',
+  tasksSetArchived: 'tasks:set-archived',
   tasksHistory: 'tasks:history',
   tasksDownloadAttachment: 'tasks:download-attachment',
   coursesSetFavorite: 'courses:set-favorite',

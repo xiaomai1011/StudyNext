@@ -1,13 +1,24 @@
 import { useMemo, type JSX } from 'react'
-import { CheckCircle2, Circle, Clock3, ExternalLink, FileText, Plus } from 'lucide-react'
+import {
+  Archive,
+  ArchiveRestore,
+  CheckCircle2,
+  Circle,
+  Clock3,
+  ExternalLink,
+  FileText,
+  Plus
+} from 'lucide-react'
 import { TASK_KIND_LABEL } from '@shared/constants'
 import { dueBucket, formatRemainingCompact } from '@shared/domain'
 import {
+  canArchiveOverdueTask,
   getTaskPortalAction,
   getTaskScoreView,
   getTaskStatusView,
   isPlatformTask,
-  isTaskActionable
+  isTaskActionable,
+  isTaskClosedOrArchived
 } from '@shared/task-state'
 import { Badge, Button, EmptyState } from '../../ui/primitives'
 import { platformStatusTone } from '../../ui/status'
@@ -16,22 +27,31 @@ import type { CourseTasksTabProps } from './types'
 export function CourseTasksTab({
   course,
   tasks,
+  readOnly = false,
   taskFilter,
   onTaskFilterChange,
   onCreateTaskForCourse,
   onOpenTask,
   onOpenTaskInPortal,
-  onToggleTask
+  onToggleTask,
+  onArchiveTask
 }: CourseTasksTabProps): JSX.Element {
   const openCourseTaskCount = useMemo(
     () => tasks.filter((task) => isTaskActionable(task)).length,
     [tasks]
   )
-  const doneCourseTaskCount = tasks.length - openCourseTaskCount
+  const archivedCourseTaskCount = useMemo(
+    () => tasks.filter((task) => isTaskClosedOrArchived(task)).length,
+    [tasks]
+  )
+  const doneCourseTaskCount = tasks.length - openCourseTaskCount - archivedCourseTaskCount
 
   const visibleCourseTasks = useMemo(() => {
     if (taskFilter === 'open') return tasks.filter((task) => isTaskActionable(task))
-    if (taskFilter === 'done') return tasks.filter((task) => !isTaskActionable(task))
+    if (taskFilter === 'done') {
+      return tasks.filter((task) => !isTaskActionable(task) && !isTaskClosedOrArchived(task))
+    }
+    if (taskFilter === 'archived') return tasks.filter((task) => isTaskClosedOrArchived(task))
     return tasks
   }, [taskFilter, tasks])
 
@@ -63,6 +83,16 @@ export function CourseTasksTab({
           >
             已交与批阅 {doneCourseTaskCount}
           </button>
+          {archivedCourseTaskCount > 0 || taskFilter === 'archived' ? (
+            <button
+              type="button"
+              className={taskFilter === 'archived' ? 'rail-pill active' : 'rail-pill'}
+              aria-pressed={taskFilter === 'archived'}
+              onClick={() => onTaskFilterChange('archived')}
+            >
+              已截止归档 {archivedCourseTaskCount}
+            </button>
+          ) : null}
         </div>
         {onCreateTaskForCourse ? (
           <Button variant="secondary" size="sm" onClick={() => onCreateTaskForCourse(course.id)}>
@@ -92,7 +122,13 @@ export function CourseTasksTab({
         <EmptyState
           compact
           icon={<FileText size={18} />}
-          title={taskFilter === 'open' ? '本课暂无待交作业' : '本课暂无已交或批阅记录'}
+          title={
+            taskFilter === 'open'
+              ? '本课暂无待交作业'
+              : taskFilter === 'archived'
+                ? '本课暂无已截止归档作业'
+                : '本课暂无已交或批阅记录'
+          }
           description="切换到「全部」可查看该课程所有作业记录。"
           action={
             <Button variant="secondary" size="sm" onClick={() => onTaskFilterChange('all')}>
@@ -109,6 +145,8 @@ export function CourseTasksTab({
             const showPortalAction = isPlatformTask(task) || portalAction.target !== null
             const bucket = dueBucket(task)
             const actionable = isTaskActionable(task)
+            const closedOrArchived = isTaskClosedOrArchived(task)
+            const canArchive = canArchiveOverdueTask(task)
             const platformCompleted =
               task.platformStatusKind === 'done' ||
               task.platformStatusKind === 'reviewed' ||
@@ -118,7 +156,10 @@ export function CourseTasksTab({
               (task.platformStatusKind === 'pending_review' ||
                 task.platformStatusKind === 'submitted')
             return (
-              <div key={task.id} className="studio-work-row">
+              <div
+                key={task.id}
+                className={closedOrArchived ? 'studio-work-row is-archived' : 'studio-work-row'}
+              >
                 {statusView.canToggleLocal ? (
                   <button
                     type="button"
@@ -135,6 +176,13 @@ export function CourseTasksTab({
                 ) : platformPending ? (
                   <span className="task-check is-static is-pending" title="已提交，等待审核">
                     <Clock3 />
+                  </span>
+                ) : closedOrArchived ? (
+                  <span
+                    className="task-check is-static is-archived"
+                    title={task.submissionClosed ? '学习通已关闭作答' : '已归档移出待交'}
+                  >
+                    <Archive size={13} />
                   </span>
                 ) : (
                   <span className="task-check is-static" title="学习通任务状态由平台同步">
@@ -161,10 +209,34 @@ export function CourseTasksTab({
                       {statusView.platformLabel}
                     </Badge>
                   ) : null}
+                  {closedOrArchived && statusView.closedLabel ? (
+                    <Badge tone="neutral" className="b2-archived-badge">
+                      {statusView.closedLabel}
+                    </Badge>
+                  ) : null}
                   {actionable ? (
                     <span className={`studio-due-pill ${bucket}`}>
                       {formatRemainingCompact(task.dueAt)}
                     </span>
+                  ) : null}
+                  {!readOnly && onArchiveTask && closedOrArchived ? (
+                    <button
+                      type="button"
+                      className="studio-action-pill"
+                      onClick={() => onArchiveTask(task, false)}
+                      title="恢复到待交清单"
+                    >
+                      <ArchiveRestore size={11} /> 恢复待交
+                    </button>
+                  ) : !readOnly && onArchiveTask && canArchive ? (
+                    <button
+                      type="button"
+                      className="studio-action-pill"
+                      onClick={() => onArchiveTask(task, true)}
+                      title="已截止无法作答？归档移出待交"
+                    >
+                      <Archive size={11} /> 归档
+                    </button>
                   ) : null}
                   {showPortalAction ? (
                     <button

@@ -56,6 +56,7 @@ export interface HomeworkSubmissionModalProps {
   onClose: () => void
   onStaged: (result: HomeworkStageResult, task: Task) => void
   onNeedsLogin: () => void
+  onRefreshTasks?: (() => void) | undefined
   notify: (type: 'success' | 'error' | 'info', text: string) => void
 }
 
@@ -293,6 +294,7 @@ export function HomeworkSubmissionModal({
   onClose,
   onStaged,
   onNeedsLogin,
+  onRefreshTasks,
   notify
 }: HomeworkSubmissionModalProps): JSX.Element {
   const [answers, setAnswers] = useState<HomeworkDraftQuestionAnswer[]>(() => [
@@ -963,7 +965,10 @@ export function HomeworkSubmissionModal({
         markDirty()
       }
 
-      if (result.questions.length === 0) {
+      if (result.submissionClosed) {
+        onRefreshTasks?.()
+        notify('info', '学习通已关闭该作业作答入口，已自动移出「今天」与待交清单（保留未提交记录）')
+      } else if (result.questions.length === 0) {
         notify('info', '当前作业页未检测到主观题答题框，请核对说明或前往官方页作答')
       } else {
         const extra =

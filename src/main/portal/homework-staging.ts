@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
+import { isDueAtUnknown, isPlatformTaskSubmitted } from '@shared/domain'
 import {
   computeHomeworkProbeFingerprint,
   hasMeaningfulHtmlContent,
@@ -883,9 +884,25 @@ function buildProbeResult(
   const pageTitle =
     raw.pageTitle || (!contents.isDestroyed() ? contents.getTitle() : '') || task.title
 
+  const isReadOnlyWorkView = /\/work\/(?:view|selectWorkQuestionYiPiYue)(?:[/?#]|$)/i.test(pageUrl)
+  const dueMs = Date.parse(task.dueAt)
+  const pastDue = !isDueAtUnknown(task.dueAt) && Number.isFinite(dueMs) && dueMs < Date.now()
+  const unsubmitted = task.status !== 'done' && !isPlatformTaskSubmitted(task.platformStatusKind)
+  const submissionClosed =
+    questions.length === 0 &&
+    !raw.canSubmit &&
+    !raw.canSaveCloudDraft &&
+    isReadOnlyWorkView &&
+    pastDue &&
+    unsubmitted
+
   const warnings: string[] = []
   if (questions.length === 0) {
-    if (/\/work\/(?:view|selectWorkQuestionYiPiYue)(?:[/?#]|$)/i.test(pageUrl)) {
+    if (submissionClosed) {
+      warnings.push(
+        '学习通已将该作业切为只读查看页（已截止不可作答），已自动移出「今天」待交清单；若老师后续开放补交，可在「作业 → 已截止归档」中恢复。'
+      )
+    } else if (isReadOnlyWorkView) {
       warnings.push(
         '当前作业页为学习通只读查看页（已截止或已提交），不支持自动填写与上传；若老师开放补交请在官方页核对。'
       )
@@ -905,6 +922,7 @@ function buildProbeResult(
     canSaveCloudDraft: raw.canSaveCloudDraft,
     canSubmit: raw.canSubmit,
     probeFingerprint: computeHomeworkProbeFingerprint({ pageUrl, questions }),
+    ...(submissionClosed ? { submissionClosed: true } : {}),
     probedAt: new Date().toISOString(),
     warnings
   }
@@ -1011,6 +1029,9 @@ async function loadAndProbeHomework(
   assertFrameStillValid(contents, frameWait.frame, anchor)
   const probe = buildProbeResult(task, contents, raw)
   deps.store.markHomeworkDraftTimestamps(taskId, { lastProbedAt: probe.probedAt })
+  if (probe.submissionClosed && !deps.store.readOnly) {
+    deps.store.setTaskSubmissionClosed(taskId, true)
+  }
   return {
     task,
     contents,

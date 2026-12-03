@@ -7,6 +7,7 @@ import type {
 import {
   ChaoxingParseError,
   classifyHomeworkStatus,
+  detectHomeworkSubmissionClosed,
   detectLoginState,
   parseCourseFrameUrl,
   parseCourseList,
@@ -169,6 +170,8 @@ export interface ChaoxingTaskRecord {
   dueAt: string
   platformStatus: string
   platformStatusKind: PlatformStatusKind
+  /** 平台是否已明确关闭作答入口（如 /work/task 跳转到 /work/view 且已过截止）。 */
+  submissionClosed?: boolean
   sourceUrl: string | null
   submittedAt: string | null
   score: string | null
@@ -2223,7 +2226,10 @@ export class ChaoxingSessionAdapter {
         `${course.name}：作业共 ${parsed.items.length} 条，仅读取前 ${detailCandidates.length} 条详情，其余作业的截止/成绩可能不完整`
       )
     }
-    const detailMap = new Map<string, ReturnType<typeof parseHomeworkDetail>>()
+    const detailMap = new Map<
+      string,
+      { detail: ReturnType<typeof parseHomeworkDetail>; finalUrl: string; body: string }
+    >()
     const detailResults = await mapWithConcurrency(
       detailCandidates,
       DETAIL_CONCURRENCY,
@@ -2234,6 +2240,8 @@ export class ChaoxingSessionAdapter {
           return {
             url: entry.item.url,
             detail: parseHomeworkDetail(detail.body),
+            finalUrl: detail.finalUrl,
+            body: detail.body,
             warning: null as string | null
           }
         } catch (error) {
@@ -2241,6 +2249,8 @@ export class ChaoxingSessionAdapter {
           return {
             url: entry.item.url,
             detail: null,
+            finalUrl: '',
+            body: '',
             warning: `${course.name} / ${entry.item.title}：详情读取失败，该项截止/成绩可能不完整`
           }
         }
@@ -2252,15 +2262,31 @@ export class ChaoxingSessionAdapter {
       }
     )
     for (const result of detailResults) {
-      if (result.detail) detailMap.set(result.url, result.detail)
+      if (result.detail) {
+        detailMap.set(result.url, {
+          detail: result.detail,
+          finalUrl: result.finalUrl,
+          body: result.body
+        })
+      }
       if (result.warning) warnings.push(result.warning)
     }
     const tasks: ChaoxingTaskRecord[] = []
     for (const entry of planned) {
       const item = entry.item
-      const detail = detailMap.get(item.url)
+      const detailEntry = detailMap.get(item.url)
+      const detail = detailEntry?.detail
       const detailRead = detail?.complete === true
       const dueAt = resolveDeadline(detail?.deadlineText ?? null) ?? CHAOXING_UNKNOWN_DUE_AT
+      const submissionClosed =
+        entry.platformStatusKind === 'not_submitted' || entry.platformStatusKind === 'unknown'
+          ? detectHomeworkSubmissionClosed({
+              listStatus: item.status,
+              finalUrl: detailEntry?.finalUrl,
+              detailHtml: detailEntry?.body,
+              dueAt
+            })
+          : false
       const ungradedStatus =
         entry.platformStatusKind === 'not_submitted' ||
         entry.platformStatusKind === 'pending_review'
@@ -2282,6 +2308,7 @@ export class ChaoxingSessionAdapter {
         dueAt,
         platformStatus: item.status,
         platformStatusKind: entry.platformStatusKind,
+        ...(submissionClosed !== undefined ? { submissionClosed } : {}),
         sourceUrl: item.url || null,
         submittedAt: resolveDeadline(detail?.submittedAtText ?? null),
         score: detail?.score ?? null,

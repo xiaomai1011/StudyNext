@@ -123,4 +123,21 @@ describe('dashboard task time selection', () => {
     ])
     expect(dashboardOverdueCount(tasks, now)).toBe(2)
   })
+
+  it('excludes platform-closed and user-archived overdue tasks from dashboard open candidates and overdue count', () => {
+    const now = new Date('2026-11-24T10:00:00.000Z')
+    const tasks = [
+      task({ id: 'ov-open', dueAt: '2026-11-20T10:00:00.000Z' }),
+      task({ id: 'ov-closed', dueAt: '2026-11-01T07:02:00.000Z', submissionClosed: true }),
+      task({
+        id: 'ov-archived',
+        dueAt: '2026-11-02T07:02:00.000Z',
+        archivedAt: '2026-11-23T10:00:00.000Z'
+      })
+    ]
+
+    expect(dashboardOpenCandidates(tasks, now).map((item) => item.id)).toEqual(['ov-open'])
+    expect(dashboardPreviewTasks(tasks, now, 6).map((item) => item.id)).toEqual(['ov-open'])
+    expect(dashboardOverdueCount(tasks, now)).toBe(1)
+  })
 })

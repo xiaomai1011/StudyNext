@@ -306,6 +306,8 @@ export interface HomeworkPageProbeResult {
   canSubmit: boolean
   probeFingerprint: string
   needsLogin?: boolean | undefined
+  /** 平台页面已确认为截止后的只读查看页且不可作答（如 /work/view）。 */
+  submissionClosed?: boolean | undefined
   probedAt: string
   warnings: string[]
 }
@@ -371,6 +373,10 @@ export interface Task {
   sourceUrl: string | null
   platformStatus: string | null
   platformStatusKind: PlatformStatusKind
+  /** 平台明确返回“已截止不可作答 / 只读查看页”（不改变平台未提交原貌，不伪造已完成）。 */
+  submissionClosed?: boolean | undefined
+  /** 用户主动将已逾期无法作答的任务归档移出待交清单的时间（ISO）；随时可恢复。 */
+  archivedAt?: string | null | undefined
   submittedAt: string | null
   score: string | null
   fullScore: string | null
@@ -957,6 +963,7 @@ export interface StudyNextApi {
     update: (id: string, input: TaskUpsertInput) => Promise<Task>
     remove: (id: string) => Promise<void>
     setCompleted: (id: string, completed: boolean) => Promise<Task>
+    setArchived: (id: string, archived: boolean) => Promise<Task>
     history: (id: string) => Promise<TaskChange[]>
     downloadAttachment: (taskId: string, attachmentIndex: number) => Promise<void>
   }

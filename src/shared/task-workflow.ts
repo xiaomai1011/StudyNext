@@ -9,11 +9,19 @@ import {
 import {
   getTaskScoreView,
   isTaskActionable,
+  isTaskClosedOrArchived,
   platformStatusLabel,
   type TaskStatusView
 } from './task-state'
 
-export type TaskStatusFilter = 'all' | 'todo' | 'done' | 'review' | 'submitted' | 'reviewed'
+export type TaskStatusFilter =
+  | 'all'
+  | 'todo'
+  | 'done'
+  | 'review'
+  | 'submitted'
+  | 'reviewed'
+  | 'archived'
 export type TaskDeadlineFilter = 'all' | 'overdue' | 'today' | 'three_days' | 'week' | 'no_due'
 export type TaskSortMode = 'due' | 'created' | 'priority'
 
@@ -40,13 +48,23 @@ export interface TaskWorkflowSummary {
   submitted: number
   reviewed: number
   completed: number
+  archivedCount: number
   gradedCount: number
   withFeedbackCount: number
   nextUrgentTask: Task | null
 }
 
 export interface TaskDeadlineGroup {
-  bucket: 'overdue' | 'today' | 'soon' | 'upcoming' | 'review' | 'submitted' | 'reviewed' | 'done'
+  bucket:
+    | 'overdue'
+    | 'today'
+    | 'soon'
+    | 'upcoming'
+    | 'review'
+    | 'submitted'
+    | 'reviewed'
+    | 'done'
+    | 'archived'
   label: string
   items: Task[]
 }
@@ -107,7 +125,9 @@ export function isTaskCompleted(task: Pick<Task, 'status' | 'platformStatusKind'
   return task.status === 'done'
 }
 
-export function isTaskActiveTodo(task: Pick<Task, 'status' | 'platformStatusKind'>): boolean {
+export function isTaskActiveTodo(
+  task: Pick<Task, 'status' | 'platformStatusKind' | 'submissionClosed' | 'archivedAt'>
+): boolean {
   return isTaskActionable(task)
 }
 
@@ -192,6 +212,7 @@ export function summarizeTaskWorkflow(tasks: Task[], now = new Date()): TaskWork
   let submitted = 0
   let reviewed = 0
   let completed = 0
+  let archivedCount = 0
   let gradedCount = 0
   let withFeedbackCount = 0
 
@@ -203,6 +224,7 @@ export function summarizeTaskWorkflow(tasks: Task[], now = new Date()): TaskWork
     if (task.platformStatusKind === 'submitted') submitted += 1
     if (task.platformStatusKind === 'reviewed') reviewed += 1
     if (isTaskCompleted(task)) completed += 1
+    if (isTaskClosedOrArchived(task)) archivedCount += 1
     if (isRecordTask(task) && getTaskScoreView(task).state === 'graded') gradedCount += 1
     if (isRecordTask(task) && task.teacherFeedback && task.teacherFeedback.trim().length > 0) {
       withFeedbackCount += 1
@@ -245,6 +267,7 @@ export function summarizeTaskWorkflow(tasks: Task[], now = new Date()): TaskWork
     submitted,
     reviewed,
     completed,
+    archivedCount,
     gradedCount,
     withFeedbackCount,
     nextUrgentTask: pickNextUrgentTask(tasks, now)
@@ -274,6 +297,8 @@ export function filterAndSortWorkflowTasks(
     base = base.filter((task) => task.platformStatusKind === 'submitted')
   } else if (options.status === 'reviewed') {
     base = base.filter((task) => task.platformStatusKind === 'reviewed')
+  } else if (options.status === 'archived') {
+    base = base.filter(isTaskClosedOrArchived)
   }
 
   const scoped =
@@ -354,6 +379,10 @@ export function buildTaskDeadlineGroups(
   if (completedItems.length > 0) {
     grouped.push({ bucket: 'done', label: '已完成', items: completedItems })
   }
+  const archivedItems = tasks.filter(isTaskClosedOrArchived)
+  if (archivedItems.length > 0) {
+    grouped.push({ bucket: 'archived', label: '已截止归档', items: archivedItems })
+  }
   return grouped
 }
 
@@ -368,6 +397,9 @@ export function formatTaskRowDueCaption(
   now = new Date()
 ): string {
   if (isDueAtUnknown(task.dueAt)) return '无截止时间'
+  if (isTaskClosedOrArchived(task)) {
+    return task.submissionClosed ? '已截止关闭' : '已归档'
+  }
   if (statusView.overdue) {
     return isTaskActionable(task) ? formatRemainingCompact(task.dueAt, now) : '截止已过'
   }
@@ -384,6 +416,17 @@ export function formatTaskRowDueCaption(
 export function getTaskDetailDueBanner(task: Task, now = new Date()): TaskDetailDueBanner {
   const unknownDue = isDueAtUnknown(task.dueAt)
   const remaining = unknownDue ? '' : formatRemainingCompact(task.dueAt, now)
+
+  if (isTaskClosedOrArchived(task)) {
+    const reason = task.submissionClosed ? '已截止不可作答' : '已归档移出待交'
+    return {
+      label:
+        task.source === 'chaoxing'
+          ? `${platformStatusLabel(task.platformStatusKind)} · ${reason}`
+          : reason,
+      tone: 'settled'
+    }
+  }
 
   if (!isTaskActionable(task)) {
     const stateLabel =
@@ -446,7 +489,10 @@ function formatReminderClock(trigger: Date, now: Date): string {
  * - For upcoming actionable tasks, computes the next upcoming reminder trigger time.
  */
 export function getTaskDetailReminderLine(
-  task: Pick<Task, 'status' | 'platformStatusKind' | 'dueAt' | 'reminders'>,
+  task: Pick<
+    Task,
+    'status' | 'platformStatusKind' | 'submissionClosed' | 'archivedAt' | 'dueAt' | 'reminders'
+  >,
   now = new Date()
 ): TaskDetailReminderLine | null {
   if (!isTaskActionable(task) || isDueAtUnknown(task.dueAt)) return null

@@ -14,7 +14,13 @@ import { dueBucket, isDueAtUnknown } from './domain'
 import { countMarkdownCheckboxes, extractMarkdownPlainText } from './markdown'
 import { materialTarget, materialTypeLabel } from './materials'
 import { STUDY_NOTE_KIND_LABEL, STUDY_NOTE_REVIEW_LABEL } from './notes'
-import { getTaskScoreView, getTaskStatusView, isPlatformTask, isTaskActionable } from './task-state'
+import {
+  getTaskScoreView,
+  getTaskStatusView,
+  isPlatformTask,
+  isTaskActionable,
+  isTaskClosedOrArchived
+} from './task-state'
 
 export type PaletteScope =
   | 'all'
@@ -52,6 +58,7 @@ export type PaletteActionId =
   | 'zoom-reset'
   | 'export-ics'
   | 'refresh-activities'
+  | 'open-quick-start'
 
 export type PaletteBadgeTone = 'default' | 'accent' | 'info' | 'success' | 'warning' | 'danger'
 
@@ -293,6 +300,13 @@ const ACTION_DEFINITIONS: readonly ActionDefinition[] = [
     title: '刷新课堂活动',
     subtitle: '只读拉取各课程最新签到与课堂互动状态',
     keywords: '刷新 课堂活动 签到 互动 监测 activity refresh',
+    commandOnlyInEmpty: true
+  },
+  {
+    actionId: 'open-quick-start',
+    title: '打开快速开始指南',
+    subtitle: '查看首次上手教程与 StudyNext 主要功能导览',
+    keywords: '快速开始 教程 指南 新手 引导 帮助 使用说明 功能介绍 help tutorial quick start guide',
     commandOnlyInEmpty: true
   }
 ]
@@ -585,6 +599,9 @@ function taskBadge(task: Task, now: Date): { text: string; tone: PaletteBadgeTon
   const actionable = isTaskActionable(task)
   if (actionable && statusView.overdue) {
     return { text: '已逾期', tone: 'danger' }
+  }
+  if (isTaskClosedOrArchived(task)) {
+    return { text: task.submissionClosed ? '已截止未交' : '已归档未交', tone: 'default' }
   }
   if (isPlatformTask(task)) {
     const label = statusView.platformLabel ?? '待确认'

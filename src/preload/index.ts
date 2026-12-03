@@ -64,6 +64,8 @@ const api: StudyNextApi = {
     remove: (id: string) => ipcRenderer.invoke(IPC.tasksRemove, id) as Promise<void>,
     setCompleted: (id: string, completed: boolean) =>
       ipcRenderer.invoke(IPC.tasksSetCompleted, id, completed) as Promise<Task>,
+    setArchived: (id: string, archived: boolean) =>
+      ipcRenderer.invoke(IPC.tasksSetArchived, id, archived) as Promise<Task>,
     history: (id: string) => ipcRenderer.invoke(IPC.tasksHistory, id) as Promise<TaskChange[]>,
     downloadAttachment: (taskId: string, attachmentIndex: number) =>
       ipcRenderer.invoke(IPC.tasksDownloadAttachment, taskId, attachmentIndex) as Promise<void>

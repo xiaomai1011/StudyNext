@@ -125,12 +125,44 @@ test.describe('UX 回归测试：冷启动引导、笔记卸载自动保存、�
     rmSync(DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   })
 
-  test('冷启动登录引导、各页面空状态 CTA 与按需载入演示数据', async () => {
+  test('冷启动《快速开始》5 步实景动画导览、移除演示数据入口与空状态 CTA', async () => {
     const onboarding = page.locator('.today-onboarding-card')
     await expect(onboarding).toBeVisible()
+    await expect(onboarding).toContainText('快速开始 · StudyNext')
     await expect(onboarding).toContainText('需要登录学习通')
-    await expect(onboarding.getByRole('button', { name: '登录学习通' })).toBeVisible()
-    await expect(onboarding.getByRole('button', { name: '载入演示数据体验界面' })).toBeVisible()
+    await expect(onboarding.getByRole('button', { name: '登录学习通', exact: true })).toBeVisible()
+    await expect(onboarding.getByRole('button', { name: /演示数据/ })).toHaveCount(0)
+
+    // Verify all 5 animated product films, interactive beat scrubber pills, and Pause/Play control work smoothly.
+    const stepTabs = onboarding.getByRole('tab')
+    await expect(stepTabs).toHaveCount(5)
+    await expect(stepTabs.nth(0)).toHaveAttribute('aria-selected', 'true')
+    await expect(onboarding.getByRole('tabpanel')).toContainText('通过官方页面安全登录')
+
+    const beatPills = onboarding.locator('.qs-beat-pill')
+    await expect(beatPills).toHaveCount(4)
+    await beatPills.nth(2).click()
+    await expect(beatPills.nth(2)).toHaveClass(/is-current/)
+    await expect(onboarding.locator('.qs-scene-connect')).toHaveAttribute('data-phase', '2')
+
+    const pauseBtn = onboarding.getByRole('button', { name: '暂停动画演示' })
+    await pauseBtn.click()
+    await expect(onboarding.getByRole('button', { name: '播放动画演示' })).toBeVisible()
+    await onboarding.getByRole('button', { name: '播放动画演示' }).click()
+
+    await onboarding.getByRole('button', { name: '下一步' }).click()
+    await expect(stepTabs.nth(1)).toHaveAttribute('aria-selected', 'true')
+    await expect(onboarding.getByRole('tabpanel')).toContainText('打开应用先看「今天」')
+
+    await stepTabs.nth(3).click()
+    await expect(stepTabs.nth(3)).toHaveAttribute('aria-selected', 'true')
+    await expect(onboarding.getByRole('tabpanel')).toContainText('Windows 系统级离屏 DDL 提醒')
+
+    await stepTabs.nth(4).click()
+    await expect(stepTabs.nth(4)).toHaveAttribute('aria-selected', 'true')
+    await expect(onboarding.getByRole('tabpanel')).toContainText('全局搜索与命令')
+    await onboarding.locator('.qs-beat-pill').nth(2).click()
+    await expect(onboarding.locator('.qs-live-preview')).toHaveClass(/is-dark/)
 
     const initialBootstrap = await getBootstrap(page)
     expect(initialBootstrap.courses).toHaveLength(0)
@@ -149,10 +181,18 @@ test.describe('UX 回归测试：冷启动引导、笔记卸载自动保存、�
     await expect(noticesList.getByRole('button', { name: '登录学习通' })).toBeVisible()
     await expect(noticesList).not.toContainText('在设置页点击“仅同步学习通”')
 
-    await page.locator('.studio-pill-item', { hasText: '今天' }).click()
-    await expect(onboarding).toBeVisible()
-    await onboarding.getByRole('button', { name: '载入演示数据体验界面' }).click()
+    // Verify Settings no longer exposes misleading user-facing demo data buttons.
+    await page.locator('button[aria-label="设置"]').click()
+    await expect(page.getByRole('button', { name: /载入演示数据/ })).toHaveCount(0)
 
+    // Seed workspace fixture data internally for the remaining UX regression tests.
+    await page.evaluate(async () => {
+      const api = (window as unknown as { studynext: StudyNextApi }).studynext
+      await api.demo.reset()
+    })
+    await page.reload()
+    await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 20_000 })
+    await page.locator('.studio-pill-item', { hasText: '今天' }).click()
     await expect(onboarding).toHaveCount(0)
     await expect(page.locator('.studio-full-week-table')).toBeVisible()
 
@@ -161,6 +201,43 @@ test.describe('UX 回归测试：冷启动引导、笔记卸载自动保存、�
     expect(loadedBootstrap.tasks.length).toBeGreaterThan(0)
     expect(loadedBootstrap.studyNotes.length).toBeGreaterThan(0)
     expect(loadedBootstrap.notices.length).toBeGreaterThan(0)
+  })
+
+  test('载入数据后仍可通过账号菜单、Ctrl+K 与设置页重新打开《快速开始》指南', async () => {
+    // 1. Reopen from topbar account menu
+    await page.locator('.studio-account-btn').click()
+    await page.locator('.studio-popover-item', { hasText: '快速开始指南' }).click()
+    const modal = page.getByRole('dialog', { name: '快速开始 · StudyNext' })
+    await expect(modal).toBeVisible()
+    await expect(modal.getByRole('tab')).toHaveCount(5)
+    await modal.getByRole('tab').nth(2).click()
+    await expect(modal.getByRole('tabpanel')).toContainText('双栏 Markdown 学习笔记')
+    await page.keyboard.press('Escape')
+    await expect(modal).toHaveCount(0)
+
+    // 2. Reopen via Ctrl+K command palette
+    await page.keyboard.press('Control+k')
+    const paletteInput = page.getByRole('combobox', { name: '搜索或输入命令' })
+    await expect(paletteInput).toBeVisible()
+    await paletteInput.fill('快速开始')
+    await page
+      .getByRole('option', { name: /打开快速开始指南/ })
+      .first()
+      .click()
+    await expect(modal).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(modal).toHaveCount(0)
+
+    // 3. Reopen from Settings → 数据与关于
+    await page.locator('button[aria-label="设置"]').click()
+    await expect(page.getByRole('heading', { name: '偏好与数据' })).toBeVisible()
+    const openBtn = page.getByRole('button', { name: '打开快速开始' })
+    await openBtn.scrollIntoViewIfNeeded()
+    await openBtn.click()
+    await expect(modal).toBeVisible()
+    await modal.getByRole('tab').nth(4).click()
+    await modal.getByRole('button', { name: '开始使用' }).click()
+    await expect(modal).toHaveCount(0)
   })
 
   test('学习笔记在防抖期前快速切换标签卸载时立即刷盘保存', async () => {

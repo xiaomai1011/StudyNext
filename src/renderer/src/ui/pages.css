@@ -1289,6 +1289,7 @@
 
 .b2-entry-notice {
   display: flex;
+  align-items: flex-start;
   gap: 10px;
   padding: 10px 13px;
   border: 1px solid var(--ds-border);
@@ -1296,9 +1297,29 @@
   background: var(--ds-surface-muted);
 }
 
+.b2-entry-notice-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.b2-entry-notice-actions {
+  flex: 0 0 auto;
+  align-self: center;
+}
+
 .b2-entry-notice.is-warning {
   border-color: color-mix(in srgb, var(--ds-warning) 34%, var(--ds-border));
   background: var(--ds-warning-soft);
+}
+
+.b2-entry-notice.is-overdue-archive {
+  border-color: color-mix(in srgb, var(--ds-warning) 28%, var(--ds-border));
+  background: color-mix(in srgb, var(--ds-warning-soft) 55%, var(--ds-surface));
+}
+
+.b2-entry-notice.is-archived {
+  border-color: var(--ds-border);
+  background: var(--ds-surface-muted);
 }
 
 .b2-entry-notice.is-info {
@@ -1312,7 +1333,8 @@
   color: var(--ds-text-soft);
 }
 
-.b2-entry-notice.is-warning .b2-entry-notice-icon {
+.b2-entry-notice.is-warning .b2-entry-notice-icon,
+.b2-entry-notice.is-overdue-archive .b2-entry-notice-icon {
   color: var(--ds-warning);
 }
 

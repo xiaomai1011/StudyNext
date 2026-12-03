@@ -75,6 +75,8 @@ export interface TaskRow {
   source_url: string | null
   platform_status: string | null
   platform_status_kind: string
+  submission_closed?: number | null
+  archived_at?: string | null
   submitted_at: string | null
   score: string | null
   full_score: string | null

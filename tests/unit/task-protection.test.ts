@@ -145,4 +145,89 @@ describe('平台任务本地变更保护', () => {
     store.deleteTask(task.id)
     expect(store.getTask(task.id)).toBeNull()
   })
+
+  it('允许归档与恢复已逾期的学习通未交作业，绝不伪造完成状态，并拒绝提前归档未截止作业', () => {
+    const overduePlatform = store.createTask(
+      {
+        title: '第一章作业',
+        description: '学习通作业 · 截止 11-01 15:02',
+        courseId: null,
+        priority: 'medium',
+        kind: 'homework',
+        dueAt: dueIn(-720),
+        reminderOffsets: [60],
+        status: 'todo'
+      },
+      {
+        source: 'chaoxing',
+        externalId: 'chaoxing:test:overdue-unsubmitted',
+        platformStatus: '未交',
+        platformStatusKind: 'not_submitted'
+      }
+    )
+
+    const archived = store.setTaskArchived(overduePlatform.id, true)
+    expect(archived.archivedAt).not.toBeNull()
+    expect(archived.status).toBe('todo')
+    expect(archived.completedAt).toBeNull()
+    expect(archived.completionSource).toBeNull()
+    expect(archived.platformStatusKind).toBe('not_submitted')
+
+    // 后续学习通同步仍为未交逾期：保留用户归档，且能写入平台已关闭作答标记。
+    const syncedClosed = store.upsertImportedTask(
+      {
+        title: overduePlatform.title,
+        description: overduePlatform.description,
+        courseId: null,
+        priority: 'medium',
+        kind: 'homework',
+        dueAt: overduePlatform.dueAt,
+        reminderOffsets: [60],
+        status: 'todo'
+      },
+      {
+        source: 'chaoxing',
+        externalId: 'chaoxing:test:overdue-unsubmitted',
+        platformStatus: '未交',
+        platformStatusKind: 'not_submitted',
+        submissionClosed: true
+      }
+    )
+    expect(syncedClosed.task.archivedAt).toBe(archived.archivedAt)
+    expect(syncedClosed.task.submissionClosed).toBe(true)
+    expect(syncedClosed.task.status).toBe('todo')
+
+    // 教师延长截止时间至未来：同步自动清除归档和关闭状态，防止漏交。
+    const extended = store.upsertImportedTask(
+      {
+        title: overduePlatform.title,
+        description: overduePlatform.description,
+        courseId: null,
+        priority: 'medium',
+        kind: 'homework',
+        dueAt: dueIn(72),
+        reminderOffsets: [60],
+        status: 'todo'
+      },
+      {
+        source: 'chaoxing',
+        externalId: 'chaoxing:test:overdue-unsubmitted',
+        platformStatus: '未交',
+        platformStatusKind: 'not_submitted',
+        submissionClosed: false
+      }
+    )
+    expect(extended.task.archivedAt).toBeNull()
+    expect(extended.task.submissionClosed).toBe(false)
+
+    // 未到截止时间的作业不允许提前归档。
+    expect(() => store.setTaskArchived(extended.task.id, true)).toThrow('未到截止时间')
+
+    // 平台探测确认关闭作答后，可手动恢复为待交。
+    const closed = store.setTaskSubmissionClosed(overduePlatform.id, true)
+    expect(closed.submissionClosed).toBe(true)
+    const restored = store.setTaskArchived(overduePlatform.id, false)
+    expect(restored.archivedAt).toBeNull()
+    expect(restored.submissionClosed).toBe(false)
+  })
 })

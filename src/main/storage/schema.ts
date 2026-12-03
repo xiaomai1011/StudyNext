@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   source_url TEXT,
   platform_status TEXT,
   platform_status_kind TEXT NOT NULL DEFAULT 'unknown',
+  submission_closed INTEGER NOT NULL DEFAULT 0 CHECK (submission_closed IN (0, 1)),
+  archived_at TEXT,
   submitted_at TEXT,
   score TEXT,
   full_score TEXT,

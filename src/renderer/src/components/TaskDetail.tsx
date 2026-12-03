@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   Bell,
   BookOpen,
   CalendarClock,
@@ -23,9 +25,11 @@ import type { Course, HomeworkSubmissionDraft, StudyNote, Task, TaskChange } fro
 import { countMarkdownCheckboxes } from '@shared/markdown'
 import { STUDY_NOTE_KIND_LABEL, STUDY_NOTE_REVIEW_LABEL } from '@shared/notes'
 import {
+  canArchiveOverdueTask,
   getTaskPortalAction,
   getTaskScoreView,
   isTaskActionable,
+  isTaskClosedOrArchived,
   platformStatusLabel
 } from '@shared/task-state'
 import {
@@ -52,6 +56,7 @@ interface TaskDetailProps {
   onCreateTaskNote?: ((task: Task) => void) | undefined
   onDelete: () => void
   onToggle: () => Promise<void>
+  onArchive?: ((archived: boolean) => Promise<void>) | undefined
 }
 
 export function TaskDetail({
@@ -67,7 +72,8 @@ export function TaskDetail({
   onOpenNote,
   onCreateTaskNote,
   onDelete,
-  onToggle
+  onToggle,
+  onArchive
 }: TaskDetailProps) {
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<TaskChange[]>([])
@@ -82,6 +88,8 @@ export function TaskDetail({
 
   const done = task.status === 'done'
   const actionable = isTaskActionable(task)
+  const closedOrArchived = isTaskClosedOrArchived(task)
+  const canArchiveOverdue = canArchiveOverdueTask(task)
   const dueBanner = getTaskDetailDueBanner(task)
   const dueLabel = formatDueAt(task.dueAt)
   const reminderLine = getTaskDetailReminderLine(task)
@@ -96,7 +104,8 @@ export function TaskDetail({
   const supportsWorkbench = Boolean(
     onOpenSubmissionWorkbench && (task.kind === 'homework' || platformTask)
   )
-  const showActionStage = supportsWorkbench && (actionable || hasDraft || !platformTask)
+  const showActionStage =
+    supportsWorkbench && (actionable || hasDraft || (!platformTask && !closedOrArchived))
   const meaningfulDescription = isPlaceholderTaskDescription(task.description)
     ? ''
     : task.description.trim()
@@ -148,6 +157,17 @@ export function TaskDetail({
     setBusy(true)
     try {
       await onToggle()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleArchiveToggle = async (archived: boolean): Promise<void> => {
+    if (!onArchive) return
+    setBusy(true)
+    try {
+      await onArchive(archived)
+      setHistoryNonce((n) => n + 1)
     } finally {
       setBusy(false)
     }
@@ -236,7 +256,9 @@ export function TaskDetail({
               </Button>
               {!showActionStage ? (
                 <>
-                  {supportsWorkbench && onOpenSubmissionWorkbench ? (
+                  {supportsWorkbench &&
+                  onOpenSubmissionWorkbench &&
+                  (!closedOrArchived || hasDraft) ? (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -340,6 +362,58 @@ export function TaskDetail({
               </h3>
             </div>
             <blockquote className="b2-detail-feedback">{task.teacherFeedback}</blockquote>
+          </section>
+        ) : null}
+
+        {closedOrArchived ? (
+          <section className="b2-entry-notice is-archived" aria-label="已截止归档状态说明">
+            <div className="b2-entry-notice-icon">
+              <Archive size={15} />
+            </div>
+            <div className="b2-entry-notice-copy">
+              <strong>
+                {task.submissionClosed ? '学习通已关闭该作业作答入口' : '已归档移出待交清单'}
+              </strong>
+              <p>
+                {task.submissionClosed
+                  ? '该逾期作业已自动移出「今天」与待交提醒，仍保留“未提交”原始记录、不计为已完成；若老师后续开放补交或延长截止，同步后将自动恢复。'
+                  : '该逾期作业已移出「今天」与待交提醒，仍保留“未提交”原始记录、不计为已完成；若老师延长截止时间，同步后将自动恢复。'}
+              </p>
+            </div>
+            {onArchive && !readOnly ? (
+              <div className="b2-entry-notice-actions">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void handleArchiveToggle(false)}
+                  disabled={busy}
+                >
+                  <ArchiveRestore size={14} /> 恢复到待交
+                </Button>
+              </div>
+            ) : null}
+          </section>
+        ) : canArchiveOverdue && onArchive && !readOnly ? (
+          <section className="b2-entry-notice is-overdue-archive" aria-label="逾期作业归档选项">
+            <div className="b2-entry-notice-icon">
+              <Archive size={15} />
+            </div>
+            <div className="b2-entry-notice-copy">
+              <strong>已截止无法作答？可移出待交清单</strong>
+              <p>
+                将不再挂在「今天」和顶部待交计数中，同时诚实保留平台“未提交”记录（不伪造完成）；若老师开放补交可随时恢复。
+              </p>
+            </div>
+            <div className="b2-entry-notice-actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void handleArchiveToggle(true)}
+                disabled={busy}
+              >
+                <Archive size={14} /> 已截止 · 移出待交
+              </Button>
+            </div>
           </section>
         ) : null}
 

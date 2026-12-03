@@ -46,6 +46,8 @@ export function migrateSchema(db: DatabaseSync): void {
   addTaskColumn('source_url', 'TEXT')
   addTaskColumn('platform_status', 'TEXT')
   addTaskColumn('platform_status_kind', "TEXT NOT NULL DEFAULT 'unknown'")
+  addTaskColumn('submission_closed', 'INTEGER NOT NULL DEFAULT 0')
+  addTaskColumn('archived_at', 'TEXT')
   addTaskColumn('submitted_at', 'TEXT')
   addTaskColumn('score', 'TEXT')
   addTaskColumn('full_score', 'TEXT')

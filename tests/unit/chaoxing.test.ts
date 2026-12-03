@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ChaoxingParseError,
   classifyHomeworkStatus,
+  detectHomeworkSubmissionClosed,
   detectLoginState,
   detectSecurityChallenge,
   parseCourseFrameUrl,
@@ -376,6 +377,76 @@ describe('学习通页面解析', () => {
     // 互评相关字样不应污染原有的批阅语义。
     expect(classifyHomeworkStatus('待批阅')).toBe('pending_review')
     expect(classifyHomeworkStatus('已批阅')).toBe('reviewed')
+  })
+
+  it('已过期/已截止/已关闭状态诚实归类为 not_submitted，并准确识别学习通作答是否关闭', () => {
+    for (const raw of ['已过期', '已截止', '已关闭', '不可补交', '已超时']) {
+      expect(classifyHomeworkStatus(raw)).toBe('not_submitted')
+    }
+
+    const now = new Date('2026-12-03T10:00:00.000Z')
+    const pastDue = '2026-11-01T07:02:00.000Z'
+    const futureDue = '2026-12-10T07:02:00.000Z'
+
+    // /work/task 重定向到 /work/view 只读查看页且已过截止 → 已关闭作答
+    expect(
+      detectHomeworkSubmissionClosed({
+        listStatus: '未交',
+        finalUrl: 'https://mooc1.chaoxing.com/mooc-ans/mooc2/work/view?workId=123',
+        detailHtml: '<div>作业详情</div><div>题量：3</div><div>满分：100</div>',
+        dueAt: pastDue,
+        now
+      })
+    ).toBe(true)
+
+    // 未来截止（未开始）即使落地 /work/view 也不误判为已截止关闭
+    expect(
+      detectHomeworkSubmissionClosed({
+        listStatus: '未开始',
+        finalUrl: 'https://mooc1.chaoxing.com/mooc-ans/mooc2/work/view?workId=123',
+        detailHtml: '<div>作业详情</div>',
+        dueAt: futureDue,
+        now
+      })
+    ).toBeUndefined()
+
+    // 已逾期但教师开放补交（落地 /work/dowork 或存在提交表单）→ 仍可作答
+    expect(
+      detectHomeworkSubmissionClosed({
+        listStatus: '未交',
+        finalUrl: 'https://mooc1.chaoxing.com/mooc-ans/mooc2/work/dowork?workId=123',
+        detailHtml: '<textarea name="answer1"></textarea><a class="btnBlueSubmit">提交</a>',
+        dueAt: pastDue,
+        now
+      })
+    ).toBe(false)
+
+    // 列表明确写已过期/已截止 → 已关闭；标明允许补交 → 仍可作答
+    expect(
+      detectHomeworkSubmissionClosed({
+        listStatus: '已过期',
+        dueAt: pastDue,
+        now
+      })
+    ).toBe(true)
+    expect(
+      detectHomeworkSubmissionClosed({
+        listStatus: '逾期可补交',
+        dueAt: pastDue,
+        now
+      })
+    ).toBe(false)
+
+    // 截止时间未知时保守返回 undefined，不猜测
+    expect(
+      detectHomeworkSubmissionClosed({
+        listStatus: '未交',
+        finalUrl: 'https://mooc1.chaoxing.com/mooc-ans/mooc2/work/view?workId=123',
+        detailHtml: '<div>作业详情</div>',
+        dueAt: UNKNOWN_DUE_AT,
+        now
+      })
+    ).toBeUndefined()
   })
 
   it('只读识别安全验证与密码流程，并给出官方 Portal 手动处理指引', () => {

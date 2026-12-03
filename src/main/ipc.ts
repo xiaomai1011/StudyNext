@@ -83,6 +83,7 @@ const READ_ONLY_BLOCKED_CHANNELS = new Set<string>([
   IPC.tasksUpdate,
   IPC.tasksRemove,
   IPC.tasksSetCompleted,
+  IPC.tasksSetArchived,
   IPC.coursesSetFavorite,
   IPC.studySetPointCompleted,
   IPC.notesCreate,
@@ -767,6 +768,14 @@ export function registerIpc(options: RegisterIpcOptions): void {
     const taskId = parseInput(z.string().uuid(), id)
     rejectPlatformTaskMutation(requireTask(store, taskId), '完成状态')
     const task = store.setTaskCompleted(taskId, parseInput(z.boolean(), completed))
+    scheduler.refresh()
+    return task
+  })
+
+  handle(IPC.tasksSetArchived, (_event, id, archived) => {
+    const taskId = parseInput(z.string().uuid(), id)
+    requireTask(store, taskId)
+    const task = store.setTaskArchived(taskId, parseInput(z.boolean(), archived))
     scheduler.refresh()
     return task
   })

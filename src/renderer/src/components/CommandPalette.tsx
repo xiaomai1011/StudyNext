@@ -6,6 +6,7 @@ import {
   Calendar,
   CalendarClock,
   ChevronRight,
+  Compass,
   Download,
   FileText,
   FolderOpen,
@@ -71,6 +72,7 @@ interface CommandPaletteProps {
   onRefresh: () => void
   onExportIcs?: (() => void) | undefined
   onRefreshActivities?: (() => void) | undefined
+  onOpenQuickStart?: (() => void) | undefined
   onToggleTheme: () => void
   onZoomIn?: () => void
   onZoomOut?: () => void
@@ -118,6 +120,8 @@ function getItemIcon(item: PaletteResultItem): typeof Search {
           return Calendar
         case 'refresh-activities':
           return RefreshCw
+        case 'open-quick-start':
+          return Compass
       }
       break
     case 'course':
@@ -189,6 +193,7 @@ export function CommandPalette({
   onRefresh,
   onExportIcs,
   onRefreshActivities,
+  onOpenQuickStart,
   onToggleTheme,
   onZoomIn,
   onZoomOut,
@@ -223,9 +228,18 @@ export function CommandPalette({
       'zoom-out': Boolean(onZoomOut),
       'zoom-reset': Boolean(onZoomReset),
       'export-ics': Boolean(onExportIcs),
-      'refresh-activities': Boolean(onRefreshActivities)
+      'refresh-activities': Boolean(onRefreshActivities),
+      'open-quick-start': Boolean(onOpenQuickStart)
     }),
-    [onCreateNote, onExportIcs, onRefreshActivities, onZoomIn, onZoomOut, onZoomReset]
+    [
+      onCreateNote,
+      onExportIcs,
+      onOpenQuickStart,
+      onRefreshActivities,
+      onZoomIn,
+      onZoomOut,
+      onZoomReset
+    ]
   )
 
   const searchResult = useMemo(
@@ -301,6 +315,7 @@ export function CommandPalette({
           else if (target.actionId === 'zoom-reset') onZoomReset?.()
           else if (target.actionId === 'export-ics') onExportIcs?.()
           else if (target.actionId === 'refresh-activities') onRefreshActivities?.()
+          else if (target.actionId === 'open-quick-start') onOpenQuickStart?.()
           break
         case 'course':
           onOpenCourse(target.course)
@@ -349,6 +364,7 @@ export function CommandPalette({
       onRefresh,
       onExportIcs,
       onRefreshActivities,
+      onOpenQuickStart,
       onToggleTheme,
       onZoomIn,
       onZoomOut,

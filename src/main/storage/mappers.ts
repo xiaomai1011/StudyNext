@@ -281,6 +281,8 @@ export function mapTaskRow(row: TaskRow, reminders: ReminderRule[]): Task {
     sourceUrl: row.source_url ?? null,
     platformStatus: row.platform_status ?? null,
     platformStatusKind: (row.platform_status_kind as PlatformStatusKind) ?? 'unknown',
+    submissionClosed: row.submission_closed === 1,
+    archivedAt: row.archived_at ?? null,
     submittedAt: row.submitted_at ?? null,
     score: row.score ?? null,
     fullScore: row.full_score ?? null,

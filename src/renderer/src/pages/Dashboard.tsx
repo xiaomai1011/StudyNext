@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type JSX } from 'react'
 import {
   AlertTriangle,
+  Archive,
   ArrowRight,
   BellRing,
   BookOpen,
@@ -28,13 +29,19 @@ import type {
   NavigateTarget,
   StudyNote,
   SyncStatus,
-  Task
+  Task,
+  ThemeMode
 } from '@shared/types'
 import { dueBucket, formatRemainingCompact } from '@shared/domain'
 import { countMarkdownCheckboxes } from '@shared/markdown'
 import { selectDashboardReviewNotes, STUDY_NOTE_KIND_LABEL } from '@shared/notes'
 import { TASK_KIND_LABEL } from '@shared/constants'
-import { getTaskPortalAction, getTaskStatusView, isPlatformTask } from '@shared/task-state'
+import {
+  canArchiveOverdueTask,
+  getTaskPortalAction,
+  getTaskStatusView,
+  isPlatformTask
+} from '@shared/task-state'
 import { getSemesterWindow } from '@shared/semesters'
 import {
   dashboardOpenCandidates,
@@ -69,6 +76,7 @@ import type { BadgeTone } from '../ui/primitives'
 import { Badge, Button, EmptyState } from '../ui/primitives'
 import { Calendar } from './Calendar'
 import { TodayActivitiesCard, type CourseActivityItem } from '../components/TodayActivitiesCard'
+import { QuickStartGuide } from '../components/QuickStartGuide'
 
 interface DashboardProps {
   courses: Course[]
@@ -84,6 +92,7 @@ interface DashboardProps {
   autoSyncError: string | null
   autoRefreshMinutes?: number
   weekStartsOn: 0 | 1
+  theme?: ThemeMode | undefined
   scheduleAdjustments?: readonly ScheduleAdjustment[] | undefined
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal: (task: Task) => void
@@ -92,13 +101,15 @@ interface DashboardProps {
   onOpenActivity?: ((activity: CourseActivityItem) => void) | undefined
   onOpenNote?: ((note: StudyNote) => void) | undefined
   onToggleTask: (task: Task) => void
+  onArchiveTask?: ((task: Task, archived: boolean) => void) | undefined
   onCreateTask: () => void
   onQuickSync: () => void
   onRefreshActivities?: (() => void) | undefined
   onOpenActivityOfficial?: ((url: string) => void) | undefined
   onExportScheduleIcs?: (() => void) | undefined
   onConnectChaoxing?: () => void
-  onLoadDemoData?: (() => void) | undefined
+  onOpenCommandPalette?: (() => void) | undefined
+  onToggleTheme?: (() => void) | undefined
   onOpenChaoxingHome: () => void
   onNavigate: (target: NavigateTarget) => void
 }
@@ -149,6 +160,7 @@ export function Dashboard({
   autoSyncError,
   autoRefreshMinutes = 5,
   weekStartsOn,
+  theme = 'light',
   scheduleAdjustments,
   onOpenTask,
   onOpenTaskInPortal,
@@ -157,13 +169,15 @@ export function Dashboard({
   onOpenActivity,
   onOpenNote,
   onToggleTask,
+  onArchiveTask,
   onCreateTask,
   onQuickSync,
   onRefreshActivities,
   onOpenActivityOfficial,
   onExportScheduleIcs,
   onConnectChaoxing,
-  onLoadDemoData,
+  onOpenCommandPalette,
+  onToggleTheme,
   onOpenChaoxingHome,
   onNavigate
 }: DashboardProps): JSX.Element {
@@ -369,97 +383,100 @@ export function Dashboard({
     )
 
   return (
-    <div className="studio-page studio-today">
-      <header className="today-hero">
-        <div className="today-hero-copy">
-          <div className="today-date-line">
-            <h1 className="page-title today-title">{dateHeading}</h1>
-            {currentWeek ? <span className="today-week-pill">第 {currentWeek} 周</span> : null}
-            {todayAdjustment ? (
-              <span
-                className={`today-week-pill today-adjustment-pill is-${todayAdjustment.kind}`}
-                title={todayAdjustment.label}
-              >
-                {todayAdjustment.kind === 'holiday' ? '放假停课' : '调休'} · {todayAdjustment.label}
+    <div
+      className={
+        isCleanLoginOnboarding
+          ? 'studio-page studio-today is-onboarding'
+          : 'studio-page studio-today'
+      }
+    >
+      {!isCleanLoginOnboarding ? (
+        <header className="today-hero">
+          <div className="today-hero-copy">
+            <div className="today-date-line">
+              <h1 className="page-title today-title">{dateHeading}</h1>
+              {currentWeek ? <span className="today-week-pill">第 {currentWeek} 周</span> : null}
+              {todayAdjustment ? (
+                <span
+                  className={`today-week-pill today-adjustment-pill is-${todayAdjustment.kind}`}
+                  title={todayAdjustment.label}
+                >
+                  {todayAdjustment.kind === 'holiday' ? '放假停课' : '调休'} ·{' '}
+                  {todayAdjustment.label}
+                </span>
+              ) : null}
+            </div>
+            <p className="today-summary">
+              <span>
+                {todaySessions.length > 0 ? `今日 ${todaySessions.length} 节课` : '今日无排课'}
               </span>
-            ) : null}
+              <span className="today-summary-dot" aria-hidden="true">
+                ·
+              </span>
+              <span className={openCount > 0 ? 'today-summary-strong' : undefined}>
+                {openCount > 0 ? `${openCount} 项待交作业` : todoEmpty.summary}
+              </span>
+              {reviewTasks.length > 0 ? (
+                <>
+                  <span className="today-summary-dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="today-summary-review">
+                    {pendingReviewCount > 0
+                      ? `${pendingReviewCount} 项待审核`
+                      : `${reviewTasks.length} 项已提交`}
+                  </span>
+                </>
+              ) : null}
+              {upcomingExams.withinSevenDaysCount > 0 ? (
+                <>
+                  <span className="today-summary-dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="today-summary-exam">
+                    {upcomingExams.ongoingCount > 0
+                      ? `${upcomingExams.ongoingCount} 场考试进行中`
+                      : `${upcomingExams.withinSevenDaysCount} 场近期考试`}
+                  </span>
+                </>
+              ) : null}
+              {dataCondition === 'success' && lastCompleteSyncAt ? (
+                <>
+                  <span className="today-summary-dot" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="today-summary-muted">
+                    已同步 {relativeTime(lastCompleteSyncAt)}
+                  </span>
+                </>
+              ) : null}
+            </p>
           </div>
-          <p className="today-summary">
-            {isCleanLoginOnboarding ? (
-              <span>需要登录学习通以自动同步课程、作业、考试与课表</span>
-            ) : (
-              <>
-                <span>
-                  {todaySessions.length > 0 ? `今日 ${todaySessions.length} 节课` : '今日无排课'}
-                </span>
-                <span className="today-summary-dot" aria-hidden="true">
-                  ·
-                </span>
-                <span className={openCount > 0 ? 'today-summary-strong' : undefined}>
-                  {openCount > 0 ? `${openCount} 项待交作业` : todoEmpty.summary}
-                </span>
-                {reviewTasks.length > 0 ? (
-                  <>
-                    <span className="today-summary-dot" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="today-summary-review">
-                      {pendingReviewCount > 0
-                        ? `${pendingReviewCount} 项待审核`
-                        : `${reviewTasks.length} 项已提交`}
-                    </span>
-                  </>
-                ) : null}
-                {upcomingExams.withinSevenDaysCount > 0 ? (
-                  <>
-                    <span className="today-summary-dot" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="today-summary-exam">
-                      {upcomingExams.ongoingCount > 0
-                        ? `${upcomingExams.ongoingCount} 场考试进行中`
-                        : `${upcomingExams.withinSevenDaysCount} 场近期考试`}
-                    </span>
-                  </>
-                ) : null}
-                {dataCondition === 'success' && lastCompleteSyncAt ? (
-                  <>
-                    <span className="today-summary-dot" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="today-summary-muted">
-                      已同步 {relativeTime(lastCompleteSyncAt)}
-                    </span>
-                  </>
-                ) : null}
-              </>
-            )}
-          </p>
-        </div>
 
-        <div className="today-hero-actions">
-          {authenticated ? (
-            <>
-              <Button variant="secondary" size="sm" onClick={onQuickSync} disabled={isSyncing}>
-                <RefreshCw size={13} className={isSyncing ? 'spin' : undefined} />
-                {isSyncing ? '同步中…' : '立即同步'}
-              </Button>
-              <Button variant="secondary" size="sm" onClick={onOpenChaoxingHome}>
-                <ExternalLink size={13} /> 学习通
-              </Button>
-            </>
-          ) : null}
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={onCreateTask}
-            disabled={readOnly}
-            {...(readOnly ? { title: '只读历史工作区不可新建任务，请先登录学习通' } : {})}
-          >
-            <Plus size={13} /> 新建任务
-          </Button>
-        </div>
-      </header>
+          <div className="today-hero-actions">
+            {authenticated ? (
+              <>
+                <Button variant="secondary" size="sm" onClick={onQuickSync} disabled={isSyncing}>
+                  <RefreshCw size={13} className={isSyncing ? 'spin' : undefined} />
+                  {isSyncing ? '同步中…' : '立即同步'}
+                </Button>
+                <Button variant="secondary" size="sm" onClick={onOpenChaoxingHome}>
+                  <ExternalLink size={13} /> 学习通
+                </Button>
+              </>
+            ) : null}
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={onCreateTask}
+              disabled={readOnly}
+              {...(readOnly ? { title: '只读历史工作区不可新建任务，请先登录学习通' } : {})}
+            >
+              <Plus size={13} /> 新建任务
+            </Button>
+          </div>
+        </header>
+      ) : null}
 
       {showSyncStatusStrip && !isCleanLoginOnboarding ? (
         <div
@@ -524,80 +541,23 @@ export function Dashboard({
       ) : null}
 
       {isCleanLoginOnboarding ? (
-        <section className="today-onboarding-card" aria-label="登录学习通引导">
-          <div className="today-onboarding-head">
-            <span className="today-onboarding-badge">
-              <LogIn size={13} aria-hidden="true" />
-              需要登录学习通
-            </span>
-            <h2 className="today-onboarding-title">登录超星学习通，自动同步你的课程与 DDL</h2>
-            <p className="today-onboarding-desc">
-              首次启动不再预置演示任务。登录学习通账号后，StudyNext
-              会为你创建独立本地工作区并自动拉取本学期数据。
-            </p>
-          </div>
-
-          <ul className="today-onboarding-conditions">
-            <li className="today-onboarding-item">
-              <span className="today-onboarding-item-icon" aria-hidden="true">
-                <BookOpen size={15} />
-              </span>
-              <div className="today-onboarding-item-copy">
-                <strong>课程、课表与课件资料</strong>
-                <span>
-                  自动同步本学期课程、每周课表、章节学习进度与课件目录，支持本地下载与笔记联动。
-                </span>
-              </div>
-            </li>
-            <li className="today-onboarding-item">
-              <span className="today-onboarding-item-icon" aria-hidden="true">
-                <CalendarClock size={15} />
-              </span>
-              <div className="today-onboarding-item-copy">
-                <strong>作业 DDL 与考试倒计时</strong>
-                <span>统一追踪待交作业、待批阅状态与近期考试，按提前量发送桌面提醒。</span>
-              </div>
-            </li>
-            <li className="today-onboarding-item">
-              <span className="today-onboarding-item-icon" aria-hidden="true">
-                <CheckCircle2 size={15} />
-              </span>
-              <div className="today-onboarding-item-copy">
-                <strong>独立工作区与本机加密保存</strong>
-                <span>
-                  登录凭证仅保存在 Windows 本机安全存储，不上传第三方服务器；多账号工作区完全隔离。
-                </span>
-              </div>
-            </li>
-          </ul>
-
-          <div className="today-onboarding-actions">
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => (onConnectChaoxing ? onConnectChaoxing() : onNavigate('settings'))}
-            >
-              <LogIn size={14} /> 登录学习通
-            </Button>
-            <Button variant="secondary" size="md" onClick={onCreateTask}>
-              <Plus size={14} /> 先建一个本地任务
-            </Button>
-            {onLoadDemoData ? (
-              <button
-                type="button"
-                className="text-link today-onboarding-demo-link"
-                onClick={onLoadDemoData}
-              >
-                载入演示数据体验界面
-              </button>
-            ) : null}
-          </div>
-
-          <p className="today-onboarding-footnote">
-            暂不登录也可直接使用本地任务，或在「设置 → 导入导出」中导入课表（ICS / CSV）或 StudyNext
-            快照。
-          </p>
-        </section>
+        <QuickStartGuide
+          mode="embedded"
+          context={{
+            authenticated,
+            courseCount: courses.length,
+            taskCount: tasks.length,
+            noteCount: studyNotes.length
+          }}
+          theme={theme}
+          onConnectChaoxing={() =>
+            onConnectChaoxing ? onConnectChaoxing() : onNavigate('settings')
+          }
+          onCreateTask={onCreateTask}
+          onNavigate={onNavigate}
+          {...(onOpenCommandPalette ? { onOpenCommandPalette } : {})}
+          {...(onToggleTheme ? { onToggleTheme } : {})}
+        />
       ) : (
         <>
           {todaySessions.length > 0 ? (
@@ -751,6 +711,18 @@ export function Dashboard({
                           <span className={`studio-due-pill ${isUrgentToday ? 'urgent' : bucket}`}>
                             {formatRemainingCompact(task.dueAt, now)}
                           </span>
+                          {!readOnly && onArchiveTask && canArchiveOverdueTask(task, now) ? (
+                            <button
+                              type="button"
+                              className="today-archive-btn"
+                              onClick={() => onArchiveTask(task, true)}
+                              title="已截止无法作答？移出待交并归档（保留“未提交”原貌，随时可恢复）"
+                              aria-label="已截止无法作答，移出待交并归档"
+                            >
+                              <Archive size={12} aria-hidden="true" />
+                              <span>归档</span>
+                            </button>
+                          ) : null}
                           {showPortalAction ? (
                             <button
                               type="button"

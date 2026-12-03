@@ -62,9 +62,35 @@ const TERMINAL_PLATFORM_STATUS: ReadonlySet<PlatformStatusKind> = new Set([
   'done'
 ])
 
+/**
+ * True when an unsubmitted/unfinished task has been closed by the platform
+ * (e.g. Chaoxing read-only `/work/view` after deadline) or explicitly archived
+ * by the user after missing the deadline. Never implies completion.
+ */
+export function isTaskClosedOrArchived(
+  task: Pick<Task, 'status' | 'platformStatusKind' | 'submissionClosed' | 'archivedAt'>
+): boolean {
+  if (task.status === 'done' || TERMINAL_PLATFORM_STATUS.has(task.platformStatusKind)) {
+    return false
+  }
+  return Boolean(task.submissionClosed) || Boolean(task.archivedAt)
+}
+
 /** A task can open the homework answer flow only while it is still actionable. */
-export function isTaskActionable(task: Pick<Task, 'status' | 'platformStatusKind'>): boolean {
-  return task.status !== 'done' && !TERMINAL_PLATFORM_STATUS.has(task.platformStatusKind)
+export function isTaskActionable(
+  task: Pick<Task, 'status' | 'platformStatusKind' | 'submissionClosed' | 'archivedAt'>
+): boolean {
+  return (
+    task.status !== 'done' &&
+    !TERMINAL_PLATFORM_STATUS.has(task.platformStatusKind) &&
+    !task.submissionClosed &&
+    !task.archivedAt
+  )
+}
+
+/** Only overdue tasks that are still in the actionable queue can be archived by the user. */
+export function canArchiveOverdueTask(task: Task, now = new Date()): boolean {
+  return isTaskActionable(task) && dueBucket(task, now) === 'overdue'
 }
 
 export type TaskPortalActionKind = 'answer' | 'view' | 'course' | 'unavailable'
@@ -85,7 +111,10 @@ export interface TaskPortalAction {
  * - no safe URL means a disabled control with a concrete reason.
  */
 export function getTaskPortalAction(
-  task: Pick<Task, 'status' | 'platformStatusKind' | 'sourceUrl'>,
+  task: Pick<
+    Task,
+    'status' | 'platformStatusKind' | 'sourceUrl' | 'submissionClosed' | 'archivedAt'
+  >,
   course: Pick<Task, 'sourceUrl'> | { sourceUrl: string | null } | null | undefined
 ): TaskPortalAction {
   const target = getTaskOpenTarget(task, course)
@@ -112,6 +141,17 @@ export function getTaskPortalAction(
       kind: 'answer',
       label: '去作答',
       title: '在应用内打开学习通作业页并作答',
+      disabled: false,
+      target
+    }
+  }
+  if (isTaskClosedOrArchived(task)) {
+    return {
+      kind: 'view',
+      label: '查看作业',
+      title: task.submissionClosed
+        ? '学习通已截止关闭作答，在应用内查看原题与说明'
+        : '该逾期作业已归档移出待交，在应用内查看作业原页',
       disabled: false,
       target
     }
@@ -184,6 +224,8 @@ export function resolveTaskPortalOpenFeedback(
 export interface TaskStatusView {
   bucket: ReturnType<typeof dueBucket>
   overdue: boolean
+  closedOrArchived: boolean
+  closedLabel: string | null
   platformLabel: string | null
   platformClass: PlatformStatusKind | null
   localLabel: string | null
@@ -197,13 +239,16 @@ export interface TaskStatusView {
  */
 export function getTaskStatusView(task: Task, now = new Date()): TaskStatusView {
   const bucket = dueBucket(task, now)
-  const overdue = task.status !== 'done' && bucket === 'overdue'
+  const closedOrArchived = isTaskClosedOrArchived(task)
+  const overdue = task.status !== 'done' && !closedOrArchived && bucket === 'overdue'
   const platform = isPlatformTask(task)
   const platformDone = task.platformStatusKind === 'done' || task.platformStatusKind === 'reviewed'
   const mismatch = platform && platformDone !== (task.status === 'done')
   return {
     bucket,
     overdue,
+    closedOrArchived,
+    closedLabel: closedOrArchived ? (task.submissionClosed ? '已关闭作答' : '已归档') : null,
     platformLabel: platform ? platformStatusLabel(task.platformStatusKind) : null,
     platformClass: platform ? task.platformStatusKind : null,
     localLabel: task.status === 'done' ? '已完成' : '未完成',

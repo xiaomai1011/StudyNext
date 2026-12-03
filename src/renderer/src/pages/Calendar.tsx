@@ -32,7 +32,8 @@ import {
   getTaskPortalAction,
   getTaskStatusView,
   isPlatformTask,
-  isTaskActionable
+  isTaskActionable,
+  isTaskClosedOrArchived
 } from '@shared/task-state'
 import {
   buildCourseDisplayMap,
@@ -393,7 +394,8 @@ export function Calendar({
                   ))}
                   {shownTasks.map((task) => {
                     const overdue = isCalendarTaskOverdue(task, now)
-                    const settled = !isTaskActionable(task)
+                    const closedOrArchived = isTaskClosedOrArchived(task)
+                    const settled = !isTaskActionable(task) && !closedOrArchived
                     return (
                       <button
                         type="button"
@@ -401,7 +403,8 @@ export function Calendar({
                         className={[
                           'week-agenda-chip',
                           overdue ? 'is-overdue' : '',
-                          settled ? 'is-done' : ''
+                          settled ? 'is-done' : '',
+                          closedOrArchived ? 'is-archived' : ''
                         ]
                           .filter(Boolean)
                           .join(' ')}
@@ -778,22 +781,26 @@ export function Calendar({
                   考 · {item.exam.title}
                 </button>
               ))}
-              {visibleTasks.map((task) => (
-                <button
-                  type="button"
-                  key={task.id}
-                  className="calendar-event"
-                  style={{ ['--event-color' as string]: taskColor(task, courseById) }}
-                  title={task.title}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onOpenTask(task)
-                  }}
-                >
-                  {!isTaskActionable(task) ? '✓ ' : ''}
-                  {task.title}
-                </button>
-              ))}
+              {visibleTasks.map((task) => {
+                const closedOrArchived = isTaskClosedOrArchived(task)
+                const settled = !isTaskActionable(task) && !closedOrArchived
+                return (
+                  <button
+                    type="button"
+                    key={task.id}
+                    className={closedOrArchived ? 'calendar-event is-archived' : 'calendar-event'}
+                    style={{ ['--event-color' as string]: taskColor(task, courseById) }}
+                    title={closedOrArchived ? `${task.title}（已截止归档）` : task.title}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onOpenTask(task)
+                    }}
+                  >
+                    {settled ? '✓ ' : ''}
+                    {task.title}
+                  </button>
+                )
+              })}
               {hiddenCount > 0 ? (
                 <span className="calendar-more">还有 {hiddenCount} 项</span>
               ) : null}
@@ -890,11 +897,20 @@ export function Calendar({
                   ))}
                   {afterHours.map((task) => {
                     const overdue = isCalendarTaskOverdue(task, now)
+                    const closedOrArchived = isTaskClosedOrArchived(task)
+                    const settled = !isTaskActionable(task) && !closedOrArchived
                     return (
                       <button
                         type="button"
                         key={task.id}
-                        className={`week-agenda-chip${overdue ? ' is-overdue' : !isTaskActionable(task) ? ' is-done' : ''}`}
+                        className={[
+                          'week-agenda-chip',
+                          overdue ? 'is-overdue' : '',
+                          settled ? 'is-done' : '',
+                          closedOrArchived ? 'is-archived' : ''
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
                         style={{ ['--chip-color' as string]: taskColor(task, courseById) }}
                         onClick={() => onOpenTask(task)}
                         title={`${task.title} · ${formatTime(task.dueAt)} 截止`}
@@ -1157,6 +1173,8 @@ export function Calendar({
             selectedAgenda.tasks.map((task) => {
               const statusView = getTaskStatusView(task, now)
               const overdue = isCalendarTaskOverdue(task, now)
+              const closedOrArchived = isTaskClosedOrArchived(task)
+              const settled = !isTaskActionable(task) && !closedOrArchived
               const course = task.courseId ? courseById.get(task.courseId) : null
               return (
                 <button
@@ -1173,7 +1191,10 @@ export function Calendar({
                   </span>
                   <div
                     className="agenda-main"
-                    style={{ textDecoration: !isTaskActionable(task) ? 'line-through' : 'none' }}
+                    style={{
+                      textDecoration: settled ? 'line-through' : 'none',
+                      opacity: closedOrArchived ? 0.72 : undefined
+                    }}
                   >
                     {task.title}
                     <div className="agenda-location">
@@ -1183,7 +1204,15 @@ export function Calendar({
                           {' '}
                           <span className={`agenda-status-chip${overdue ? ' is-overdue' : ''}`}>
                             {statusView.platformLabel}
+                            {closedOrArchived && statusView.closedLabel
+                              ? ` · ${statusView.closedLabel}`
+                              : ''}
                           </span>
+                        </>
+                      ) : closedOrArchived ? (
+                        <>
+                          {' '}
+                          <span className="agenda-status-chip">已归档</span>
                         </>
                       ) : overdue ? (
                         <>

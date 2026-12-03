@@ -42,6 +42,7 @@ import type {
 } from '@shared/types'
 import { UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_STEP } from '@shared/constants'
 import { getCourseOfficialUrl } from '@shared/course-context'
+import { isTaskActionable } from '@shared/task-state'
 import type { NoticeTaskDraft } from '@shared/notes'
 import { resolveLastCompleteSyncAt, resolveTopbarSyncIndicator } from '@shared/sync-feedback'
 import {
@@ -66,6 +67,8 @@ import { TaskDetail } from './components/TaskDetail'
 import { HomeworkSubmissionModal } from './components/HomeworkSubmissionModal'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { LoginDialog } from './components/LoginDialog'
+import { Modal } from './components/Modal'
+import { QuickStartGuide } from './components/QuickStartGuide'
 import { CommandPalette } from './components/CommandPalette'
 import { TopbarAccountMenu, TopbarZoomMenu } from './components/TopbarMenus'
 import { hasOpenModal } from './components/modal-focus'
@@ -160,6 +163,7 @@ export default function App(): JSX.Element {
   })
   const [maximized, setMaximized] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
+  const [quickStartOpen, setQuickStartOpen] = useState(false)
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false)
   const [courseFocusId, setCourseFocusId] = useState<string | null>(null)
   const [courseFocusTab, setCourseFocusTab] = useState<CourseWorkspaceTab | null>(null)
@@ -757,6 +761,29 @@ export default function App(): JSX.Element {
     }
   }
 
+  const handleArchiveTask = async (task: Task, archived: boolean): Promise<void> => {
+    try {
+      const updated = await api.tasks.setArchived(task.id, archived)
+      setData((current) =>
+        current
+          ? {
+              ...current,
+              tasks: current.tasks.map((item) => (item.id === updated.id ? updated : item))
+            }
+          : current
+      )
+      notify(
+        archived ? 'info' : 'success',
+        archived
+          ? '已移出待交并归档（保留“未提交”记录，可在「作业 → 已截止归档」随时恢复）'
+          : '已恢复到待交清单'
+      )
+      void refreshBootstrap().catch(() => undefined)
+    } catch (error) {
+      notify('error', errorMessage(error))
+    }
+  }
+
   const handleSaveTask = async (input: TaskUpsertInput): Promise<void> => {
     if (!editor) return
     try {
@@ -853,16 +880,6 @@ export default function App(): JSX.Element {
   const handleSettingsUpdate = async (patch: Partial<AppSettings>): Promise<void> => {
     const next = await api.settings.update(patch)
     setData((current) => (current ? { ...current, settings: next } : current))
-  }
-
-  const handleResetDemo = async (): Promise<void> => {
-    await api.demo.reset()
-    await refreshBootstrap()
-    setRoute('dashboard')
-    setSelectedTaskId(null)
-    setEditor(null)
-    setSubmissionModal(null)
-    setPortalStagedBanner(null)
   }
 
   const handleSyncRun = async (options?: { silent?: boolean }): Promise<SyncRunResult> => {
@@ -1005,14 +1022,7 @@ export default function App(): JSX.Element {
     ? (data.courses.find((course) => course.id === selectedTask.courseId) ?? null)
     : null
 
-  const openCount = data.tasks.filter(
-    (task) =>
-      task.status === 'todo' &&
-      task.platformStatusKind !== 'pending_review' &&
-      task.platformStatusKind !== 'submitted' &&
-      task.platformStatusKind !== 'reviewed' &&
-      task.platformStatusKind !== 'done'
-  ).length
+  const openCount = data.tasks.filter(isTaskActionable).length
 
   const accountAuthenticated = data.chaoxing.authState === 'authenticated'
   const accountName = data.chaoxing.displayName?.trim() || '学习通账号'
@@ -1044,6 +1054,7 @@ export default function App(): JSX.Element {
   const isWorkspaceReadOnly = data.appInfo.workspace.mode === 'readonly'
   const portalSuspended =
     commandOpen ||
+    quickStartOpen ||
     accountMenuOpen ||
     zoomMenuOpen ||
     Boolean(editor) ||
@@ -1102,6 +1113,7 @@ export default function App(): JSX.Element {
         autoSyncError={autoSyncError}
         autoRefreshMinutes={data.settings.autoRefreshMinutes}
         weekStartsOn={data.settings.calendarWeekStartsOn}
+        theme={data.settings.theme}
         scheduleAdjustments={data.settings.scheduleAdjustments}
         onOpenTask={(task) => setSelectedTaskId(task.id)}
         onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
@@ -1110,6 +1122,7 @@ export default function App(): JSX.Element {
         onOpenActivity={handleOpenActivity}
         onOpenNote={focusNoteInWorkspace}
         onToggleTask={(task) => void handleToggleTask(task)}
+        onArchiveTask={(task, archived) => void handleArchiveTask(task, archived)}
         onCreateTask={() => openNewTaskEditor()}
         onQuickSync={handleTopSync}
         onRefreshActivities={() => void handleRefreshActivities()}
@@ -1118,9 +1131,8 @@ export default function App(): JSX.Element {
         }
         onExportScheduleIcs={() => void handleExportScheduleIcs()}
         onConnectChaoxing={() => void handleStartLogin(true)}
-        onLoadDemoData={() =>
-          void handleResetDemo().catch((error: unknown) => notify('error', errorMessage(error)))
-        }
+        onOpenCommandPalette={() => setCommandOpen(true)}
+        onToggleTheme={handlePaletteTheme}
         onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
         onNavigate={navigate}
       />
@@ -1191,6 +1203,7 @@ export default function App(): JSX.Element {
         onOpenTask={(task) => setSelectedTaskId(task.id)}
         onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
         onToggleTask={(task) => void handleToggleTask(task)}
+        onArchiveTask={(task, archived) => void handleArchiveTask(task, archived)}
         onDownloadMaterial={handleMaterialDownload}
         onPreviewMaterial={(material) => void handlePreviewMaterial(material)}
         onOpenDownload={(download) =>
@@ -1256,6 +1269,7 @@ export default function App(): JSX.Element {
         courses={data.courses}
         exams={data.exams}
         authenticated={chaoxingConnected}
+        readOnly={isWorkspaceReadOnly}
         dataUpdatedAt={lastCompleteSyncAt}
         syncStatus={effectiveSyncStatus}
         chaoxing={data.chaoxing}
@@ -1277,6 +1291,7 @@ export default function App(): JSX.Element {
         onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
         onEdit={(task) => setEditor({ task })}
         onToggle={(task) => void handleToggleTask(task)}
+        onArchive={(task, archived) => void handleArchiveTask(task, archived)}
         onDelete={requestDelete}
       />
     ) : route === 'notices' ? (
@@ -1302,7 +1317,6 @@ export default function App(): JSX.Element {
         appInfo={data.appInfo}
         reminderRuntime={data.reminderRuntime}
         onUpdateSettings={handleSettingsUpdate}
-        onResetDemo={handleResetDemo}
         onSyncRun={() => handleSyncRun({ silent: true })}
         onChaoxingCheck={handleChaoxingCheck}
         onChaoxingSync={(force) => handleChaoxingSync(force, { silent: true })}
@@ -1311,6 +1325,7 @@ export default function App(): JSX.Element {
         onImported={async () => {
           await refreshBootstrap()
         }}
+        onOpenQuickStart={() => setQuickStartOpen(true)}
         notify={notify}
       />
     )
@@ -1449,6 +1464,10 @@ export default function App(): JSX.Element {
               setMaterialDownloadsOpen(true)
               navigate('courses')
             }}
+            onOpenQuickStart={() => {
+              setAccountMenuOpen(false)
+              setQuickStartOpen(true)
+            }}
             onToggleTheme={handlePaletteTheme}
             onOpenExternalHome={() => {
               setAccountMenuOpen(false)
@@ -1577,6 +1596,7 @@ export default function App(): JSX.Element {
         onRefresh={() => void handleChaoxingSync(true).catch(() => undefined)}
         onExportIcs={() => void handleExportScheduleIcs()}
         onRefreshActivities={() => void handleRefreshActivities()}
+        onOpenQuickStart={() => setQuickStartOpen(true)}
         onToggleTheme={handlePaletteTheme}
         onZoomIn={() => handleSetUiZoom((dataRef.current?.settings.uiZoom ?? 1) + UI_ZOOM_STEP)}
         onZoomOut={() => handleSetUiZoom((dataRef.current?.settings.uiZoom ?? 1) - UI_ZOOM_STEP)}
@@ -1667,6 +1687,7 @@ export default function App(): JSX.Element {
           }}
           onDelete={() => requestDelete(selectedTask)}
           onToggle={() => handleToggleTask(selectedTask)}
+          onArchive={(archived) => handleArchiveTask(selectedTask, archived)}
         />
       ) : null}
 
@@ -1734,6 +1755,7 @@ export default function App(): JSX.Element {
             setSubmissionModal(null)
             void handleStartLogin(true)
           }}
+          onRefreshTasks={() => void refreshBootstrap().catch(() => undefined)}
           notify={notify}
         />
       ) : null}
@@ -1749,6 +1771,35 @@ export default function App(): JSX.Element {
           onCancel={() => setConfirmTask(null)}
           onConfirm={() => void confirmDelete()}
         />
+      ) : null}
+
+      {quickStartOpen ? (
+        <Modal
+          wide
+          title="快速开始 · StudyNext"
+          subtitle="5 步掌握核心功能 · 随时可从账号菜单、设置或 Ctrl+K 重新打开"
+          onClose={() => setQuickStartOpen(false)}
+        >
+          <QuickStartGuide
+            mode="modal"
+            context={{
+              authenticated: chaoxingConnected,
+              courseCount: data.courses.length,
+              taskCount: data.tasks.length,
+              noteCount: data.studyNotes.length
+            }}
+            theme={data.settings.theme}
+            onConnectChaoxing={() => void handleStartLogin(true)}
+            onCreateTask={() => {
+              setQuickStartOpen(false)
+              openNewTaskEditor()
+            }}
+            onNavigate={navigate}
+            onOpenCommandPalette={() => setCommandOpen(true)}
+            onToggleTheme={handlePaletteTheme}
+            onClose={() => setQuickStartOpen(false)}
+          />
+        </Modal>
       ) : null}
     </div>
   )

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { PortalState, Task } from '@shared/types'
 import {
+  canArchiveOverdueTask,
   formatTaskScore,
   getTaskOpenTarget,
   getTaskPortalAction,
   getTaskScoreView,
   getTaskStatusView,
   isTaskActionable,
+  isTaskClosedOrArchived,
   resolveTaskPortalOpenFeedback
 } from '@shared/task-state'
 
@@ -287,5 +289,70 @@ describe('task-state', () => {
         displayUrl: ''
       }).status
     ).toBe('error')
+  })
+
+  it('treats platform-closed and user-archived overdue tasks as non-actionable while staying honest as not_submitted', () => {
+    const course = { sourceUrl: 'https://mooc1.chaoxing.com/course' }
+    const overdueOpen = task({
+      platformStatusKind: 'not_submitted',
+      dueAt: '2026-11-10T10:00:00.000Z'
+    })
+    const upcomingOpen = task({
+      platformStatusKind: 'not_submitted',
+      dueAt: '2026-11-20T10:00:00.000Z'
+    })
+    const platformClosed = task({
+      platformStatusKind: 'not_submitted',
+      dueAt: '2026-11-10T10:00:00.000Z',
+      submissionClosed: true
+    })
+    const userArchived = task({
+      platformStatusKind: 'not_submitted',
+      dueAt: '2026-11-10T10:00:00.000Z',
+      archivedAt: '2026-11-15T10:00:00.000Z'
+    })
+
+    expect(canArchiveOverdueTask(overdueOpen, now)).toBe(true)
+    expect(canArchiveOverdueTask(upcomingOpen, now)).toBe(false)
+    expect(canArchiveOverdueTask(platformClosed, now)).toBe(false)
+    expect(canArchiveOverdueTask(userArchived, now)).toBe(false)
+
+    expect(isTaskActionable(platformClosed)).toBe(false)
+    expect(isTaskActionable(userArchived)).toBe(false)
+    expect(isTaskClosedOrArchived(platformClosed)).toBe(true)
+    expect(isTaskClosedOrArchived(userArchived)).toBe(true)
+    expect(isTaskClosedOrArchived(overdueOpen)).toBe(false)
+    expect(
+      isTaskClosedOrArchived(
+        task({
+          platformStatusKind: 'submitted',
+          submissionClosed: true,
+          archivedAt: now.toISOString()
+        })
+      )
+    ).toBe(false)
+
+    expect(getTaskPortalAction(platformClosed, course)).toMatchObject({
+      kind: 'view',
+      label: '查看作业',
+      disabled: false
+    })
+    expect(getTaskPortalAction(userArchived, course)).toMatchObject({
+      kind: 'view',
+      label: '查看作业',
+      disabled: false
+    })
+
+    const closedView = getTaskStatusView(platformClosed, now)
+    expect(closedView.platformLabel).toBe('未提交')
+    expect(closedView.overdue).toBe(false)
+    expect(closedView.closedOrArchived).toBe(true)
+    expect(closedView.closedLabel).toBe('已关闭作答')
+
+    const archivedView = getTaskStatusView(userArchived, now)
+    expect(archivedView.platformLabel).toBe('未提交')
+    expect(archivedView.overdue).toBe(false)
+    expect(archivedView.closedOrArchived).toBe(true)
+    expect(archivedView.closedLabel).toBe('已归档')
   })
 })

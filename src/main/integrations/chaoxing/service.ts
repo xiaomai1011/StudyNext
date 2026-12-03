@@ -1775,6 +1775,9 @@ export class ChaoxingSessionService {
           sourceUpdatedAt: checkedAt,
           platformStatus: record.platformStatus,
           platformStatusKind: record.platformStatusKind,
+          ...(record.submissionClosed !== undefined
+            ? { submissionClosed: record.submissionClosed }
+            : {}),
           ...(submittedAt !== undefined ? { submittedAt } : {}),
           ...(score !== undefined ? { score } : {}),
           ...(fullScore !== undefined ? { fullScore } : {}),

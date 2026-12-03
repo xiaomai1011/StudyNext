@@ -320,6 +320,17 @@ export function hasDemoData(db: DatabaseSync): boolean {
   return false
 }
 
+function demoSemesterStartDate(reference = new Date()): string {
+  const date = new Date(reference)
+  date.setHours(0, 0, 0, 0)
+  const mondayOffset = (date.getDay() + 6) % 7
+  date.setDate(date.getDate() - mondayOffset - 28)
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
 export function seedDemoData(db: DatabaseSync, tx: TransactionRunner): void {
   tx(() => {
     db.exec(
@@ -328,11 +339,12 @@ export function seedDemoData(db: DatabaseSync, tx: TransactionRunner): void {
     const insertCourse = db.prepare(`
         INSERT INTO courses
           (id, external_id, name, code, teacher, semester, category, color, favorite, schedule_json,
-           source, source_url, created_at, updated_at)
-        VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', NULL, ?, ?)
+           semester_start, max_week, source, source_url, created_at, updated_at)
+        VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'demo', NULL, ?, ?)
       `)
     const now = new Date().toISOString()
     const semester = currentSemesterLabel()
+    const semesterStart = demoSemesterStartDate()
     const courseIds = DEMO_COURSES.map((course, index) => {
       const id = randomUUID()
       const schedule: CourseSession[] = course.sessions.map((session) => ({
@@ -349,6 +361,8 @@ export function seedDemoData(db: DatabaseSync, tx: TransactionRunner): void {
         course.color,
         index === 0 || index === 1 ? 1 : 0,
         JSON.stringify(schedule),
+        semesterStart,
+        16,
         now,
         now
       )

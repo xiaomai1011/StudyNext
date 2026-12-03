@@ -710,12 +710,12 @@ export function CourseMaterialsTab({
       const result = await pdfPreview(item.objectId)
       if (result && result.status === 'success' && result.pdfUrl) {
         const pdfUrl = result.pdfUrl
-        const message = `已打开「${item.name}」在线 PDF 预览${result.pageCount ? `（共 ${result.pageCount} 页）` : ''}`
+        const pageSuffix = result.pageCount ? `（共 ${result.pageCount} 页）` : ''
         if (onOpenPortalUrl && normalizePortalTargetUrl(pdfUrl)) {
-          onOpenPortalUrl(pdfUrl, message)
+          onOpenPortalUrl(pdfUrl, `已打开「${item.name}」在线 PDF 预览${pageSuffix}`)
         } else {
           await window.studynext?.app?.openExternal(pdfUrl)
-          notify('info', message)
+          notify('info', `已在系统浏览器打开「${item.name}」PDF 预览${pageSuffix}`)
         }
       } else {
         notify(

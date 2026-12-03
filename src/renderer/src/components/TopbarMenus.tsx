@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import {
+  Compass,
   Download,
   ExternalLink,
   Eye,
@@ -151,6 +152,7 @@ export interface TopbarAccountMenuProps {
   onSwitchAccount: (accountId: string) => void
   onStartLogin: () => void
   onOpenDownloads: () => void
+  onOpenQuickStart?: (() => void) | undefined
   onToggleTheme: () => void
   onOpenExternalHome: () => void
 }
@@ -179,6 +181,7 @@ export function TopbarAccountMenu({
   onSwitchAccount,
   onStartLogin,
   onOpenDownloads,
+  onOpenQuickStart,
   onToggleTheme,
   onOpenExternalHome
 }: TopbarAccountMenuProps): JSX.Element {
@@ -288,6 +291,12 @@ export function TopbarAccountMenu({
               <Download size={13} />
               <span>下载管理</span>
             </button>
+            {onOpenQuickStart ? (
+              <button type="button" className="studio-popover-item" onClick={onOpenQuickStart}>
+                <Compass size={13} />
+                <span>快速开始指南</span>
+              </button>
+            ) : null}
             <button type="button" className="studio-popover-item" onClick={onToggleTheme}>
               {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
               <span>

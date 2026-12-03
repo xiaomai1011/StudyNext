@@ -70,7 +70,7 @@ export function reminderCandidateFromFailure(
   now: Date
 ): ReminderCandidate | null {
   const task = tasks.get(failure.taskId)
-  if (!task || task.status !== 'todo') return null
+  if (!task || task.status !== 'todo' || task.submissionClosed || task.archivedAt) return null
   const rule = task.reminders.find((item) => item.id === failure.ruleId)
   if (!rule || !rule.enabled) return null
   // The retry row must still describe this task's current schedule. A deadline
@@ -99,7 +99,7 @@ export function findDueReminderCandidates(
   const candidates: ReminderCandidate[] = []
   const nowMs = now.getTime()
   for (const task of tasks) {
-    if (task.status !== 'todo') continue
+    if (task.status !== 'todo' || task.submissionClosed || task.archivedAt) continue
     if (isDueAtUnknown(task.dueAt)) continue
     const dueMs = Date.parse(task.dueAt)
     if (!Number.isFinite(dueMs) || dueMs <= nowMs) continue
@@ -125,7 +125,7 @@ export function findDueReminderCandidates(
 export function findNextReminderAt(tasks: Task[], now = new Date()): string | null {
   let next: number | null = null
   for (const task of tasks) {
-    if (task.status !== 'todo') continue
+    if (task.status !== 'todo' || task.submissionClosed || task.archivedAt) continue
     if (isDueAtUnknown(task.dueAt)) continue
     const dueMs = Date.parse(task.dueAt)
     if (!Number.isFinite(dueMs) || dueMs <= now.getTime()) continue

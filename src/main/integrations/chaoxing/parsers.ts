@@ -1,4 +1,5 @@
 import type { PlatformStatusKind, TaskAttachment } from '@shared/types'
+import { isDueAtUnknown } from '@shared/domain'
 import { resolveNoticeCourseName } from '@shared/notice-course'
 import { normalizeExamScore } from '@shared/today-schedule'
 import type { FieldReadState } from './field-semantics'
@@ -939,11 +940,71 @@ export function classifyHomeworkStatus(raw: string): PlatformStatusKind {
   if (/(已批阅|已评阅|已评分)/.test(text)) return 'reviewed'
   if (/(已完成|已通过)/.test(text)) return 'done'
   if (/(已提交|已交|已上交)/.test(text)) return 'submitted'
-  if (/(未提交|未交|待提交|待完成|进行中|未开始|未完成|待做|待学习)/.test(text)) {
+  if (
+    /(未提交|未交|待提交|待完成|进行中|未开始|未完成|待做|待学习|已过期|已截止|已关闭|已超时|不可补交)/.test(
+      text
+    )
+  ) {
     return 'not_submitted'
   }
   // “已发布”只说明作业已发布，不代表学生已完成；保持未知，避免把未做的作业标成完成。
   return 'unknown'
+}
+
+const READONLY_WORK_VIEW_PATH_RE = /\/work\/(?:view|selectWorkQuestionYiPiYue)(?:[/?#]|$)/i
+const ACTIVE_WORK_DO_PATH_RE = /\/work\/(?:dowork|doHomeWorkNew)(?:[/?#]|$)/i
+const CLOSED_LIST_STATUS_RE = /(已过期|已截止|已关闭|已超时|不可补交|禁止补交)/
+const LATE_OPEN_RE = /(可补交|允许补交|去补交|立即补交|补交作业)/
+const SUBMITTED_OR_DONE_STATUS_RE = /(已提交|已交|已上交|待批阅|待评阅|已批阅|已评阅|已完成|已通过)/
+const ACTIVE_ANSWER_FORM_RE =
+  /(?:name\s*=\s*["']answer\d+["']|id\s*=\s*["']answer\d+["']|\bbtnBlueSubmit\b|\bsaveWork\s*\()/i
+
+/**
+ * 基于学习通真实返回（列表状态文本 + 详情页落地 URL + 详情页 HTML + 已过截止时间）
+ * 判定未提交作业是否已被平台关闭作答入口。
+ *
+ * 三态语义：
+ * - `true`：平台明确表明已截止且不可作答（如 /work/task 跳转到 /work/view 只读查看页且截止已过，或列表状态明确写出已过期/已截止且未开放补交）；
+ * - `false`：平台明确表明当前仍可作答（如落地到 /work/dowork 或页面包含作答表单/补交入口）；
+ * - `undefined`：证据不足（如未读详情或截止时间未知），不猜测、不覆盖既有状态。
+ */
+export function detectHomeworkSubmissionClosed(params: {
+  listStatus?: string | null | undefined
+  finalUrl?: string | null | undefined
+  detailHtml?: string | null | undefined
+  dueAt?: string | null | undefined
+  now?: Date | undefined
+}): boolean | undefined {
+  const listText = (params.listStatus ?? '').replace(/\s+/g, '')
+  const finalUrl = (params.finalUrl ?? '').trim()
+  const html = params.detailHtml ?? ''
+  const nowMs = (params.now ?? new Date()).getTime()
+
+  // 明确落地到作答页，或页面内存在实际答题框/提交控制，或平台标明允许补交 → 仍可作答。
+  if (finalUrl && ACTIVE_WORK_DO_PATH_RE.test(finalUrl)) return false
+  if (html && ACTIVE_ANSWER_FORM_RE.test(html)) return false
+  if (listText && LATE_OPEN_RE.test(listText)) return false
+
+  // 列表状态明确写出已过期/已截止/已关闭/不可补交（且不含已提交/已完成） → 已关闭作答。
+  if (
+    listText &&
+    CLOSED_LIST_STATUS_RE.test(listText) &&
+    !SUBMITTED_OR_DONE_STATUS_RE.test(listText)
+  ) {
+    return true
+  }
+
+  // /work/task 302 跳转到 /work/view 只读查看页，且作业确实已过截止时间 → 平台已关闭作答。
+  // 必须要求 dueAt 已知且已过期，避免把“未开始”的未来作业误判为已截止关闭。
+  if (finalUrl && READONLY_WORK_VIEW_PATH_RE.test(finalUrl)) {
+    const dueAt = params.dueAt?.trim() ?? ''
+    const dueMs = dueAt ? Date.parse(dueAt) : Number.NaN
+    if (dueAt && !isDueAtUnknown(dueAt) && Number.isFinite(dueMs) && dueMs < nowMs) {
+      return true
+    }
+  }
+
+  return undefined
 }
 
 export interface ChaoxingNoticeRecord {

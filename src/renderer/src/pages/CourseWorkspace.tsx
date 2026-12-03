@@ -90,6 +90,7 @@ export function CourseWorkspace({
   onOpenTask,
   onOpenTaskInPortal,
   onToggleTask,
+  onArchiveTask,
   onCreateTaskForCourse,
   onDownloadMaterial,
   onPreviewMaterial,
@@ -771,12 +772,14 @@ export function CourseWorkspace({
                 <CourseTasksTab
                   course={activeCourse}
                   tasks={courseTasks}
+                  readOnly={readOnly}
                   taskFilter={taskFilter}
                   onTaskFilterChange={setTaskFilter}
                   onCreateTaskForCourse={onCreateTaskForCourse}
                   onOpenTask={onOpenTask}
                   onOpenTaskInPortal={onOpenTaskInPortal}
                   onToggleTask={onToggleTask}
+                  onArchiveTask={onArchiveTask}
                 />
               ) : activeTab === 'activities' ? (
                 <div className="course-activities-pane">

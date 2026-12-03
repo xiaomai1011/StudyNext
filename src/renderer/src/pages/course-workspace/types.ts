@@ -89,6 +89,7 @@ export interface CourseWorkspaceProps {
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal: (task: Task) => void
   onToggleTask: (task: Task) => void
+  onArchiveTask?: ((task: Task, archived: boolean) => void) | undefined
   onCreateTaskForCourse?: (courseId: string) => void
   onDownloadMaterial: (material: Material) => void
   onPreviewMaterial: (material: Material) => void
@@ -222,15 +223,17 @@ export interface CourseChaptersTabProps {
 export interface CourseTasksTabProps {
   course: Course
   tasks: Task[]
+  readOnly?: boolean | undefined
   taskFilter: CourseTaskFilter
   onTaskFilterChange: (filter: CourseTaskFilter) => void
   onCreateTaskForCourse?: ((courseId: string) => void) | undefined
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal: (task: Task) => void
   onToggleTask: (task: Task) => void
+  onArchiveTask?: ((task: Task, archived: boolean) => void) | undefined
 }
 
-export type CourseTaskFilter = 'all' | 'open' | 'done'
+export type CourseTaskFilter = 'all' | 'open' | 'done' | 'archived'
 
 export interface CourseUpdatesTabProps {
   course: Course

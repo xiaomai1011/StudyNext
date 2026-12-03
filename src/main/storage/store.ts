@@ -362,6 +362,14 @@ export class StudyNextStore {
     return tasksDomain.setTaskCompleted(this.db, this.tx, id, completed)
   }
 
+  setTaskArchived(id: string, archived: boolean, nowDate?: Date): Task {
+    return tasksDomain.setTaskArchived(this.db, this.tx, id, archived, nowDate)
+  }
+
+  setTaskSubmissionClosed(id: string, closed: boolean): Task {
+    return tasksDomain.setTaskSubmissionClosed(this.db, this.tx, id, closed)
+  }
+
   deleteTask(id: string): void {
     tasksDomain.deleteTask(this.db, this.tx, id)
   }

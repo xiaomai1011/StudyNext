@@ -403,4 +403,101 @@ describe('task-workflow', () => {
       withFeedback: 0
     })
   })
+
+  it('routes closed and archived overdue tasks into archived bucket without counting them as overdue or completed', () => {
+    const closedTask = makeTask({
+      id: 't-closed',
+      title: '已关闭未交作业',
+      dueAt: '2026-11-01T15:02:00+08:00',
+      platformStatus: '未交',
+      platformStatusKind: 'not_submitted',
+      submissionClosed: true
+    })
+    const archivedTask = makeTask({
+      id: 't-archived',
+      title: '已归档逾期作业',
+      dueAt: '2026-11-05T15:02:00+08:00',
+      platformStatus: '未交',
+      platformStatusKind: 'not_submitted',
+      archivedAt: '2026-11-24T12:00:00+08:00'
+    })
+    const openOverdue = makeTask({
+      id: 't-open-overdue',
+      title: '仍可补交逾期作业',
+      dueAt: '2026-11-24T15:02:00+08:00',
+      platformStatus: '未交',
+      platformStatusKind: 'not_submitted'
+    })
+
+    const all = [closedTask, archivedTask, openOverdue]
+    const summary = summarizeTaskWorkflow(all, NOW)
+    expect(summary.total).toBe(3)
+    expect(summary.actionableTotal).toBe(1)
+    expect(summary.overdueActionable).toBe(1)
+    expect(summary.completed).toBe(0)
+    expect(summary.archivedCount).toBe(2)
+    expect(summary.nextUrgentTask?.id).toBe('t-open-overdue')
+
+    const archivedOnly = filterAndSortWorkflowTasks(
+      all,
+      {
+        query: '',
+        status: 'archived',
+        deadline: 'all',
+        courseId: 'all',
+        priority: 'all',
+        sortMode: 'due'
+      },
+      NOW
+    )
+    expect(archivedOnly.map((t) => t.id)).toEqual(['t-closed', 't-archived'])
+
+    const todoOnly = filterAndSortWorkflowTasks(
+      all,
+      {
+        query: '',
+        status: 'todo',
+        deadline: 'all',
+        courseId: 'all',
+        priority: 'all',
+        sortMode: 'due'
+      },
+      NOW
+    )
+    expect(todoOnly.map((t) => t.id)).toEqual(['t-open-overdue'])
+
+    const doneOnly = filterAndSortWorkflowTasks(
+      all,
+      {
+        query: '',
+        status: 'done',
+        deadline: 'all',
+        courseId: 'all',
+        priority: 'all',
+        sortMode: 'due'
+      },
+      NOW
+    )
+    expect(doneOnly).toEqual([])
+
+    const groups = buildTaskDeadlineGroups(all, NOW)
+    expect(groups.map((g) => g.bucket)).toEqual(['overdue', 'archived'])
+    expect(groups[1]?.label).toBe('已截止归档')
+    expect(groups[1]?.items.map((t) => t.id)).toEqual(['t-closed', 't-archived'])
+
+    expect(getTaskDetailDueBanner(closedTask, NOW)).toEqual({
+      label: '未提交 · 已截止不可作答',
+      tone: 'settled'
+    })
+    expect(getTaskDetailDueBanner(archivedTask, NOW)).toEqual({
+      label: '未提交 · 已归档移出待交',
+      tone: 'settled'
+    })
+    expect(formatTaskRowDueCaption(closedTask, getTaskStatusView(closedTask, NOW), NOW)).toBe(
+      '已截止关闭'
+    )
+    expect(formatTaskRowDueCaption(archivedTask, getTaskStatusView(archivedTask, NOW), NOW)).toBe(
+      '已归档'
+    )
+  })
 })

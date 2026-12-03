@@ -72,7 +72,8 @@ let lastAppliedUiZoom = 1
 let pendingFocusTaskId: string | null = null
 let rendererReady = false
 
-const startHidden = process.argv.includes('--hidden')
+const backgroundTestMode = process.env.STUDYNEXT_TEST_BACKGROUND === '1'
+const startHidden = process.argv.includes('--hidden') || backgroundTestMode
 const headlessReminderCheck = process.argv.includes('--check-reminders')
 const installSystemReminders = process.argv.includes('--install-reminders')
 const uninstallSystemReminders = process.argv.includes('--uninstall-reminders')
@@ -625,6 +626,12 @@ function createMainWindow(): void {
     minWidth: 1080,
     minHeight: 700,
     show: false,
+    ...(backgroundTestMode
+      ? {
+          skipTaskbar: true,
+          paintWhenInitiallyHidden: true
+        }
+      : {}),
     frame: false,
     title: APP_NAME,
     backgroundColor: initialDark ? '#0b0d11' : '#f1f0ec',
@@ -636,7 +643,8 @@ function createMainWindow(): void {
       nodeIntegration: false,
       nodeIntegrationInWorker: false,
       webviewTag: false,
-      spellcheck: false
+      spellcheck: false,
+      ...(backgroundTestMode ? { backgroundThrottling: false } : {})
     }
   })
   mainWindow.setMenuBarVisibility(false)
@@ -650,8 +658,8 @@ function createMainWindow(): void {
     if (initialZoom !== 1) {
       mainWindow.webContents.setZoomFactor(initialZoom)
     }
-    if (state.maximized) mainWindow.maximize()
     if (!startHidden) {
+      if (state.maximized) mainWindow.maximize()
       mainWindow.show()
       mainWindow.focus()
     }
@@ -710,7 +718,7 @@ function createMainWindow(): void {
 }
 
 function createTray(): void {
-  if (tray) return
+  if (tray || backgroundTestMode) return
   const image = nativeImage.createFromPath(resourcePath('tray.png'))
   tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image)
   tray.setToolTip(`${APP_NAME} · 学习安排一目了然`)
@@ -780,7 +788,7 @@ function refreshTrayMenu(): void {
 }
 
 function showMainWindow(): void {
-  if (!mainWindow) return
+  if (!mainWindow || backgroundTestMode) return
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.focus()

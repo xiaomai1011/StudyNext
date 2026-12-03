@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   Bell,
   CalendarDays,
   CheckCircle2,
@@ -33,10 +35,12 @@ import {
   summarizeSyncIssueDetail
 } from '@shared/sync-feedback'
 import {
+  canArchiveOverdueTask,
   getTaskPortalAction,
   getTaskScoreView,
   getTaskStatusView,
-  isPlatformTask
+  isPlatformTask,
+  isTaskClosedOrArchived
 } from '@shared/task-state'
 import {
   buildTaskDeadlineGroups,
@@ -64,6 +68,7 @@ interface TasksProps {
   courses: Course[]
   exams?: Exam[]
   authenticated?: boolean
+  readOnly?: boolean
   dataUpdatedAt?: string | null
   syncStatus?: SyncStatus | null
   chaoxing?: ChaoxingSessionStatus | null
@@ -85,6 +90,7 @@ interface TasksProps {
   onOpenChaoxingHome?: () => void
   onEdit: (task: Task) => void
   onToggle: (task: Task) => void
+  onArchive?: ((task: Task, archived: boolean) => void) | undefined
   onDelete: (task: Task) => void
 }
 
@@ -93,6 +99,7 @@ export function Tasks({
   courses,
   exams = [],
   authenticated = false,
+  readOnly = false,
   dataUpdatedAt,
   syncStatus = null,
   chaoxing = null,
@@ -114,6 +121,7 @@ export function Tasks({
   onOpenChaoxingHome,
   onEdit,
   onToggle,
+  onArchive,
   onDelete
 }: TasksProps) {
   const [hubView, setHubView] = useState<TasksHubView>(initialView)
@@ -169,7 +177,8 @@ export function Tasks({
       done: workflowSummary.completed,
       review: workflowSummary.pendingReview,
       submitted: workflowSummary.submitted,
-      reviewed: workflowSummary.reviewed
+      reviewed: workflowSummary.reviewed,
+      archived: workflowSummary.archivedCount
     }),
     [workflowSummary]
   )
@@ -235,13 +244,17 @@ export function Tasks({
     const statusView = getTaskStatusView(task, now)
     const { platformLabel, platformClass, localLabel, showLocalPill } = statusView
     const actionableOverdue = isTaskActionableOverdue(task, now)
+    const closedOrArchived = isTaskClosedOrArchived(task)
+    const canArchive = canArchiveOverdueTask(task, now)
     const dueLabel = formatDueAt(task.dueAt)
     const completed = isTaskCompleted(task)
     const dueCaption = formatTaskRowDueCaption(task, statusView, now)
     const pendingReview = task.platformStatusKind === 'pending_review'
     const showTaskCheck = statusView.canToggleLocal
     const platform = isPlatformTask(task)
-    const hasStatusBadges = Boolean(platformLabel || (showLocalPill && platform))
+    const hasStatusBadges = Boolean(
+      platformLabel || closedOrArchived || (showLocalPill && platform)
+    )
     const scoreView = getTaskScoreView(task)
     const feedbackPreview = task.teacherFeedback?.trim() ?? ''
     return (
@@ -252,6 +265,7 @@ export function Tasks({
           completed ? 'done' : '',
           pendingReview ? 'is-pending-review' : '',
           actionableOverdue ? 'is-overdue' : '',
+          closedOrArchived ? 'is-archived' : '',
           hasStatusBadges ? 'has-status' : 'no-status'
         ]
           .filter(Boolean)
@@ -274,13 +288,14 @@ export function Tasks({
               'task-status-slot',
               pendingReview ? 'review' : '',
               actionableOverdue ? 'overdue' : '',
-              task.status === 'todo' ? 'open' : ''
+              closedOrArchived ? 'archived' : '',
+              task.status === 'todo' && !closedOrArchived ? 'open' : ''
             ]
               .filter(Boolean)
               .join(' ')}
             aria-hidden="true"
           >
-            {pendingReview || actionableOverdue || task.status === 'todo' ? (
+            {pendingReview || actionableOverdue || (task.status === 'todo' && !closedOrArchived) ? (
               <span className="task-status-dot" />
             ) : null}
           </span>
@@ -355,6 +370,11 @@ export function Tasks({
               {platformLabel}
             </Badge>
           ) : null}
+          {closedOrArchived && statusView.closedLabel ? (
+            <Badge tone="neutral" className="b2-archived-badge">
+              {statusView.closedLabel}
+            </Badge>
+          ) : null}
           {showLocalPill && platform ? (
             <Badge tone={task.status === 'done' ? 'success' : 'danger'} className="b2-local-badge">
               {localLabel}
@@ -384,6 +404,27 @@ export function Tasks({
               </button>
             )
           })()}
+          {!readOnly && onArchive && closedOrArchived ? (
+            <button
+              type="button"
+              className="task-row-action"
+              onClick={() => onArchive(task, false)}
+              title="恢复到待交清单"
+              aria-label="恢复到待交"
+            >
+              <ArchiveRestore />
+            </button>
+          ) : !readOnly && onArchive && canArchive ? (
+            <button
+              type="button"
+              className="task-row-action"
+              onClick={() => onArchive(task, true)}
+              title="已截止无法作答？归档移出待交"
+              aria-label="归档已截止作业"
+            >
+              <Archive />
+            </button>
+          ) : null}
           <button
             type="button"
             className="task-row-action"
@@ -417,7 +458,10 @@ export function Tasks({
     { value: 'review', label: '待审核', count: counts.review },
     { value: 'submitted', label: '已提交', count: counts.submitted },
     { value: 'reviewed', label: '已批阅', count: counts.reviewed },
-    { value: 'done', label: '已完成', count: counts.done }
+    { value: 'done', label: '已完成', count: counts.done },
+    ...(counts.archived > 0 || status === 'archived'
+      ? [{ value: 'archived' as const, label: '已截止归档', count: counts.archived }]
+      : [])
   ]
 
   const lastCompleteSyncAt =
@@ -875,6 +919,7 @@ export function Tasks({
                     group.bucket === 'review' ? 'review-group' : '',
                     group.bucket === 'overdue' ? 'overdue-group' : '',
                     group.bucket === 'done' ? 'done-group' : '',
+                    group.bucket === 'archived' ? 'archived-group' : '',
                     ['today', 'soon', 'upcoming'].includes(group.bucket) ? 'open-group' : ''
                   ]
                     .filter(Boolean)
