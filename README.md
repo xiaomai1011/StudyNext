@@ -72,6 +72,8 @@ StudyNext 是**非官方的第三方客户端**，不是学习通官方应用，
 
 ## 界面预览
 
+以下截图使用 StudyNext `v0.5.0` 的演示数据。
+
 <p align="center">
   <img src="docs/screenshots/v0.5/today-light.png" alt="StudyNext 今天工作台（浅色）" width="100%">
 </p>
@@ -80,22 +82,28 @@ StudyNext 是**非官方的第三方客户端**，不是学习通官方应用，
 | ------------------------------------------------------------ | ------------------------------------------------------------ |
 | ![课程空间（浅色）](docs/screenshots/v0.5/courses-light.png) | ![作业工作台（浅色）](docs/screenshots/v0.5/tasks-light.png) |
 
-| 作业暂存与审核详情                                                         | 设置与数据边界                                            |
-| -------------------------------------------------------------------------- | --------------------------------------------------------- |
-| ![作业暂存与审核详情](docs/screenshots/v0.5/studio-task-detail-review.png) | ![设置（浅色）](docs/screenshots/v0.5/settings-light.png) |
+| 作业草稿与附件暂存入口                                                          | 已批阅作业与教师批语                                                         |
+| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| ![作业草稿与附件暂存入口](docs/screenshots/v0.5/studio-task-detail-staging.png) | ![已批阅作业与教师批语](docs/screenshots/v0.5/studio-task-detail-review.png) |
 
-| 今天（深色）                                                | 课程空间（深色）                                            |
-| ----------------------------------------------------------- | ----------------------------------------------------------- |
-| ![今天工作台（深色）](docs/screenshots/v0.5/today-dark.png) | ![课程空间（深色）](docs/screenshots/v0.5/courses-dark.png) |
+| 本周课表（深色）                                          | 课程空间（深色）                                            |
+| --------------------------------------------------------- | ----------------------------------------------------------- |
+| ![本周课表（深色）](docs/screenshots/v0.5/today-dark.png) | ![课程空间（深色）](docs/screenshots/v0.5/courses-dark.png) |
 
-更多浅色、深色与 125% / 150% 缩放截图见 [docs/screenshots/v0.5](docs/screenshots/v0.5)。
+![数据与关于中的个人备份、脱敏诊断和版本更新检查](docs/screenshots/v0.5/settings-light.png)
+
+- 125% 缩放 · [浅色](docs/screenshots/v0.5/v050-4ec1-zoom-125-light.png) · [深色](docs/screenshots/v0.5/v050-4ec1-zoom-125-dark.png)
+- 135% 缩放 · [浅色](docs/screenshots/v0.5/settings-zoom-135-light.png) · [深色](docs/screenshots/v0.5/settings-zoom-135-dark.png)
+
+[查看完整截图集](docs/screenshots/v0.5)，包括考试安排、作业状态和深色设置。
 
 ## 下载与安装
 
-面向 **Windows 10 / 11 x64** 用户。前往 [GitHub Releases](https://github.com/xiaomai1011/StudyNext/releases) 下载最新安装包：
+**Windows 10 / 11 x64** · [下载 StudyNext v0.5.0 安装包](https://github.com/xiaomai1011/StudyNext/releases/download/v0.5.0/StudyNext-Setup-0.5.0.exe)
 
-- 安装包文件：`StudyNext-Setup-0.5.0.exe`（在 [最新 Release 页面](https://github.com/xiaomai1011/StudyNext/releases/latest) 的 Assets 中下载）。
-- 发布页同时提供 `SHA256` 校验和与 `release-manifest.json`，下载后可先核对再安装。
+下载后双击 `StudyNext-Setup-0.5.0.exe`，按向导安装。安装程序会创建桌面和开始菜单快捷方式。
+
+[GitHub Releases](https://github.com/xiaomai1011/StudyNext/releases/latest) 提供最新版本、发布说明、SHA256 校验和与 `release-manifest.json`。
 
 ### 关于 Windows SmartScreen 提示
 

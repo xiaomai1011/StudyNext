@@ -221,14 +221,14 @@ Renderer 触发
 - 路由映射：`dashboard`/`calendar` → Dashboard/Calendar；`courses`/`study`/`materials` → CourseWorkspace；`tasks`/`records`/`exams` → Tasks；`notices` → Notices；`settings` → Settings。
 - 跨页状态集中在 `App.tsx`，页面通过 props 传递；不引入大型状态管理库。
 - 组件：`CommandPalette`（Ctrl+K）、`TaskDetail`、`TaskEditor`、`DownloadQueue`、`LoginDialog`、`Modal`、`ToastStack`、`PdfPreviewModal`（blob URL + CSP `frame-src blob:` 隔离只读预览）、`QuickStartGuide`（5 步动画引导）。
-- 设计 token 在 `src/renderer/src/ui/studio.css`；支持浅色/深色、100%/125%/150% 缩放与 `prefers-reduced-motion`。
+- 设计 token 在 `src/renderer/src/ui/studio.css`；支持浅色/深色、75%–135% 界面缩放与 `prefers-reduced-motion`。
 - 日期展示统一使用本机时区；渲染路径不做隐式日期解析。
 
 ## 11. 测试策略
 
 - **单元测试**：Vitest，覆盖纯函数、SQLite schema/迁移、提醒调度与重试、导入、安全、同步状态、IPC 校验。
 - **E2E**：Playwright 启动真实 Electron，覆盖导航、视图渲染、任务 CRUD、资料工作流、Portal 安全、账号切换、提醒与响应式。
-- **截图**：`views.spec.ts` 在浅色/深色与不同缩放下截取主要视图；截图前等待 `page-in` 动画（≥300ms）。
+- **截图**：`views.spec.ts` 截取浅色与深色主题的主要视图，缩放回归截图写入 Playwright 测试输出目录。截图前等待 `page-in` 动画（≥300ms）。
 - **测试隔离**：E2E 使用工作区内临时 `STUDYNEXT_DATA_DIR`，不触碰真实 `%LOCALAPPDATA%`；测试结束清理进程与目录。
 - **真实账号验收**：由用户本人在真实环境执行；Mock/单测通过不等于真实平台通过。
 

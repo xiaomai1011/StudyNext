@@ -7,7 +7,7 @@
 - 日期：2026-12-03。
 - 分支：`v0.4.0-development`。
 - 版本：`package.json` 为 `0.5.0`。
-- 工作区：远程 `origin/v0.4.0-development` 基线已推进至 `0ee749f`（含 `e0c0915` 流式同步/作业工作台/UX 改版与 `0ee749f` 5 步动画《快速开始》/逾期归档/静默后台 E2E 模式）；2026-12-03 本轮交付涵盖应用内只读 PDF 预览、个人数据备份/合并、手动 GitHub Release 更新检查，以及三条工程线（0 警告 ESLint + CI E2E 冒烟、4 大模块拆分与死 CSS 清理）。
+- 发布：Windows x64 安装包、SHA256 校验和与发布清单见 [GitHub Release v0.5.0](https://github.com/xiaomai1011/StudyNext/releases/tag/v0.5.0)。
 - 产品方向：Studio 三顶层标签“今天/课程/作业”、一站式课程空间、Dashboard 聚合、自由 UI 缩放 + Obsidian/Slate + Cobalt Blue、Portal 官方作答、本地草稿与一键暂存工作台、严格只读学习通 Web Session / cookie-only 协议兼容、AI 解题已彻底下线。
 
 ## 2. 已完成能力
@@ -34,7 +34,7 @@
 
 1. 真实 Windows 安装体验验收：双击已通过校验的 `StudyNext-Setup-0.5.0.exe` 完成真实覆盖安装/卸载、系统通知（含 `ms-settings:notifications` 跳转）与 Task Scheduler 定时触发验收。
 2. 真实学习通账号写操作与异常流验收：对一项处于开放期的真实作业执行一次人工最终提交与成绩/批语回读、真实大分页资料页、会话过期/安全验证恢复。
-3. 安装包签名、自动更新与正式发布流程。
+3. 安装包签名与自动更新。
 4. 学习通页面解析随平台改版维护；多教师合班课表展示与大分页资料持续完善。
 
 ## 4. 最近验证记录

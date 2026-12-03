@@ -1,5 +1,5 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import {
   test,
   expect,
@@ -11,7 +11,6 @@ import {
 const ROOT = process.cwd()
 const DATA_DIR = mkdtempSync(join(ROOT, '.tmp-e2e-4e-c1-supp-'))
 const DB_PATH = join(DATA_DIR, 'workspaces', 'local.sqlite')
-const SCREENSHOTS = join(ROOT, 'docs', 'screenshots', 'v0.5')
 let app: ElectronApplication
 let page: Page
 
@@ -90,6 +89,7 @@ async function captureWindow(path: string): Promise<void> {
     const image = await win.webContents.capturePage()
     return image.toPNG().toString('base64')
   })
+  mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, Buffer.from(encoded, 'base64'))
 }
 
@@ -291,6 +291,7 @@ test.afterAll(async () => {
 })
 
 test('真实 125%/150% 缩放：布局、active 可见性和 Light/Dark 截图', async () => {
+  const testInfo = test.info()
   await setTheme('light')
   await setContentSize(1280, 900)
   await openSettings()
@@ -314,7 +315,7 @@ test('真实 125%/150% 缩放：布局、active 可见性和 Light/Dark 截图',
   expect(metrics125.dpr).toBeCloseTo(baseDpr * 1.25, 2)
   expect(await activeNavOverflow()).toBeLessThanOrEqual(1)
   await waitForScrollSettled()
-  await captureWindow(join(SCREENSHOTS, 'v050-4ec1-zoom-125-light.png'))
+  await captureWindow(testInfo.outputPath('settings-zoom-125-light.png'))
 
   await setTheme('dark')
   await page
@@ -324,7 +325,7 @@ test('真实 125%/150% 缩放：布局、active 可见性和 Light/Dark 截图',
   await expectActive('数据与关于')
   expect(await activeNavOverflow()).toBeLessThanOrEqual(1)
   await waitForScrollSettled()
-  await captureWindow(join(SCREENSHOTS, 'v050-4ec1-zoom-125-dark.png'))
+  await captureWindow(testInfo.outputPath('settings-zoom-125-dark.png'))
 
   await setContentSizeAndZoom(1350, 900, 1.5)
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(900)
@@ -376,7 +377,7 @@ test('真实 125%/150% 缩放：布局、active 可见性和 Light/Dark 截图',
   expect(metrics150.mainScrollWidth).toBeLessThanOrEqual(metrics150.mainClientWidth!)
   expect(await activeNavOverflow()).toBeLessThanOrEqual(1)
   await waitForScrollSettled()
-  await captureWindow(join(SCREENSHOTS, 'v050-4ec1-zoom-150-dark.png'))
+  await captureWindow(testInfo.outputPath('settings-zoom-150-dark.png'))
 
   await setTheme('light')
   await page
@@ -386,7 +387,7 @@ test('真实 125%/150% 缩放：布局、active 可见性和 Light/Dark 截图',
   await expectActive('数据与关于')
   expect(await activeNavOverflow()).toBeLessThanOrEqual(1)
   await waitForScrollSettled()
-  await captureWindow(join(SCREENSHOTS, 'v050-4ec1-zoom-150-light.png'))
+  await captureWindow(testInfo.outputPath('settings-zoom-150-light.png'))
 
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1)
