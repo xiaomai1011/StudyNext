@@ -6,64 +6,144 @@
 
 **学习通深度集成的桌面学习工作台**
 
-课程、作业、DDL、资料与提醒，在一个窗口里完成。
+课程、课表、作业、笔记、资料与 DDL 提醒，在一个本地优先的桌面窗口里完成。
 
-[![License: MIT](https://img.shields.io/github/license/xiaomai1011/StudyNext?color=4f7cff)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/xiaomai1011/StudyNext?include_prereleases&color=2563eb)](https://github.com/xiaomai1011/StudyNext/releases)
+[![CI](https://github.com/xiaomai1011/StudyNext/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaomai1011/StudyNext/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg)](LICENSE)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![Electron](https://img.shields.io/badge/Electron-45.3-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite-003B57?logo=sqlite&logoColor=white)
 
-[产品概览](#-产品概览) · [核心功能](#-核心功能) · [界面](#-界面) · [快速开始](#-快速开始) · [安全边界](#-安全与数据边界) · [文档](#-文档导航)
+[核心亮点](#核心亮点) · [界面预览](#界面预览) · [下载与安装](#下载与安装) · [安全与数据边界](#安全与数据边界) · [本地开发](#本地开发) · [文档导航](#文档导航)
 
 </div>
 
 ---
 
-## 产品概览
+## 关于 StudyNext
 
-StudyNext 是一个面向 Windows 的学习通桌面客户端。它把分散在课程页、作业页、资料页和通知页里的信息整理到一个本地优先的工作台里，让你不用在多个浏览器标签之间来回切换。
+**StudyNext `v0.5.0` 发布版**面向需要在 Windows 上高频使用学习通（Chaoxing）的学生。它把分散在课程页、作业页、资料页和通知页里的信息整理进一个本地优先的桌面工作台，让你不用在多个浏览器标签之间来回切换。
 
-它不是学习通官方客户端，也不是学习通网页的简单包装器。课程与作业数据通过**用户本人已经登录的学习通 Web Session**只读同步；作业编辑、附件上传、草稿保存和提交仍然在隔离的官方页面内由用户本人完成。
+StudyNext 是**非官方的第三方客户端**，不是学习通官方应用，也不是学习通网页的简单包装器。课程与作业数据通过**你本人已登录的学习通 Web Session** 只读同步；作业编辑、附件上传、草稿保存和最终提交仍然在隔离的官方页面内由你本人完成。
 
-> **当前版本：`v0.5.0`（开发基线）**
-> 产品边界、实现状态和真实能力以 [AGENTS.md](AGENTS.md)、[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/STATUS.md](docs/STATUS.md) 为准。
+- **它是什么**：本地优先的课程、课表、作业、资料、笔记与 DDL 提醒工作台。
+- **它不是什么**：不替代学习通官方 App，不提供自动刷课、自动签到、自动考试、验证码绕过或监考绕过，也不包含 AI 解题功能。
+- **数据从哪里来**：你本人登录后的学习通 Web Session 只读同步；账号密码仅在你主动勾选保存时经 Windows DPAPI 本地加密存储，绝不上传第三方，也不写入日志或导出文件。
+- **作业最终提交在哪里**：始终在隔离的官方作答页内由你本人点击「提交」；StudyNext 只做本地草稿准备与一键暂存填报。
 
-## 核心功能
+## 核心亮点
 
-| 模块               | 能做什么                                                                                                                                                                                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **今天**           | 今日课程、待交作业、待审核、近期截止、待复习笔记和通知聚合在一页；周/日/月/时间轴课表视图；顶部显示学习通连接状态、最近同步时间和自动刷新状态；首启 5 步实景动画《快速开始》导览可随时从账号菜单、`Ctrl+K` 或设置页重新打开。                    |
-| **课程**           | “课程 → 章节 → 小节 → 学习点”浏览进度；章节筛选、课程内搜索、未完成任务优先排序；资料按教学班合并去重；内置课程 Markdown 学习笔记、交互式复习清单与 `.md` 导出。                                                                                 |
-| **作业**           | 平台六态（未提交/已提交/待审核/已批阅/已完成/未知）与本地状态分离；截止规划、提醒规则、成绩与教师批语、附件下载；提交后按课程自动重新同步；同步/探测自动识别已截止关闭，逾期未交平台作业可手动归档到“已截止归档”并随时恢复（绝不伪造完成状态）。 |
-| **资料与下载**     | Portal 会话流式下载，支持进度、取消、重试和再次下载；下载记录与本地文件校验持久化在 SQLite；PDF 支持应用内隔离只读预览（主进程匿名拉取 + 官方域白名单 + 逐跳重定向校验 + 40 MB 上限），图片与文本同样可应用内预览。                              |
-| **作业暂存工作台** | 探测官方作答页题型与模板，本地草稿和附件先在本机准备，再一键填报暂存到学习通官方页面，由用户本人人工点击“提交”；不自动提交、不绕过平台流程。                                                                                                     |
-| **学习通集成**     | `WebContentsView` 持久分区承载官方页面；课程、作业、考试、章节、通知、资料和课表通过页面解析读取；不向远程页面注入 preload。                                                                                                                     |
-| **多账号与提醒**   | 账号凭据使用 Windows DPAPI（Electron `safeStorage`）加密保存；每个学习通账号使用独立 SQLite 工作区；DDL 提醒支持进程内调度和 Windows Task Scheduler 无头检查。                                                                                   |
-| **数据备份与迁移** | 一键导出 `studynext-backup-v1` JSON（学习笔记、手动任务、已归档状态与调休偏好，绝不含密码、Cookie、Token 与学号），导入时按 ID 非破坏合并，重复项跳过并给出汇总。                                                                                |
-| **版本更新检查**   | 设置页手动查询 GitHub Releases 最新公开版本，只读比较语义化版本并展示发布说明预览；不会后台下载或自动安装。                                                                                                                                      |
-| **导入与搜索**     | CSV/ICS/JSON 学习快照手动导入；浅色/深色主题、75%–135% 自由缩放、`Ctrl+K` 命令面板与全局搜索。                                                                                                                                                   |
+### 今天工作台与课表
 
-## 界面
+- **一页聚合**：今日课程、待交作业、待审核、近期截止、待复习笔记与通知集中在「今天」工作台，打开应用即可知道今天要做什么。
+- **四种课表视图**：周 / 日 / 月 / 时间轴自由切换，支持分段单双周、放假停课与调休补课规则，并可导出 RFC 5545 `.ics` 到系统日历。
+- **首启导览**：新用户跟随 5 步实景动画《快速开始》了解同步、课程空间、作业暂存与快捷键，之后可随时从账号菜单、`Ctrl+K` 或设置页重新打开。
+
+### 一站式课程空间
+
+- **课程 → 章节 → 小节 → 学习点**：逐层浏览课程进度，支持章节筛选、课程内搜索与未完成任务优先排序；无任务点的课程如实标注，不虚构 100% 完成。
+- **资料与下载**：多级文件夹递归读取、跨目录搜索、按当前可见资料一键批量限流下载；本地文件核验、失败原因分类留痕，并支持应用内隔离只读 PDF 预览（主进程匿名拉取 + 官方域白名单 + 逐跳重定向校验 + 40 MB 上限）。
+- **学习笔记**：双栏 Markdown 笔记、交互式复习清单、待复习 / 已掌握状态、章节 / 作业 / 考试双向关联，以及原生 `.md` 导出。
+- **课堂活动与成绩**：只读课堂活动监测（绝不代签到），以及 PC `stat2-ans` 成绩权重与学情统计面板（平时分、总评、出勤率、作业均分与任务点排名）。
+
+### 作业工作流与暂存工作台
+
+- **状态严格分离**：平台六态（未提交 / 已提交 / 待审核 / 已批阅 / 已完成 / 未知）与本地完成状态互不覆盖，逾期状态也不会篡改平台真实状态。
+- **作业暂存工作台**：自动探测官方作答页题型与模板，先在本机准备学习笔记草稿与附件，再一键填报暂存到官方页面；最终「提交」始终由你本人在隔离的官方页中点击。
+- **诚实的截止处理**：同步与探测自动识别已截止关闭（`submission_closed`）；逾期未交的平台作业可手动归档到「已截止归档」并随时恢复，绝不伪造完成状态。
+- **记录与复盘**：截止规划、提醒规则、成绩与教师批语、附件下载，以及提交后按课程自动重新同步。
+
+### 多账号隔离与 Windows DDL 提醒
+
+- **凭据与工作区隔离**：账号凭据经 Windows DPAPI（Electron `safeStorage`）加密保存，每个平台 UID 使用独立 SQLite 工作区。
+- **双重提醒调度**：应用内调度 + Windows 任务计划程序无头检查（`--check-reminders`），即使主窗口没有打开也能检查到期 DDL。
+- **通知直达**：点击通知通过 `studynext://task/<id>` 打开对应任务，进程退出后也可冷启动激活。
+- **诚实说明**：后台提醒依赖安装时成功注册计划任务并允许系统通知，并非无条件常驻服务；设置页会显示任务注册、下一次检查与错误状态。
+
+### 数据迁移、诊断与日常效率
+
+- **个人数据备份**：`studynext-backup-v1` JSON 一键导出，覆盖学习笔记、手动任务、归档状态与调休偏好；导入时按稳定 ID 非破坏合并，绝不含密码、Cookie、Token 或学号。
+- **脱敏诊断**：设置页导出零自由文本、固定错误码的诊断包，不包含课程名、任务标题、学号或本机路径。
+- **手动更新检查**：设置页只读查询 GitHub Releases 最新公开版本，进行语义化版本比较并展示发布说明预览；不会后台下载或自动安装。
+- **导入与效率**：CSV / ICS / JSON 学习快照手动导入；浅色 / 深色主题、75%–135% 自由缩放与 `Ctrl+K` 全局命令面板。
+
+## 界面预览
 
 <p align="center">
-  <img src="docs/screenshots/v0.5/today-light.png" alt="StudyNext 今天视图" width="100%">
+  <img src="docs/screenshots/v0.5/today-light.png" alt="StudyNext 今天工作台（浅色）" width="100%">
 </p>
 
-| 课程                                             | 作业                                           |
-| ------------------------------------------------ | ---------------------------------------------- |
-| ![课程](docs/screenshots/v0.5/courses-light.png) | ![作业](docs/screenshots/v0.5/tasks-light.png) |
+| 课程空间                                                     | 作业工作台                                                   |
+| ------------------------------------------------------------ | ------------------------------------------------------------ |
+| ![课程空间（浅色）](docs/screenshots/v0.5/courses-light.png) | ![作业工作台（浅色）](docs/screenshots/v0.5/tasks-light.png) |
 
-| 设置                                              | 待审核与任务详情                                                 |
-| ------------------------------------------------- | ---------------------------------------------------------------- |
-| ![设置](docs/screenshots/v0.5/settings-light.png) | ![任务详情](docs/screenshots/v0.5/studio-task-detail-review.png) |
+| 作业暂存与审核详情                                                         | 设置与数据边界                                            |
+| -------------------------------------------------------------------------- | --------------------------------------------------------- |
+| ![作业暂存与审核详情](docs/screenshots/v0.5/studio-task-detail-review.png) | ![设置（浅色）](docs/screenshots/v0.5/settings-light.png) |
 
-更多浅色、深色和缩放截图见 [docs/screenshots/v0.5](docs/screenshots/v0.5)。
+| 今天（深色）                                                | 课程空间（深色）                                            |
+| ----------------------------------------------------------- | ----------------------------------------------------------- |
+| ![今天工作台（深色）](docs/screenshots/v0.5/today-dark.png) | ![课程空间（深色）](docs/screenshots/v0.5/courses-dark.png) |
 
-## 快速开始
+更多浅色、深色与 125% / 150% 缩放截图见 [docs/screenshots/v0.5](docs/screenshots/v0.5)。
 
-要求 **Windows 10/11**、**Node.js 22+**、**npm 10+**。
+## 下载与安装
+
+面向 **Windows 10 / 11 x64** 用户。前往 [GitHub Releases](https://github.com/xiaomai1011/StudyNext/releases) 下载最新安装包：
+
+- 安装包文件：`StudyNext-Setup-0.5.0.exe`（在 [最新 Release 页面](https://github.com/xiaomai1011/StudyNext/releases/latest) 的 Assets 中下载）。
+- 发布页同时提供 `SHA256` 校验和与 `release-manifest.json`，下载后可先核对再安装。
+
+### 关于 Windows SmartScreen 提示
+
+StudyNext 是开源项目自建安装包，暂未购买商业代码签名证书。首次运行若出现「Windows 已保护你的电脑」：
+
+1. 先在 Release 页核对安装包的 `SHA256` 校验和；
+2. 确认一致后，点击「更多信息」→「仍要运行」。
+
+### 首次使用 3 步
+
+1. **安装**：运行 `StudyNext-Setup-0.5.0.exe`，默认用户级安装，无需管理员权限。
+2. **连接学习通**：打开应用，可按 5 步动画《快速开始》了解核心功能；点击「连接学习通」，在隔离的官方页面内登录你本人的账号。
+3. **开始使用**：应用自动同步课程、课表与作业；可在「设置 → DDL 提醒」确认通知权限与系统提醒状态。
+
+### 升级、卸载与数据备份
+
+- 数据保存在本机 `%LOCALAPPDATA%\StudyNext`，每个账号使用独立 SQLite 工作区。
+- 覆盖升级与卸载**不会删除**个人数据。
+- 换机或重装前，在「设置 → 数据与关于 → 个人数据备份与迁移」导出 `.json`，再到新设备「导入并合并」。
+- 设置页提供「检查新版本」手动查询 GitHub Releases，不会自动静默下载或安装更新。
+
+## 安全与数据边界
+
+- **隔离的官方页面**：学习通页面只运行在独立的 `WebContentsView` 中，所有 URL 进入 Portal 前后都经过官方域白名单校验；不向远程页面注入 preload，也不开启 `nodeIntegration`。
+- **沙箱化渲染器**：React 渲染器不接触 Node.js、SQLite、文件系统或通用 IPC，只通过 preload 暴露的最小类型化 API 工作。
+- **凭据最小暴露**：账号密码只在主进程与官方登录页之间传递，经 Windows DPAPI（Electron `safeStorage`）加密保存；每个平台 UID 使用独立 SQLite 工作区。
+- **零敏感日志与导出**：账号、密码、Cookie、Token、完整敏感 URL 不写入日志、源码、测试快照或导出文件；个人备份与诊断包均排除这些字段。
+- **严格只读同步**：课程、作业、考试、章节、通知、资料、课表与课堂活动均只读读取；不自动刷课、不伪造学习记录、不自动签到、不自动考试，也不绕过验证码、MFA 或监考。
+- **最终提交留在官方页**：作业编辑、附件上传、草稿保存与最终提交都在隔离官方页由用户本人完成；暂存工作台只负责本地准备与一键填报。
+- **AI 解题已移除**：产品不再提供 AI 解题入口；旧数据库中的 `questions` / `ai_config` 仅做只读迁移兼容。
+
+## 已知限制与透明说明
+
+- 目前仅支持 **Windows 10 / 11 x64**。
+- 安装包暂未购买商业代码签名证书，可能出现 SmartScreen 提示；更新采用手动检查 + 下载安装，不提供自动静默更新。
+- Windows 任务计划程序提醒需要安装时成功注册任务，并允许系统通知；若权限或计划任务被禁用，提醒可能不触发，设置页会显示状态与错误。
+- 学习通页面解析依赖平台 DOM / HTML，平台改版可能导致部分字段失败；应用会展示部分成功、读取不完整或失败原因，不会把失败描述为成功。
+- 真实 Windows 安装、覆盖升级、卸载与真实学习通账号的完整写操作流程仍在持续验收；当前状态与剩余项以 [docs/STATUS.md](docs/STATUS.md) 和 [docs/ISSUES.md](docs/ISSUES.md) 为准。
+
+## 本地开发
+
+### 环境要求
+
+- Windows 10 / 11
+- Node.js 22+
+- npm 10+
+
+### 快速开始
 
 ```powershell
 git clone https://github.com/xiaomai1011/StudyNext.git
@@ -72,83 +152,50 @@ npm install
 npm run dev
 ```
 
-常用命令：
+### 常用命令
 
-```powershell
-npm run typecheck    # 主进程 + 渲染进程类型检查
-npm run lint         # ESLint 9 flat config，--max-warnings=0
-npm test             # Vitest 单元测试
-npm run test:e2e     # 构建后运行 Playwright Electron E2E
-npm run build        # 类型检查 + 生产构建
-npm run build:win    # 构建 Windows NSIS 安装包到 release/
-npm run verify:release
-npm run format:check
-```
+| 命令                     | 说明                                     |
+| ------------------------ | ---------------------------------------- |
+| `npm run typecheck`      | 主进程 + 渲染进程类型检查                |
+| `npm run lint`           | ESLint 9 flat config，`--max-warnings=0` |
+| `npm test`               | Vitest 单元测试                          |
+| `npm run test:e2e`       | 构建后运行 Playwright Electron E2E       |
+| `npm run build`          | 类型检查 + 生产构建                      |
+| `npm run build:win`      | 构建 Windows NSIS 安装包到 `release/`    |
+| `npm run verify:release` | 校验安装包、blockmap 与 release manifest |
+| `npm run format:check`   | 全仓 Prettier 检查                       |
 
-静默后台 E2E：设置 `STUDYNEXT_TEST_BACKGROUND=1`（以及清除 `ELECTRON_RUN_AS_NODE`）后，Playwright 启动的 Electron 窗口以 0 不透明度、鼠标穿透、跳过任务栏且不抢焦点的方式运行——既不弹窗也不拦截前台点击，又能正常推进渲染帧，使平滑滚动与动画相关断言可稳定复现。
+静默后台 E2E：清除 `ELECTRON_RUN_AS_NODE` 并设置 `STUDYNEXT_TEST_BACKGROUND=1`，Playwright 启动的 Electron 窗口会以 0 不透明度、鼠标穿透、跳过任务栏且不抢焦点的方式运行，既不弹窗也不拦截前台点击，同时正常推进渲染帧，便于稳定复现平滑滚动与动画断言。
 
-### 构建 Windows 安装包
+当前测试基线、最新验证日期与安装包校验值分别见 [docs/TESTING.md](docs/TESTING.md)、[docs/STATUS.md](docs/STATUS.md) 和 [GitHub Releases](https://github.com/xiaomai1011/StudyNext/releases)；README 不硬编码易过期的测试数量与安装包哈希。
 
-```powershell
-npm run build:win
-```
-
-构建产物位于 `release/`，其中包括 `StudyNext-Setup-<version>.exe` 和 `win-unpacked/`。安装包当前未签名；运行 `npm run verify:release` 可校验安装包、blockmap 和 manifest 的大小与哈希。
-
-如果当前环境设置了 `ELECTRON_RUN_AS_NODE=1`，启动 GUI 或 E2E 前必须清除。Playwright 需要：
-
-```text
---no-sandbox --disable-gpu --user-data-dir=<工作区内可写目录>
-```
-
-并设置 `STUDYNEXT_DATA_DIR` 指向同一目录，避免系统临时目录的 Chromium 锁权限问题。
-
-## 安全与数据边界
-
-- 远程页面只能在隔离的 `WebContentsView` 中打开，所有 URL 进入 Portal 前后都要经过白名单校验。
-- 渲染器不直接访问学习通接口，不持有登录态，不接触 Node.js、SQLite 或通用 IPC。
-- 账号、密码、Cookie、Token、完整敏感 URL 不写入日志、源码、测试快照或导出文件。
-- 账号凭据通过 Electron `safeStorage`（Windows DPAPI）加密保存；每个账号使用独立 SQLite 工作区。
-- 学习通接入基于用户本人 Web Session，不代表获得学习通官方 OAuth 或机构 API 授权。
-- 不做自动刷课、伪造学习记录、自动考试、验证码绕过、MFA 绕过、反爬规避或监考绕过。
-- AI 解题功能已从产品中移除；旧数据库中的 `questions`/`ai_config` 仅做只读迁移兼容。
-
-## 技术架构
+### 技术栈
 
 | 层       | 技术                                                                                 |
 | -------- | ------------------------------------------------------------------------------------ |
 | 桌面框架 | Electron 45.3.0                                                                      |
-| 构建     | electron-vite 6、Vite 8                                                              |
-| UI       | React 19、原生模块化 CSS 与自定义 design tokens（lightningcss 压缩）                 |
+| 构建     | electron-vite 6 / Vite 8                                                             |
+| UI       | React 19 + 原生模块化 CSS + lightningcss                                             |
 | 语言     | TypeScript 5.9（`strict`、`noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`） |
 | 数据     | Electron 内置 `node:sqlite`（`DatabaseSync`），不引入原生模块                        |
 | 进程边界 | main / preload（`contextBridge`）/ sandboxed renderer / 官方网页视图                 |
 | 测试     | Vitest 单元测试、Playwright Electron E2E                                             |
 | 打包     | electron-builder（Windows NSIS）                                                     |
 
-应用分为四层：Electron 主进程负责窗口、SQLite、Portal、同步和系统提醒；preload 只暴露最小、类型化的 IPC API；React renderer 不接触 Node.js；学习通页面在隔离的 `WebContentsView` 中运行。详细架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
-
-## 项目结构
+### 项目结构
 
 ```text
-src/main/        主进程：窗口、托盘、SQLite、IPC、Portal、同步、通知
-src/preload/     contextBridge 暴露的最小类型化 API
-src/renderer/    React 渲染器：今天 / 课程 / 作业三顶层工作区
+src/main/        主进程：窗口、托盘、SQLite、Portal、同步、下载、通知与计划任务
+src/preload/     contextBridge 暴露的最小类型化 IPC API
+src/renderer/    React 渲染器：今天 / 课程 / 作业三个顶层工作区
 src/shared/      领域类型、IPC 合约、纯函数与共享常量
 tests/unit/      Vitest 单元测试
 tests/e2e/       Playwright Electron E2E
 docs/            架构、集成、测试、状态与设计文档
 build/           NSIS 安装脚本与图标
 scripts/         发布清单与校验脚本
+resources/       应用图标与托盘资源
 ```
-
-## 当前状态
-
-- 版本：`0.5.0`，当前开发分支 `v0.4.0-development`。
-- 最近本地验证：以 [docs/TESTING.md](docs/TESTING.md) 中带日期的基线为准（类型检查、单元测试、E2E 与构建结果）。
-- 安装包尚未签名，尚未接入自动更新；真实 Windows 安装/覆盖升级/卸载仍需在目标环境验收。
-- 学习通页面解析依赖 DOM/HTML，平台改版可能导致部分字段失败，解析器需要保持可观测和可回退。
-- 真实学习通账号的完整流程验收、复杂课表、资料分页和部分作业的未知字段仍需继续验证。
 
 ## 文档导航
 
@@ -158,9 +205,9 @@ scripts/         发布清单与校验脚本
 - [docs/CHAOXING_INTEGRATION.md](docs/CHAOXING_INTEGRATION.md)：学习通能力矩阵、协议与安全边界
 - [docs/WINDOWS_REMINDERS.md](docs/WINDOWS_REMINDERS.md)：系统级 DDL 提醒实现与限制
 - [docs/TESTING.md](docs/TESTING.md)：测试策略、命令与最近基线
+- [docs/STATUS.md](docs/STATUS.md)：当前发布状态、验证记录与待办
 - [docs/ISSUES.md](docs/ISSUES.md)：已知问题与工程教训
 - [docs/ROADMAP.md](docs/ROADMAP.md)：后续路线与验收原则
-- [docs/STATUS.md](docs/STATUS.md)：当前开发状态与待办
 - [docs/CHANGELOG.md](docs/CHANGELOG.md)：版本变更记录
 
 ## 免责声明

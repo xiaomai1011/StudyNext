@@ -4,6 +4,16 @@
 
 ## v0.5.0 — 2026-11-18
 
+### 应用内 PDF 预览、个人数据备份、更新检查与工程/架构收口（2026-12-03）
+
+- **应用内隔离只读 PDF 预览（`b5c8498`）**：新增 `materials:fetch-pdf-preview`，由主进程独立于登录 Portal、以匿名只读方式拉取字节流（官方域白名单 + 逐跳重定向校验 + 40 MB 上限 + `%PDF-` 魔数校验），渲染层通过 blob URL 在隔离 iframe 中只读展示；已登记的本机 PDF 经 `materials:read-local-pdf` 预览，不向第三方 CDN 暴露登录 Cookie。
+- **个人数据备份与迁移（`b5c8498`）**：新增 `studynext-backup-v1` JSON 导出与非破坏合并导入，覆盖学习笔记、手动任务、归档状态与可移植设置（主题、提醒偏移、调休规则、缩放等），严格排除密码、Cookie、Token、学号、学校与本机绝对路径；按稳定 ID 去重、重复项跳过并汇总，只读历史工作区禁止导入。
+- **手动 GitHub Release 更新检查（`b5c8498`）**：设置页经 `app:check-update` 只读查询最新公开 Release，进行语义化版本比较（正式版高于同号预发布版）并仅接受项目 Release 前缀链接；不后台下载、不自动安装。
+- **首启 5 步动画《快速开始》与逾期归档（`0ee749f`）**：新用户按同步、课程空间、作业暂存工作台与快捷键顺序上手；同步与探测自动识别已截止关闭（`submission_closed`），逾期未交平台作业可手动归档到「已截止归档」并随时恢复（保留 `status='todo'` 与 `platform_status_kind='not_submitted'`，绝不伪造完成状态）。
+- **静默后台 E2E 模式（`0ee749f`）**：设置 `STUDYNEXT_TEST_BACKGROUND=1` 后，Playwright 启动的 Electron 窗口以 0 不透明度、鼠标穿透、跳过任务栏且不抢焦点的方式运行，既不弹窗也不拦截前台点击，同时正常推进渲染帧，使平滑滚动与动画断言可稳定复现。
+- **工程与架构收口（`b5c8498`）**：`npm run lint` 固化为 `eslint src tests --max-warnings=0` 并清空全部 23 条警告；CI 增加后台静默 Playwright E2E 冒烟 job；完成 4 个单体拆分（`cookie-api.ts` 2,938→360 行、`homework-staging.ts` 2,308→967 行、`portal/service.ts` 3,185→1,915 行、`HomeworkSubmissionModal.tsx` 1,893→543 行）并清理可证明无效的死 CSS。
+- **验证（2026-12-03）**：`npm run format:check`、`npm run lint`（`--max-warnings=0`）、`npm run typecheck`、`npm test`（**76 文件 / 920 项通过**）、`npm run test:e2e`（**129/129 全部通过**）、`npm run build`、`npm run build:win`、`npm run verify:release`（12/12 校验全绿）与打包版 `StudyNext.exe` 冷启动验证全部通过。
+
 ### 作业提交工作台、今天页/任务详情 UX 改版与真号两轮验收修复（2026-12-02）
 
 - **本地草稿与一键暂存工作台（Homework Submission Workbench）**：新增主进程作业探测与暂存引擎（`src/main/portal/homework-staging.ts`）与渲染端交互工作台，支持自动探测学习通作答页题型/输入框、关联本地学习笔记草稿与附件、一键填充并暂存至官方页，最终提交按钮始终交由用户人工确认。
