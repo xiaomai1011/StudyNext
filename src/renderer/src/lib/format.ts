@@ -1,7 +1,8 @@
-import type { DueBucket } from '@shared/domain'
-import { isDueAtUnknown } from '@shared/domain'
-import type { TaskKind, TaskPriority } from '@shared/types'
+import { isDueAtUnknown, type DueBucket } from '@shared/domain'
+import type { CourseSession, Task, TaskKind, TaskPriority } from '@shared/types'
 import { TASK_KIND_LABEL, TASK_PRIORITY_LABEL } from '@shared/constants'
+import { parseTimeToMinutes } from '@shared/today-schedule'
+import { isTaskActionable } from '@shared/task-state'
 
 const dateTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
   month: 'short',
@@ -133,4 +134,45 @@ export function errorMessage(error: unknown): string {
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
+}
+
+const DAY_MS = 24 * 3_600_000
+
+export type DdlBurnTone = 'cool' | 'warm' | 'hot'
+
+export interface DdlBurnDown {
+  /** 剩余时间占 24 小时的比例，钳制在 0.04–1 之间。 */
+  ratio: number
+  tone: DdlBurnTone
+}
+
+/**
+ * 计算 24 小时内仍未完成任务的「燃尽」比例，用于行底 2px 发丝进度线。
+ * 已完成、已关闭作答、已归档、已提交/待审核/已批阅或截止时间无效的任务不返回。
+ */
+export function ddlBurnDown(task: Task, now: Date): DdlBurnDown | null {
+  if (!isTaskActionable(task) || isDueAtUnknown(task.dueAt)) return null
+  const remaining = Date.parse(task.dueAt) - now.getTime()
+  if (!Number.isFinite(remaining) || remaining < 0 || remaining > DAY_MS) return null
+  const ratio = remaining / DAY_MS
+  return {
+    ratio: clamp(ratio, 0.04, 1),
+    tone: ratio > 0.5 ? 'cool' : ratio >= 0.125 ? 'warm' : 'hot'
+  }
+}
+
+export type SessionClockState = 'ongoing' | 'ended' | 'upcoming'
+
+export function sessionClockState(session: CourseSession, nowMinutes: number): SessionClockState {
+  const start = parseTimeToMinutes(session.startTime)
+  const end = parseTimeToMinutes(session.endTime)
+  if (nowMinutes >= start && nowMinutes < end) return 'ongoing'
+  return nowMinutes >= end ? 'ended' : 'upcoming'
+}
+
+export function sessionProgressRatio(session: CourseSession, nowMinutes: number): number {
+  const start = parseTimeToMinutes(session.startTime)
+  const end = parseTimeToMinutes(session.endTime)
+  if (end <= start) return 0
+  return clamp((nowMinutes - start) / (end - start), 0, 1)
 }

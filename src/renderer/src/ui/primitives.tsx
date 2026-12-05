@@ -1,4 +1,5 @@
-import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from 'react'
+import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
+import type { DdlBurnDown } from '../lib/format'
 
 function classes(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(' ')
@@ -85,6 +86,32 @@ interface EmptyStateProps {
   action?: ReactNode
   compact?: boolean
   className?: string
+}
+
+export function TaskCheckMark() {
+  return (
+    <svg className="task-check-mark" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3.4 8.4 6.5 11.4 12.7 4.8" pathLength={1} />
+    </svg>
+  )
+}
+
+export function DdlBurnLine({ burn }: { burn: DdlBurnDown | null }) {
+  if (!burn) return null
+  const clamped = Math.max(0.06, Math.min(1, burn.ratio))
+  return (
+    <svg className={`ddl-ring is-${burn.tone}`} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle className="ddl-ring-track" cx="8" cy="8" r="5.5" />
+      <circle
+        className="ddl-ring-arc"
+        cx="8"
+        cy="8"
+        r="5.5"
+        pathLength={100}
+        style={{ '--ring-fill': `${Math.round(clamped * 100)}` } as CSSProperties}
+      />
+    </svg>
+  )
 }
 
 export function EmptyState({

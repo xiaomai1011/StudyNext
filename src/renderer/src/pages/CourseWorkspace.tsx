@@ -568,7 +568,10 @@ export function CourseWorkspace({
   }
 
   return (
-    <div className="studio-course-shell">
+    <div
+      className="studio-course-shell"
+      style={{ '--course-accent': activeCourse?.color || 'var(--ds-accent)' } as CSSProperties}
+    >
       <CourseRail
         courses={courses}
         chapters={chapters}
@@ -651,10 +654,7 @@ export function CourseWorkspace({
           </div>
         ) : (
           <>
-            <header
-              className="course-hero"
-              style={{ '--course-color': activeCourse.color } as CSSProperties}
-            >
+            <header className="course-hero">
               <div className="course-hero-main">
                 <div className="course-hero-title-row">
                   <span className="course-hero-swatch" aria-hidden="true" />

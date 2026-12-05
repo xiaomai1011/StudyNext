@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type CSSProperties, type JSX } from 'react'
+import { useEffect, useId, useMemo, useState, type CSSProperties, type JSX } from 'react'
+import { differenceInCalendarDays } from 'date-fns'
 import {
   AlertTriangle,
   Archive,
@@ -32,7 +33,13 @@ import type {
   Task,
   ThemeMode
 } from '@shared/types'
-import { dueBucket, formatRemainingCompact } from '@shared/domain'
+import {
+  addLocalDays,
+  dueBucket,
+  formatRemainingCompact,
+  isDueAtUnknown,
+  startOfLocalDay
+} from '@shared/domain'
 import { countMarkdownCheckboxes } from '@shared/markdown'
 import { selectDashboardReviewNotes, STUDY_NOTE_KIND_LABEL } from '@shared/notes'
 import { TASK_KIND_LABEL } from '@shared/constants'
@@ -62,6 +69,7 @@ import {
   buildDaySessions,
   findNextUpcomingClass,
   formatLocalDateKey,
+  getSessionsForDate,
   getUpcomingDashboardExams,
   prioritizeDashboardNotices,
   selectCoursesActiveAt
@@ -71,9 +79,10 @@ import {
   formatWeekParityBadge,
   type ScheduleAdjustment
 } from '@shared/schedule-rules'
-import { formatDateTime, relativeTime } from '../lib/format'
+import { useMinuteClock } from '../hooks/useMinuteClock'
+import { ddlBurnDown, formatDateTime, relativeTime, sessionProgressRatio } from '../lib/format'
 import type { BadgeTone } from '../ui/primitives'
-import { Badge, Button, EmptyState } from '../ui/primitives'
+import { Badge, Button, DdlBurnLine, EmptyState, TaskCheckMark } from '../ui/primitives'
 import { Calendar } from './Calendar'
 import { TodayActivitiesCard, type CourseActivityItem } from '../components/TodayActivitiesCard'
 import { QuickStartGuide } from '../components/QuickStartGuide'
@@ -115,6 +124,7 @@ interface DashboardProps {
 }
 
 const WEEKDAY_SHORT = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日']
+const DEFAULT_TOTAL_WEEKS = 16
 
 function platformTone(kind: Task['platformStatusKind']): BadgeTone {
   switch (kind) {
@@ -181,11 +191,16 @@ export function Dashboard({
   onOpenChaoxingHome,
   onNavigate
 }: DashboardProps): JSX.Element {
-  const [now, setNow] = useState(() => new Date())
+  const now = useMinuteClock()
+  const semesterTipId = useId()
+  const [semesterTipDismissed, setSemesterTipDismissed] = useState(false)
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 60_000)
-    return () => window.clearInterval(timer)
+    const dismissTip = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setSemesterTipDismissed(true)
+    }
+    window.addEventListener('keydown', dismissTip)
+    return () => window.removeEventListener('keydown', dismissTip)
   }, [])
 
   const courseById = useMemo(() => new Map(courses.map((course) => [course.id, course])), [courses])
@@ -204,7 +219,28 @@ export function Dashboard({
   const todayActiveCourses = useMemo(() => selectCoursesActiveAt(courses, now), [courses, now])
 
   const todayWeekday = now.getDay() === 0 ? 7 : now.getDay()
-  const currentWeek = getSemesterWindow(todayActiveCourses, now).currentWeek
+  const nowMinutes = now.getHours() * 60 + now.getMinutes()
+  const semesterWindow = useMemo(
+    () => getSemesterWindow(todayActiveCourses, now),
+    [todayActiveCourses, now]
+  )
+  const currentWeek = semesterWindow.currentWeek
+  const totalWeeks = Math.max(
+    Math.round(semesterWindow.maxWeek) || DEFAULT_TOTAL_WEEKS,
+    currentWeek ?? 1
+  )
+
+  const examWeekInfo = useMemo(() => {
+    let nextExamDays: number | null = null
+    for (const exam of exams) {
+      if (!exam.startAt) continue
+      const start = new Date(exam.startAt)
+      if (!Number.isFinite(start.getTime()) || start < now) continue
+      const days = differenceInCalendarDays(start, now)
+      if (nextExamDays === null || days < nextExamDays) nextExamDays = days
+    }
+    return { nextExamDays }
+  }, [exams, now])
 
   const todaySessions = useMemo(
     () => buildDaySessions(todayActiveCourses, tasks, now, now, scheduleAdjustments),
@@ -382,6 +418,32 @@ export function Dashboard({
       <CheckCircle2 size={18} />
     )
 
+  const tomorrow = startOfLocalDay(addLocalDays(now, 1))
+  const sereneClearHint = ((): string | null => {
+    if (
+      dataCondition !== 'success' &&
+      dataCondition !== 'not_connected' &&
+      dataCondition !== 'import'
+    ) {
+      return null
+    }
+    const hasDeadlineThroughToday = openCandidates.some(
+      (task) => !isDueAtUnknown(task.dueAt) && Date.parse(task.dueAt) < tomorrow.getTime()
+    )
+    if (hasDeadlineThroughToday) return null
+    const nextDdl = openTasks.find((task) => !isDueAtUnknown(task.dueAt))
+    if (nextDdl) return `下一项截止：${nextDdl.title} · ${formatDateTime(nextDdl.dueAt)}`
+    const firstClassTomorrow = getSessionsForDate(courses, tomorrow, scheduleAdjustments)[0]
+    if (firstClassTomorrow) {
+      const { course, session } = firstClassTomorrow
+      return `明天第一节：${session.startTime} · ${courseLabel(course)}${session.location ? ` · ${session.location}` : ''}`
+    }
+    const nextExam = upcomingExams.items.find((item) => item.bucket === 'upcoming')
+    return nextExam
+      ? `下一场考试：${nextExam.exam.title} · ${nextExam.countdownLabel}`
+      : '本地记录中暂无近期截止'
+  })()
+
   return (
     <div
       className={
@@ -396,6 +458,44 @@ export function Dashboard({
             <div className="today-date-line">
               <h1 className="page-title today-title">{dateHeading}</h1>
               {currentWeek ? <span className="today-week-pill">第 {currentWeek} 周</span> : null}
+              {currentWeek ? (
+                <div
+                  className={`semester-pulse${semesterTipDismissed ? ' is-tip-dismissed' : ''}`}
+                  role="group"
+                  tabIndex={0}
+                  aria-label="学期进度"
+                  aria-describedby={semesterTipId}
+                  onFocus={() => setSemesterTipDismissed(false)}
+                  onMouseEnter={() => setSemesterTipDismissed(false)}
+                >
+                  <span
+                    className="semester-pulse-bar"
+                    style={
+                      {
+                        '--semester-ratio': `${Math.min(100, Math.max(6, Math.round((currentWeek / totalWeeks) * 100)))}%`
+                      } as CSSProperties
+                    }
+                    aria-hidden="true"
+                  >
+                    <span className="semester-pulse-fill" />
+                  </span>
+                  <span className="semester-pulse-ratio" aria-hidden="true">
+                    {currentWeek}/{totalWeeks}
+                  </span>
+                  {examWeekInfo.nextExamDays !== null ? (
+                    <span className="semester-pulse-exam-dot" aria-hidden="true" />
+                  ) : null}
+                  <span className="semester-pulse-tip" id={semesterTipId} role="tooltip">
+                    第 {currentWeek} / {totalWeeks} 周
+                    {semesterWindow.maxWeek <= 0 ? '（预计）' : ''}
+                    {examWeekInfo.nextExamDays === null
+                      ? ' · 暂无近期考试'
+                      : examWeekInfo.nextExamDays === 0
+                        ? ' · 今天有考试'
+                        : ` · 距最近考试 ${examWeekInfo.nextExamDays} 天`}
+                  </span>
+                </div>
+              ) : null}
               {todayAdjustment ? (
                 <span
                   className={`today-week-pill today-adjustment-pill is-${todayAdjustment.kind}`}
@@ -574,8 +674,20 @@ export function Dashboard({
                     <button
                       key={session.id}
                       type="button"
-                      className={`today-ribbon-card is-${state}`}
-                      style={{ '--course-color': course.color } as CSSProperties}
+                      className={[
+                        'today-ribbon-card',
+                        `is-${state}`,
+                        state === 'live' ? 'is-ongoing' : '',
+                        state === 'done' ? 'is-ended' : ''
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      style={
+                        {
+                          '--course-color': course.color,
+                          '--session-progress': sessionProgressRatio(session, nowMinutes)
+                        } as CSSProperties
+                      }
                       onClick={() => onOpenCourse(course)}
                       title={identity.fullLabel}
                     >
@@ -608,6 +720,9 @@ export function Dashboard({
                           <span className="today-ribbon-pending">{pendingTaskCount} 项待交</span>
                         ) : null}
                       </span>
+                      {state === 'live' ? (
+                        <span className="session-progress" aria-hidden="true" />
+                      ) : null}
                     </button>
                   )
                 })}
@@ -633,7 +748,24 @@ export function Dashboard({
               </div>
 
               <div className="today-work-list">
-                {openTasks.length === 0 ? (
+                {sereneClearHint ? (
+                  <div className="today-clear-state today-clear-serene" role="status">
+                    <svg
+                      className="today-clear-crest"
+                      viewBox="0 0 48 48"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <circle className="today-clear-ring" cx="24" cy="24" r="19" />
+                      <path className="today-clear-tick" d="M15.2 24.8 21.4 30.8 33 17.8" />
+                    </svg>
+                    <div>
+                      <p className="today-clear-title">今日 DDL 已清空</p>
+                      <p className="today-clear-hint">{sereneClearHint}</p>
+                    </div>
+                  </div>
+                ) : null}
+                {openTasks.length === 0 && !sereneClearHint ? (
                   <div className={`today-clear-state tone-${syncBannerTone(dataCondition)}`}>
                     <EmptyState
                       compact
@@ -654,6 +786,7 @@ export function Dashboard({
                       dueMs > 0 &&
                       dueMs <= 6 * 3_600_000
                     const statusView = getTaskStatusView(task, now)
+                    const burn = ddlBurnDown(task, now)
                     const portalAction = getTaskPortalAction(task, course)
                     const showPortalAction = isPlatformTask(task) || portalAction.target !== null
                     const portalClass =
@@ -672,9 +805,10 @@ export function Dashboard({
                             type="button"
                             className="task-check"
                             aria-label="标记为完成"
+                            aria-pressed={false}
                             onClick={() => onToggleTask(task)}
                           >
-                            <CheckCircle2 />
+                            <TaskCheckMark />
                           </button>
                         ) : (
                           <span
@@ -709,6 +843,7 @@ export function Dashboard({
 
                         <div className="today-task-tail">
                           <span className={`studio-due-pill ${isUrgentToday ? 'urgent' : bucket}`}>
+                            <DdlBurnLine burn={burn} />
                             {formatRemainingCompact(task.dueAt, now)}
                           </span>
                           {!readOnly && onArchiveTask && canArchiveOverdueTask(task, now) ? (

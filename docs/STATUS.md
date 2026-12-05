@@ -29,6 +29,7 @@
 - 工程化、安全诊断与架构健康：GitHub Actions Windows CI、ESLint 9 flat config、打包版 Portal 关闭 `devTools`、设置页一键导出零自由文本固定错误码脱敏诊断包（`diagnostics:export`）、IPC 错误日志脱敏错误码、Playwright `global-teardown.ts` 与 `npm run clean:tmp`；`store.ts`（3,564→432 行）、`CourseWorkspace.tsx`（3,197→864 行）与 `App.tsx`（2,321→1,510 行，拆出 4 个 Hook 与 `TopbarMenus`）完成模块化；移除未使用的 Tailwind 并整合原生 CSS。
 - 2026-12-03 架构与卫生：`cookie-api.ts` 2,938→360 行（9 个无环子模块）、`homework-staging.ts` 2,308→967 行、`portal/service.ts` 3,185→1,915 行、`HomeworkSubmissionModal.tsx` 1,893→543 行；`src/` 与 `tests/` 的 23 条 ESLint 警告全部清零，`npm run lint` 固化为 `eslint src tests --max-warnings=0`；删除可证明为死代码/空规则/被完全覆盖的 CSS 块（`styles.css` −74 行、`settings.css` −28 行、`redesign.css` −9 行）；CI 增加后台静默 Playwright E2E 冒烟job（`STUDYNEXT_TEST_BACKGROUND=1`）。
 - Studio UI：三顶层标签、1440px 宽屏“今天”页（待交作业置顶、5 条通知、课表下方全宽双列课堂活动）、单屏精简 `TaskDetail`、命令面板、浅/深主题、自由缩放、单双周与防重叠时间轴/调休课表视图。
+- Studio 界面细节升级覆盖课程色联动、周课表高亮与当前时间线、学期刻度、作业到期时间线、统一筛选与优先任务卡、本地任务完成动效、悬浮同步进度和宽窗口命令预览，支持系统减少动态效果设置。
 
 ## 3. 当前未完成项
 

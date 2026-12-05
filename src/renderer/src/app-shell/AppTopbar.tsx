@@ -1,4 +1,12 @@
-import type { Dispatch, JSX, RefObject, SetStateAction } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type JSX,
+  type RefObject,
+  type SetStateAction
+} from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -127,6 +135,37 @@ export function AppTopbar({
           ? 'tasks'
           : null
 
+  const navRef = useRef<HTMLElement | null>(null)
+  const [slider, setSlider] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 0,
+    width: 0,
+    ready: false
+  })
+
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    if (!nav) return
+    const measure = (): void => {
+      const active = nav.querySelector<HTMLElement>('.studio-pill-item.active')
+      if (!active) {
+        setSlider((prev) => (prev.ready ? { ...prev, ready: false } : prev))
+        return
+      }
+      const left = active.offsetLeft
+      const width = active.offsetWidth
+      setSlider((prev) =>
+        prev.ready && prev.left === left && prev.width === width
+          ? prev
+          : { left, width, ready: true }
+      )
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(nav)
+    nav.querySelectorAll('.studio-pill-item').forEach((item) => observer.observe(item))
+    return () => observer.disconnect()
+  }, [activePrimaryNav])
+
   return (
     <>
       <header
@@ -160,7 +199,12 @@ export function AppTopbar({
           ) : null}
         </div>
 
-        <nav className="studio-pill-nav" aria-label="主导航">
+        <nav className="studio-pill-nav" aria-label="主导航" ref={navRef}>
+          <span
+            className={slider.ready ? 'studio-pill-slider is-ready' : 'studio-pill-slider'}
+            style={{ transform: `translateX(${slider.left}px)`, width: `${slider.width}px` }}
+            aria-hidden="true"
+          />
           {PRIMARY_NAV.map((item) => {
             const Icon = item.icon
             const active = activePrimaryNav === item.id
@@ -299,6 +343,31 @@ export function AppTopbar({
             </button>
           </div>
         </div>
+
+        {isSyncingNow ? (
+          <>
+            <span className="studio-topbar-aurora-line" aria-hidden="true" />
+            <div className="studio-sync-progress-bar" role="status" aria-live="polite">
+              <span className="studio-sync-progress-main">
+                <RefreshCw size={12} className="spin" aria-hidden="true" />
+                <span>{syncProgress?.message || '正在后台同步学习通数据，你可继续浏览页面…'}</span>
+                {syncProgress && syncProgress.total > 0 ? (
+                  <span className="studio-sync-progress-step">
+                    {syncProgress.current}/{syncProgress.total}
+                  </span>
+                ) : null}
+              </span>
+              <button
+                type="button"
+                className="studio-sync-progress-cancel"
+                onClick={() => void handleCancelSync()}
+                disabled={cancellingSync}
+              >
+                {cancellingSync ? '正在取消…' : '取消同步'}
+              </button>
+            </div>
+          </>
+        ) : null}
       </header>
 
       {updateState?.latestVersion &&
@@ -313,28 +382,6 @@ export function AppTopbar({
             onDismiss={() => setDismissedUpdateVersion(updateState.latestVersion)}
           />
         )}
-
-      {isSyncingNow ? (
-        <div className="studio-sync-progress-bar" role="status" aria-live="polite">
-          <span className="studio-sync-progress-main">
-            <RefreshCw size={12} className="spin" aria-hidden="true" />
-            <span>{syncProgress?.message || '正在后台同步学习通数据，你可继续浏览页面…'}</span>
-            {syncProgress && syncProgress.total > 0 ? (
-              <span className="studio-sync-progress-step">
-                {syncProgress.current}/{syncProgress.total}
-              </span>
-            ) : null}
-          </span>
-          <button
-            type="button"
-            className="studio-sync-progress-cancel"
-            onClick={() => void handleCancelSync()}
-            disabled={cancellingSync}
-          >
-            {cancellingSync ? '正在取消…' : '取消同步'}
-          </button>
-        </div>
-      ) : null}
 
       {isWorkspaceReadOnly ? (
         <div className="readonly-workspace-banner" role="status" aria-live="polite">

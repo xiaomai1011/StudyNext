@@ -149,7 +149,7 @@ export function CourseRail({
                 type="button"
                 data-course-id={course.id}
                 className={isSelected ? 'course-rail-item active' : 'course-rail-item'}
-                style={{ '--course-color': course.color } as CSSProperties}
+                style={{ '--course-accent': course.color || 'var(--ds-accent)' } as CSSProperties}
                 onClick={() => onSelectCourse(course.id)}
               >
                 <span className="course-rail-dot" aria-hidden="true" />
@@ -175,7 +175,7 @@ export function CourseRail({
                     <span className="course-rail-progress" aria-hidden="true">
                       <span
                         className="course-rail-progress-fill"
-                        style={{ width: `${stats.progress}%`, background: course.color }}
+                        style={{ width: `${stats.progress}%` }}
                       />
                     </span>
                   ) : null}

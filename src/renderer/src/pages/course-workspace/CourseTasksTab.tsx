@@ -20,7 +20,9 @@ import {
   isTaskActionable,
   isTaskClosedOrArchived
 } from '@shared/task-state'
-import { Badge, Button, EmptyState } from '../../ui/primitives'
+import { useMinuteClock } from '../../hooks/useMinuteClock'
+import { ddlBurnDown } from '../../lib/format'
+import { Badge, Button, DdlBurnLine, EmptyState, TaskCheckMark } from '../../ui/primitives'
 import { platformStatusTone } from '../../ui/status'
 import type { CourseTasksTabProps } from './types'
 
@@ -36,6 +38,7 @@ export function CourseTasksTab({
   onToggleTask,
   onArchiveTask
 }: CourseTasksTabProps): JSX.Element {
+  const now = useMinuteClock()
   const openCourseTaskCount = useMemo(
     () => tasks.filter((task) => isTaskActionable(task)).length,
     [tasks]
@@ -139,14 +142,14 @@ export function CourseTasksTab({
       ) : (
         <div className="studio-flat-list">
           {visibleCourseTasks.map((task) => {
-            const statusView = getTaskStatusView(task)
+            const statusView = getTaskStatusView(task, now)
             const scoreView = getTaskScoreView(task)
             const portalAction = getTaskPortalAction(task, course)
             const showPortalAction = isPlatformTask(task) || portalAction.target !== null
-            const bucket = dueBucket(task)
+            const bucket = dueBucket(task, now)
             const actionable = isTaskActionable(task)
             const closedOrArchived = isTaskClosedOrArchived(task)
-            const canArchive = canArchiveOverdueTask(task)
+            const canArchive = canArchiveOverdueTask(task, now)
             const platformCompleted =
               task.platformStatusKind === 'done' ||
               task.platformStatusKind === 'reviewed' ||
@@ -165,9 +168,10 @@ export function CourseTasksTab({
                     type="button"
                     className={task.status === 'done' ? 'task-check checked' : 'task-check'}
                     aria-label={task.status === 'done' ? '标记为待完成' : '标记为完成'}
+                    aria-pressed={task.status === 'done'}
                     onClick={() => onToggleTask(task)}
                   >
-                    <CheckCircle2 />
+                    <TaskCheckMark />
                   </button>
                 ) : platformCompleted ? (
                   <span className="task-check is-static checked" title="学习通状态：已完成">
@@ -216,7 +220,8 @@ export function CourseTasksTab({
                   ) : null}
                   {actionable ? (
                     <span className={`studio-due-pill ${bucket}`}>
-                      {formatRemainingCompact(task.dueAt)}
+                      <DdlBurnLine burn={ddlBurnDown(task, now)} />
+                      {formatRemainingCompact(task.dueAt, now)}
                     </span>
                   ) : null}
                   {!readOnly && onArchiveTask && closedOrArchived ? (

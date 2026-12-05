@@ -51,13 +51,14 @@ import {
   type DayExamItem,
   type ExamScheduleBucket
 } from '@shared/today-schedule'
-import { buildWeekPeriods, sessionMatchesPeriod } from '@shared/week-timetable'
+import { buildWeekPeriods, sessionMatchesPeriod, weekPeriodKey } from '@shared/week-timetable'
 import {
   findAdjustmentForDate,
   formatWeekParityBadge,
   type ScheduleAdjustment
 } from '@shared/schedule-rules'
-import { formatTime } from '../lib/format'
+import { useMinuteClock } from '../hooks/useMinuteClock'
+import { formatTime, sessionClockState } from '../lib/format'
 import { Badge } from '../ui/primitives'
 import { platformStatusTone } from '../ui/status'
 import '../ui/calendar.css'
@@ -113,9 +114,12 @@ export function Calendar({
   onExportIcs
 }: CalendarProps): JSX.Element {
   const [view, setView] = useState<CalendarView>('timetable')
+  const [hoveredCourseId, setHoveredCourseId] = useState<string | null>(null)
+  const [focusedCourseId, setFocusedCourseId] = useState<string | null>(null)
+  const spotlightCourseId = hoveredCourseId ?? focusedCourseId
   // null = auto-follow live `now` (including across midnight / semester transitions)
   const [manualDate, setManualDate] = useState<Date | null>(null)
-  const [fallbackNow] = useState(() => new Date())
+  const fallbackNow = useMinuteClock(externalNow === undefined)
   // undefined = auto mode (follows active semester at `selectedDate`); null = user chose all; string = manual semester
   const [manualSemesterKey, setManualSemesterKey] = useState<string | null | undefined>(undefined)
 
@@ -252,6 +256,39 @@ export function Calendar({
       buildWeekPeriods(timetableDays.flatMap((day) => day.sessions.map((item) => item.session))),
     [timetableDays]
   )
+  const nowMinutes = now.getHours() * 60 + now.getMinutes()
+
+  /** 当前时间落入的节次行；不在任何节次内（课间/晚间）时不渲染时间针。 */
+  const activePeriod = useMemo(() => {
+    if (!isCurrentWeekAnchor) return null
+    const liveSession = timetableDays[todayWeekday - 1]?.sessions.find(
+      ({ session }) => sessionClockState(session, nowMinutes) === 'ongoing'
+    )
+    const livePeriodKey = liveSession ? weekPeriodKey(liveSession.session) : null
+    const period = livePeriodKey
+      ? timetablePeriods.find(({ key }) => key === livePeriodKey)
+      : timetablePeriods.find(
+          ({ start, end }) =>
+            nowMinutes >= parseTimeToMinutes(start) && nowMinutes < parseTimeToMinutes(end)
+        )
+    if (!period) return null
+    const start = parseTimeToMinutes(period.start)
+    const end = parseTimeToMinutes(period.end)
+    return { key: period.key, ratio: (nowMinutes - start) / (end - start) }
+  }, [isCurrentWeekAnchor, nowMinutes, timetableDays, timetablePeriods, todayWeekday])
+
+  const spotlightHandlers = (courseId: string | null | undefined) => ({
+    onMouseEnter: () => setHoveredCourseId(courseId ?? null),
+    onMouseLeave: () => setHoveredCourseId(null),
+    onFocus: () => {
+      setHoveredCourseId(null)
+      setFocusedCourseId(courseId ?? null)
+    },
+    onBlur: () => setFocusedCourseId(null)
+  })
+
+  const isSpotlightMatch = (courseId: string | null | undefined): boolean =>
+    spotlightCourseId !== null && spotlightCourseId === courseId
   const satEmpty =
     (timetableDays[5]?.sessions.length ?? 0) === 0 &&
     (timetableDays[5]?.tasks.length ?? 0) === 0 &&
@@ -318,7 +355,7 @@ export function Calendar({
       </div>
 
       <div
-        className="week-table studio-full-week-table"
+        className={`week-table studio-full-week-table${spotlightCourseId ? ' has-spotlight' : ''}`}
         data-sat-empty={satEmpty ? 'true' : 'false'}
         data-sun-empty={sunEmpty ? 'true' : 'false'}
       >
@@ -376,18 +413,22 @@ export function Calendar({
                 visibleTasks: shownTasks,
                 hiddenCount
               } = sliceMonthCellEvents(day.exams, day.tasks, 2)
+              const matchesSpotlight =
+                shownExams.some((item) => isSpotlightMatch(item.course?.id)) ||
+                shownTasks.some((task) => isSpotlightMatch(task.courseId))
               return (
                 <div
-                  className={`week-table-agenda-cell${isDayToday ? ' today' : ''}`}
+                  className={`week-table-agenda-cell${isDayToday ? ' today' : ''}${matchesSpotlight ? ' is-spotlight-match' : ''}`}
                   key={`agenda-${day.dateKey}`}
                 >
                   {shownExams.map((item) => (
                     <button
                       type="button"
                       key={item.exam.id}
-                      className="week-agenda-chip is-exam"
+                      className={`week-agenda-chip is-exam${isSpotlightMatch(item.course?.id) ? ' is-spotlight-match' : ''}`}
                       onClick={() => openExamItem(item)}
                       title={`考试：${item.exam.title}${item.exam.startAt ? ` · ${formatTime(item.exam.startAt)}` : ''}`}
+                      {...spotlightHandlers(item.course?.id)}
                     >
                       考 · {item.exam.title}
                     </button>
@@ -404,13 +445,15 @@ export function Calendar({
                           'week-agenda-chip',
                           overdue ? 'is-overdue' : '',
                           settled ? 'is-done' : '',
-                          closedOrArchived ? 'is-archived' : ''
+                          closedOrArchived ? 'is-archived' : '',
+                          isSpotlightMatch(task.courseId) ? 'is-spotlight-match' : ''
                         ]
                           .filter(Boolean)
                           .join(' ')}
                         style={{ ['--chip-color' as string]: taskColor(task, courseById) }}
                         onClick={() => onOpenTask(task)}
                         title={`${task.title} · ${formatTime(task.dueAt)} 截止`}
+                        {...spotlightHandlers(task.courseId)}
                       >
                         {formatTime(task.dueAt)} {task.title}
                       </button>
@@ -453,23 +496,40 @@ export function Calendar({
               const entries = day.sessions.filter((item) =>
                 sessionMatchesPeriod(item.session, period)
               )
+              const needle = isDayToday && activePeriod?.key === period.key ? activePeriod : null
+              const matchesSpotlight = entries.some(({ course }) => isSpotlightMatch(course.id))
               return (
                 <div
-                  className={`week-table-cell${isDayToday ? ' today' : ''}`}
-                  key={`${day.weekday}-${period.label}`}
+                  className={`week-table-cell${isDayToday ? ' today' : ''}${needle ? ' has-now' : ''}${matchesSpotlight ? ' is-spotlight-match' : ''}`}
+                  key={day.dateKey}
                 >
+                  {needle ? (
+                    <span
+                      className="week-now-needle"
+                      style={{ top: `${needle.ratio * 100}%` }}
+                      aria-hidden="true"
+                    />
+                  ) : null}
                   {entries.map((entry) => {
                     const pendingCount = pendingByCourse.get(entry.course.id) ?? 0
                     const identity = courseDisplay(entry.course)
                     const parityBadge = formatWeekParityBadge(entry.session.weeks)
+                    const clock = isDayToday ? sessionClockState(entry.session, nowMinutes) : null
                     return (
                       <button
                         type="button"
-                        className="week-session"
+                        className={[
+                          'week-session',
+                          isSpotlightMatch(entry.course.id) ? 'is-spotlight-match' : '',
+                          clock === 'ongoing' ? 'is-ongoing' : ''
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
                         key={entry.session.id}
                         onClick={() => onOpenCourse(entry.course)}
                         style={{ '--course-color': entry.course.color } as CSSProperties}
                         title={`${identity.fullLabel} · ${entry.session.startTime}-${entry.session.endTime}${entry.session.location ? ` · ${entry.session.location}` : ''}${pendingCount > 0 ? ` · ${pendingCount} 项待交作业` : ''}`}
+                        {...spotlightHandlers(entry.course.id)}
                       >
                         <span className="week-session-head">
                           <span className="week-session-name">{identity.title}</span>

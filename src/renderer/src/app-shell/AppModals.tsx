@@ -92,6 +92,7 @@ interface AppModalsProps {
     | 'handleLaunchHandled'
     | 'closePortal'
     | 'handleOpenTaskInPortal'
+    | 'openPortalUrlWithFeedback'
   >
   portalSuspended: boolean
   portalStagedBanner: PortalStagedBanner | null
@@ -148,7 +149,8 @@ export function AppModals({
     portalOverlayOpen,
     handleLaunchHandled,
     closePortal,
-    handleOpenTaskInPortal
+    handleOpenTaskInPortal,
+    openPortalUrlWithFeedback
   },
   portalSuspended,
   portalStagedBanner,
@@ -244,6 +246,9 @@ export function AppModals({
         onOpenNotice={handlePaletteNotice}
         onOpenExam={handlePaletteExam}
         onOpenActivity={handleOpenActivity}
+        scheduleAdjustments={data.settings.scheduleAdjustments}
+        onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
+        onOpenOfficialUrl={(url, message) => void openPortalUrlWithFeedback(url, message)}
         onCreateTask={() => openNewTaskEditor()}
         onCreateNote={handlePaletteCreateNote}
         onOpenDownloads={() => {

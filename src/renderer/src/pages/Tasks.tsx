@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type JSX } from 'react'
 import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
   Bell,
   CalendarDays,
-  CheckCircle2,
   Clock3,
   ExternalLink,
   MessageSquareText,
@@ -53,10 +52,17 @@ import {
   type TaskSortMode,
   type TaskStatusFilter
 } from '@shared/task-workflow'
-import { formatDateTime, formatDueAt, priorityLabel, relativeTime } from '../lib/format'
+import { useMinuteClock } from '../hooks/useMinuteClock'
+import {
+  ddlBurnDown,
+  formatDateTime,
+  formatDueAt,
+  priorityLabel,
+  relativeTime
+} from '../lib/format'
 import { Records } from './Records'
 import { Exams } from './Exams'
-import { Badge, Button, EmptyState } from '../ui/primitives'
+import { Badge, Button, DdlBurnLine, EmptyState, TaskCheckMark } from '../ui/primitives'
 import { platformStatusTone } from '../ui/status'
 
 type SortMode = TaskSortMode
@@ -131,12 +137,7 @@ export function Tasks({
   const [courseId, setCourseId] = useState('all')
   const [priority, setPriority] = useState<TaskPriority | 'all'>('all')
   const [sortMode, setSortMode] = useState<SortMode>('due')
-  const [now, setNow] = useState(() => new Date())
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 60_000)
-    return () => window.clearInterval(timer)
-  }, [])
+  const now = useMinuteClock()
 
   useEffect(() => {
     setHubView(initialView)
@@ -183,6 +184,11 @@ export function Tasks({
     [workflowSummary]
   )
   const overdueCount = workflowSummary.overdueActionable
+  const nextTask = workflowSummary.nextUrgentTask
+  const nextCourse = nextTask?.courseId ? courseById.get(nextTask.courseId) : null
+  const nextOverdue = nextTask ? isTaskActionableOverdue(nextTask, now) : false
+  const nextDueLabel = nextTask ? formatDueAt(nextTask.dueAt) : ''
+  const nextPortal = nextTask ? getTaskPortalAction(nextTask, nextCourse) : null
 
   const selectStatusFilter = (next: TaskFilter): void => {
     setStatus(next)
@@ -257,6 +263,7 @@ export function Tasks({
     )
     const scoreView = getTaskScoreView(task)
     const feedbackPreview = task.teacherFeedback?.trim() ?? ''
+    const burn = ddlBurnDown(task, now)
     return (
       <div
         className={[
@@ -280,7 +287,7 @@ export function Tasks({
             aria-pressed={task.status === 'done'}
             onClick={() => onToggle(task)}
           >
-            <CheckCircle2 />
+            <TaskCheckMark />
           </button>
         ) : (
           <span
@@ -354,7 +361,12 @@ export function Tasks({
               <span className={actionableOverdue ? 'b2-due-value overdue' : 'b2-due-value'}>
                 {dueLabel}
               </span>
-              {dueCaption ? <span className="b2-due-caption">{dueCaption}</span> : null}
+              {dueCaption ? (
+                <span className="b2-due-caption">
+                  <DdlBurnLine burn={burn} />
+                  {dueCaption}
+                </span>
+              ) : null}
             </>
           ) : (
             <span className="b2-due-caption">无截止时间</span>
@@ -648,254 +660,249 @@ export function Tasks({
         />
       ) : (
         <>
-          {tasks.length > 0 ? (
-            <section className="n7-ddl-strip" aria-label="截止时间规划">
-              <div className="n7-ddl-top">
-                <div className="n7-ddl-pills" role="group" aria-label="按截止时间筛选">
+          {nextTask ? (
+            <div
+              className={`n7-ddl-next${nextOverdue ? ' is-overdue' : ''}`}
+              style={
+                nextCourse?.color
+                  ? ({ '--focus-accent': nextCourse.color } as CSSProperties)
+                  : undefined
+              }
+            >
+              <div className="n7-ddl-next-main">
+                <span className="n7-ddl-next-icon" aria-hidden="true">
+                  <Clock3 size={17} />
+                </span>
+                <div className="n7-ddl-next-copy">
+                  <div className="n7-ddl-next-kicker-row">
+                    <span className="n7-ddl-next-tag">
+                      {nextOverdue ? '优先补交' : '下一步优先'}
+                    </span>
+                    <span className="n7-ddl-next-meta">
+                      {nextCourse ? (
+                        <span
+                          className="today-course-dot"
+                          style={{ background: nextCourse.color }}
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      <span>{nextCourse ? courseDisplayLabel(nextCourse) : '未关联课程'}</span>
+                    </span>
+                  </div>
                   <button
                     type="button"
-                    className={[
-                      'n7-ddl-pill',
-                      'tone-danger',
-                      deadlineFilter === 'overdue' ? 'active' : '',
-                      workflowSummary.overdueActionable === 0 && deadlineFilter !== 'overdue'
-                        ? 'is-zero'
-                        : ''
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    aria-pressed={deadlineFilter === 'overdue'}
-                    onClick={() => toggleDeadlineFilter('overdue')}
+                    className="n7-ddl-next-title"
+                    onClick={() => onOpen(nextTask)}
+                    title={nextTask.title}
                   >
-                    <span>已逾期</span>
-                    <strong>{workflowSummary.overdueActionable}</strong>
+                    {nextTask.title}
                   </button>
-                  <button
-                    type="button"
-                    className={[
-                      'n7-ddl-pill',
-                      'tone-warning',
-                      deadlineFilter === 'today' ? 'active' : '',
-                      workflowSummary.dueTodayActionable === 0 && deadlineFilter !== 'today'
-                        ? 'is-zero'
-                        : ''
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    aria-pressed={deadlineFilter === 'today'}
-                    onClick={() => toggleDeadlineFilter('today')}
+                </div>
+              </div>
+              <span className="n7-ddl-next-countdown" title={nextDueLabel || undefined}>
+                <DdlBurnLine burn={ddlBurnDown(nextTask, now)} />
+                {nextDueLabel ? formatRemainingCompact(nextTask.dueAt, now) : '无截止时间'}
+              </span>
+              <div className="n7-ddl-next-actions">
+                <Button variant="primary" size="sm" onClick={() => onOpen(nextTask)}>
+                  详情
+                </Button>
+                {onOpenInPortal && nextPortal && (isPlatformTask(nextTask) || nextPortal.target) ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => onOpenInPortal(nextTask)}
+                    disabled={nextPortal.disabled}
+                    aria-disabled={nextPortal.disabled}
+                    title={nextPortal.title}
                   >
-                    <span>今天截止</span>
-                    <strong>{workflowSummary.dueTodayActionable}</strong>
-                  </button>
-                  <button
-                    type="button"
-                    className={[
-                      'n7-ddl-pill',
-                      'tone-accent',
-                      deadlineFilter === 'three_days' ? 'active' : '',
-                      workflowSummary.dueThreeDaysActionable === 0 &&
-                      deadlineFilter !== 'three_days'
-                        ? 'is-zero'
-                        : ''
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    aria-pressed={deadlineFilter === 'three_days'}
-                    onClick={() => toggleDeadlineFilter('three_days')}
-                  >
-                    <span>3 天内</span>
-                    <strong>{workflowSummary.dueThreeDaysActionable}</strong>
-                  </button>
-                  <button
-                    type="button"
-                    className={[
-                      'n7-ddl-pill',
-                      deadlineFilter === 'week' ? 'active' : '',
-                      workflowSummary.dueWeekActionable === 0 && deadlineFilter !== 'week'
-                        ? 'is-zero'
-                        : ''
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    aria-pressed={deadlineFilter === 'week'}
-                    onClick={() => toggleDeadlineFilter('week')}
-                  >
-                    <span>7 天内</span>
-                    <strong>{workflowSummary.dueWeekActionable}</strong>
-                  </button>
-                  {workflowSummary.noDueActionable > 0 ? (
+                    {nextPortal.label} <ExternalLink size={11} />
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="task-filter-dock">
+            {tasks.length > 0 ? (
+              <section className="n7-ddl-strip" aria-label="截止时间规划">
+                <div className="n7-ddl-top">
+                  <div className="n7-ddl-pills" role="group" aria-label="按截止时间筛选">
                     <button
                       type="button"
-                      className={deadlineFilter === 'no_due' ? 'n7-ddl-pill active' : 'n7-ddl-pill'}
-                      aria-pressed={deadlineFilter === 'no_due'}
-                      onClick={() => toggleDeadlineFilter('no_due')}
+                      className={[
+                        'n7-ddl-pill',
+                        'tone-danger',
+                        deadlineFilter === 'overdue' ? 'active' : '',
+                        workflowSummary.overdueActionable === 0 && deadlineFilter !== 'overdue'
+                          ? 'is-zero'
+                          : ''
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      aria-pressed={deadlineFilter === 'overdue'}
+                      onClick={() => toggleDeadlineFilter('overdue')}
                     >
-                      <span>无截止</span>
-                      <strong>{workflowSummary.noDueActionable}</strong>
+                      <span>已逾期</span>
+                      <strong>{workflowSummary.overdueActionable}</strong>
+                    </button>
+                    <button
+                      type="button"
+                      className={[
+                        'n7-ddl-pill',
+                        'tone-warning',
+                        deadlineFilter === 'today' ? 'active' : '',
+                        workflowSummary.dueTodayActionable === 0 && deadlineFilter !== 'today'
+                          ? 'is-zero'
+                          : ''
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      aria-pressed={deadlineFilter === 'today'}
+                      onClick={() => toggleDeadlineFilter('today')}
+                    >
+                      <span>今天截止</span>
+                      <strong>{workflowSummary.dueTodayActionable}</strong>
+                    </button>
+                    <button
+                      type="button"
+                      className={[
+                        'n7-ddl-pill',
+                        'tone-accent',
+                        deadlineFilter === 'three_days' ? 'active' : '',
+                        workflowSummary.dueThreeDaysActionable === 0 &&
+                        deadlineFilter !== 'three_days'
+                          ? 'is-zero'
+                          : ''
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      aria-pressed={deadlineFilter === 'three_days'}
+                      onClick={() => toggleDeadlineFilter('three_days')}
+                    >
+                      <span>3 天内</span>
+                      <strong>{workflowSummary.dueThreeDaysActionable}</strong>
+                    </button>
+                    <button
+                      type="button"
+                      className={[
+                        'n7-ddl-pill',
+                        deadlineFilter === 'week' ? 'active' : '',
+                        workflowSummary.dueWeekActionable === 0 && deadlineFilter !== 'week'
+                          ? 'is-zero'
+                          : ''
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      aria-pressed={deadlineFilter === 'week'}
+                      onClick={() => toggleDeadlineFilter('week')}
+                    >
+                      <span>7 天内</span>
+                      <strong>{workflowSummary.dueWeekActionable}</strong>
+                    </button>
+                    {workflowSummary.noDueActionable > 0 ? (
+                      <button
+                        type="button"
+                        className={
+                          deadlineFilter === 'no_due' ? 'n7-ddl-pill active' : 'n7-ddl-pill'
+                        }
+                        aria-pressed={deadlineFilter === 'no_due'}
+                        onClick={() => toggleDeadlineFilter('no_due')}
+                      >
+                        <span>无截止</span>
+                        <strong>{workflowSummary.noDueActionable}</strong>
+                      </button>
+                    ) : null}
+                  </div>
+                  {workflowSummary.gradedCount > 0 || workflowSummary.withFeedbackCount > 0 ? (
+                    <button
+                      type="button"
+                      className="n7-ddl-shortcut"
+                      onClick={() => setHubView('records')}
+                    >
+                      查看成绩与批语（{workflowSummary.gradedCount} 已出分
+                      {workflowSummary.withFeedbackCount > 0
+                        ? ` · ${workflowSummary.withFeedbackCount} 批语`
+                        : ''}
+                      ）
                     </button>
                   ) : null}
                 </div>
-                {workflowSummary.gradedCount > 0 || workflowSummary.withFeedbackCount > 0 ? (
+              </section>
+            ) : null}
+
+            <section className="b2-task-toolbar" aria-label="任务筛选">
+              <div className="b2-status-tabs" role="group" aria-label="按状态筛选">
+                {tabs.map((tab) => (
                   <button
+                    key={tab.value}
                     type="button"
-                    className="n7-ddl-shortcut"
-                    onClick={() => setHubView('records')}
+                    className={[
+                      status === tab.value ? 'active' : '',
+                      tab.count === 0 && status !== tab.value ? 'is-zero' : ''
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    aria-pressed={status === tab.value}
+                    onClick={() => selectStatusFilter(tab.value)}
                   >
-                    查看成绩与批语（{workflowSummary.gradedCount} 已出分
-                    {workflowSummary.withFeedbackCount > 0
-                      ? ` · ${workflowSummary.withFeedbackCount} 批语`
-                      : ''}
-                    ）
+                    <span>{tab.label}</span>
+                    <span className="b2-tab-count">{tab.count}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="b2-task-filters">
+                <label className="search-box">
+                  <Search />
+                  <input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="搜索任务标题或备注"
+                    aria-label="搜索任务"
+                  />
+                </label>
+                <select
+                  className="select"
+                  value={courseId}
+                  onChange={(event) => setCourseId(event.target.value)}
+                  aria-label="按课程筛选"
+                >
+                  <option value="all">全部课程</option>
+                  {courses.map((course) => (
+                    <option key={course.id} value={course.id}>
+                      {courseDisplayLabel(course)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  value={priority}
+                  onChange={(event) => setPriority(event.target.value as TaskPriority | 'all')}
+                  aria-label="按优先级筛选"
+                >
+                  <option value="all">全部优先级</option>
+                  <option value="high">高优先级</option>
+                  <option value="medium">普通</option>
+                  <option value="low">低优先级</option>
+                </select>
+                <select
+                  className="select"
+                  value={sortMode}
+                  onChange={(event) => setSortMode(event.target.value as SortMode)}
+                  aria-label="排序方式"
+                >
+                  <option value="due">按 DDL 排序</option>
+                  <option value="priority">按优先级排序</option>
+                  <option value="created">按创建时间排序</option>
+                </select>
+                {hasActiveFilters ? (
+                  <button type="button" className="n7-reset-filters" onClick={resetAllFilters}>
+                    <RotateCcw size={12} /> 重置筛选
                   </button>
                 ) : null}
               </div>
-
-              {workflowSummary.nextUrgentTask
-                ? (() => {
-                    const nextTask = workflowSummary.nextUrgentTask
-                    const nextCourse = nextTask.courseId ? courseById.get(nextTask.courseId) : null
-                    const nextOverdue = isTaskActionableOverdue(nextTask, now)
-                    const nextDueLabel = formatDueAt(nextTask.dueAt)
-                    const nextRemaining = nextDueLabel
-                      ? formatRemainingCompact(nextTask.dueAt, now)
-                      : '无截止时间'
-                    const nextPortal = getTaskPortalAction(nextTask, nextCourse)
-                    return (
-                      <div className="n7-ddl-next">
-                        <div className="n7-ddl-next-main">
-                          <span
-                            className={
-                              nextOverdue ? 'n7-ddl-next-tag is-overdue' : 'n7-ddl-next-tag'
-                            }
-                          >
-                            {nextOverdue ? '优先补交' : '下一步优先'}
-                          </span>
-                          {nextCourse ? (
-                            <span
-                              className="today-course-dot"
-                              style={{ backgroundColor: nextCourse.color }}
-                              aria-hidden="true"
-                            />
-                          ) : null}
-                          <button
-                            type="button"
-                            className="n7-ddl-next-title"
-                            onClick={() => onOpen(nextTask)}
-                            title={nextTask.title}
-                          >
-                            {nextTask.title}
-                          </button>
-                          <span
-                            className={
-                              nextOverdue ? 'n7-ddl-next-meta is-overdue' : 'n7-ddl-next-meta'
-                            }
-                          >
-                            {nextCourse ? `${courseDisplayLabel(nextCourse)} · ` : ''}
-                            {nextRemaining}
-                          </span>
-                        </div>
-                        <div className="n7-ddl-next-actions">
-                          <Button variant="secondary" size="sm" onClick={() => onOpen(nextTask)}>
-                            详情
-                          </Button>
-                          {onOpenInPortal && (isPlatformTask(nextTask) || nextPortal.target) ? (
-                            <button
-                              type="button"
-                              className={
-                                nextPortal.kind === 'answer'
-                                  ? 'today-go-btn'
-                                  : nextPortal.disabled
-                                    ? 'today-go-btn subtle is-disabled'
-                                    : 'today-go-btn subtle'
-                              }
-                              onClick={() => onOpenInPortal(nextTask)}
-                              disabled={nextPortal.disabled}
-                              aria-disabled={nextPortal.disabled}
-                              title={nextPortal.title}
-                            >
-                              {nextPortal.label} <ExternalLink size={11} />
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    )
-                  })()
-                : null}
             </section>
-          ) : null}
-
-          <section className="card b2-task-toolbar" aria-label="任务筛选">
-            <div className="b2-status-tabs" role="group" aria-label="按状态筛选">
-              {tabs.map((tab) => (
-                <button
-                  key={tab.value}
-                  type="button"
-                  className={[
-                    status === tab.value ? 'active' : '',
-                    tab.count === 0 && status !== tab.value ? 'is-zero' : ''
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  aria-pressed={status === tab.value}
-                  onClick={() => selectStatusFilter(tab.value)}
-                >
-                  <span>{tab.label}</span>
-                  <span className="b2-tab-count">{tab.count}</span>
-                </button>
-              ))}
-            </div>
-            <div className="b2-task-filters">
-              <label className="search-box">
-                <Search />
-                <input
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="搜索任务标题或备注"
-                  aria-label="搜索任务"
-                />
-              </label>
-              <select
-                className="select"
-                value={courseId}
-                onChange={(event) => setCourseId(event.target.value)}
-                aria-label="按课程筛选"
-              >
-                <option value="all">全部课程</option>
-                {courses.map((course) => (
-                  <option key={course.id} value={course.id}>
-                    {courseDisplayLabel(course)}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="select"
-                value={priority}
-                onChange={(event) => setPriority(event.target.value as TaskPriority | 'all')}
-                aria-label="按优先级筛选"
-              >
-                <option value="all">全部优先级</option>
-                <option value="high">高优先级</option>
-                <option value="medium">普通</option>
-                <option value="low">低优先级</option>
-              </select>
-              <select
-                className="select"
-                value={sortMode}
-                onChange={(event) => setSortMode(event.target.value as SortMode)}
-                aria-label="排序方式"
-              >
-                <option value="due">按 DDL 排序</option>
-                <option value="priority">按优先级排序</option>
-                <option value="created">按创建时间排序</option>
-              </select>
-              {hasActiveFilters ? (
-                <button type="button" className="n7-reset-filters" onClick={resetAllFilters}>
-                  <RotateCcw size={12} /> 重置筛选
-                </button>
-              ) : null}
-            </div>
-          </section>
+          </div>
 
           <div className="card task-page-list b2-task-list">
             {filtered.length === 0 ? (

@@ -12,6 +12,7 @@ import './ui/notebook.css'
 import './ui/score-panel.css'
 import './ui/homework-submission.css'
 import './ui/quick-start.css'
+import './ui/craft-delight.css'
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
