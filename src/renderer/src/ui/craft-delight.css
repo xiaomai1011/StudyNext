@@ -30,6 +30,8 @@
   --craft-pill-thumb-shadow: 0 1px 3px rgba(15, 23, 42, 0.11), 0 1px 1px rgba(15, 23, 42, 0.05);
   --craft-hero-wash-pct: 12%;
   --craft-focus-wash-pct: 8%;
+  --craft-exam-wash-pct: 10%;
+  --craft-detail-wash-pct: 12%;
   --craft-amber-ink: #924c08;
   --craft-green-ink: #13684b;
   --craft-danger-wash: rgba(220, 38, 38, 0.036);
@@ -56,6 +58,8 @@ html[data-theme='dark'] {
   --craft-pill-thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 2px 8px rgba(0, 0, 0, 0.36);
   --craft-hero-wash-pct: 16%;
   --craft-focus-wash-pct: 13%;
+  --craft-exam-wash-pct: 14%;
+  --craft-detail-wash-pct: 16%;
   --craft-amber-ink: var(--ds-warning);
   --craft-green-ink: var(--ds-success);
   --craft-danger-wash: rgba(244, 63, 94, 0.065);
@@ -1212,5 +1216,881 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   .ddl-ring-arc {
     animation: none;
     transition: none;
+  }
+}
+
+/* ==========================================================================
+   11. Sleek 6px Scrollbars & Quiet Hover-Reveal Row Actions
+   ========================================================================== */
+
+:is(
+  .studio-shell,
+  .main-scroll,
+  .command-results,
+  .nb-note-list,
+  .nb-textarea,
+  .nb-preview-pane,
+  .b2-records-scroll,
+  .course-rail-list,
+  .modal-body
+) {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ds-text) 22%, transparent) transparent;
+}
+
+:is(
+  .studio-shell,
+  .main-scroll,
+  .command-results,
+  .nb-note-list,
+  .nb-textarea,
+  .nb-preview-pane,
+  .b2-records-scroll,
+  .course-rail-list,
+  .modal-body
+)::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+:is(
+  .studio-shell,
+  .main-scroll,
+  .command-results,
+  .nb-note-list,
+  .nb-textarea,
+  .nb-preview-pane,
+  .b2-records-scroll,
+  .course-rail-list,
+  .modal-body
+)::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:is(
+  .studio-shell,
+  .main-scroll,
+  .command-results,
+  .nb-note-list,
+  .nb-textarea,
+  .nb-preview-pane,
+  .b2-records-scroll,
+  .course-rail-list,
+  .modal-body
+)::-webkit-scrollbar-thumb {
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-text) 18%, transparent);
+}
+
+:is(
+    .studio-shell,
+    .main-scroll,
+    .command-results,
+    .nb-note-list,
+    .nb-textarea,
+    .nb-preview-pane,
+    .b2-records-scroll,
+    .course-rail-list,
+    .modal-body
+  )::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ds-text) 34%, transparent);
+}
+
+:is(
+  .studio-shell,
+  .main-scroll,
+  .command-results,
+  .nb-note-list,
+  .nb-textarea,
+  .nb-preview-pane,
+  .b2-records-scroll,
+  .course-rail-list,
+  .modal-body
+)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Secondary row utilities stay clickable for keyboard & E2E, but recede at rest. */
+.studio-shell .task-row .task-row-action {
+  opacity: 0.45;
+  transition:
+    opacity 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.studio-shell .task-row:is(:hover, :focus-within) .task-row-action,
+.studio-shell .task-row .task-row-action:focus-visible {
+  opacity: 1;
+}
+
+/* Disabled utilities stay muted even while the row is hovered. */
+.studio-shell .task-row:is(:hover, :focus-within) .task-row-action:disabled {
+  opacity: 0.45;
+}
+
+/* ==========================================================================
+   12. Exams — Boarding-Pass / Admission-Ticket Cards
+   ========================================================================== */
+
+.exam-card {
+  --exam-accent: var(--ds-accent);
+  --exam-wash: color-mix(in srgb, var(--exam-accent) var(--craft-exam-wash-pct), transparent);
+  gap: 11px;
+  padding: 16px 18px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--craft-border);
+  background:
+    radial-gradient(ellipse 70% 125% at 0% 0%, var(--exam-wash), transparent 72%),
+    var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+  transition:
+    border-color var(--craft-motion-fast),
+    box-shadow var(--craft-motion-fast),
+    transform var(--craft-motion-fast);
+}
+
+.exam-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--craft-border-strong);
+  box-shadow: var(--craft-card-shadow-hover);
+}
+
+.exam-card .exam-card-head {
+  row-gap: 8px;
+}
+
+.exam-card .exam-card-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px dashed var(--craft-divider);
+}
+
+.exam-ticket-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface-soft);
+  color: var(--ds-text-secondary);
+  font-size: 11.5px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.exam-ticket-badge.is-live {
+  border-color: var(--ds-success-border);
+  background: var(--ds-success-soft);
+  color: var(--ds-success);
+}
+
+.exam-ticket-badge.is-soon {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+.exam-score-stamp {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface-soft);
+  color: var(--ds-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.exam-score-stamp strong {
+  font-family: var(--ds-font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+}
+
+.exam-score-stamp span {
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.exam-score-stamp.is-emerald {
+  border-color: var(--ds-success-border);
+  background: var(--ds-success-soft);
+  color: var(--ds-success);
+}
+
+.exam-score-stamp.is-cobalt {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.exam-score-stamp.is-amber {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+/* Quiet borderless filter bar — matches the Tasks page dock */
+.studio-exams-summary-bar {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: 12px;
+}
+
+.studio-exams-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  margin-bottom: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.studio-exams-toolbar .search-box,
+.studio-exams-toolbar .select {
+  border-radius: 9px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.studio-exams-toolbar .search-box {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.studio-exams-toolbar .select {
+  flex: 0 1 200px;
+  min-width: 140px;
+}
+
+/* ==========================================================================
+   13. TaskDetail — Score Ring, Editorial Quote & Unified Modal Chrome
+   ========================================================================== */
+
+.b2-detail-body {
+  --detail-accent: var(--ds-accent);
+  --detail-wash: color-mix(in srgb, var(--detail-accent) var(--craft-detail-wash-pct), transparent);
+}
+
+.b2-detail-body > .b2-detail-hero {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--craft-border);
+  background:
+    radial-gradient(ellipse 74% 150% at 0% 0%, var(--detail-wash), transparent 72%),
+    var(--craft-surface-soft);
+}
+
+.b2-hero-score {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+.b2-hero-score-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+
+.b2-score-ring {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  transform: rotate(-90deg);
+}
+
+.b2-score-ring-track {
+  stroke: currentColor;
+  stroke-width: 3;
+  opacity: 0.15;
+}
+
+.b2-score-ring-arc {
+  stroke: currentColor;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-dasharray: var(--ring-fill, 0) 100;
+  transition: stroke-dasharray var(--craft-motion);
+}
+
+.b2-score-ring.is-emerald {
+  color: var(--ds-success);
+}
+
+.b2-score-ring.is-cobalt {
+  color: var(--ds-accent);
+}
+
+.b2-score-ring.is-amber {
+  color: var(--ds-warning);
+}
+
+.b2-score-ring.is-crimson {
+  color: var(--ds-danger);
+}
+
+/* Editorial teacher-feedback quote — soft surface, decorative glyph, zero side stripe */
+.b2-detail-body .b2-detail-feedback {
+  position: relative;
+  margin: 0;
+  padding: 14px 16px 14px 40px;
+  border: 1px solid var(--craft-border);
+  border-radius: 12px;
+  background: var(--craft-surface-soft);
+  color: var(--ds-text);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.b2-detail-body .b2-detail-feedback::before {
+  content: '\201C';
+  position: absolute;
+  top: 5px;
+  left: 14px;
+  color: color-mix(in srgb, var(--ds-accent) 32%, transparent);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.b2-detail-body .b2-feedback-section .n7-detail-review-head h3 {
+  color: var(--ds-accent);
+}
+
+/* Homework staging banner — elevated tactile panel with a gentle cobalt corner wash */
+.b2-detail-body .hw-stage-entry-card {
+  padding: 15px 16px;
+  border: 1px solid var(--craft-border);
+  border-radius: 14px;
+  background:
+    radial-gradient(
+      ellipse 64% 135% at 0% 0%,
+      color-mix(in srgb, var(--ds-accent) var(--craft-focus-wash-pct), transparent),
+      transparent 70%
+    ),
+    var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+.modal,
+.modal:has(.b2-detail-body) {
+  border-radius: 16px;
+  border: 1px solid var(--craft-border-strong);
+  background: var(--craft-surface);
+  box-shadow: var(--ds-shadow-dialog);
+}
+
+.modal-backdrop {
+  backdrop-filter: blur(4px);
+}
+
+.modal .modal-header {
+  border-bottom-color: var(--craft-divider);
+}
+
+.modal .modal-footer {
+  border-top-color: var(--craft-divider);
+  background: var(--craft-surface-soft);
+}
+
+.modal .modal-close {
+  border-radius: 8px;
+}
+
+/* ==========================================================================
+   14. Settings — Apple System Settings Tactile Craft
+   ========================================================================== */
+
+.studio-shell .ds-settings-page .settings-nav {
+  padding: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-rail-bg);
+  box-shadow: none;
+}
+
+.studio-shell .ds-settings-page .settings-nav-item {
+  border: 1px solid transparent;
+  border-left: 0;
+  border-radius: 9px;
+  transition:
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast),
+    box-shadow var(--craft-motion-fast),
+    color var(--craft-motion-fast);
+}
+
+.studio-shell .ds-settings-page .settings-nav-item::before {
+  content: none;
+}
+
+.studio-shell .ds-settings-page .settings-nav-item:hover:not(.active) {
+  background: color-mix(in srgb, var(--craft-surface) 60%, transparent);
+  color: var(--ds-text);
+}
+
+/* Elevated floating capsule — uniform hairline, no one-sided accent stripe */
+.studio-shell .ds-settings-page .settings-nav-item.active {
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  color: var(--ds-text);
+  font-weight: 620;
+  box-shadow: var(--craft-pill-thumb-shadow);
+}
+
+.studio-shell .ds-settings-page .settings-nav-item.active svg {
+  color: var(--ds-accent);
+}
+
+.studio-shell .ds-settings-page .settings-nav-item:focus-visible {
+  outline: none;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.studio-shell .ds-settings-page .settings-nav-item.active:focus-visible {
+  border-color: var(--ds-accent-border);
+  box-shadow: var(--craft-pill-thumb-shadow), var(--ds-focus-ring);
+}
+
+html[data-theme] .studio-shell .ds-settings-page .settings-section {
+  border-radius: 14px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+html[data-theme] .studio-shell .ds-settings-page .settings-section:last-child {
+  border-bottom: 1px solid var(--craft-border);
+}
+
+.studio-shell .ds-settings-page .settings-section-head {
+  border-bottom-color: var(--craft-divider);
+  background: color-mix(in srgb, var(--craft-surface-soft) 62%, var(--craft-surface));
+}
+
+.studio-shell .ds-settings-page .settings-section .setting-row {
+  border-top-color: var(--craft-divider);
+}
+
+/* Theme preview cards */
+.studio-shell .ds-settings-page .theme-options {
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-pill-track);
+}
+
+.studio-shell .ds-settings-page .theme-option {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  height: auto;
+  min-width: 84px;
+  padding: 5px 6px 6px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.studio-shell .ds-settings-page .theme-option:hover:not(.active) {
+  color: var(--ds-text);
+}
+
+.studio-shell .ds-settings-page .theme-option.active {
+  border-color: var(--ds-accent-border);
+  background: var(--craft-surface);
+  color: var(--ds-text);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ds-accent) 28%, transparent),
+    var(--craft-pill-thumb-shadow);
+}
+
+.studio-shell .ds-settings-page .theme-option:focus-visible {
+  outline: none;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.theme-mini-preview {
+  display: block;
+  width: 100%;
+  height: 32px;
+  border-radius: 5px;
+  border: 1px solid var(--craft-border);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.theme-mini-preview.is-system {
+  position: relative;
+}
+
+.theme-mini-preview.is-system .theme-mini-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.theme-mini-preview.is-system .theme-mini-layer:first-child {
+  clip-path: inset(0 50% 0 0);
+}
+
+.theme-mini-preview.is-system .theme-mini-layer:last-child {
+  clip-path: inset(0 0 0 50%);
+}
+
+.theme-mini-window {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.theme-mini-window.is-light {
+  --mini-canvas: #f2f3f7;
+  --mini-rail: #ebedf2;
+  --mini-surface: #ffffff;
+  --mini-line: rgba(15, 23, 42, 0.09);
+  --mini-dot: rgba(15, 23, 42, 0.2);
+  --mini-card-shadow: 0 1px 1px rgba(15, 23, 42, 0.08);
+}
+
+.theme-mini-window.is-dark {
+  --mini-canvas: #0a0d14;
+  --mini-rail: #0e1119;
+  --mini-surface: #131823;
+  --mini-line: rgba(235, 242, 255, 0.11);
+  --mini-dot: rgba(235, 242, 255, 0.24);
+  --mini-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.theme-mini-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 7px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--mini-line);
+  background: var(--mini-rail);
+}
+
+.theme-mini-bar i {
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 50%;
+  background: var(--mini-dot);
+}
+
+.theme-mini-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--mini-canvas);
+}
+
+.theme-mini-side {
+  width: 26%;
+  border-right: 1px solid var(--mini-line);
+  background: var(--mini-rail);
+}
+
+.theme-mini-cards {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px;
+}
+
+.theme-mini-cards i {
+  display: block;
+  height: 6px;
+  border-radius: 2px;
+  border: 1px solid var(--mini-line);
+  background: var(--mini-surface);
+  box-shadow: var(--mini-card-shadow);
+}
+
+@media (max-width: 620px) {
+  .studio-shell .ds-settings-page .theme-options {
+    width: 100%;
+  }
+
+  .studio-shell .ds-settings-page .theme-option {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+/* ==========================================================================
+   15. Records — Recessed Segmented Summary & Elevated Table Card
+   ========================================================================== */
+
+.b2-records-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--craft-border);
+  border-radius: 11px;
+  background: var(--craft-pill-track);
+}
+
+.b2-summary-item {
+  flex: 1 1 92px;
+  min-width: 0;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  transition:
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast),
+    box-shadow var(--craft-motion-fast),
+    color var(--craft-motion-fast);
+}
+
+.b2-summary-item:hover:not(.active) {
+  background: color-mix(in srgb, var(--craft-surface) 58%, transparent);
+  color: var(--ds-text);
+}
+
+.b2-summary-item.active {
+  border-color: var(--craft-border);
+  background: var(--craft-pill-thumb);
+  color: var(--ds-text);
+  box-shadow: var(--craft-pill-thumb-shadow);
+}
+
+.b2-summary-item.active strong {
+  color: var(--ds-accent);
+}
+
+.b2-records-toolbar {
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.b2-records-toolbar .search-box,
+.b2-records-toolbar .select {
+  border-radius: 9px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.b2-records-card {
+  border-radius: 14px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+  overflow: hidden;
+}
+
+.b2-records-table thead th {
+  border-bottom-color: var(--craft-divider);
+  background: var(--craft-surface-soft);
+  color: var(--ds-text-muted);
+}
+
+.b2-records-table td {
+  border-bottom-color: var(--craft-divider);
+  background: var(--craft-surface);
+}
+
+.b2-records-table tbody tr:hover td {
+  background: var(--craft-surface-hover);
+}
+
+.b2-record-score {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface-soft);
+  color: var(--ds-text);
+  font-weight: 620;
+  line-height: 1.5;
+  vertical-align: top;
+}
+
+.b2-record-score[data-score-state='missing'] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ds-text-faint);
+  font-weight: 400;
+}
+
+/* ==========================================================================
+   16. Notices & CourseNotebook — Unified Craft Surfaces
+   ========================================================================== */
+
+.notices-list {
+  padding: 0;
+  border-radius: 14px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+  overflow: hidden;
+}
+
+.notices-list .notice-row {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--craft-divider);
+  transition: background-color var(--craft-motion-fast);
+}
+
+.notices-list .notice-row:last-child {
+  border-bottom: 0;
+}
+
+.notices-list .notice-row:hover {
+  background: var(--craft-surface-hover);
+}
+
+.notices-list .notice-row.unread .notice-marker {
+  background: var(--ds-accent);
+  box-shadow: 0 0 0 3px var(--ds-accent-soft);
+}
+
+.nb-shell {
+  border-radius: 14px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+.nb-list-pane {
+  border-right-color: var(--craft-border);
+  background: var(--craft-rail-bg);
+}
+
+.nb-note-item {
+  border-radius: 9px;
+  transition:
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast),
+    box-shadow var(--craft-motion-fast);
+}
+
+.nb-note-item:hover:not(.active) {
+  background: color-mix(in srgb, var(--craft-surface) 60%, transparent);
+}
+
+.nb-note-item.active {
+  border-color: var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+.nb-editor-pane {
+  background: var(--craft-surface);
+}
+
+.nb-editor-head,
+.nb-toolbar,
+.nb-context-bar {
+  border-bottom-color: var(--craft-divider);
+}
+
+.nb-context-bar {
+  background: var(--craft-surface-soft);
+}
+
+.nb-tool-btn:hover,
+.nb-tool-text-btn:hover {
+  background: var(--craft-surface-hover);
+}
+
+.nb-textarea {
+  padding: 16px 18px;
+  line-height: 1.72;
+}
+
+.nb-preview-pane {
+  background: color-mix(in srgb, var(--craft-canvas) 45%, var(--craft-surface));
+}
+
+.md-view {
+  line-height: 1.72;
+}
+
+.md-code-block {
+  border-radius: 9px;
+  border-color: var(--craft-border);
+  background: var(--craft-surface-soft);
+}
+
+.md-blockquote {
+  border-radius: 9px;
+  border-color: var(--craft-border);
+  background: var(--craft-surface-soft);
+  color: var(--ds-text-secondary);
+}
+
+.md-inline-code {
+  border-color: var(--craft-border);
+  background: var(--craft-surface-soft);
+}
+
+/* ==========================================================================
+   17. Wave-2 Reduced Motion
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .exam-card,
+  .exam-ticket-badge,
+  .b2-score-ring-arc,
+  .b2-summary-item,
+  .notices-list .notice-row,
+  .nb-note-item,
+  .studio-shell .task-row .task-row-action,
+  .studio-shell .ds-settings-page .settings-nav-item,
+  .studio-shell .ds-settings-page .theme-option {
+    transition: none;
+  }
+
+  .exam-card:hover {
+    transform: none;
   }
 }

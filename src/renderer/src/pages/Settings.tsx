@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
 import {
   BellRing,
   CheckCircle2,
@@ -156,6 +156,47 @@ const SETTINGS_NAV_GROUPS: Array<{
 
 function snapshotSyncStateLabel(state: SyncStatus['state']): string {
   return SNAPSHOT_SYNC_STATE_LABEL[state]
+}
+
+/** 纯 CSS 迷你桌面窗口：三个微圆点标题栏 + 侧边栏 + 两张堆叠卡片。 */
+function ThemeMiniWindow({ variant }: { variant: 'light' | 'dark' }): JSX.Element {
+  return (
+    <span className={`theme-mini-window is-${variant}`}>
+      <span className="theme-mini-bar">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="theme-mini-body">
+        <span className="theme-mini-side" />
+        <span className="theme-mini-cards">
+          <i />
+          <i />
+        </span>
+      </span>
+    </span>
+  )
+}
+
+/** 主题预览：浅色 / 深色各一个窗口；跟随系统为左浅右深的均分预览。 */
+function ThemeMiniPreview({ mode }: { mode: ThemeMode }): JSX.Element {
+  if (mode === 'system') {
+    return (
+      <span className="theme-mini-preview is-system" aria-hidden="true">
+        <span className="theme-mini-layer">
+          <ThemeMiniWindow variant="light" />
+        </span>
+        <span className="theme-mini-layer">
+          <ThemeMiniWindow variant="dark" />
+        </span>
+      </span>
+    )
+  }
+  return (
+    <span className={`theme-mini-preview is-${mode}`} aria-hidden="true">
+      <ThemeMiniWindow variant={mode === 'dark' ? 'dark' : 'light'} />
+    </span>
+  )
 }
 
 export function Settings({
@@ -607,6 +648,7 @@ export function Settings({
                       }
                       onClick={() => void update({ theme: value })}
                     >
+                      <ThemeMiniPreview mode={value} />
                       <span className="theme-option-label">
                         <Icon size={13} aria-hidden="true" />
                         <span>{label}</span>

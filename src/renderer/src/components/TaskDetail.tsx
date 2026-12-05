@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   AlertTriangle,
   Archive,
@@ -61,6 +61,27 @@ interface TaskDetailProps {
   onArchive?: ((archived: boolean) => Promise<void>) | undefined
 }
 
+type ScoreRingTier = 'emerald' | 'cobalt' | 'amber' | 'crimson'
+
+const SCORE_NUMBER_RE = /-?\d+(?:\.\d+)?/
+
+/** 仅在能解析出 0–100 百分比时返回，用于详情页成绩环。 */
+function scorePercent(score: string | null, fullScore: string | null): number | null {
+  const value = Number(SCORE_NUMBER_RE.exec(score ?? '')?.[0] ?? Number.NaN)
+  if (!Number.isFinite(value) || value < 0) return null
+  const full = Number(SCORE_NUMBER_RE.exec(fullScore ?? '')?.[0] ?? Number.NaN)
+  const percent = Number.isFinite(full) && full > 0 ? (value / full) * 100 : value
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return null
+  return percent
+}
+
+function scoreRingTier(percent: number): ScoreRingTier {
+  if (percent >= 90) return 'emerald'
+  if (percent >= 80) return 'cobalt'
+  if (percent >= 60) return 'amber'
+  return 'crimson'
+}
+
 export function TaskDetail({
   task,
   course,
@@ -108,6 +129,7 @@ export function TaskDetail({
       task.platformStatusKind === 'unknown' ||
       task.platformStatusKind === 'pending_review')
   const scoreView = getTaskScoreView(task)
+  const scoreRing = scoreView.state === 'graded' ? scorePercent(task.score, task.fullScore) : null
   const portalAction = getTaskPortalAction(task, course)
   const primaryPortal = portalAction.kind === 'answer'
   const draftFileCount = submissionDraft?.answers.reduce((sum, a) => sum + a.files.length, 0) ?? 0
@@ -347,7 +369,10 @@ export function TaskDetail({
         </>
       }
     >
-      <div className="b2-detail-body">
+      <div
+        className="b2-detail-body"
+        style={{ '--detail-accent': course?.color ?? 'var(--ds-accent)' } as CSSProperties}
+      >
         <header className="b2-detail-hero">
           <div className="b2-detail-hero-main">
             <h2 className="b2-detail-title">{task.title}</h2>
@@ -386,8 +411,30 @@ export function TaskDetail({
           </div>
           {scoreView.state === 'graded' ? (
             <div className="b2-hero-score" data-score-state={scoreView.state}>
-              <strong className={`b2-score ${scoreTone(scoreView.state)}`}>{scoreView.text}</strong>
-              <span>已出分</span>
+              {scoreRing !== null ? (
+                <svg
+                  className={`b2-score-ring is-${scoreRingTier(scoreRing)}`}
+                  viewBox="0 0 36 36"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle className="b2-score-ring-track" cx="18" cy="18" r="15" />
+                  <circle
+                    className="b2-score-ring-arc"
+                    cx="18"
+                    cy="18"
+                    r="15"
+                    pathLength={100}
+                    style={{ '--ring-fill': `${Math.round(scoreRing)}` } as CSSProperties}
+                  />
+                </svg>
+              ) : null}
+              <div className="b2-hero-score-copy">
+                <strong className={`b2-score ${scoreTone(scoreView.state)}`}>
+                  {scoreView.text}
+                </strong>
+                <span>已出分</span>
+              </div>
             </div>
           ) : null}
         </header>

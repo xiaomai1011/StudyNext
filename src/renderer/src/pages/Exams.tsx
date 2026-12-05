@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
 import { CalendarClock, ExternalLink, FileText, LogIn, NotebookPen, Timer } from 'lucide-react'
 import type { Course, Exam } from '@shared/types'
 import { findUniqueCourseByName } from '@shared/course-context'
@@ -7,8 +7,8 @@ import {
   normalizeExamScore,
   type ExamScheduleBucket
 } from '@shared/today-schedule'
-import { formatDateTime, formatOptionalDateTime } from '../lib/format'
-import { Button } from '../ui/primitives'
+import { formatDateTime, formatOptionalDateTime, type DdlBurnDown } from '../lib/format'
+import { Button, DdlBurnLine } from '../ui/primitives'
 
 interface ExamsProps {
   exams: Exam[]
@@ -30,6 +30,77 @@ const BUCKET_LABEL: Record<ExamBucket, string> = {
   ongoing: '进行中',
   past: '已结束',
   unknown: '时间待确认'
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const HOUR_MS = 60 * 60 * 1000
+const MINUTE_MS = 60 * 1000
+const EXAM_SCORE_RE = /^(\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?$/
+
+type ExamBadgeTone = 'live' | 'soon' | 'calm'
+
+interface ExamCountdown {
+  text: string
+  burn: DdlBurnDown | null
+  tone: ExamBadgeTone
+}
+
+type ExamScoreTier = 'emerald' | 'cobalt' | 'amber' | 'neutral'
+
+function startOfLocalDay(value: number): number {
+  const date = new Date(value)
+  date.setHours(0, 0, 0, 0)
+  return date.getTime()
+}
+
+/** 准考证式倒计时：进行中 / 今天 / 明天 / N 天后，24 小时内带燃尽环。 */
+function examCountdown(exam: Exam, bucket: ExamBucket, now: number): ExamCountdown | null {
+  const start = exam.startAt ? Date.parse(exam.startAt) : Number.NaN
+  if (!Number.isFinite(start)) return null
+  if (bucket === 'ongoing') return { text: '进行中', burn: null, tone: 'live' }
+  if (bucket !== 'upcoming') return null
+  const diff = start - now
+  if (diff <= 0) return null
+
+  const ratio = diff / DAY_MS
+  const burn: DdlBurnDown | null =
+    diff <= DAY_MS
+      ? {
+          ratio: Math.min(1, Math.max(0.04, ratio)),
+          tone: ratio > 0.5 ? 'cool' : ratio >= 0.125 ? 'warm' : 'hot'
+        }
+      : null
+  const dayDiff = Math.round((startOfLocalDay(start) - startOfLocalDay(now)) / DAY_MS)
+  if (dayDiff <= 0) return { text: '今天', burn, tone: 'calm' }
+  if (diff <= DAY_MS) {
+    const text =
+      diff < HOUR_MS
+        ? `${Math.max(1, Math.round(diff / MINUTE_MS))} 分钟后`
+        : `${Math.max(1, Math.round(diff / HOUR_MS))} 小时后`
+    return { text, burn, tone: 'soon' }
+  }
+  if (dayDiff === 1) return { text: '明天', burn: null, tone: 'calm' }
+  return { text: `${dayDiff} 天后`, burn: null, tone: 'calm' }
+}
+
+/** 只接受可解析的数值成绩；「优秀」「—」等占位不渲染成绩印章。 */
+function examScorePercent(raw: string | null | undefined): number | null {
+  const normalized = normalizeExamScore(raw)
+  if (!normalized) return null
+  const match = EXAM_SCORE_RE.exec(normalized)
+  if (!match) return null
+  const value = Number(match[1])
+  const full = match[2] === undefined ? 100 : Number(match[2])
+  if (!Number.isFinite(value) || !Number.isFinite(full) || full <= 0 || value < 0) return null
+  const percent = (value / full) * 100
+  return percent <= 100 ? percent : null
+}
+
+function examScoreTier(percent: number): ExamScoreTier {
+  if (percent >= 85) return 'emerald'
+  if (percent >= 70) return 'cobalt'
+  if (percent >= 60) return 'amber'
+  return 'neutral'
 }
 
 function examBucket(exam: Exam, now: number): ExamBucket {
@@ -246,12 +317,17 @@ export function Exams({
           {visible.map((exam) => {
             const bucket = examBucket(exam, now)
             const isHighlighted = highlightedExamId === exam.id
+            const course = findUniqueCourseByName(courses, exam.courseName)
+            const countdown = examCountdown(exam, bucket, now)
+            const scorePercent = bucket === 'past' ? examScorePercent(exam.score) : null
+            const noteCount = noteCountByExamId?.get(exam.id) ?? 0
             return (
               <article
                 className={isHighlighted ? 'card exam-card is-focused' : 'card exam-card'}
                 key={exam.id}
                 data-exam-id={exam.id}
                 data-focused={isHighlighted ? 'true' : 'false'}
+                style={{ '--exam-accent': course?.color ?? 'var(--ds-accent)' } as CSSProperties}
               >
                 <div className="exam-card-head">
                   <span className={`exam-status ${statusTone(exam, bucket)}`}>
@@ -261,23 +337,35 @@ export function Exams({
                   {exam.answerStatus ? (
                     <span className="exam-chip">{exam.answerStatus}</span>
                   ) : null}
+                  {countdown ? (
+                    <span className={`exam-ticket-badge is-${countdown.tone}`}>
+                      <DdlBurnLine burn={countdown.burn} />
+                      {countdown.text}
+                    </span>
+                  ) : null}
+                  {scorePercent !== null ? (
+                    <span
+                      className={`exam-score-stamp is-${examScoreTier(scorePercent)}`}
+                      title={`成绩 ${normalizeExamScore(exam.score) ?? ''}`}
+                    >
+                      <strong>{Math.round(scorePercent)}</strong>
+                      <span>分</span>
+                    </span>
+                  ) : null}
                 </div>
                 <h2 className="exam-title">{exam.title}</h2>
                 <p className="exam-course">
-                  {(() => {
-                    const course = findUniqueCourseByName(courses, exam.courseName)
-                    return course ? (
-                      <button
-                        type="button"
-                        className="link-button"
-                        onClick={() => onOpenCourse(course)}
-                      >
-                        {exam.courseName}
-                      </button>
-                    ) : (
-                      (exam.courseName ?? '课程未标注')
-                    )
-                  })()}
+                  {course ? (
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => onOpenCourse(course)}
+                    >
+                      {exam.courseName}
+                    </button>
+                  ) : (
+                    (exam.courseName ?? '课程未标注')
+                  )}
                 </p>
                 <dl className="exam-meta">
                   <div>
@@ -303,33 +391,27 @@ export function Exams({
                 </dl>
                 <div className="exam-card-foot">
                   <span className="exam-updated">更新于 {formatDateTime(exam.updatedAt)}</span>
-                  {(() => {
-                    const course = findUniqueCourseByName(courses, exam.courseName)
-                    const noteCount = noteCountByExamId?.get(exam.id) ?? 0
-                    return (
-                      <>
-                        {onOpenExamReviewNote ? (
-                          <button
-                            type="button"
-                            className="btn ghost"
-                            onClick={() => onOpenExamReviewNote(exam, course)}
-                          >
-                            <NotebookPen size={13} />
-                            {noteCount > 0 ? `复习笔记 (${noteCount})` : '备考复习清单'}
-                          </button>
-                        ) : null}
-                        {course ? (
-                          <button
-                            type="button"
-                            className="btn ghost"
-                            onClick={() => onOpenCourse(course)}
-                          >
-                            进入课程
-                          </button>
-                        ) : null}
-                      </>
-                    )
-                  })()}
+                  <>
+                    {onOpenExamReviewNote ? (
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        onClick={() => onOpenExamReviewNote(exam, course)}
+                      >
+                        <NotebookPen size={13} />
+                        {noteCount > 0 ? `复习笔记 (${noteCount})` : '备考复习清单'}
+                      </button>
+                    ) : null}
+                    {course ? (
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        onClick={() => onOpenCourse(course)}
+                      >
+                        进入课程
+                      </button>
+                    ) : null}
+                  </>
                   {exam.sourceUrl ? (
                     <button
                       type="button"
