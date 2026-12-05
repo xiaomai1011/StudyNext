@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   ChaoxingParseError,
   classifyHomeworkStatus,
@@ -215,6 +215,60 @@ describe('学习通页面解析', () => {
     expect(attachments).toEqual([
       { name: '实验报告.docx', size: '20.79K', objectId: 'obj-1' },
       { name: '截图.png', size: '56B', objectId: 'obj-2' }
+    ])
+  })
+
+  it('从未提交作业页提取编辑器附件和截止时间', () => {
+    const detail = parseHomeworkDetail(`
+      <h1>作业作答</h1><div>截止日期：2026-11-27 23:59</div>
+      <textarea name='answer1'></textarea>
+      <iframe class='ans-attach-online' data='{"objectid":"editor-file","name":"题目.pdf","size":12800}'></iframe>`)
+    expect(detail.complete).toBe(true)
+    expect(detail.deadlineText).toBe('2026-11-27 23:59')
+    expect(detail.fields.attachments).toBe('present')
+    expect(detail.attachments).toEqual([
+      { name: '题目.pdf', size: '12.5K', objectId: 'editor-file' }
+    ])
+  })
+
+  it('不完整详情保留明确读到的附件，其他字段保持 unread', () => {
+    const detail = parseHomeworkDetail(`
+      <div>得分：0</div><div>教师批语：无</div>
+      <iframe data="{&quot;objectId&quot;:&quot;new-file&quot;,&quot;filename&quot;:&quot;练习.docx&quot;,&quot;size&quot;:&quot;3MB&quot;}"></iframe>`)
+    expect(detail.complete).toBe(false)
+    expect(detail.fields).toEqual({
+      score: 'unread',
+      fullScore: 'unread',
+      teacherFeedback: 'unread',
+      submittedAt: 'unread',
+      deadline: 'unread',
+      attachments: 'present'
+    })
+    expect(detail.attachments).toEqual([{ name: '练习.docx', size: '3MB', objectId: 'new-file' }])
+  })
+
+  it('识别嵌套附件容器、下载事件和直接下载链接，并合并重复附件', () => {
+    const html = `
+      <div class='attachNew' data-objectid='nested-file'>
+        <div class='icon'></div><div><span class='attachName'>项目 <b>说明</b>.pdf</span></div>
+        <span class='fileSize'>42K</span>
+      </div>
+      <li class='attach_file' data='https://mooc1.chaoxing.com/' onclick="downloadFile('click-file')">
+        <a>实验.zip</a>
+      </li>
+      <span class='attach-item' attr-objectid='inline-file' data-name='样例.txt' data-size='36B'></span>
+      <a href='https://cs-ans.chaoxing.com/download/nested-file' title='项目 说明 .pdf'>下载</a>
+      <a href='/ananas/status/status-file'>讲义.pdf</a>
+      <a href='/work/resource?a=1&amp;objectId=query-file'>资料.pdf</a>
+      <a objectid='direct-file'><span>附件.txt</span></a>
+      <a href='/work/resource'>普通链接</a>`
+    expect(parseTaskAttachments(html)).toEqual([
+      { name: '项目 说明 .pdf', size: '42K', objectId: 'nested-file' },
+      { name: '实验.zip', size: null, objectId: 'click-file' },
+      { name: '样例.txt', size: '36B', objectId: 'inline-file' },
+      { name: '讲义.pdf', size: null, objectId: 'status-file' },
+      { name: '资料.pdf', size: null, objectId: 'query-file' },
+      { name: '附件.txt', size: null, objectId: 'direct-file' }
     ])
   })
 
@@ -2417,6 +2471,180 @@ describe('学习通平台字段更新语义（DATA-012）', () => {
     expect(detail).toContain('identity_unknown')
     expect(detail).toContain('普通警告6')
     expect(detail?.indexOf('identity_unknown')).toBeLessThan(detail?.indexOf('普通警告1') ?? 0)
+  })
+})
+
+describe('学习通单任务详情', () => {
+  const taskUrl = 'https://mooc1.chaoxing.com/mooc2/work/task?workId=42'
+  const activeUrl = 'https://mooc1.chaoxing.com/mooc2/work/dowork?workId=42'
+  const activeDetail = `<button id='btnBlueSubmit'>提交作业</button>
+    <div>截止日期：2030-11-27 23:59</div>
+    <iframe data='{"objectId":"published-file","filename":"题目.pdf","size":1258291}'></iframe>`
+
+  it('单独读取作业详情并识别作答入口', async () => {
+    const request = vi.fn(async () => ({
+      status: 200,
+      finalUrl: activeUrl,
+      body: activeDetail,
+      transport: 'session_fetch' as const
+    }))
+    const adapter = new ChaoxingSessionAdapter({ request, countCookieDomains: async () => 0 })
+    const result = await adapter.fetchTaskDetail(taskUrl)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ url: taskUrl }))
+    expect(result).toMatchObject({
+      finalUrl: activeUrl,
+      submissionClosed: false,
+      detail: { complete: true }
+    })
+    expect(result.detail.attachments).toEqual([
+      { name: '题目.pdf', size: '1.2M', objectId: 'published-file' }
+    ])
+  })
+
+  it('在全量同步缓存期内立即刷新，未读字段和手动字段保留', async () => {
+    const store = new StudyNextStore(':memory:')
+    try {
+      const { task } = store.upsertImportedTask(
+        {
+          title: '刚发布',
+          description: '本机备注',
+          courseId: null,
+          kind: 'homework',
+          priority: 'high',
+          dueAt: '2030-11-20T00:00:00.000Z',
+          reminderOffsets: [60],
+          sourceUrl: taskUrl
+        },
+        {
+          externalId: '1:2:42',
+          source: 'chaoxing',
+          platformStatusKind: 'not_submitted',
+          teacherFeedback: '已有批语'
+        }
+      )
+      const readDetail = vi.fn(async () => ({
+        detail: parseHomeworkDetail(activeDetail),
+        finalUrl: activeUrl,
+        body: activeDetail,
+        checkedAt: new Date().toISOString()
+      }))
+      const service = new ChaoxingSessionService(
+        store,
+        fakeAdapter({ fetchTaskDetail: readDetail })
+      )
+      expect((await service.sync(true)).lastSyncAt).not.toBeNull()
+      expect((await service.sync(false)).lastRunCached).toBe(true)
+      const beforePull = vi.fn(async () => undefined)
+      const updated = await service.refreshTaskDetail(task.id, { beforePull })
+      expect(beforePull).toHaveBeenCalledWith(expect.any(AbortSignal))
+      expect(readDetail).toHaveBeenCalledWith(taskUrl, expect.any(AbortSignal))
+      expect(updated).toMatchObject({
+        id: task.id,
+        dueAt: '2030-11-27T15:59:00.000Z',
+        attachments: [{ name: '题目.pdf', objectId: 'published-file' }],
+        teacherFeedback: '已有批语',
+        description: '本机备注',
+        priority: 'high',
+        reminders: [{ offsetMinutes: 60 }]
+      })
+      expect(store.getTask(task.id)).toEqual(updated)
+
+      const busyHtml =
+        '<h1>作业详情</h1><div>题量：1</div><div class="attach" aria-busy="true">暂无</div>'
+      readDetail.mockResolvedValueOnce({
+        detail: parseHomeworkDetail(busyHtml),
+        finalUrl: activeUrl,
+        body: busyHtml,
+        checkedAt: new Date().toISOString()
+      })
+      expect((await service.refreshTaskDetail(task.id)).attachments).toEqual(updated.attachments)
+    } finally {
+      store.close()
+    }
+  })
+
+  it('账号切换使进行中的任务详情失效', async () => {
+    const store = new StudyNextStore(':memory:')
+    try {
+      const { task } = store.upsertImportedTask(
+        {
+          title: '刚发布',
+          description: '',
+          courseId: null,
+          kind: 'homework',
+          priority: 'medium',
+          dueAt: '2030-11-20T00:00:00.000Z',
+          reminderOffsets: [],
+          sourceUrl: taskUrl
+        },
+        { externalId: '1:2:42', source: 'chaoxing' }
+      )
+      const readDetail = vi.fn(async () => {
+        service.beginAccountSwitch()
+        return {
+          detail: parseHomeworkDetail(activeDetail),
+          finalUrl: activeUrl,
+          body: activeDetail,
+          checkedAt: new Date().toISOString()
+        }
+      })
+      const service = new ChaoxingSessionService(
+        store,
+        fakeAdapter({ fetchTaskDetail: readDetail })
+      )
+      await expect(service.refreshTaskDetail(task.id)).rejects.toThrow('作业详情刷新已取消')
+      expect(readDetail).toHaveBeenCalledTimes(1)
+      expect(store.getTask(task.id)?.attachments).toEqual([])
+    } finally {
+      store.close()
+    }
+  })
+
+  it('优先读取排在 20 项之后的未提交作业和待批阅作业', async () => {
+    const courseHtml = `<ul class="course-list"><li>
+      <a href="/visit/stucoursemiddle?courseid=1001&clazzid=2001&cpi=3001&ismooc2=1">
+      <span class="course-name" title="数据结构">数据结构</span></a></li></ul>`
+    const statuses = [
+      ...Array<string>(20).fill('已批阅'),
+      '待批阅',
+      ...Array<string>(21).fill('未提交')
+    ]
+    const listHtml = statuses
+      .map(
+        (status, index) => `<li onclick="goTask(this);" data="/mooc2/work/task?workId=${index}">
+      <p class="overHidden2 fl">作业 ${index}</p><p class="status fl">${status}</p></li>`
+      )
+      .join('')
+    const details: string[] = []
+    const adapter = new ChaoxingSessionAdapter(
+      {
+        countCookieDomains: async () => 1,
+        request: async ({ url }) => {
+          const { pathname, searchParams } = new URL(url)
+          let body = ''
+          if (pathname === '/base') body = '<div id="frame_content"></div><div>个人空间</div>'
+          if (pathname.endsWith('/stucoursemiddle'))
+            body = '<input name="enc" value="course-enc"><input name="workEnc" value="work-enc">'
+          if (pathname === '/mooc2/work/list') body = listHtml
+          if (pathname === '/mooc2/work/task') {
+            details.push(searchParams.get('workId') ?? '')
+            body = activeDetail
+          }
+          return { status: 200, finalUrl: url, body, transport: 'session_fetch' }
+        }
+      },
+      async () => courseHtml
+    )
+    const result = await adapter.pullCourse('1001:2001')
+    expect(result.tasks).toHaveLength(42)
+    expect(details[0]).toBe('21')
+    expect(details).toHaveLength(22)
+    expect(details).toContain('20')
+    expect(result.tasks[41]).toMatchObject({
+      detailRead: true,
+      attachments: [{ name: '题目.pdf' }]
+    })
   })
 })
 

@@ -4,7 +4,7 @@
 
 ## 1. 当前基线
 
-- 日期：2026-12-03。
+- 日期：2026-12-05。
 - 分支：`v0.4.0-development`。
 - 版本：`package.json` 为 `0.5.0`。
 - 发布：Windows x64 安装包、SHA256 校验和与发布清单见 [GitHub Release v0.5.0](https://github.com/xiaomai1011/StudyNext/releases/tag/v0.5.0)。
@@ -22,7 +22,9 @@
 - 首启 5 步动画《快速开始》导览与已截止逾期平台作业归档（`0ee749f`）：新用户按同步、课程空间、作业暂存工作台与快捷键顺序上手；同步与探测自动识别已截止关闭（`submission_closed`），逾期未交平台作业可手动归档到「已截止归档」视图并随时恢复（保留 `status='todo'` 与 `platform_status_kind='not_submitted'`，绝不伪造完成）。
 - 全局检索与精准定位（修复 I-08）：`Ctrl+K` 命令面板支持课堂活动分组、嵌套资料目录检索与“导出课表/刷新课堂活动”快捷命令；点击嵌套资料自动切换目录并滚动高亮，点击考试/通知/活动一次性滚动高亮且无陈旧重放。
 - 课程学习笔记与复习闭环：课程空间双栏 Markdown 笔记、交互式待办清单、待复习/已掌握状态与置顶、章节/作业/考试/课件双向关联、批语一键复盘、考试一键生成章节复习清单、通知一键转为任务或笔记、今天页待复习笔记卡片、`Ctrl+K` 笔记检索与原生 `.md` 单篇/全科汇总导出。
-- 多账号：DPAPI 凭据、账号切换、每账号独立 SQLite 工作区、只读历史库保护。
+- 多账号与无密码官方 Web 登录（2026-12-05）：通过官方网页或扫码登录后直接经 `chaoxing:complete-web-login` 绑定实时平台 UID 并切入独立 SQLite 工作区，无需先在设置保存账密；仅在 Chromium 加密隔离分区 `persist:studynext-portal` 内为学习通白名单域名的 Session Cookie 赋予 14 天有界 TTL（打包版开启 `electronFuses.enableCookieEncryption: true`），重启与冷重开均保持会话；保存账密（DPAPI）仍作为可选的自动登录/填充能力保留；历史归属不明时继续保留只读历史库。
+- 新发布任务附件即时获取（2026-12-05）：`parseHomeworkDetail` 兼容未提交/作答中页面结构且不丢弃已明确提取的附件，`parseTaskAttachments` 扩展支持 UEditor JSON `data`、嵌套容器与学习通文档直链；课程作业详情拉取优先未交/未知/待批阅任务（上限 50 条）；新增单任务按需刷新 `tasks:refresh-detail` 与 `TaskDetail`「刷新题目与附件」入口（打开无附件进行中任务时静默补刷，绕过 5 分钟全量同步缓存）。
+- 应用图标与 Windows 安装包资产统一（2026-12-05）：从 `resources/icon.png` 统一派生 `build/icon.png` 与 7 档尺寸 `build/icon.ico`，删除冗余 `build/studynext-shortcut.ico` 与旧学士帽生成代码，`electron-builder.yml` 固定 `win.icon` 与 NSIS 图标配置，`build/installer.nsh` 安装/卸载阶段调用 `SHChangeNotify` 刷新 Windows 壳层图标缓存。
 - 系统级 DDL 提醒：进程内调度、Task Scheduler `--check-reminders` 无头检查、失败持久化退避、`studynext://task/<id>` 激活、Windows 系统通知设置快捷入口（`ms-settings:notifications`）。
 - 工程化、安全诊断与架构健康：GitHub Actions Windows CI、ESLint 9 flat config、打包版 Portal 关闭 `devTools`、设置页一键导出零自由文本固定错误码脱敏诊断包（`diagnostics:export`）、IPC 错误日志脱敏错误码、Playwright `global-teardown.ts` 与 `npm run clean:tmp`；`store.ts`（3,564→432 行）、`CourseWorkspace.tsx`（3,197→864 行）与 `App.tsx`（2,321→1,510 行，拆出 4 个 Hook 与 `TopbarMenus`）完成模块化；移除未使用的 Tailwind 并整合原生 CSS。
 - 2026-12-03 架构与卫生：`cookie-api.ts` 2,938→360 行（9 个无环子模块）、`homework-staging.ts` 2,308→967 行、`portal/service.ts` 3,185→1,915 行、`HomeworkSubmissionModal.tsx` 1,893→543 行；`src/` 与 `tests/` 的 23 条 ESLint 警告全部清零，`npm run lint` 固化为 `eslint src tests --max-warnings=0`；删除可证明为死代码/空规则/被完全覆盖的 CSS 块（`styles.css` −74 行、`settings.css` −28 行、`redesign.css` −9 行）；CI 增加后台静默 Playwright E2E 冒烟job（`STUDYNEXT_TEST_BACKGROUND=1`）。
@@ -38,6 +40,20 @@
 4. 学习通页面解析随平台改版维护；多教师合班课表展示与大分页资料持续完善。
 
 ## 4. 最近验证记录
+
+### 2026-12-05（图标统一、无密码 Web 登录与会话持久化、新任务附件即时获取及真号冷启动复测）
+
+- `npm run format:check`：通过（全仓 Prettier 3.8.1）。
+- `npm run lint`：通过（`eslint src tests --max-warnings=0`，0 errors / 0 warnings）。
+- `npm run typecheck`：通过（主进程 + 渲染进程）。
+- `npm test`：79 文件 / 970 项通过（Vitest 5.1.0，9.66s；新增 `icon-assets.test.ts`、`ipc-web-login.test.ts`、`session-cookies.test.ts` 及解析/工作区回归用例）。
+- `npm run test:e2e`：全部 **130/130** 一次通过（36 个 spec，Playwright Electron，2.2m，`STUDYNEXT_TEST_BACKGROUND=1` 静默后台模式；新增官方 Web 登录保留会话并重启加载独立工作区 E2E）。
+- `npm run build`：通过；`main 939.72 kB`、`preload 15.59 kB`、`renderer 1,818.88 kB`、`CSS 319.39 kB`。
+- **真实学生账号空白冷启动全流程复测（2026-12-05，100% 空白临时配置目录、未在设置保存密码）**：
+  - 首轮实测定位并修复：学习通官方登录下发的 20 个认证 Cookie（`UID`/`_uid`/`_d`/`vc3`/`uf`/`cx_p_token`/`p_auth_token` 等）为无过期时间的 Session Cookie，重启即被 Chromium 清空；改为在 `persist:studynext-portal` 加密分区内有界持久化并优雅退出后，复测全链路通过。
+  - 冷启动 `local-default` → 点击快速开始「登录学习通」完成官方 Web 登录 → 自动绑定真实 UID、创建专属独立工作区并自动重启 → 自动识别 `authenticated` 并完成首轮全量同步（14 门课程 / 13 门含课表 / 21 项作业 / 18 章节 / 20 条通知 / 230 份资料，`syncState: success`，0 错误 0 警告）。
+  - 11 项作业解析到附件（含新发布未交作业附件），在无保存密码状态下通过 `TaskDetail` 成功下载附件（103,495 字节，`completed`）；扫描其余零附件待批阅作业原始 HTML 确认无漏解析附件标记；关闭并二次冷重开后仍直接进入专属工作区且保持 `authenticated`。
+- 打包图标核查：已从打包阶段生成的 `StudyNext.exe` 与安装器提取 PE 图标确认均为新原子图标；当前工作区目录因继承历史 Codex 沙箱 `Low Mandatory Level` ACL 导致 `electron-builder` 执行 NSIS 卸载器提取桩触发 `0xC0000142`，正式发版前需在正常中完整性目录执行 `npm run build:win && npm run verify:release`。
 
 ### 2026-12-03（v0.5.0 新功能收口 + 架构拆分/CI 卫生 + Windows NSIS 打包签收）
 

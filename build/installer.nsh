@@ -8,6 +8,9 @@
   DetailPrint "Registering StudyNext system reminder task..."
   ExecWait '"$INSTDIR\StudyNext.exe" --install-reminders' $0
   DetailPrint "StudyNext system reminder registration exit code: $0"
+
+  DetailPrint "Refreshing Windows shell icons..."
+  System::Call 'shell32::SHChangeNotify(i 0x8000000, i 0, p 0, p 0)'
 !macroend
 
 !macro customUnInstall
@@ -17,4 +20,7 @@
 
   DetailPrint "Removing StudyNext task activation protocol..."
   DeleteRegKey HKCU "Software\Classes\studynext"
+
+  DetailPrint "Refreshing Windows shell icons..."
+  System::Call 'shell32::SHChangeNotify(i 0x8000000, i 0, p 0, p 0)'
 !macroend

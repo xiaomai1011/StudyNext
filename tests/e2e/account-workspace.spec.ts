@@ -7,6 +7,7 @@ import {
   type ElectronApplication,
   type Page
 } from '@playwright/test'
+import { PORTAL_PARTITION } from '../../src/shared/constants'
 import type { StudyNextApi } from '../../src/shared/types'
 
 declare global {
@@ -17,29 +18,30 @@ declare global {
 
 const ROOT = process.cwd()
 const DATA_DIR = mkdtempSync(join(ROOT, '.tmp-account-e2e-'))
+const WEB_DATA_DIR = mkdtempSync(join(ROOT, '.tmp-web-login-e2e-'))
 const ACCOUNT_A = 'test-account-a'
 const ACCOUNT_B = 'test-account-b'
 
 let app: ElectronApplication
 let page: Page
 
-function launchEnv(): Record<string, string> {
+function launchEnv(dataDir: string): Record<string, string> {
   const env: Record<string, string> = Object.fromEntries(
     Object.entries(process.env).filter(
       (entry): entry is [string, string] => typeof entry[1] === 'string'
     )
   )
-  env.STUDYNEXT_DATA_DIR = DATA_DIR
+  env.STUDYNEXT_DATA_DIR = dataDir
   env.STUDYNEXT_TEST_NO_RELAUNCH = '1'
   delete env.ELECTRON_RUN_AS_NODE
   return env
 }
 
-async function launch(): Promise<void> {
+async function launch(dataDir = DATA_DIR): Promise<void> {
   app = await electron.launch({
-    args: ['.', '--no-sandbox', '--disable-gpu', `--user-data-dir=${DATA_DIR}`],
+    args: ['.', '--no-sandbox', '--disable-gpu', `--user-data-dir=${dataDir}`],
     cwd: ROOT,
-    env: launchEnv()
+    env: launchEnv(dataDir)
   })
   page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
@@ -52,7 +54,64 @@ async function close(): Promise<void> {
 
 test.afterAll(async () => {
   await close()
-  rmSync(DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  for (const path of [DATA_DIR, WEB_DATA_DIR]) {
+    rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+})
+
+test('真实主进程生命周期：官方 Web 登录保留会话并在重启后打开独立工作区', async () => {
+  await launch(WEB_DATA_DIR)
+  expect((await page.evaluate(() => window.studynext.bootstrap())).appInfo.workspace.mode).toBe(
+    'local'
+  )
+  await app.evaluate(async ({ session }, partition) => {
+    const portal = session.fromPartition(partition)
+    await portal.cookies.set({
+      url: 'https://i.chaoxing.com/',
+      name: 'e2e-web-login',
+      value: 'fixture'
+    })
+    portal.protocol.handle('https', (request) => {
+      if (new URL(request.url).pathname !== '/base') return new Response('', { status: 404 })
+      return new Response(
+        '<div id="frame_content">个人空间</div><script>var uid = 10001234</script>',
+        {
+          headers: { 'content-type': 'text/html; charset=utf-8' }
+        }
+      )
+    })
+  }, PORTAL_PARTITION)
+
+  expect(await page.evaluate(() => window.studynext.chaoxing.completeWebLogin())).toMatchObject({
+    accountBound: true,
+    workspaceRestarting: true,
+    platformUid: '10001234'
+  })
+  await close()
+
+  await launch(WEB_DATA_DIR)
+  const workspace = (await page.evaluate(() => window.studynext.bootstrap())).appInfo.workspace
+  expect(workspace).toMatchObject({ mode: 'account', id: expect.stringMatching(/^chaoxing-/) })
+  expect(workspace.accountId).toBe(workspace.id)
+  expect(await page.evaluate(() => window.studynext.chaoxing.credentialsStatus())).toMatchObject({
+    saved: false,
+    activeAccountId: null
+  })
+  expect(
+    await app.evaluate(async ({ session }, partition) => {
+      const cookies = await session.fromPartition(partition).cookies.get({ name: 'e2e-web-login' })
+      return cookies.map(({ domain, hostOnly, session }) => ({ domain, hostOnly, session }))
+    }, PORTAL_PARTITION)
+  ).toEqual([{ domain: 'i.chaoxing.com', hostOnly: true, session: false }])
+
+  await page.evaluate(() => window.studynext.portal.clearSession())
+  expect(
+    await app.evaluate(async ({ session }, partition) => {
+      const cookies = await session.fromPartition(partition).cookies.get({ name: 'e2e-web-login' })
+      return cookies.length
+    }, PORTAL_PARTITION)
+  ).toBe(0)
+  await close()
 })
 
 test('真实主进程生命周期：A→B→A 切换后加载各自工作区', async () => {

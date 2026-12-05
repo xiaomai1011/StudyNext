@@ -44,10 +44,10 @@ npm run clean:tmp
 - 课程与学习：`course-context`、`course-workflow`、`study-progress`、`study-search`、`markdown`、`notes`、`materials`、`materials-folder`、`materials-objectid`、`batch-download`、`material-local-files`、`material-download-source`、`attachment-download`、`download-state`、`download-error`、`download-recovery`、`pdf-preview`（`isAllowedPdfPreviewUrl` 白名单与 `hasPdfMagicHeader` 魔数校验）。
 - 本地数据与发布：`personal-backup`（`studynext-backup-v1` 导出/导入 schema 与非破坏合并校验）、`update-check`（语义化版本比较、GitHub Release 响应解析与发布页 URL 白名单）。
 - 同步与快照：`sync`、`sync-service`、`sync-status`、`sync-feedback`、`sync-lifecycle`、`d005-sync-regression`、`d006-sync-operation`、`d006-transaction`、`d006-portal-guard`、`snapshot`、`import`。
-- 学习通：`chaoxing`、`chaoxing-sync-perf`、`chaoxing-service-perf`、`chaoxing-cookie-api`、`chaoxing-stat2-score`、`chaoxing-activities`、`chaoxing-activity-client`、`chaoxing-activity-repository`、`chaoxing-activity-service`、`chaoxing-identity`、`chaoxing-transport-abort`、`homework-submission`、`credentials`、`portal-guards`、`portal-navigation`、`security`。
+- 学习通：`chaoxing`、`chaoxing-sync-perf`、`chaoxing-service-perf`、`chaoxing-cookie-api`、`chaoxing-stat2-score`、`chaoxing-activities`、`chaoxing-activity-client`、`chaoxing-activity-repository`、`chaoxing-activity-service`、`chaoxing-identity`、`chaoxing-transport-abort`、`homework-submission`、`credentials`、`portal-guards`、`portal-navigation`、`session-cookies`、`security`。
 - 提醒：`scheduler`、`notification-retry`、`stale-delivery-retry`、`headless-reminders`、`system-reminder`。
 - 存储与工作区：`storage`、`storage-migration-v05`、`workspaces`、`user-data`。
-- UI/其他：`settings-scroll-spy`、`command-search`、`modal-focus`（如存在对应单测）、`release-integrity`、`upload-events`、`ipc-sync-run`。
+- UI/其他：`settings-scroll-spy`、`command-search`、`modal-focus`（如存在对应单测）、`release-integrity`、`icon-assets`、`upload-events`、`ipc-sync-run`、`ipc-web-login`。
 
 新增领域函数必须配单测；修复提醒/导入/安全/快照/同步逻辑必须加回归测试；新增 IPC 必须覆盖输入校验。
 
@@ -74,6 +74,17 @@ npm run clean:tmp
 E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-teardown.ts` 自动清理 `.tmp-*`；涉及真实学习通账号的流程必须手动执行并记录在 [STATUS.md](STATUS.md)。
 
 ## 5. 带日期的基线
+
+### 2026-12-05（图标统一、无密码 Web 登录与会话持久化、新任务附件即时获取及真号冷启动复测）
+
+- `npm run format:check`：通过（全仓 Prettier 3.8.1）。
+- `npm run lint`：通过（`eslint src tests --max-warnings=0`，0 errors / 0 warnings）。
+- `npm run typecheck`：通过（主进程 + 渲染进程）。
+- `npm test`：79 文件 / 970 项通过（Vitest 5.1.0，9.66s；新增 `icon-assets.test.ts` 6 项、`ipc-web-login.test.ts`、`session-cookies.test.ts` 及作业附件解析/优先级/单任务刷新单测）。
+- `npm run test:e2e`：全部 **130/130** 一次通过（36 个 spec，Playwright Electron，2.2m，`STUDYNEXT_TEST_BACKGROUND=1` 静默后台模式；`account-workspace.spec.ts` 新增官方 Web 登录保留会话并重启加载独立工作区 E2E）。
+- `npm run build`：通过；`main 939.72 kB`、`preload 15.59 kB`、`renderer 1,818.88 kB`、`CSS 319.39 kB`。
+- **真实学生账号空白冷启动复测（2026-12-05，未触碰原始 `%LOCALAPPDATA%\StudyNext`、未在设置保存密码）**：空白冷启动 → 官方 Web 登录 → 自动绑定 UID 并重启切入独立工作区 → 自动核验并完成首轮全量同步（14 课 / 21 作业 / 18 章节 / 20 通知 / 230 资料，0 错误 0 警告）→ 新发布作业附件在 `TaskDetail` 下载成功（103,495 字节）→ 二次冷重开保持登录态与全部本地数据。
+- 仍未覆盖：开放期真实作业最终点击提交回读、风控页人工恢复、正常中完整性环境下的完整 NSIS 安装包签名/安装/覆盖升级/卸载与 Task Scheduler 定时触发。
 
 ### 2026-12-03（v0.5.0 新功能收口 + 架构拆分/CI 卫生 + Windows NSIS 打包签收）
 

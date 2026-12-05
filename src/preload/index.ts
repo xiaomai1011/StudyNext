@@ -11,6 +11,7 @@ import type {
   ChaoxingCredentialStatus,
   ChaoxingSessionStatus,
   ChaoxingAvatarUpdatedEvent,
+  ChaoxingWebLoginResult,
   Course,
   CourseActivitiesSnapshot,
   CourseScoreOverviewDto,
@@ -70,6 +71,7 @@ const api: StudyNextApi = {
       ipcRenderer.invoke(IPC.tasksSetCompleted, id, completed) as Promise<Task>,
     setArchived: (id: string, archived: boolean) =>
       ipcRenderer.invoke(IPC.tasksSetArchived, id, archived) as Promise<Task>,
+    refreshDetail: (id) => ipcRenderer.invoke(IPC.tasksRefreshDetail, id) as Promise<Task>,
     history: (id: string) => ipcRenderer.invoke(IPC.tasksHistory, id) as Promise<TaskChange[]>,
     downloadAttachment: (taskId: string, attachmentIndex: number) =>
       ipcRenderer.invoke(IPC.tasksDownloadAttachment, taskId, attachmentIndex) as Promise<void>
@@ -170,6 +172,8 @@ const api: StudyNextApi = {
     status: () => ipcRenderer.invoke(IPC.chaoxingStatus) as Promise<ChaoxingSessionStatus>,
     check: (operationId?: string) =>
       ipcRenderer.invoke(IPC.chaoxingCheck, operationId) as Promise<ChaoxingSessionStatus>,
+    completeWebLogin: () =>
+      ipcRenderer.invoke(IPC.chaoxingCompleteWebLogin) as Promise<ChaoxingWebLoginResult>,
     sync: (force?: boolean, operationId?: string) =>
       ipcRenderer.invoke(
         IPC.chaoxingSync,

@@ -97,6 +97,14 @@ export interface PortalAutoLoginResult {
   ok: boolean
   message: string
   needsManual: boolean
+  workspaceRestarting?: boolean
+}
+
+export interface ChaoxingWebLoginResult {
+  status: ChaoxingSessionStatus
+  accountBound: boolean
+  workspaceRestarting: boolean
+  platformUid: string | null
 }
 
 export interface ChaoxingAvatarUpdatedEvent {
@@ -982,6 +990,7 @@ export interface StudyNextApi {
     remove: (id: string) => Promise<void>
     setCompleted: (id: string, completed: boolean) => Promise<Task>
     setArchived: (id: string, archived: boolean) => Promise<Task>
+    refreshDetail: (id: string) => Promise<Task>
     history: (id: string) => Promise<TaskChange[]>
     downloadAttachment: (taskId: string, attachmentIndex: number) => Promise<void>
   }
@@ -1052,6 +1061,7 @@ export interface StudyNextApi {
   chaoxing: {
     status: () => Promise<ChaoxingSessionStatus>
     check: (operationId?: string) => Promise<ChaoxingSessionStatus>
+    completeWebLogin: () => Promise<ChaoxingWebLoginResult>
     sync: (force?: boolean, operationId?: string) => Promise<ChaoxingSessionStatus>
     retryCourse: (courseId: string, operationId?: string) => Promise<ChaoxingSessionStatus>
     cancel: (operationId?: string) => Promise<ChaoxingSessionStatus>

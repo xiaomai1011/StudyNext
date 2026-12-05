@@ -2,7 +2,11 @@ import { join } from 'node:path'
 import type { ChaoxingCredentialStatus } from '@shared/types'
 import { ChaoxingCredentialStore } from './integrations/chaoxing/credentials'
 import { StudyNextStore } from './storage/store'
-import { WorkspaceManager, type WorkspaceRecord } from './storage/workspaces'
+import {
+  resolveVerifiedStartupAccount,
+  WorkspaceManager,
+  type WorkspaceRecord
+} from './storage/workspaces'
 
 export interface StartupWorkspaceContext {
   dataPath: string
@@ -21,17 +25,7 @@ export async function openStartupWorkspace(dataPath: string): Promise<StartupWor
   const credentials = new ChaoxingCredentialStore(dataPath)
   const workspaces = new WorkspaceManager(dataPath)
   const credentialStatus = await credentials.status()
-  const activeAccount = credentialStatus.activeAccountId
-    ? credentialStatus.accounts.find((item) => item.id === credentialStatus.activeAccountId)
-    : null
-  const verifiedAccount = activeAccount?.platformUid
-    ? {
-        id: activeAccount.id,
-        platformUid: activeAccount.platformUid,
-        displayName: activeAccount.displayName,
-        school: activeAccount.school
-      }
-    : null
+  const verifiedAccount = resolveVerifiedStartupAccount(credentialStatus, workspaces)
   const workspace = workspaces.resolveStartupWorkspace(verifiedAccount, {
     legacyPath: join(dataPath, 'studynext.sqlite')
   })

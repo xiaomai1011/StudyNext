@@ -74,6 +74,7 @@ import {
   uniqueFilename
 } from './download-helpers'
 import { fillCredentialsInTrustedFrames, runPortalAutoLogin } from './auto-login-scripts'
+import { waitForPortalSessionCookiePersistence } from './session-cookies'
 
 export {
   collectAssignmentIdentityParams,
@@ -775,9 +776,11 @@ export class PortalService {
   }
 
   async tryAutoLoginForStaging(): Promise<PortalAutoLoginResult | null> {
-    const credentials = await this.getCredentials?.()
+    const accountId = this.store.accountId
+    const workspaceAccountId = accountId && accountId !== 'local' ? accountId : undefined
+    const credentials = await this.getCredentials?.(workspaceAccountId)
     if (!credentials) return null
-    return this.autoLogin()
+    return this.autoLogin(workspaceAccountId)
   }
 
   async open(
@@ -1207,6 +1210,9 @@ export class PortalService {
   }
 
   async clearSession(signal?: AbortSignal): Promise<void> {
+    throwIfAborted(signal)
+    // Let pending cookie writes finish before removing the session.
+    await waitForPortalSessionCookiePersistence()
     throwIfAborted(signal)
     const portalSession = session.fromPartition(PORTAL_PARTITION)
     await portalSession.clearStorageData()

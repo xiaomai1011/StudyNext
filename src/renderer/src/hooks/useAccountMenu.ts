@@ -13,6 +13,7 @@ export interface UseAccountMenuOptions {
   refreshBootstrap: () => Promise<BootstrapData>
   openPortal: (entryId: string) => void
   notify: (kind: ToastKind, message: string) => void
+  onInitialSyncRequested?: () => void
 }
 
 export interface UseAccountMenuResult {
@@ -41,7 +42,7 @@ export interface UseAccountMenuResult {
   handleOpenChaoxingHome: () => Promise<void>
   handleStartLogin: (forceClear?: boolean, accountId?: string | null) => Promise<void>
   handleSwitchAccount: (accountId: string) => Promise<void>
-  handleLoginAuthenticated: () => Promise<void>
+  handleLoginAuthenticated: (workspaceRestarting?: boolean) => Promise<void>
 }
 
 export function useAccountMenu({
@@ -52,7 +53,8 @@ export function useAccountMenu({
   setAutoSyncError,
   refreshBootstrap,
   openPortal,
-  notify
+  notify,
+  onInitialSyncRequested
 }: UseAccountMenuOptions): UseAccountMenuResult {
   const [credentialStatus, setCredentialStatus] = useState<ChaoxingCredentialStatus | null>(null)
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
@@ -68,6 +70,7 @@ export function useAccountMenu({
   const accountMenuRef = useRef<HTMLDivElement | null>(null)
   const loginDialogOpenRef = useRef(loginDialogOpen)
   const accountCheckRequestedRef = useRef(false)
+  const startupSessionCheckAttemptedRef = useRef(false)
   const startupAutoLoginAttemptedRef = useRef(false)
   const startupAutoLoginPendingRef = useRef(false)
 
@@ -88,33 +91,83 @@ export function useAccountMenu({
   }, [refreshCredentialStatus])
 
   useEffect(() => {
-    if (startupAutoLoginAttemptedRef.current) return
-    if (!data || !credentialStatus?.saved) return
-    if (data.chaoxing.userDisconnected) return
-    if (data.chaoxing.authState !== 'logged_out' && data.chaoxing.authState !== 'expired') return
+    if (
+      startupSessionCheckAttemptedRef.current ||
+      data?.appInfo.workspace.mode !== 'account' ||
+      data.chaoxing.authState !== 'unknown' ||
+      data.chaoxing.userDisconnected ||
+      loginDialogOpen ||
+      accountBusy
+    ) {
+      return
+    }
+    startupSessionCheckAttemptedRef.current = true
+    startupAutoLoginPendingRef.current = true
+    const needsCourses = data.courses.length === 0
+    void api.chaoxing
+      .check()
+      .then((next) => {
+        startupAutoLoginPendingRef.current = false
+        setData((previous) =>
+          previous?.chaoxing.authState === 'unknown' && !previous.chaoxing.userDisconnected
+            ? { ...previous, chaoxing: next }
+            : previous
+        )
+        if (next.authState === 'authenticated') {
+          setAutoSyncError(null)
+          if (!next.lastSyncAt || needsCourses) onInitialSyncRequested?.()
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        startupAutoLoginPendingRef.current = false
+      })
+  }, [api, accountBusy, data, loginDialogOpen, onInitialSyncRequested, setAutoSyncError, setData])
+
+  const authState = data?.chaoxing.authState
+  const userDisconnected = data?.chaoxing.userDisconnected
+  const activeSavedAccountId = credentialStatus?.activeAccountId
+  const workspaceAccountId = data?.appInfo.workspace.accountId
+  useEffect(() => {
+    if (startupAutoLoginAttemptedRef.current || startupAutoLoginPendingRef.current) return
+    if (
+      !activeSavedAccountId ||
+      (workspaceAccountId && workspaceAccountId !== activeSavedAccountId)
+    )
+      return
+    if (userDisconnected) return
+    if (authState !== 'logged_out' && authState !== 'expired') return
     if (loginDialogOpen || accountBusy) return
     startupAutoLoginAttemptedRef.current = true
     startupAutoLoginPendingRef.current = true
-    let alive = true
     void (async () => {
       try {
         const result = await api.chaoxing.autoLogin(undefined, undefined, true)
-        if (!alive || !result.ok) return
+        if (!result.ok || result.workspaceRestarting) return
         const next = await api.chaoxing.check()
-        if (alive) {
-          setAutoSyncError(null)
-          setData((previous) => (previous ? { ...previous, chaoxing: next } : previous))
-        }
+        setAutoSyncError(null)
+        setData((previous) =>
+          previous && !previous.chaoxing.userDisconnected
+            ? { ...previous, chaoxing: next }
+            : previous
+        )
       } catch {
         // A saved account can still be used from the account menu if silent login fails.
       } finally {
         startupAutoLoginPendingRef.current = false
       }
     })()
-    return () => {
-      alive = false
-    }
-  }, [api, accountBusy, credentialStatus?.saved, data, loginDialogOpen, setAutoSyncError, setData])
+  }, [
+    api,
+    accountBusy,
+    activeSavedAccountId,
+    authState,
+    loginDialogOpen,
+    setAutoSyncError,
+    setData,
+    userDisconnected,
+    workspaceAccountId
+  ])
 
   useEffect(() => {
     if (!accountMenuOpen) {
@@ -254,20 +307,54 @@ export function useAccountMenu({
     [accountBusy, api, credentialStatus?.activeAccountId, notify]
   )
 
-  const handleLoginAuthenticated = useCallback(async (): Promise<void> => {
-    setLoginDialogOpen(false)
-    setLoginAccountId(null)
-    setLoginAccountLabel(null)
-    setAutoSyncError(null)
-    try {
-      const status = await api.chaoxing.check()
-      setData((current) => (current ? { ...current, chaoxing: status } : current))
-      await refreshBootstrap()
-      notify('success', '学习通登录成功，账号信息已刷新。')
-    } catch (error) {
-      notify('error', errorMessage(error))
-    }
-  }, [api, notify, refreshBootstrap, setAutoSyncError, setData])
+  const handleLoginAuthenticated = useCallback(
+    async (workspaceRestarting = false): Promise<void> => {
+      setLoginDialogOpen(false)
+      setLoginAccountId(null)
+      setLoginAccountLabel(null)
+      setAutoSyncError(null)
+      setAccountBusy(true)
+      try {
+        if (workspaceRestarting) {
+          notify('success', '学习通登录成功，正在载入你的专属工作区…')
+          return
+        }
+        const result = api.chaoxing.completeWebLogin
+          ? await api.chaoxing.completeWebLogin()
+          : await api.chaoxing.check().then((status) => ({
+              status,
+              accountBound: status.authState === 'authenticated',
+              workspaceRestarting: false
+            }))
+        await refreshCredentialStatus()
+        setData((current) => (current ? { ...current, chaoxing: result.status } : current))
+        if (result.workspaceRestarting) {
+          notify('success', '学习通登录成功，正在载入你的专属工作区…')
+          return
+        }
+        await refreshBootstrap()
+        if (result.accountBound) {
+          notify('success', '学习通登录成功，正在同步学习数据…')
+          onInitialSyncRequested?.()
+        } else {
+          notify('info', result.status.message || '请先完成学习通官方登录')
+        }
+      } catch (error) {
+        notify('error', errorMessage(error))
+      } finally {
+        setAccountBusy(false)
+      }
+    },
+    [
+      api,
+      notify,
+      onInitialSyncRequested,
+      refreshBootstrap,
+      refreshCredentialStatus,
+      setAutoSyncError,
+      setData
+    ]
+  )
 
   return {
     credentialStatus,

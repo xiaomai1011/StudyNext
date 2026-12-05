@@ -13,6 +13,8 @@ extraResources:
   - from: resources/icon.png
     to: icon.png
 asar: true
+electronFuses:
+  enableCookieEncryption: true
 win:
   executableName: StudyNext
   icon: build/icon.ico
@@ -21,6 +23,9 @@ win:
       arch:
         - x64
 nsis:
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
   oneClick: false
   perMachine: false
   allowElevation: true

@@ -85,8 +85,7 @@ export class ChaoxingCredentialStore {
       existing.password = password
       existing.username = normalized
       existing.lastUsedAt = new Date().toISOString()
-      // 保存/更新凭据不等于切换身份：只有原本没有 activeId 时才选中它。
-      if (!payload.activeId) payload.activeId = existing.id
+      // 更新已保存账号不改变当前登录身份，包括未选择保存账号的 Web 会话。
     } else {
       const account: StoredAccountV2 = {
         id: randomUUID(),
@@ -99,7 +98,7 @@ export class ChaoxingCredentialStore {
       }
       payload.accounts.push(account)
       // 保存新账号不得改变当前已验证的登录身份；只有首次保存时才成为 active。
-      if (!payload.activeId) payload.activeId = account.id
+      if (payload.accounts.length === 1) payload.activeId = account.id
     }
     await this.writePayload(payload)
     return this.status()
@@ -126,6 +125,14 @@ export class ChaoxingCredentialStore {
     account.lastUsedAt = new Date().toISOString()
     await this.writePayload(payload)
     return this.status()
+  }
+
+  async clearActive(expectedAccountId: string, signal?: AbortSignal): Promise<void> {
+    const payload = await this.loadPayload()
+    if (signal?.aborted) throw cancelledError()
+    if (payload?.activeId !== expectedAccountId) return
+    payload.activeId = null
+    await this.writePayload(payload)
   }
 
   async remove(id: string): Promise<ChaoxingCredentialStatus> {
@@ -228,11 +235,7 @@ export class ChaoxingCredentialStore {
 
   private activeAccount(payload: StoredPayloadV2 | null): StoredAccountV2 | null {
     if (!payload || payload.accounts.length === 0) return null
-    return (
-      payload.accounts.find((account) => account.id === payload.activeId) ??
-      payload.accounts[0] ??
-      null
-    )
+    return payload.accounts.find((account) => account.id === payload.activeId) ?? null
   }
 
   private async loadPayload(): Promise<StoredPayloadV2 | null> {
@@ -250,8 +253,9 @@ export class ChaoxingCredentialStore {
         const accounts = parsed.accounts.filter(isStoredAccount)
         if (accounts.length === 0) return null
         const activeId =
-          typeof parsed.activeId === 'string' &&
-          accounts.some((account) => account.id === parsed.activeId)
+          parsed.activeId === null ||
+          (typeof parsed.activeId === 'string' &&
+            accounts.some((account) => account.id === parsed.activeId))
             ? parsed.activeId
             : (accounts[0]?.id ?? null)
         return { version: 2, activeId, accounts }

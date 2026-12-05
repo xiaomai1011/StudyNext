@@ -1355,19 +1355,22 @@ describe('学习通同步纯 HTTP 快路径', () => {
       expect(skipped).toHaveLength(21)
     })
 
-    it('未跳过时仍按 MAX_DETAILS_PER_COURSE 截断并给出警告', async () => {
-      const items: WorkItem[] = Array.from({ length: 23 }, (_, index) => ({
+    it.each([
+      { status: '已批阅', requested: 20 },
+      { status: '未提交', requested: 50 }
+    ])('$status 作业详情达到 $requested 条的配额时给出警告', async ({ status, requested }) => {
+      const items: WorkItem[] = Array.from({ length: requested + 1 }, (_, index) => ({
         workId: String(700 + index),
         title: `作业${index}`,
-        status: '未提交'
+        status
       }))
       const harness = makeHarness({
         courses: [COURSES[0] as CourseFixture],
         workItems: items
       })
       const result = await harness.pull(undefined, SKIP_SESSION)
-      expect(harness.inputs('/mooc2/work/doHomeWork')).toHaveLength(20)
-      expect(result.warnings.join(' ')).toContain('仅读取前 20 条详情')
+      expect(harness.inputs('/mooc2/work/doHomeWork')).toHaveLength(requested)
+      expect(result.warnings.join(' ')).toContain(`按作业状态优先读取 ${requested} 条详情`)
     })
   })
 

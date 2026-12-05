@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Archive,
@@ -18,6 +18,7 @@ import {
   NotebookPen,
   Paperclip,
   Pencil,
+  RefreshCw,
   Trash2,
   UploadCloud
 } from 'lucide-react'
@@ -50,6 +51,7 @@ interface TaskDetailProps {
   onClose: () => void
   onEdit: () => void
   onOpenInPortal: () => void
+  onTaskRefreshed?: (task: Task) => void
   onOpenSubmissionWorkbench?: ((task: Task) => void) | undefined
   onOpenCourse?: (() => void) | undefined
   onOpenNote?: ((note: StudyNote) => void) | undefined
@@ -67,6 +69,7 @@ export function TaskDetail({
   onClose,
   onEdit,
   onOpenInPortal,
+  onTaskRefreshed,
   onOpenSubmissionWorkbench,
   onOpenCourse,
   onOpenNote,
@@ -80,6 +83,8 @@ export function TaskDetail({
   const [historyState, setHistoryState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [historyNonce, setHistoryNonce] = useState(0)
   const [attachmentBusyIndex, setAttachmentBusyIndex] = useState<number | null>(null)
+  const [refreshingDetail, setRefreshingDetail] = useState(false)
+  const autoRefreshedTaskRef = useRef<string | null>(null)
   const [attachmentNotice, setAttachmentNotice] = useState<{
     tone: 'success' | 'error'
     text: string
@@ -94,6 +99,14 @@ export function TaskDetail({
   const dueLabel = formatDueAt(task.dueAt)
   const reminderLine = getTaskDetailReminderLine(task)
   const platformTask = task.source === 'chaoxing'
+  const canRefreshDetail = platformTask && !readOnly && Boolean(task.sourceUrl)
+  const shouldAutoRefreshDetail =
+    canRefreshDetail &&
+    !closedOrArchived &&
+    task.attachments.length === 0 &&
+    (task.platformStatusKind === 'not_submitted' ||
+      task.platformStatusKind === 'unknown' ||
+      task.platformStatusKind === 'pending_review')
   const scoreView = getTaskScoreView(task)
   const portalAction = getTaskPortalAction(task, course)
   const primaryPortal = portalAction.kind === 'answer'
@@ -152,6 +165,31 @@ export function TaskDetail({
       active = false
     }
   }, [task.id, task.updatedAt, historyNonce])
+
+  const refreshDetail = useCallback(
+    async (quiet: boolean): Promise<void> => {
+      if (!window.studynext.tasks.refreshDetail) return
+      setRefreshingDetail(true)
+      if (!quiet) setAttachmentNotice(null)
+      try {
+        const next = await window.studynext.tasks.refreshDetail(task.id)
+        onTaskRefreshed?.(next)
+        if (!quiet) setAttachmentNotice({ tone: 'success', text: '已刷新学习通作业详情。' })
+        setHistoryNonce((n) => n + 1)
+      } catch (error) {
+        if (!quiet) setAttachmentNotice({ tone: 'error', text: errorMessage(error) })
+      } finally {
+        setRefreshingDetail(false)
+      }
+    },
+    [onTaskRefreshed, task.id]
+  )
+
+  useEffect(() => {
+    if (!shouldAutoRefreshDetail || autoRefreshedTaskRef.current === task.id) return
+    autoRefreshedTaskRef.current = task.id
+    void refreshDetail(true)
+  }, [refreshDetail, shouldAutoRefreshDetail, task.id])
 
   const toggle = async (): Promise<void> => {
     setBusy(true)
@@ -534,15 +572,30 @@ export function TaskDetail({
           </section>
         ) : null}
 
-        {task.attachments.length > 0 ? (
+        {task.attachments.length > 0 || canRefreshDetail ? (
           <section className="b2-detail-section">
             <h3>
               <Paperclip size={13} aria-hidden="true" /> 题目附件（{task.attachments.length}）
             </h3>
+            {canRefreshDetail ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={refreshingDetail || attachmentBusyIndex !== null}
+                onClick={() => void refreshDetail(false)}
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                {refreshingDetail ? '正在刷新…' : '刷新题目与附件'}
+              </Button>
+            ) : null}
             <ul className="b2-detail-attachments">
               {task.attachments.map((attachment, index) => {
                 const canDownload =
-                  platformTask && Boolean(attachment.objectId) && attachmentBusyIndex === null
+                  platformTask &&
+                  !readOnly &&
+                  !refreshingDetail &&
+                  Boolean(attachment.objectId) &&
+                  attachmentBusyIndex === null
                 return (
                   <li
                     key={`${attachment.objectId ?? attachment.name}-${attachment.name}`}

@@ -2,6 +2,7 @@ import type {
   BootstrapData,
   ChaoxingSessionStatus,
   Course,
+  PortalAutoLoginResult,
   PortalSubmitEvent,
   SyncProgressEvent,
   SyncStatus
@@ -53,7 +54,7 @@ export interface SyncControllerApi {
     accountId?: string,
     operationId?: string,
     automatic?: boolean
-  ) => Promise<{ ok: boolean; message: string }>
+  ) => Promise<Pick<PortalAutoLoginResult, 'ok' | 'message' | 'workspaceRestarting'>>
   sync: (force?: boolean, operationId?: string) => Promise<ChaoxingSessionStatus>
   retryCourse: (courseId: string, operationId?: string) => Promise<ChaoxingSessionStatus>
   cancel: (operationId?: string) => Promise<ChaoxingSessionStatus>
@@ -384,6 +385,7 @@ export class SyncController {
           return false
         }
         if (!login.ok) throw new Error(login.message)
+        if (login.workspaceRestarting) return false
         const afterLogin = await this.deps.api.check(opId)
         if (this.isCancelled(opId) || !this.deps.canRunAutoSync()) {
           return false

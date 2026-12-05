@@ -302,6 +302,25 @@ export default function App(): JSX.Element {
     onCloseTaskDetail: () => setSelectedTaskId(null)
   })
 
+  const handleChaoxingSync = useCallback(
+    (force = true, options?: { silent?: boolean }): Promise<ManualSyncResult> =>
+      syncControllerRef.current!.runManualSync(force, options),
+    []
+  )
+  const handleInitialSyncRequested = useCallback((): void => {
+    void handleChaoxingSync(false, { silent: false }).catch(() => undefined)
+  }, [handleChaoxingSync])
+  const handleTaskRefreshed = useCallback(
+    (task: Task): void => {
+      setData((current) =>
+        current
+          ? { ...current, tasks: current.tasks.map((item) => (item.id === task.id ? task : item)) }
+          : current
+      )
+    },
+    [setData]
+  )
+
   const {
     credentialStatus,
     accountMenuOpen,
@@ -337,7 +356,8 @@ export default function App(): JSX.Element {
     setAutoSyncError,
     refreshBootstrap,
     openPortal,
-    notify
+    notify,
+    onInitialSyncRequested: handleInitialSyncRequested
   })
 
   const {
@@ -901,13 +921,6 @@ export default function App(): JSX.Element {
   const handleCancelSync = useCallback(async (): Promise<boolean> => {
     return (await syncControllerRef.current?.requestCancel()) ?? false
   }, [])
-
-  const handleChaoxingSync = async (
-    force = true,
-    options?: { silent?: boolean }
-  ): Promise<ManualSyncResult> => {
-    return syncControllerRef.current!.runManualSync(force, options)
-  }
 
   const handleChaoxingRetryCourse = async (course: Course): Promise<void> => {
     await syncControllerRef.current!.runCourseRetry(course)
@@ -1625,6 +1638,14 @@ export default function App(): JSX.Element {
               setPortalLaunch(null)
               setPortalStagedBanner(null)
               void api.portal.hide()
+              if (dataRef.current?.chaoxing.authState !== 'authenticated') {
+                void api.portal
+                  .state()
+                  .then((state) => {
+                    if (state.loginState === 'logged_in') void handleLoginAuthenticated()
+                  })
+                  .catch(() => undefined)
+              }
             }}
             onSessionCleared={handleSessionCleared}
             notify={notify}
@@ -1640,7 +1661,7 @@ export default function App(): JSX.Element {
             setLoginAccountId(null)
             setLoginAccountLabel(null)
           }}
-          onAuthenticated={() => void handleLoginAuthenticated()}
+          onAuthenticated={handleLoginAuthenticated}
           notify={notify}
           autoAccountId={loginAccountId}
           autoAccountLabel={loginAccountLabel}
@@ -1665,7 +1686,9 @@ export default function App(): JSX.Element {
 
       {selectedTask ? (
         <TaskDetail
+          key={selectedTask.id}
           task={selectedTask}
+          onTaskRefreshed={handleTaskRefreshed}
           course={selectedCourse}
           linkedNotes={selectedTaskLinkedNotes}
           readOnly={isWorkspaceReadOnly}

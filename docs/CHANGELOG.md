@@ -2,7 +2,15 @@
 
 > 本文件记录版本级变更。历史条目中的测试数字是当时基线；当前基线与测试命令见 [TESTING.md](TESTING.md)。已删除的过程报告不再链接，需要追溯请查 git 历史。
 
-## v0.5.0 — 2026-12-03
+## v0.5.0 — 2026-12-05
+
+### 图标彻底统一、无密码 Web 登录与会话持久化、新任务附件即时获取（2026-12-05）
+
+- **旧图标残留彻底清理**：从规范原子图标 `resources/icon.png` 统一派生 `build/icon.png` 与 7 档尺寸 `build/icon.ico`，删除未引用的冗余文件 `build/studynext-shortcut.ico`，移除 `scripts/generate-icons.py` 中的旧学士帽绘制代码；`electron-builder.yml` 显式固定 `win.icon` 与 NSIS 安装/卸载图标配置，`build/installer.nsh` 在安装与卸载末尾调用 `SHChangeNotify` 刷新 Windows 壳层图标缓存，并新增 `tests/unit/icon-assets.test.ts` 防回归。
+- **消除快速开始 Web 登录与设置账密的设计矛盾**：解耦「已验证的学习通账号身份」与「设置页可选保存的加密密码」；新增 `chaoxing:complete-web-login` IPC 与 `resolveVerifiedStartupAccount`，用户在快速开始或登录弹窗完成官方网页/扫码登录后自动核验实时 UID、创建/切入按 UID 隔离的 SQLite 工作区、在重启后自动确认登录态并立即发起首轮同步；同步、单课重试、作业附件下载与草稿暂存均不再要求先在设置页保存密码。
+- **修复学习通 Session Cookie 重启丢失**：真号首次冷启动实测发现学习通核心登录 Cookie 均为无过期时间的 Session Cookie，重启或关闭应用即失效；新增 `src/main/portal/session-cookies.ts`，仅在主进程内对学习通白名单域名的 Session Cookie 于 Chromium 加密隔离分区 `persist:studynext-portal` 赋予 14 天有界 TTL 并 `flushStore`（保留 host-only/domain 语义、不落任何明文文件、清除会话即全量销毁），打包配置启用 `electronFuses.enableCookieEncryption: true`，重启退出改为优雅 `app.quit()`（含超时兜底）。
+- **新发布任务附件即时获取**：修复 `parseHomeworkDetail` 因未提交作业页缺少“作业详情”字样导致已解析附件被重置为 `unread` 丢弃的问题；增强 `parseTaskAttachments` 兼容 UEditor JSON `data`、嵌套容器（`attachNew`/`attach-item`/`attach_file`）、单引号属性与学习通文档直链；课程详情拉取按作业状态优先未交/未知/待批阅任务（上限提升至 50 条）；新增单任务按需刷新 `tasks:refresh-detail` 与 `TaskDetail`「刷新题目与附件」按钮（打开无附件的进行中作业时静默拉取最新详情与附件，绕过 5 分钟全量缓存）。
+- **验证（2026-12-05）**：`npm run format:check`、`npm run lint`（`--max-warnings=0`）、`npm run typecheck`、`npm test`（**79 文件 / 970 项通过**）、`npm run test:e2e`（**130/130 全部通过**）与 `npm run build` 全部通过；真实学习通账号 100% 空白冷启动全流程（无保存密码 Web 登录 → 自动重启切入独立工作区 → 自动首轮全量同步 14 课 / 21 作业 / 230 资料 → 新任务附件下载 → 二次冷重开保持登录态）复测通过。
 
 ### 应用内 PDF 预览、个人数据备份、更新检查与工程/架构收口（2026-12-03）
 

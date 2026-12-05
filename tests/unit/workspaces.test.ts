@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { ChaoxingCredentialStatus } from '@shared/types'
 import { StudyNextStore } from '../../src/main/storage/store'
 import { ChaoxingSessionService } from '../../src/main/integrations/chaoxing/service'
 import type {
@@ -13,6 +14,8 @@ import {
   WorkspaceManager,
   backupSqliteDatabase,
   readLegacySessionUid,
+  resolveVerifiedStartupAccount,
+  sessionAccountIdForPlatformUid,
   verifySqliteDatabase,
   workspaceIdForPlatformUid
 } from '../../src/main/storage/workspaces'
@@ -64,6 +67,67 @@ describe('账号工作区与数据库备份', () => {
     expect(a1).not.toBe(b)
     expect(a1).toMatch(/^chaoxing-[0-9a-f]{24}$/)
     expect(() => workspaceIdForPlatformUid('')).toThrow()
+  })
+
+  it('无密码工作区可从待切换记录和后续普通启动恢复', () => {
+    const dir = tempDir()
+    const credentials: ChaoxingCredentialStatus = {
+      activeAccountId: null,
+      accounts: [],
+      saved: false,
+      username: null,
+      encryptionAvailable: false
+    }
+    const manager = new WorkspaceManager(dir)
+    manager.ensureLocalWorkspace()
+    expect(resolveVerifiedStartupAccount(credentials, manager)).toBeNull()
+    const platformUid = '10000010'
+    const account = {
+      id: sessionAccountIdForPlatformUid(platformUid),
+      platformUid,
+      displayName: '扫码账号',
+      school: null
+    }
+    const serverWorkspace = manager.beginAccountSwitch(account)
+    const reopened = new WorkspaceManager(dir)
+    expect(resolveVerifiedStartupAccount(credentials, reopened)).toEqual(account)
+    expect(reopened.resolveStartupWorkspace(account)).toMatchObject({
+      id: serverWorkspace.id,
+      filePath: join(dir, 'workspaces', `${account.id}.sqlite`)
+    })
+    reopened.clearPendingSwitch()
+    expect(resolveVerifiedStartupAccount(credentials, new WorkspaceManager(dir))).toEqual(account)
+  })
+
+  it('启动优先匹配待切换身份和凭据，失效的目标记录不回退到其他账号', () => {
+    const manager = new WorkspaceManager(tempDir())
+    const ws = manager.ensureWorkspaceForAccount({ id: 'active-web', platformUid: '10000010' })
+    manager.setActive(ws.id)
+    const saved = {
+      id: 'saved-account',
+      username: 'student@example.invalid',
+      platformUid: '10000011',
+      displayName: '保存的账号',
+      school: null,
+      lastUsedAt: null
+    }
+    const credentials: ChaoxingCredentialStatus = {
+      activeAccountId: saved.id,
+      accounts: [saved],
+      saved: true,
+      username: saved.username,
+      encryptionAvailable: true
+    }
+    expect(resolveVerifiedStartupAccount(credentials, manager)?.id).toBe(saved.id)
+    const target = manager.beginAccountSwitch({ id: saved.id, platformUid: saved.platformUid })
+    expect(resolveVerifiedStartupAccount(credentials, manager)?.displayName).toBe(saved.displayName)
+    const replay = {
+      getPendingSwitch: () => manager.getPendingSwitch(),
+      list: () => [ws, { ...target, status: 'readonly' as const }],
+      getActiveVerifiedAccount: () => manager.getActiveVerifiedAccount()
+    }
+    expect(resolveVerifiedStartupAccount({ ...credentials, accounts: [] }, replay)).toBeNull()
+    expect(() => manager.resolveStartupWorkspace(null)).toThrow('待切换账号的身份')
   })
 
   it('VACUUM INTO 生成事务一致备份并通过恢复读取校验', () => {

@@ -382,7 +382,7 @@ export interface ChaoxingHomeworkDetail {
   submittedAtText: string | null
   teacherFeedback: string | null
   attachments: TaskAttachment[]
-  /** 页面是否具备完整作业详情结构；不完整时所有字段按 unread 处理。 */
+  /** 页面是否具备完整作业详情结构；不完整时只采信明确读到的附件。 */
   complete: boolean
   /**
    * 每个字段的读取状态。同步层据此区分“没读到”“读到有效值”“平台明确为空”，
@@ -577,13 +577,13 @@ function scanOpenTags(html: string, until: number): OpenTagFrame[] {
 /** 从开始标签处向后匹配同名结束标签，返回区域结束下标；无法平衡时返回 null。 */
 function findElementEnd(html: string, startIndex: number, tag: string): number | null {
   if (VOID_TAGS.has(tag)) return startIndex
-  const pattern = new RegExp(`<(/?)${tag}\\b[^>]*?(/?)>`, 'gi')
+  const pattern = new RegExp(`<(/?)${tag}(?=[\\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*?>`, 'gi')
   pattern.lastIndex = startIndex
   let depth = 0
   let match: RegExpExecArray | null
   while ((match = pattern.exec(html)) !== null) {
     const closing = match[1] === '/'
-    const selfClosing = match[2] === '/'
+    const selfClosing = match[0].endsWith('/>')
     if (closing) {
       depth -= 1
       if (depth === 0) return match.index + match[0].length
@@ -694,9 +694,13 @@ function readAttachmentFieldState(html: string, attachments: TaskAttachment[]): 
 
 export function parseHomeworkDetail(html: string): ChaoxingHomeworkDetail {
   const text = stripTags(html)
+  const hasHomeworkMarker =
+    /(?:作业详情|做作业|作业作答|提交作业|交作业|保存草稿|作答时间[:：]|截止时间[:：]|截止日期[:：])/.test(
+      text
+    ) || ACTIVE_ANSWER_FORM_RE.test(html)
   const complete =
-    /作业详情/.test(text) &&
-    /(?:题量[:：]|满分[:：]|提交时间[:：]|得分[:：]|教师批语[:：]|截止时间[:：])/.test(text)
+    hasHomeworkMarker &&
+    /(?:题量|满分|作答时间|截止时间|截止日期|提交时间|得分|教师批语)[:：]/.test(text)
   const result: ChaoxingHomeworkDetail = {
     title: null,
     questionCount: null,
@@ -835,7 +839,7 @@ export function parseHomeworkDetail(html: string): ChaoxingHomeworkDetail {
       teacherFeedback: 'unread',
       submittedAt: 'unread',
       deadline: 'unread',
-      attachments: 'unread'
+      attachments: result.attachments.length > 0 ? 'present' : 'unread'
     }
     return result
   }
@@ -846,49 +850,150 @@ export function parseHomeworkDetail(html: string): ChaoxingHomeworkDetail {
   return result
 }
 
-/**
- * 作业详情页的附件列表有两种渲染方式：
- * - 编辑器内容里的 `<iframe class="attach-iframe" objectid filename filesize>`
- * - 已提交附件区的 `<div class="attach" data="<objectid>">` + dataName/dataSize
- * 只读解析，不打开、不下载。
- */
+const ATTACHMENT_CLASS = /\battach(?:-iframe|-item|_file|New)?\b/i
+const ATTACHMENT_NAME_CLASS = /(?:^|\s)(?:dataName|attachName|fileName)(?=\s|$)/i
+const ATTACHMENT_SIZE_CLASS = /(?:^|\s)(?:dataSize|fileSize)(?=\s|$)/i
+
+/** 只读解析编辑器附件、附件列表和指向学习通文档服务的链接。 */
 export function parseTaskAttachments(html: string): TaskAttachment[] {
-  const result: TaskAttachment[] = []
-  const seen = new Set<string>()
-  const tagPattern = /<(iframe|div)\b[^>]*class="[^"]*\battach(?:-iframe)?\b[^"]*"[^>]*>/gi
-  let match: RegExpExecArray | null
-  while ((match = tagPattern.exec(html)) !== null) {
-    const tag = match[0]
-    const tagName = (match[1] ?? '').toLowerCase()
-    const objectId = readTagAttribute(tag, 'objectid') ?? readTagAttribute(tag, 'data') ?? null
-    let name = readTagAttribute(tag, 'filename') ?? ''
-    let size = readTagAttribute(tag, 'filesize') ?? null
-    if (tagName === 'div') {
-      const end = html.indexOf('</div>', match.index)
-      const block = html.slice(match.index, end === -1 ? match.index + 800 : end)
-      name = name || matchFirst(block, /class="dataName"[^>]*>([^<]{1,200})<\/span>/) || ''
-      size = size ?? matchFirst(block, /class="dataSize"[^>]*>([^<]{1,40})<\/span>/)
+  const markup = html.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+  const attachments = new Map<string, TaskAttachment>()
+  const tags = /<(iframe|div|span|li|a)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi
+  for (const match of markup.matchAll(tags)) {
+    const tag = match[1]?.toLowerCase() ?? ''
+    const attrs = readAttachmentAttributes(match[0])
+    const data = attrs.get('data')
+    const payload = tag === 'iframe' ? readAttachmentPayload(data) : null
+    const objectId = firstAttachmentId(
+      attrs.get('objectid'),
+      attrs.get('data-objectid'),
+      attrs.get('attr-objectid'),
+      payload?.objectid,
+      payload?.objectId,
+      tag === 'a' ? undefined : data,
+      readAttachmentLinkId(attrs.get('href')),
+      tag === 'a' ? null : readAttachmentClickId(attrs.get('onclick'))
+    )
+    const isContainer = tag !== 'a' && ATTACHMENT_CLASS.test(attrs.get('class') ?? '')
+    if (!isContainer && !(objectId && (tag === 'a' || payload))) continue
+
+    const end = tag === 'iframe' ? null : findElementEnd(markup, match.index, tag)
+    const content = end === null ? '' : markup.slice(match.index + match[0].length, end)
+    const child = tag !== 'a' && content ? readAttachmentContent(content) : null
+    const name =
+      normalizeText(attrs.get('filename') || attrs.get('data-name') || attrs.get('title')) ??
+      attachmentPayloadText(payload?.name) ??
+      attachmentPayloadText(payload?.filename) ??
+      child?.name ??
+      (tag === 'a' ? stripTags(content) : null)
+    if (!name) continue
+
+    const size =
+      normalizeText(attrs.get('filesize') || attrs.get('data-size')) ??
+      formatAttachmentSize(payload?.size) ??
+      child?.size ??
+      null
+    const resolvedId = objectId ?? child?.objectId ?? null
+    const key = `${resolvedId ?? ''}|${name}`
+    const existing = attachments.get(key)
+    if (!existing || (!existing.size && size)) {
+      attachments.set(key, { name, size, objectId: resolvedId })
     }
-    const normalizedName = normalizeText(decodeEntities(name))
-    if (!normalizedName) continue
-    const key = `${objectId ?? ''}|${normalizedName}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    result.push({
-      name: normalizedName,
-      size: size ? normalizeText(size) : null,
-      objectId: objectId || null
-    })
   }
-  return result
+  return [...attachments.values()]
 }
 
-function readTagAttribute(tag: string, name: string): string | null {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const pattern = new RegExp(`${escaped}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i')
-  const matched = pattern.exec(tag)
-  if (!matched) return null
-  return matched[2] ?? matched[3] ?? null
+function readAttachmentAttributes(tag: string): Map<string, string> {
+  const attributes = new Map<string, string>()
+  for (const [, key, doubleQuoted, singleQuoted] of tag.matchAll(
+    /\s+([^\s=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|[^\s>]+))?/g
+  )) {
+    const value = doubleQuoted ?? singleQuoted
+    if (key && value !== undefined) attributes.set(key.toLowerCase(), value)
+  }
+  return attributes
+}
+
+function readAttachmentPayload(data?: string): Record<string, unknown> | null {
+  if (!data) return null
+  for (const candidate of new Set([data, decodeEntities(data)])) {
+    if (!candidate.trimStart().startsWith('{')) continue
+    try {
+      return JSON.parse(candidate) as Record<string, unknown>
+    } catch {
+      // Older editor markup may HTML-encode the JSON payload itself.
+    }
+  }
+  return null
+}
+
+function attachmentPayloadText(value: unknown): string | null {
+  return typeof value === 'string' ? normalizeText(value) : null
+}
+
+function firstAttachmentId(...candidates: unknown[]): string | null {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue
+    const value = decodeEntities(candidate).trim()
+    if (/^[a-z0-9_-]{1,128}$/i.test(value)) return value
+  }
+  return null
+}
+
+function readAttachmentLinkId(href?: string): string | null {
+  if (!href) return null
+  const decoded = decodeEntities(href)
+  return firstAttachmentId(
+    matchFirst(decoded, /^(?:https:)?\/\/cs-ans\.chaoxing\.com\/download\/([^/?#]+)/i),
+    matchFirst(decoded, /(?:^|\/)ananas\/status\/([^/?#]+)/i),
+    matchFirst(decoded, /[?&]objectid=([^&#]+)/i)
+  )
+}
+
+function readAttachmentClickId(onclick?: string): string | null {
+  if (!onclick) return null
+  const value = matchFirst(decodeEntities(onclick), /\b\w*download\w*\(\s*["']([^"']+)["']/i)
+  return firstAttachmentId(value) ?? readAttachmentLinkId(value ?? undefined)
+}
+
+function readAttachmentContent(content: string): {
+  name: string | null
+  size: string | null
+  objectId: string | null
+} {
+  let name: string | null = null
+  let anchorName: string | null = null
+  let size: string | null = null
+  let objectId: string | null = null
+  for (const match of content.matchAll(/<([a-z][\w-]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi)) {
+    const tag = match[1]?.toLowerCase() ?? ''
+    const attrs = readAttachmentAttributes(match[0])
+    const className = attrs.get('class') ?? ''
+    const nameMarker = ATTACHMENT_NAME_CLASS.test(className)
+    const sizeMarker = ATTACHMENT_SIZE_CLASS.test(className)
+    if (!nameMarker && !sizeMarker && tag !== 'a') continue
+    const end = findElementEnd(content, match.index, tag)
+    const text = end === null ? '' : stripTags(content.slice(match.index + match[0].length, end))
+    if (nameMarker) name ??= text || null
+    if (sizeMarker) size ??= text || null
+    if (tag === 'a') {
+      anchorName ??= normalizeText(attrs.get('title')) ?? (text || null)
+      objectId ??= firstAttachmentId(
+        attrs.get('objectid'),
+        readAttachmentLinkId(attrs.get('href')),
+        readAttachmentClickId(attrs.get('onclick'))
+      )
+    }
+  }
+  return { name: name ?? anchorName, size, objectId }
+}
+
+function formatAttachmentSize(size: unknown): string | null {
+  if (typeof size === 'string') return normalizeText(size)
+  if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) return null
+  if (size < 1024) return `${size}B`
+  if (size < 1024 ** 2) return `${Number((size / 1024).toFixed(1))}K`
+  return `${Number((size / 1024 ** 2).toFixed(1))}M`
 }
 
 /**
@@ -1620,6 +1725,8 @@ function normalizeText(value: string | null | undefined): string | null {
 }
 
 function decodeEntities(value: string): string {
+  const decodeCodePoint = (entity: string, code: number): string =>
+    code <= 0x10ffff ? String.fromCodePoint(code) : entity
   return value
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
@@ -1627,8 +1734,8 @@ function decodeEntities(value: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
-    .replace(/&#(\d+);/g, (_match, code: string) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) =>
-      String.fromCodePoint(Number.parseInt(code, 16))
+    .replace(/&#(\d+);/g, (entity, code: string) => decodeCodePoint(entity, Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (entity, code: string) =>
+      decodeCodePoint(entity, Number.parseInt(code, 16))
     )
 }

@@ -7,7 +7,7 @@ import { errorMessage } from '../lib/format'
 interface LoginDialogProps {
   entries: OfficialEntry[]
   onClose: () => void
-  onAuthenticated: () => void
+  onAuthenticated: (workspaceRestarting?: boolean) => void
   notify: (kind: ToastKind, message: string) => void
   autoAccountId?: string | null
   autoAccountLabel?: string | null
@@ -47,7 +47,7 @@ export function LoginDialog({
     const node = stageRef.current
     if (!node) {
       return () => {
-        void api.portal.hide()
+        void api.portal.hide().catch(() => undefined)
       }
     }
     const syncBounds = (): void => {
@@ -69,32 +69,30 @@ export function LoginDialog({
     return () => {
       observer.disconnect()
       window.removeEventListener('resize', syncBounds)
-      void api.portal.hide()
+      void api.portal.hide().catch(() => undefined)
     }
   }, [api.portal, mode])
 
   useEffect(() => {
     let alive = true
-    const unsubscribe = api.portal.onState((next) => {
+    const updateState = (next: PortalState): void => {
       if (!alive) return
       setState(next)
-      if (next.loginState === 'logged_in' && !finishedRef.current) {
+      if (mode === 'manual' && next.loginState === 'logged_in' && !finishedRef.current) {
         finishedRef.current = true
-        notify('success', '学习通登录成功，正在刷新账号状态…')
         onAuthenticated()
       }
-    })
+    }
+    const unsubscribe = api.portal.onState(updateState)
     void api.portal
       .state()
-      .then((next) => {
-        if (alive) setState(next)
-      })
+      .then(updateState)
       .catch(() => undefined)
     return () => {
       alive = false
       unsubscribe()
     }
-  }, [api.portal, notify, onAuthenticated])
+  }, [api.portal, mode, onAuthenticated])
 
   const start = async (): Promise<void> => {
     setBusy(true)
@@ -116,14 +114,14 @@ export function LoginDialog({
     }
     let alive = true
     setBusy(true)
-    void api.chaoxing
-      .autoLogin(autoAccountId)
+    // Strict Mode replays the initial effect. Start after the first cleanup so only one login runs.
+    void Promise.resolve()
+      .then(() => (alive ? api.chaoxing.autoLogin(autoAccountId) : null))
       .then((result) => {
-        if (!alive) return
+        if (!alive || !result) return
         if (result.ok) {
           finishedRef.current = true
-          notify('success', '学习通登录成功，正在刷新账号状态…')
-          onAuthenticated()
+          onAuthenticated(result.workspaceRestarting)
           return
         }
         setAutoError(result.message)

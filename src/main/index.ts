@@ -26,7 +26,11 @@ import type {
   ReminderFiredEvent
 } from '@shared/types'
 import { StudyNextStore } from './storage/store'
-import { WorkspaceManager } from './storage/workspaces'
+import {
+  resolveVerifiedStartupAccount,
+  WorkspaceManager,
+  type WorkspaceAccount
+} from './storage/workspaces'
 import { performAccountSwitch } from './account-switch'
 import {
   createNotificationScheduler,
@@ -49,6 +53,7 @@ import {
   CourseActivityRepository
 } from './integrations/chaoxing/activities'
 import { PortalService } from './portal/service'
+import { persistPortalPartitionSessionCookies } from './portal/session-cookies'
 import { registerIpc } from './ipc'
 import { errorMessage } from './lib/errors'
 import { ensureUserDataDirectory, userDataPathCandidates } from './lib/user-data'
@@ -333,17 +338,7 @@ async function initialize(): Promise<void> {
   credentialStore = credentials
   workspaceManager = workspaces
   const credentialStatus = await credentials.status()
-  const activeAccount = credentialStatus.activeAccountId
-    ? credentialStatus.accounts.find((item) => item.id === credentialStatus.activeAccountId)
-    : null
-  const verifiedAccount = activeAccount?.platformUid
-    ? {
-        id: activeAccount.id,
-        platformUid: activeAccount.platformUid,
-        displayName: activeAccount.displayName,
-        school: activeAccount.school
-      }
-    : null
+  const verifiedAccount = resolveVerifiedStartupAccount(credentialStatus, workspaces)
   const startupWorkspace = workspaces.resolveStartupWorkspace(verifiedAccount, {
     legacyPath: join(dataPath, 'studynext.sqlite')
   })
@@ -489,6 +484,8 @@ async function initialize(): Promise<void> {
     requestAccountSwitch: (accountId) => requestAccountSwitch(accountId),
     requestRestartToSafeWorkspace: () => requestRestartToSafeWorkspace(),
     requestRestartForAccount: (accountId) => requestRestartForAccount(accountId),
+    requestRestartForVerifiedAccount,
+    persistSessionCookies: () => persistPortalPartitionSessionCookies().then(() => undefined),
     onSettingsChanged: (next) => {
       applySettings(next)
       syncSystemReminderTrigger()
@@ -564,8 +561,30 @@ async function requestRestartForAccount(accountId: string): Promise<ChaoxingCred
     })
     workspaces.setActive(workspace.id)
     await credentials.setActive(account.id)
+    await persistPortalPartitionSessionCookies().catch(() => undefined)
     scheduleRelaunch()
     return credentials.status()
+  } catch (error) {
+    switchingAccount = false
+    throw error
+  }
+}
+
+async function requestRestartForVerifiedAccount(account: WorkspaceAccount): Promise<void> {
+  const credentials = credentialStore
+  const workspaces = workspaceManager
+  if (!credentials || !workspaces) throw new Error('应用尚未完成初始化')
+  if (switchingAccount) throw new Error('账号切换正在进行，请稍候')
+  switchingAccount = true
+  try {
+    chaoxingService?.beginAccountSwitch()
+    scheduler?.stop()
+    portal?.suspendWritesForAccountSwitch()
+    const workspace = workspaces.beginAccountSwitch(account)
+    workspaces.setActive(workspace.id)
+    if (await credentials.getAccount(account.id)) await credentials.setActive(account.id)
+    await persistPortalPartitionSessionCookies().catch(() => undefined)
+    scheduleRelaunch()
   } catch (error) {
     switchingAccount = false
     throw error
@@ -600,7 +619,8 @@ function scheduleRelaunch(): void {
   setTimeout(() => {
     isQuitting = true
     app.relaunch()
-    app.exit(0)
+    setTimeout(() => app.exit(0), 1500).unref()
+    app.quit()
   }, 700)
 }
 

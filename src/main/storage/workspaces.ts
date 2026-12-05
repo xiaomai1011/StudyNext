@@ -12,6 +12,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import type { ChaoxingCredentialStatus } from '@shared/types'
 
 export interface WorkspaceAccount {
   id: string
@@ -83,6 +84,54 @@ export function workspaceIdForPlatformUid(platformUid: string): string {
     throw new Error('平台身份标识格式无效，无法创建账号工作区')
   }
   return `chaoxing-${createHash('sha256').update(`chaoxing:${normalized}`).digest('hex').slice(0, 24)}`
+}
+
+export function sessionAccountIdForPlatformUid(platformUid: string): string {
+  return workspaceIdForPlatformUid(platformUid)
+}
+
+export function resolveVerifiedStartupAccount(
+  credentialStatus: ChaoxingCredentialStatus,
+  workspaces: Pick<WorkspaceManager, 'getPendingSwitch' | 'list' | 'getActiveVerifiedAccount'>
+): WorkspaceAccount | null {
+  const pending = workspaces.getPendingSwitch()
+  const saved = credentialStatus.accounts.find(
+    (account) =>
+      account.platformUid?.trim() &&
+      (pending
+        ? account.id === pending.accountId && account.platformUid === pending.platformUid
+        : account.id === credentialStatus.activeAccountId)
+  )
+  if (saved?.platformUid) {
+    const { id, platformUid, displayName, school } = saved
+    return { id, platformUid, displayName, school }
+  }
+  if (!pending) return workspaces.getActiveVerifiedAccount()
+
+  const workspace = workspaces
+    .list()
+    .find(
+      (item) =>
+        item.id === pending.workspaceId &&
+        item.accountId === pending.accountId &&
+        item.platformUid === pending.platformUid &&
+        item.status === 'active'
+    )
+  return workspace ? workspaceAccount(workspace) : null
+}
+
+function workspaceAccount(workspace: WorkspaceRecord): WorkspaceAccount | null {
+  const { accountId, platformUid, displayName, school, status } = workspace
+  if (
+    status !== 'active' ||
+    !platformUid.trim() ||
+    !accountId.trim() ||
+    accountId === 'local' ||
+    accountId === 'legacy-readonly'
+  ) {
+    return null
+  }
+  return { id: accountId, platformUid, displayName, school }
 }
 
 function quoteSqlString(value: string): string {
@@ -187,6 +236,7 @@ export class WorkspaceManager {
               typeof item === 'object' &&
               item !== null &&
               typeof (item as WorkspaceRecord).id === 'string' &&
+              typeof (item as WorkspaceRecord).accountId === 'string' &&
               typeof (item as WorkspaceRecord).platformUid === 'string' &&
               typeof (item as WorkspaceRecord).filePath === 'string'
           )
@@ -229,6 +279,11 @@ export class WorkspaceManager {
     const registry = this.readRegistry()
     if (!registry.activeWorkspaceId) return null
     return registry.workspaces.find((item) => item.id === registry.activeWorkspaceId) ?? null
+  }
+
+  getActiveVerifiedAccount(): WorkspaceAccount | null {
+    const workspace = this.getActive()
+    return workspace ? workspaceAccount(workspace) : null
   }
 
   findForPlatformUid(platformUid: string): WorkspaceRecord | null {

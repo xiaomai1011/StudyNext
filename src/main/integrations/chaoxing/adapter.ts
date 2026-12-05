@@ -103,6 +103,7 @@ const ROOT_MATERIAL_LIST_URL = MATERIAL_FOLDER_LIST_URL
 const ROOT_MATERIAL_LIST_REFERER = MATERIAL_FOLDER_LIST_URL
 const MAX_COURSES = 60
 const MAX_DETAILS_PER_COURSE = 20
+const MAX_ACTIONABLE_DETAILS_PER_COURSE = 50
 const MAX_SCHEDULE_WEEKS = 30
 /** 课表周次请求的分块大小；块内并发、块间留出可取消的间隔。 */
 const SCHEDULE_CHUNK_SIZE = 4
@@ -339,10 +340,19 @@ export type ChaoxingAdapterLike = Pick<ChaoxingSessionAdapter, 'checkSession'> &
     signal?: AbortSignal
   ) => Promise<CourseScoreOverview>
   fetchPdfPreview?: (objectId: string, signal?: AbortSignal) => Promise<AnanasPdfStatus | null>
+  fetchTaskDetail?: ChaoxingSessionAdapter['fetchTaskDetail']
   /** 会话被清除/切换后必须丢掉缓存的 UID，避免下一轮用旧身份读任务点。 */
   resetSessionState?: () => void
   cancel?: () => void
   onProgress?: (event: SyncProgressEvent) => void
+}
+
+interface TaskDetailResult {
+  detail: ReturnType<typeof parseHomeworkDetail>
+  finalUrl: string
+  body: string
+  checkedAt: string
+  submissionClosed?: boolean | undefined
 }
 
 /** 课程页的签名三元组（`stucoursemiddle` 落点页里的隐藏 input）；`t` 缺失时为 null。 */
@@ -1027,6 +1037,30 @@ export class ChaoxingSessionAdapter {
     } finally {
       // 无论成功、失败还是取消，都要解绑外部 signal 的转发监听。
       run.dispose()
+    }
+  }
+
+  async fetchTaskDetail(sourceUrl: string, signal?: AbortSignal): Promise<TaskDetailResult> {
+    const ctx = this.createPullContext(createRunState(signal), undefined, null)
+    try {
+      const { body, finalUrl, status } = await this.get(ctx, sourceUrl)
+      throwIfCancelled(ctx.signal)
+      if (status >= 400) {
+        throw new ChaoxingAccessError('NETWORK', `学习通作业详情返回 ${status}`)
+      }
+      const detail = parseHomeworkDetail(body)
+      const checkedAt = new Date().toISOString()
+      const submissionClosed = detectHomeworkSubmissionClosed({
+        finalUrl,
+        detailHtml: body,
+        dueAt:
+          detail.fields.deadline === 'present'
+            ? resolveDeadline(detail.deadlineText, new Date(checkedAt))
+            : null
+      })
+      return { detail, finalUrl, body, checkedAt, submissionClosed }
+    } finally {
+      ctx.dispose()
     }
   }
 
@@ -2220,10 +2254,28 @@ export class ChaoxingSessionAdapter {
       }
     })
     const detailEligible = planned.filter((entry) => entry.item.url && !entry.detailSkipped)
-    const detailCandidates = detailEligible.slice(0, MAX_DETAILS_PER_COURSE)
+    const openDetails = detailEligible.filter(
+      ({ platformStatusKind }) =>
+        platformStatusKind === 'not_submitted' || platformStatusKind === 'unknown'
+    )
+    const pendingDetails = detailEligible.filter(
+      ({ platformStatusKind }) =>
+        platformStatusKind === 'submitted' || platformStatusKind === 'pending_review'
+    )
+    const settledDetails = detailEligible.filter(
+      ({ platformStatusKind }) => platformStatusKind === 'reviewed' || platformStatusKind === 'done'
+    )
+    const priorityDetails = [...openDetails, ...pendingDetails].slice(
+      0,
+      MAX_ACTIONABLE_DETAILS_PER_COURSE
+    )
+    const detailCandidates = [
+      ...priorityDetails,
+      ...settledDetails.slice(0, Math.max(0, MAX_DETAILS_PER_COURSE - priorityDetails.length))
+    ]
     if (detailEligible.length > detailCandidates.length) {
       warnings.push(
-        `${course.name}：作业共 ${parsed.items.length} 条，仅读取前 ${detailCandidates.length} 条详情，其余作业的截止/成绩可能不完整`
+        `${course.name}：作业共 ${parsed.items.length} 条，按作业状态优先读取 ${detailCandidates.length} 条详情，其余作业的截止/成绩可能不完整`
       )
     }
     const detailMap = new Map<
@@ -2277,7 +2329,9 @@ export class ChaoxingSessionAdapter {
       const detailEntry = detailMap.get(item.url)
       const detail = detailEntry?.detail
       const detailRead = detail?.complete === true
-      const dueAt = resolveDeadline(detail?.deadlineText ?? null) ?? CHAOXING_UNKNOWN_DUE_AT
+      const dueAt =
+        (detail?.fields.deadline === 'present' ? resolveDeadline(detail.deadlineText) : null) ??
+        CHAOXING_UNKNOWN_DUE_AT
       const submissionClosed =
         entry.platformStatusKind === 'not_submitted' || entry.platformStatusKind === 'unknown'
           ? detectHomeworkSubmissionClosed({
@@ -2293,17 +2347,16 @@ export class ChaoxingSessionAdapter {
       const resolvedScoreState =
         detail?.fields.score && detail.fields.score !== 'unread'
           ? detail.fields.score
-          : detail?.score != null
-            ? 'present'
-            : detailRead && ungradedStatus
-              ? 'confirmed_absent'
-              : 'unread'
+          : detailRead && detail?.score == null && ungradedStatus
+            ? 'confirmed_absent'
+            : 'unread'
       tasks.push({
         externalId: entry.externalId,
         title: item.title || '未命名作业',
-        description: detail?.deadlineText
-          ? `学习通作业 · 截止 ${detail.deadlineText}`
-          : '学习通作业 · 截止时间待确认',
+        description:
+          detail?.fields.deadline === 'present' && detail.deadlineText
+            ? `学习通作业 · 截止 ${detail.deadlineText}`
+            : '学习通作业 · 截止时间待确认',
         courseExternalId: course.externalId,
         dueAt,
         platformStatus: item.status,

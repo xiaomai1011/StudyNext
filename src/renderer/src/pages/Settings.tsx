@@ -561,7 +561,12 @@ export function Settings({
       })
       setCredential(status)
       setCredentialPassword('')
-      notify('success', '账号已加密保存在本机，仅用于官方登录页自动填充。')
+      notify(
+        'success',
+        chaoxing.authState === 'authenticated'
+          ? '账号已加密保存在本机，可用于自动登录和填充。'
+          : '账号已加密保存。请点击顶部「登录学习通」完成官方登录，随后即可同步。'
+      )
     } catch (error) {
       notify('error', errorMessage(error))
     } finally {
@@ -1310,8 +1315,8 @@ export function Settings({
                     <div>
                       <div className="setting-label">记住账号密码</div>
                       <div className="setting-desc">
-                        使用 Windows DPAPI
-                        加密保存在本机，仅用于官方登录页自动填充；不会上传，也不会写入日志或导出文件。可保存多个账号。
+                        保存账号密码为可选项。通过学习通官方网页或扫码登录后，即可同步并使用全部功能。保存的账号密码由
+                        Windows DPAPI 加密，仅用于自动登录和填充，可保存多个账号。
                       </div>
                     </div>
                     {credential && credential.accounts.length > 0 ? (
@@ -1879,8 +1884,8 @@ export function Settings({
                 <div className="setting-copy">
                   <div className="setting-label">学习通数据接入</div>
                   <div className="setting-desc">
-                    使用你在 Portal 中本人登录后建立的 Web
-                    Session，只读获取课程与作业；应用不保存账号密码，也不会绕过验证码或风控。登录状态以受保护页面的实际请求结果为准。
+                    使用你在 Portal 中本人登录后建立的 Web Session
+                    读取课程与作业。登录状态以受保护页面的实际请求结果为准。
                   </div>
                 </div>
                 <span className="portal-status">{AUTH_STATE_LABEL[chaoxing.authState]}</span>

@@ -38,6 +38,19 @@ describe('学习通凭据与身份绑定', () => {
     expect(second.accounts.find((account) => account.id === firstActiveId)?.platformUid).toBeNull()
   })
 
+  it('Web 会话撤销旧凭据选择后，更新或添加凭据不会重新选中旧账号', async () => {
+    const { activeAccountId } = await store.save('student@example.invalid', 'test-password')
+    if (!activeAccountId) throw new Error('missing account id')
+    await store.clearActive(activeAccountId)
+    expect(await store.load()).toBeNull()
+    expect(
+      (await store.save('student@example.invalid', 'updated-password')).activeAccountId
+    ).toBeNull()
+    expect((await store.save('other@example.invalid', 'test-password')).activeAccountId).toBeNull()
+    expect((await store.status()).accounts).toHaveLength(2)
+    expect((await store.setActive(activeAccountId)).activeAccountId).toBe(activeAccountId)
+  })
+
   it('可靠 UID 只能绑定到目标账号，且不能被不同 UID 覆盖', async () => {
     const saved = await store.save('13800000003', 'pass-c')
     const accountId = saved.activeAccountId

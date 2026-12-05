@@ -8,7 +8,8 @@ import type {
   SyncOperationKind,
   SyncOperationState,
   SyncProgressEvent,
-  SyncState
+  SyncState,
+  Task
 } from '@shared/types'
 import { isDueAtUnknown, isPlatformTaskDone } from '@shared/domain'
 import { resolveNoticeCourseName } from '@shared/notice-course'
@@ -24,6 +25,7 @@ import type {
 } from './adapter'
 import { resolveTaskIdentityConflicts } from './identity'
 import { resolveObservedAttachments, resolveObservedField } from './field-semantics'
+import { detectHomeworkSubmissionClosed, resolveDeadline } from './parsers'
 
 const STATUS_META_KEY = 'chaoxing_session_status'
 const STATUS_MAX_AGE_MS = 12 * 60 * 60 * 1000
@@ -130,6 +132,7 @@ export class ChaoxingSessionService {
     committed: boolean
   } | null = null
   private sessionResetting = false
+  private readonly taskDetailRequests = new Map<string, AbortController>()
   private preflightOp: {
     id: string
     kind: SyncOperationKind
@@ -676,6 +679,7 @@ export class ChaoxingSessionService {
     this.resetVerifiedAuth()
     this.preflightOp?.controller.abort()
     this.activeOp?.controller.abort()
+    this.abortTaskDetailRequests()
     this.preflightOp = null
     this.activeOp = null
     this.adapter.cancel?.()
@@ -718,6 +722,7 @@ export class ChaoxingSessionService {
    */
   beginAccountSwitch(): ChaoxingSessionStatus {
     this.workspaceGeneration += 1
+    this.abortTaskDetailRequests()
     if (this.preflightOp) {
       this.preflightOp.controller.abort()
     }
@@ -2087,6 +2092,120 @@ export class ChaoxingSessionService {
       courseName: course.name,
       userId: this.status.studentId ?? null
     })
+  }
+
+  private abortTaskDetailRequests(): void {
+    for (const controller of this.taskDetailRequests.values()) controller.abort()
+  }
+
+  async refreshTaskDetail(
+    taskId: string,
+    options: { beforePull?: (signal: AbortSignal) => Promise<void> } = {}
+  ): Promise<Task> {
+    this.throwIfSessionResetting()
+    if (this.store.readOnly) {
+      throw new UserFacingError('WORKSPACE_READ_ONLY', '当前为只读历史工作区。')
+    }
+    const task = this.store.getTask(taskId)
+    if (!task) throw new UserFacingError('TASK_NOT_FOUND', '任务不存在')
+    if (task.source !== 'chaoxing' || !task.sourceUrl || !task.externalId) {
+      throw new UserFacingError('TASK_DETAIL_UNAVAILABLE', '该任务没有可刷新的学习通作业详情。')
+    }
+    if (!this.adapter.fetchTaskDetail) {
+      throw new UserFacingError('TASK_DETAIL_UNAVAILABLE', '当前无法读取学习通作业详情。')
+    }
+    if (this.taskDetailRequests.has(taskId)) {
+      throw new UserFacingError('TASK_DETAIL_BUSY', '该任务正在刷新，请稍候。')
+    }
+    const controller = new AbortController()
+    const { signal } = controller
+    this.taskDetailRequests.set(taskId, controller)
+    try {
+      await options.beforePull?.(signal)
+      if (signal.aborted) throw new ChaoxingAccessError('CANCELLED', '作业详情刷新已取消')
+      const result = await this.adapter.fetchTaskDetail(task.sourceUrl, signal)
+      if (signal.aborted) throw new ChaoxingAccessError('CANCELLED', '作业详情刷新已取消')
+      const current = this.store.getTask(taskId)
+      if (current?.externalId !== task.externalId || current.sourceUrl !== task.sourceUrl) {
+        throw new UserFacingError('TASK_DETAIL_CHANGED', '该任务已更新，请重新打开后刷新。')
+      }
+      const { detail, checkedAt } = result
+      if (current.sourceUpdatedAt && Date.parse(current.sourceUpdatedAt) > Date.parse(checkedAt)) {
+        return current
+      }
+      const now = new Date(checkedAt)
+      const dueAt =
+        (detail.fields.deadline === 'present' && resolveDeadline(detail.deadlineText, now)) ||
+        current.dueAt
+      const submissionClosed =
+        current.platformStatusKind === 'not_submitted' || current.platformStatusKind === 'unknown'
+          ? (result.submissionClosed ??
+            detectHomeworkSubmissionClosed({
+              listStatus: current.platformStatus,
+              finalUrl: result.finalUrl,
+              detailHtml: result.body,
+              dueAt,
+              now
+            }))
+          : undefined
+      const score = resolveObservedField(
+        { state: detail.fields.score, value: detail.score },
+        current.score
+      )
+      const fullScore = resolveObservedField(
+        {
+          state: detail.fields.fullScore,
+          value: detail.fullScore === null ? null : String(detail.fullScore)
+        },
+        current.fullScore
+      )
+      const submittedAtValue = resolveDeadline(
+        detail.submittedAtText?.replace(/(\d{2}:\d{2}):\d{2}$/, '$1') ?? null,
+        now
+      )
+      const submittedAt = resolveObservedField(
+        {
+          state:
+            detail.fields.submittedAt === 'present' && submittedAtValue === null
+              ? 'unread'
+              : detail.fields.submittedAt,
+          value: submittedAtValue
+        },
+        current.submittedAt
+      )
+      const teacherFeedback = resolveObservedField(
+        { state: detail.fields.teacherFeedback, value: detail.teacherFeedback },
+        current.teacherFeedback
+      )
+      const attachments = resolveObservedAttachments(
+        { state: detail.fields.attachments, value: detail.attachments },
+        current.attachments
+      )
+      return this.store.upsertImportedTask(
+        {
+          title: current.title,
+          description: current.description,
+          courseId: current.courseId,
+          priority: current.priority,
+          kind: current.kind,
+          dueAt,
+          reminderOffsets: current.reminders.map((reminder) => reminder.offsetMinutes)
+        },
+        {
+          source: 'chaoxing',
+          externalId: task.externalId,
+          sourceUpdatedAt: checkedAt,
+          ...(submissionClosed !== undefined ? { submissionClosed } : {}),
+          ...(score !== undefined ? { score } : {}),
+          ...(fullScore !== undefined ? { fullScore } : {}),
+          ...(submittedAt !== undefined ? { submittedAt } : {}),
+          ...(teacherFeedback !== undefined ? { teacherFeedback } : {}),
+          ...(attachments !== undefined ? { attachments } : {})
+        }
+      ).task
+    } finally {
+      this.taskDetailRequests.delete(taskId)
+    }
   }
 
   async fetchPdfPreview(objectId: string): Promise<AnanasPdfPreviewDto | null> {
