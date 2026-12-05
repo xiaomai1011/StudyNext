@@ -1,0 +1,506 @@
+import type { ComponentProps, JSX } from 'react'
+import { getCourseOfficialUrl } from '@shared/course-context'
+import type {
+  AppSettings,
+  AppUpdateState,
+  BootstrapData,
+  ChaoxingSessionStatus,
+  Course,
+  NavigateTarget,
+  StudyNextApi,
+  StudyPoint,
+  SyncStatus
+} from '@shared/types'
+import type {
+  ManualSyncResult,
+  SyncCoordinatorSnapshot,
+  SyncRunResult
+} from '@shared/sync-controller'
+import type { TopbarSyncIndicator } from '@shared/sync-feedback'
+import type { ToastKind } from '../components/ToastStack'
+import type { useAccountMenu } from '../hooks/useAccountMenu'
+import type { UseActivitiesAndScoresResult } from '../hooks/useActivitiesAndScores'
+import type { UsePortalAndDownloadsResult } from '../hooks/usePortalAndDownloads'
+import type { UseStudyNotesWorkflowResult } from '../hooks/useStudyNotesWorkflow'
+import { errorMessage } from '../lib/format'
+import { Dashboard } from '../pages/Dashboard'
+import { CourseWorkspace, type CourseWorkspaceTab } from '../pages/CourseWorkspace'
+import { Tasks } from '../pages/Tasks'
+import { Notices } from '../pages/Notices'
+import { Settings } from '../pages/Settings'
+import type { AppPanels, AppTaskActions } from './AppModals'
+import type { AppUpdateActions } from './AppTopbar'
+
+export interface AppNavigation {
+  route: NavigateTarget
+  navigate: (target: NavigateTarget) => void
+  isCourseRoute: boolean
+  isTasksRoute: boolean
+}
+
+export interface AppSync {
+  effectiveSyncStatus: SyncStatus
+  lastCompleteSyncAt: string | null
+  autoSyncError: string | null
+  isSyncingNow: boolean
+  syncSnapshot: Pick<SyncCoordinatorSnapshot, 'progress' | 'cancelling'>
+  topbarSyncIndicator: TopbarSyncIndicator
+  handleTopSync: () => void
+  handleSyncRun: (options?: { silent?: boolean }) => Promise<SyncRunResult>
+  handleChaoxingCheck: () => Promise<ChaoxingSessionStatus>
+  handleChaoxingSync: (force?: boolean, options?: { silent?: boolean }) => Promise<ManualSyncResult>
+  handleCancelSync: () => Promise<boolean>
+}
+
+export interface CourseFocusProps {
+  studyCourseId: string | null
+  setStudyCourseId: (id: string | null) => void
+  courseFocusId: string | null
+  setCourseFocusId: (id: string | null) => void
+  studyFocusCourseId: string | null
+  setStudyFocusCourseId: (id: string | null) => void
+  materialFocusCourseId: string | null
+  setMaterialFocusCourseId: (id: string | null) => void
+  studyFocusChapterId: string | null
+  setStudyFocusChapterId: (id: string | null) => void
+  courseFocusTab: CourseWorkspaceTab | null
+  setCourseFocusTab: (tab: CourseWorkspaceTab | null) => void
+  courseFocusNoteId: string | null
+  setCourseFocusNoteId: (id: string | null) => void
+  courseFocusMaterialId: string | null
+  setCourseFocusMaterialId: (id: string | null) => void
+  courseFocusActivityId: string | null
+  setCourseFocusActivityId: (id: string | null) => void
+}
+
+interface AppMainViewProps {
+  data: BootstrapData
+  navigation: AppNavigation
+  isWorkspaceReadOnly: boolean
+  chaoxingConnected: boolean
+  sync: Pick<
+    AppSync,
+    | 'effectiveSyncStatus'
+    | 'lastCompleteSyncAt'
+    | 'autoSyncError'
+    | 'handleTopSync'
+    | 'handleSyncRun'
+    | 'handleChaoxingCheck'
+    | 'handleChaoxingSync'
+    | 'handleCancelSync'
+  >
+  activities: UseActivitiesAndScoresResult
+  notes: Omit<UseStudyNotesWorkflowResult, 'handleCreateTaskNote' | 'handlePaletteCreateNote'>
+  account: Pick<
+    ReturnType<typeof useAccountMenu>,
+    'accountBusy' | 'handleStartLogin' | 'handleOpenChaoxingHome' | 'handleLogout'
+  >
+  portal: Pick<
+    UsePortalAndDownloadsResult,
+    | 'downloads'
+    | 'materialLocalFiles'
+    | 'setDownloads'
+    | 'recordTrackedDownload'
+    | 'refreshMaterialLocalFiles'
+    | 'handleDownloadAction'
+    | 'handleMaterialDownload'
+    | 'openPortalUrlWithFeedback'
+    | 'handlePreviewMaterial'
+    | 'handleOpenTaskInPortal'
+    | 'handleOpenChapterInPortal'
+    | 'handleOpenResourceInPortal'
+  >
+  api: Pick<StudyNextApi, 'materials' | 'portal'>
+  updateActions: AppUpdateActions
+  handleCheckUpdate: () => void
+  updateState: AppUpdateState | null
+  courseFocus: CourseFocusProps
+  panels: Pick<
+    AppPanels,
+    | 'materialDownloadsOpen'
+    | 'setMaterialDownloadsOpen'
+    | 'setPdfPreviewTarget'
+    | 'setCommandOpen'
+    | 'setQuickStartOpen'
+  >
+  taskFocusCourseId: string | null
+  setTaskFocusCourseId: (id: string | null) => void
+  focusedExamId: string | null
+  setFocusedExamId: (id: string | null) => void
+  noticeFocusCourseName: string | null
+  setNoticeFocusCourseName: (name: string | null) => void
+  focusedNoticeId: string | null
+  setFocusedNoticeId: (id: string | null) => void
+  taskActions: AppTaskActions
+  handlePaletteCourse: (course: Course) => void
+  handleOpenCourseByActivityKey: (courseKey: string) => void
+  handleOpenActivity: NonNullable<ComponentProps<typeof Dashboard>['onOpenActivity']>
+  handleToggleFavorite: (id: string, current: boolean) => Promise<void>
+  handleChaoxingRetryCourse: (course: Course) => Promise<void>
+  handleTogglePoint: (point: StudyPoint, completed: boolean) => Promise<void>
+  handlePaletteTheme: () => void
+  handleSettingsUpdate: (patch: Partial<AppSettings>) => Promise<void>
+  refreshBootstrap: () => Promise<BootstrapData>
+  notify: (kind: ToastKind, message: string) => void
+}
+
+export function AppMainView({
+  data,
+  navigation: { route, navigate, isCourseRoute, isTasksRoute },
+  isWorkspaceReadOnly,
+  chaoxingConnected,
+  sync: {
+    effectiveSyncStatus,
+    lastCompleteSyncAt,
+    autoSyncError,
+    handleTopSync,
+    handleSyncRun,
+    handleChaoxingCheck,
+    handleChaoxingSync,
+    handleCancelSync
+  },
+  activities: {
+    activitiesSnapshot,
+    activitiesLoading,
+    scoreOverviewByCourse,
+    scoreLoadingCourseId,
+    handleRefreshActivities,
+    handleToggleCourseActivityIgnored,
+    handleRefreshCourseScore,
+    handleExportScheduleIcs
+  },
+  notes: {
+    handleCreateNote,
+    handleUpdateNote,
+    handleDeleteNote,
+    handleExportNoteMarkdown,
+    focusNoteInWorkspace,
+    handleOpenChapterNote,
+    handleOpenMaterialNote,
+    handleOpenExamReviewNote,
+    handleCreateTaskFromNotice,
+    handleSaveNoticeAsNote
+  },
+  account: { accountBusy, handleStartLogin, handleOpenChaoxingHome, handleLogout },
+  portal: {
+    downloads,
+    materialLocalFiles,
+    setDownloads,
+    recordTrackedDownload,
+    refreshMaterialLocalFiles,
+    handleDownloadAction,
+    handleMaterialDownload,
+    openPortalUrlWithFeedback,
+    handlePreviewMaterial,
+    handleOpenTaskInPortal,
+    handleOpenChapterInPortal,
+    handleOpenResourceInPortal
+  },
+  api,
+  updateActions: {
+    handleDownloadUpdate,
+    handleCancelUpdateDownload,
+    handleInstallUpdate,
+    handleOpenUpdateRelease
+  },
+  handleCheckUpdate,
+  updateState,
+  courseFocus: {
+    studyCourseId,
+    setStudyCourseId,
+    courseFocusId,
+    setCourseFocusId,
+    studyFocusCourseId,
+    setStudyFocusCourseId,
+    materialFocusCourseId,
+    setMaterialFocusCourseId,
+    studyFocusChapterId,
+    setStudyFocusChapterId,
+    courseFocusTab,
+    setCourseFocusTab,
+    courseFocusNoteId,
+    setCourseFocusNoteId,
+    courseFocusMaterialId,
+    setCourseFocusMaterialId,
+    courseFocusActivityId,
+    setCourseFocusActivityId
+  },
+  panels: {
+    materialDownloadsOpen,
+    setMaterialDownloadsOpen,
+    setPdfPreviewTarget,
+    setCommandOpen,
+    setQuickStartOpen
+  },
+  taskFocusCourseId,
+  setTaskFocusCourseId,
+  focusedExamId,
+  setFocusedExamId,
+  noticeFocusCourseName,
+  setNoticeFocusCourseName,
+  focusedNoticeId,
+  setFocusedNoticeId,
+  taskActions: {
+    setSelectedTaskId,
+    setEditor,
+    setSubmissionModal,
+    openNewTaskEditor,
+    handleToggleTask,
+    handleArchiveTask,
+    requestDelete
+  },
+  handlePaletteCourse,
+  handleOpenCourseByActivityKey,
+  handleOpenActivity,
+  handleToggleFavorite,
+  handleChaoxingRetryCourse,
+  handleTogglePoint,
+  handlePaletteTheme,
+  handleSettingsUpdate,
+  refreshBootstrap,
+  notify
+}: AppMainViewProps): JSX.Element {
+  const noteCountByExamId = new Map<string, number>()
+  for (const note of data.studyNotes) {
+    if (!note.examId) continue
+    noteCountByExamId.set(note.examId, (noteCountByExamId.get(note.examId) ?? 0) + 1)
+  }
+
+  return route === 'dashboard' || route === 'calendar' ? (
+    <Dashboard
+      courses={data.courses}
+      tasks={data.tasks}
+      exams={data.exams}
+      studyNotes={data.studyNotes}
+      notices={data.notices}
+      activitiesSnapshot={activitiesSnapshot}
+      activitiesLoading={activitiesLoading}
+      readOnly={isWorkspaceReadOnly}
+      syncStatus={effectiveSyncStatus}
+      chaoxing={data.chaoxing}
+      autoSyncError={autoSyncError}
+      autoRefreshMinutes={data.settings.autoRefreshMinutes}
+      weekStartsOn={data.settings.calendarWeekStartsOn}
+      theme={data.settings.theme}
+      scheduleAdjustments={data.settings.scheduleAdjustments}
+      onOpenTask={(task) => setSelectedTaskId(task.id)}
+      onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
+      onOpenCourse={handlePaletteCourse}
+      onOpenCourseByKey={handleOpenCourseByActivityKey}
+      onOpenActivity={handleOpenActivity}
+      onOpenNote={focusNoteInWorkspace}
+      onToggleTask={(task) => void handleToggleTask(task)}
+      onArchiveTask={(task, archived) => void handleArchiveTask(task, archived)}
+      onCreateTask={() => openNewTaskEditor()}
+      onQuickSync={handleTopSync}
+      onRefreshActivities={() => void handleRefreshActivities()}
+      onOpenActivityOfficial={(url) =>
+        void openPortalUrlWithFeedback(url, '已在官方页面打开课堂活动')
+      }
+      onExportScheduleIcs={() => void handleExportScheduleIcs()}
+      onConnectChaoxing={() => void handleStartLogin()}
+      onOpenCommandPalette={() => setCommandOpen(true)}
+      onToggleTheme={handlePaletteTheme}
+      onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
+      onNavigate={navigate}
+    />
+  ) : isCourseRoute ? (
+    <CourseWorkspace
+      courses={data.courses}
+      chapters={data.chapters}
+      points={data.studyPoints}
+      tasks={data.tasks}
+      materials={data.materials}
+      studyNotes={data.studyNotes}
+      exams={data.exams}
+      notices={data.notices}
+      downloads={downloads}
+      readOnly={isWorkspaceReadOnly}
+      authenticated={chaoxingConnected}
+      onConnectChaoxing={() => void handleStartLogin()}
+      onQuickSync={handleTopSync}
+      localFiles={materialLocalFiles}
+      onOpenLocalMaterial={(materialId) =>
+        void handleDownloadAction('已打开文件', () => api.materials.openLocal(materialId))
+      }
+      onRevealLocalMaterial={(materialId) =>
+        void handleDownloadAction('已在文件夹中定位', () => api.materials.revealLocal(materialId))
+      }
+      onRefreshLocalFiles={refreshMaterialLocalFiles}
+      onRecordDownload={recordTrackedDownload}
+      selectedCourseId={studyCourseId}
+      onSelectCourse={setStudyCourseId}
+      focusCourseId={courseFocusId ?? studyFocusCourseId ?? materialFocusCourseId}
+      focusChapterId={studyFocusChapterId}
+      focusTab={courseFocusTab ?? (route === 'materials' ? 'materials' : null)}
+      focusNoteId={courseFocusNoteId}
+      focusMaterialId={courseFocusMaterialId}
+      focusActivityId={courseFocusActivityId}
+      onFocusHandled={() => {
+        setCourseFocusId(null)
+        setStudyFocusCourseId(null)
+        setMaterialFocusCourseId(null)
+      }}
+      onFocusChapterHandled={() => setStudyFocusChapterId(null)}
+      onFocusTabHandled={() => setCourseFocusTab(null)}
+      onFocusNoteHandled={() => setCourseFocusNoteId(null)}
+      onFocusMaterialHandled={() => setCourseFocusMaterialId(null)}
+      onFocusActivityHandled={() => setCourseFocusActivityId(null)}
+      downloadPanelOpen={materialDownloadsOpen}
+      onDownloadPanelHandled={() => setMaterialDownloadsOpen(false)}
+      onToggleFavorite={(course) => handleToggleFavorite(course.id, course.favorite)}
+      onOpenOfficial={(course) => {
+        const url = getCourseOfficialUrl(course)
+        if (!url) {
+          notify('error', '该课程暂无可靠的学习通官方入口')
+          return
+        }
+        void openPortalUrlWithFeedback(
+          url,
+          `已在学习通打开「${course.name}」课程页`,
+          '学习通登录状态已失效，已跳转至登录页；请先登录后再进入课程页'
+        )
+      }}
+      onOpenPortalUrl={(url, message) => {
+        void openPortalUrlWithFeedback(url, message ?? '已在学习通官方页面打开')
+      }}
+      onRetryCourse={handleChaoxingRetryCourse}
+      onTogglePoint={handleTogglePoint}
+      onOpenChapter={handleOpenChapterInPortal}
+      onOpenResource={handleOpenResourceInPortal}
+      onOpenTask={(task) => setSelectedTaskId(task.id)}
+      onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
+      onToggleTask={(task) => void handleToggleTask(task)}
+      onArchiveTask={(task, archived) => void handleArchiveTask(task, archived)}
+      onDownloadMaterial={handleMaterialDownload}
+      onPreviewMaterial={(material) => void handlePreviewMaterial(material)}
+      onOpenPdfPreview={(target) => setPdfPreviewTarget(target)}
+      onOpenDownload={(download) =>
+        void handleDownloadAction('已打开文件', () => api.portal.openDownload(download.id))
+      }
+      onRevealDownload={(download) =>
+        void handleDownloadAction('已在文件夹中定位', () => api.portal.revealDownload(download.id))
+      }
+      onCancelDownload={(download) =>
+        void handleDownloadAction('已取消下载', async () => api.portal.cancelDownload(download.id))
+      }
+      onRetryDownload={(download) => {
+        notify('info', '正在重新发起下载')
+        void api.portal.retryDownload(download.id).catch((error: unknown) => {
+          notify('error', errorMessage(error))
+        })
+      }}
+      onDeleteDownload={(download) =>
+        void handleDownloadAction('已删除下载记录', async () => {
+          await api.portal.deleteDownload(download.id)
+          setDownloads((previous) => previous.filter((item) => item.id !== download.id))
+        })
+      }
+      onClearDownloads={() =>
+        void handleDownloadAction('已清除未进行中的下载记录', async () => {
+          await api.portal.clearDownloads()
+          setDownloads((previous) => previous.filter((item) => item.state === 'progressing'))
+        })
+      }
+      onCreateTaskForCourse={(courseId) => openNewTaskEditor({ defaultCourseId: courseId })}
+      onCreateNote={handleCreateNote}
+      onUpdateNote={handleUpdateNote}
+      onDeleteNote={handleDeleteNote}
+      onExportNoteMarkdown={handleExportNoteMarkdown}
+      onOpenChapterNote={handleOpenChapterNote}
+      onOpenMaterialNote={handleOpenMaterialNote}
+      onOpenExamReviewNote={handleOpenExamReviewNote}
+      onSendNoteToHomeworkSubmission={(task, note) =>
+        setSubmissionModal({ taskId: task.id, initialImportNote: note })
+      }
+      onCreateTaskFromNotice={handleCreateTaskFromNotice}
+      onSaveNoticeAsNote={handleSaveNoticeAsNote}
+      onViewAllExams={() => navigate('exams')}
+      onViewAllNotices={() => navigate('notices')}
+      activitiesSnapshot={activitiesSnapshot}
+      activitiesLoading={activitiesLoading}
+      onRefreshActivities={(courseKey) => void handleRefreshActivities(courseKey)}
+      onToggleCourseActivityIgnored={(courseKey, ignored) =>
+        void handleToggleCourseActivityIgnored(courseKey, ignored)
+      }
+      scoreOverviewByCourse={scoreOverviewByCourse}
+      scoreLoadingCourseId={scoreLoadingCourseId}
+      onRefreshCourseScore={(course) => void handleRefreshCourseScore(course)}
+      notify={notify}
+    />
+  ) : isTasksRoute ? (
+    <Tasks
+      tasks={data.tasks}
+      courses={data.courses}
+      exams={data.exams}
+      authenticated={chaoxingConnected}
+      readOnly={isWorkspaceReadOnly}
+      dataUpdatedAt={lastCompleteSyncAt}
+      syncStatus={effectiveSyncStatus}
+      chaoxing={data.chaoxing}
+      autoSyncError={autoSyncError}
+      autoRefreshMinutes={data.settings.autoRefreshMinutes}
+      focusCourseId={taskFocusCourseId}
+      focusedExamId={focusedExamId}
+      initialView={route === 'records' ? 'records' : route === 'exams' ? 'exams' : 'list'}
+      onFocusHandled={() => setTaskFocusCourseId(null)}
+      onConsumeFocusedExam={() => setFocusedExamId(null)}
+      onCreate={() => openNewTaskEditor()}
+      onOpen={(task) => setSelectedTaskId(task.id)}
+      onOpenInPortal={(task) => void handleOpenTaskInPortal(task)}
+      onOpenCourse={handlePaletteCourse}
+      onOpenExamReviewNote={handleOpenExamReviewNote}
+      noteCountByExamId={noteCountByExamId}
+      onConnectChaoxing={() => void handleStartLogin()}
+      onQuickSync={handleTopSync}
+      onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
+      onEdit={(task) => setEditor({ task })}
+      onToggle={(task) => void handleToggleTask(task)}
+      onArchive={(task, archived) => void handleArchiveTask(task, archived)}
+      onDelete={requestDelete}
+    />
+  ) : route === 'notices' ? (
+    <Notices
+      notices={data.notices}
+      courses={data.courses}
+      authenticated={chaoxingConnected}
+      onConnectChaoxing={() => void handleStartLogin()}
+      onQuickSync={handleTopSync}
+      focusCourseName={noticeFocusCourseName}
+      focusedNoticeId={focusedNoticeId}
+      onFocusHandled={() => setNoticeFocusCourseName(null)}
+      onConsumeFocusedNotice={() => setFocusedNoticeId(null)}
+      onOpenCourse={handlePaletteCourse}
+      onCreateTaskFromNotice={handleCreateTaskFromNotice}
+      onSaveNoticeAsNote={handleSaveNoticeAsNote}
+    />
+  ) : (
+    <Settings
+      settings={data.settings}
+      syncStatus={effectiveSyncStatus}
+      chaoxing={data.chaoxing}
+      appInfo={data.appInfo}
+      reminderRuntime={data.reminderRuntime}
+      updateState={updateState}
+      onCheckUpdate={handleCheckUpdate}
+      onDownloadUpdate={handleDownloadUpdate}
+      onCancelUpdateDownload={handleCancelUpdateDownload}
+      onInstallUpdate={handleInstallUpdate}
+      onOpenUpdateRelease={handleOpenUpdateRelease}
+      onUpdateSettings={handleSettingsUpdate}
+      onSyncRun={() => handleSyncRun({ silent: true })}
+      onChaoxingCheck={handleChaoxingCheck}
+      onChaoxingSync={(force) => handleChaoxingSync(force, { silent: true })}
+      onCancelSync={handleCancelSync}
+      accountBusy={accountBusy}
+      onConnectChaoxing={() => void handleStartLogin()}
+      onLogout={() => void handleLogout()}
+      onOpenChaoxingHome={handleOpenChaoxingHome}
+      onImported={async () => {
+        await refreshBootstrap()
+      }}
+      onOpenQuickStart={() => setQuickStartOpen(true)}
+      notify={notify}
+    />
+  )
+}

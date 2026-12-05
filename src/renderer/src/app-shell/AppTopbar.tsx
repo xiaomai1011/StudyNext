@@ -1,0 +1,359 @@
+import type { Dispatch, JSX, RefObject, SetStateAction } from 'react'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Atom,
+  BellRing,
+  BookOpen,
+  LayoutDashboard,
+  ListChecks,
+  LogIn,
+  Maximize2,
+  Minimize2,
+  Minus,
+  RefreshCw,
+  Search,
+  Settings as SettingsIcon,
+  X
+} from 'lucide-react'
+import type { AppUpdateState, BootstrapData, NavigateTarget, StudyNextApi } from '@shared/types'
+import { isTaskActionable } from '@shared/task-state'
+import { AppUpdateBanner } from '../components/AppUpdateBanner'
+import { TopbarAccountMenu, TopbarZoomMenu } from '../components/TopbarMenus'
+import type { useAccountMenu } from '../hooks/useAccountMenu'
+import type { AppNavigation, AppSync } from './AppMainView'
+import type { AppPanels } from './AppModals'
+
+export interface AppUpdateActions {
+  handleDownloadUpdate: () => void
+  handleCancelUpdateDownload: () => void
+  handleInstallUpdate: () => void
+  handleOpenUpdateRelease: () => void
+}
+
+interface AppTopbarProps {
+  data: Pick<BootstrapData, 'tasks' | 'notices' | 'chaoxing' | 'settings'>
+  api: Pick<StudyNextApi, 'window'>
+  navigation: AppNavigation & {
+    canGoBack: boolean
+    goBack: () => void
+  }
+  portalOverlayOpen: boolean
+  panels: Pick<AppPanels, 'setCommandOpen' | 'setMaterialDownloadsOpen' | 'setQuickStartOpen'>
+  account: Pick<
+    ReturnType<typeof useAccountMenu>,
+    | 'accountMenuOpen'
+    | 'setAccountMenuOpen'
+    | 'accountMenuRef'
+    | 'accountBusy'
+    | 'handleStartLogin'
+    | 'handleLogout'
+  >
+  accountAuthenticated: boolean
+  handlePaletteTheme: () => void
+  maximized: boolean
+  zoomMenu: {
+    zoomMenuOpen: boolean
+    zoomMenuRef: RefObject<HTMLDivElement | null>
+    setZoomMenuOpen: Dispatch<SetStateAction<boolean>>
+    handleSetUiZoom: (nextZoom: number) => void
+  }
+  sync: Pick<
+    AppSync,
+    'isSyncingNow' | 'syncSnapshot' | 'topbarSyncIndicator' | 'handleTopSync' | 'handleCancelSync'
+  >
+  isWorkspaceReadOnly: boolean
+  updateActions: AppUpdateActions
+  updateState: AppUpdateState | null
+  dismissedUpdateVersion: string | null
+  setDismissedUpdateVersion: (version: string | null) => void
+}
+
+type NavItem = { id: NavigateTarget; label: string; icon: typeof LayoutDashboard }
+
+const PRIMARY_NAV: NavItem[] = [
+  { id: 'dashboard', label: '今天', icon: LayoutDashboard },
+  { id: 'courses', label: '课程', icon: BookOpen },
+  { id: 'tasks', label: '作业', icon: ListChecks }
+]
+
+export function AppTopbar({
+  data,
+  api,
+  navigation: { route, navigate, isCourseRoute, isTasksRoute, canGoBack, goBack },
+  portalOverlayOpen,
+  panels: { setCommandOpen, setMaterialDownloadsOpen, setQuickStartOpen },
+  account: {
+    accountMenuOpen,
+    setAccountMenuOpen,
+    accountMenuRef,
+    accountBusy,
+    handleStartLogin,
+    handleLogout
+  },
+  accountAuthenticated,
+  handlePaletteTheme,
+  maximized,
+  zoomMenu: { zoomMenuOpen, zoomMenuRef, setZoomMenuOpen, handleSetUiZoom },
+  sync: {
+    isSyncingNow,
+    syncSnapshot: { progress: syncProgress, cancelling: cancellingSync },
+    topbarSyncIndicator,
+    handleTopSync,
+    handleCancelSync
+  },
+  isWorkspaceReadOnly,
+  updateActions: {
+    handleDownloadUpdate,
+    handleCancelUpdateDownload,
+    handleInstallUpdate,
+    handleOpenUpdateRelease
+  },
+  updateState,
+  dismissedUpdateVersion,
+  setDismissedUpdateVersion
+}: AppTopbarProps): JSX.Element {
+  const openCount = data.tasks.filter(isTaskActionable).length
+  const unreadNoticeCount = data.notices.filter((notice) => notice.read === false).length
+  const accountName = data.chaoxing.displayName?.trim() || '学习通账号'
+  const accountSchool = data.chaoxing.school?.trim() ?? ''
+  const accountId = data.chaoxing.studentId?.trim() || null
+  const activePrimaryNav: NavigateTarget | null =
+    route === 'dashboard' || route === 'calendar'
+      ? 'dashboard'
+      : isCourseRoute
+        ? 'courses'
+        : isTasksRoute
+          ? 'tasks'
+          : null
+
+  return (
+    <>
+      <header
+        className="titlebar studio-topbar"
+        onDoubleClick={(event) => {
+          if (event.target === event.currentTarget) api.window.toggleMaximize()
+        }}
+      >
+        <div className="studio-topbar-left">
+          <button
+            type="button"
+            className="titlebar-brand studio-brand"
+            onClick={() => navigate('dashboard')}
+            title="回到今天"
+          >
+            <span className="studio-brand-mark">
+              <Atom size={13} />
+            </span>
+            <span>StudyNext</span>
+          </button>
+          {canGoBack || portalOverlayOpen ? (
+            <button
+              type="button"
+              className="titlebar-back studio-back-btn"
+              onClick={goBack}
+              aria-label={portalOverlayOpen ? '返回应用' : '返回上一页'}
+              title={portalOverlayOpen ? '关闭内嵌页面并返回' : '返回上一页'}
+            >
+              <ArrowLeft size={14} />
+            </button>
+          ) : null}
+        </div>
+
+        <nav className="studio-pill-nav" aria-label="主导航">
+          {PRIMARY_NAV.map((item) => {
+            const Icon = item.icon
+            const active = activePrimaryNav === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={
+                  active ? 'nav-item studio-pill-item active' : 'nav-item studio-pill-item'
+                }
+                onClick={() => navigate(item.id)}
+                aria-current={active ? 'page' : undefined}
+              >
+                <Icon size={13} />
+                <span>{item.label}</span>
+                {item.id === 'tasks' && openCount > 0 ? (
+                  <span className="studio-pill-badge">{openCount}</span>
+                ) : null}
+              </button>
+            )
+          })}
+        </nav>
+
+        <div className="studio-topbar-right">
+          <button
+            type="button"
+            className="sidebar-search-trigger studio-search-btn"
+            onClick={() => setCommandOpen(true)}
+            aria-label="全局搜索与命令"
+            title="全局搜索与命令（Ctrl K）"
+          >
+            <Search size={13} />
+            <span>搜索</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+
+          <button
+            type="button"
+            className={route === 'notices' ? 'studio-icon-btn active' : 'studio-icon-btn'}
+            onClick={() => navigate('notices')}
+            aria-label="通知收件箱"
+            title={
+              unreadNoticeCount > 0 ? `通知收件箱（${unreadNoticeCount} 条未读）` : '通知收件箱'
+            }
+          >
+            <BellRing size={14} />
+            {unreadNoticeCount > 0 ? <span className="studio-status-dot unread" /> : null}
+          </button>
+
+          <button
+            type="button"
+            className="studio-icon-btn titlebar-status"
+            onClick={handleTopSync}
+            disabled={isSyncingNow}
+            aria-label={topbarSyncIndicator.label}
+            title={topbarSyncIndicator.tooltip}
+          >
+            <RefreshCw size={13} className={isSyncingNow ? 'spin' : undefined} />
+            <span className={`studio-status-dot ${topbarSyncIndicator.tone}`} />
+          </button>
+
+          <TopbarZoomMenu
+            uiZoom={data.settings.uiZoom}
+            open={zoomMenuOpen}
+            menuRef={zoomMenuRef}
+            onToggleOpen={() => setZoomMenuOpen((open) => !open)}
+            onSetUiZoom={handleSetUiZoom}
+          />
+
+          <TopbarAccountMenu
+            open={accountMenuOpen}
+            menuRef={accountMenuRef}
+            authenticated={accountAuthenticated}
+            avatarUrl={data.chaoxing.avatarUrl}
+            displayName={data.chaoxing.displayName}
+            accountName={accountName}
+            accountSchool={accountSchool}
+            accountId={accountId}
+            theme={data.settings.theme}
+            accountBusy={accountBusy}
+            onToggleOpen={() => setAccountMenuOpen((open) => !open)}
+            onStartLogin={() => void handleStartLogin()}
+            onLogout={() => void handleLogout()}
+            onOpenDownloads={() => {
+              setAccountMenuOpen(false)
+              setMaterialDownloadsOpen(true)
+              navigate('courses')
+            }}
+            onOpenQuickStart={() => {
+              setAccountMenuOpen(false)
+              setQuickStartOpen(true)
+            }}
+            onToggleTheme={handlePaletteTheme}
+            onOpenExternalHome={() => {
+              setAccountMenuOpen(false)
+              void window.studynext.app.openExternal('https://i.chaoxing.com/base')
+            }}
+          />
+
+          <button
+            type="button"
+            className={route === 'settings' ? 'studio-icon-btn active' : 'studio-icon-btn'}
+            onClick={() => navigate('settings')}
+            aria-label="设置"
+            title="设置"
+          >
+            <SettingsIcon size={14} />
+          </button>
+
+          <span className="studio-topbar-sep" aria-hidden="true" />
+
+          <div className="window-controls">
+            <button
+              type="button"
+              className="window-control"
+              aria-label="最小化"
+              onClick={() => api.window.minimize()}
+            >
+              <Minus size={14} />
+            </button>
+            <button
+              type="button"
+              className="window-control"
+              aria-label={maximized ? '还原窗口' : '最大化'}
+              onClick={() => api.window.toggleMaximize()}
+            >
+              {maximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            </button>
+            <button
+              type="button"
+              className="window-control close"
+              aria-label="关闭"
+              onClick={() => api.window.close()}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {updateState?.latestVersion &&
+        (updateState.latestVersion !== dismissedUpdateVersion ||
+          updateState.stage === 'installing') && (
+          <AppUpdateBanner
+            state={updateState}
+            onDownload={handleDownloadUpdate}
+            onCancel={handleCancelUpdateDownload}
+            onInstall={handleInstallUpdate}
+            onOpenRelease={handleOpenUpdateRelease}
+            onDismiss={() => setDismissedUpdateVersion(updateState.latestVersion)}
+          />
+        )}
+
+      {isSyncingNow ? (
+        <div className="studio-sync-progress-bar" role="status" aria-live="polite">
+          <span className="studio-sync-progress-main">
+            <RefreshCw size={12} className="spin" aria-hidden="true" />
+            <span>{syncProgress?.message || '正在后台同步学习通数据，你可继续浏览页面…'}</span>
+            {syncProgress && syncProgress.total > 0 ? (
+              <span className="studio-sync-progress-step">
+                {syncProgress.current}/{syncProgress.total}
+              </span>
+            ) : null}
+          </span>
+          <button
+            type="button"
+            className="studio-sync-progress-cancel"
+            onClick={() => void handleCancelSync()}
+            disabled={cancellingSync}
+          >
+            {cancellingSync ? '正在取消…' : '取消同步'}
+          </button>
+        </div>
+      ) : null}
+
+      {isWorkspaceReadOnly ? (
+        <div className="readonly-workspace-banner" role="status" aria-live="polite">
+          <div className="readonly-workspace-banner-main">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <strong>只读历史工作区</strong>
+            <span>
+              当前仅可浏览历史数据，无法新建或修改任务、笔记、提醒与设置；登录学习通后将进入独立可写工作区。
+            </span>
+          </div>
+          <button
+            type="button"
+            className="studio-strip-cta"
+            onClick={() => void handleStartLogin()}
+          >
+            <LogIn size={12} /> 登录学习通
+          </button>
+        </div>
+      ) : null}
+    </>
+  )
+}
