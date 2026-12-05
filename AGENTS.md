@@ -57,7 +57,7 @@ StudyNext 是学习通第三方桌面客户端，核心价值是：
 - 渲染器不得直接 `fetch` 学习通私有接口，也不得持有登录态。
 - 远程页面只能走 `PortalService`，不得给 `WebContentsView` 注入 preload 或开启 `nodeIntegration`。
 - 所有 URL 在进入 Portal 前后都要经过白名单校验，禁止 `javascript:`、`file:`、`data:` 与未知 host。
-- 账号密码只能在主进程与官方登录页之间传递；保存时使用 Electron `safeStorage`（Windows DPAPI），不得写入日志、渲染器 localStorage、导出文件或测试快照。
+- 账号密码仅在学习通官方页面输入。StudyNext 保留隔离 Chromium 分区内的会话 Cookie，打包版开启 Cookie 加密。
 
 ## 4. 目录职责
 
@@ -65,7 +65,7 @@ StudyNext 是学习通第三方桌面客户端，核心价值是：
 | ------------------------------------------- | -------------------------------------------------------------- |
 | `src/main/index.ts`                         | 生命周期、窗口、托盘、原生通知、启动参数                       |
 | `src/main/ipc.ts`                           | IPC 路由、输入校验、错误转换                                   |
-| `src/main/account-switch.ts`                | 多账号切换、受控重启                                           |
+| `src/main/logout-workspace.ts`              | 退出学习通会话、恢复安全工作区与受控重启                       |
 | `src/main/startup-workspace.ts`             | 启动时选择/迁移工作区                                          |
 | `src/main/storage/store.ts`                 | schema、迁移、DAO、演示数据、通知投递 claim                    |
 | `src/main/storage/workspaces.ts`            | 每账号独立 SQLite 工作区注册表与备份                           |
@@ -77,7 +77,7 @@ StudyNext 是学习通第三方桌面客户端，核心价值是：
 | `src/main/integrations/snapshot.ts`         | JSON 学习快照解析、去重、课程/章节/任务导入                    |
 | `src/main/integrations/sync.ts`             | 同步状态机、快照状态、旧 Provider 接口                         |
 | `src/main/integrations/sync-status.ts`      | 同步状态持久化与文案映射                                       |
-| `src/main/integrations/chaoxing/`           | Web Session 适配器、解析器、凭据、下载                         |
+| `src/main/integrations/chaoxing/`           | Web Session 适配器、解析器、下载                               |
 | `src/main/materials/`                       | 资料下载来源解析与本地文件核验                                 |
 | `src/main/portal/`                          | URL 白名单、WebContentsView 生命周期、安全状态、下载与上传事件 |
 | `src/shared/`                               | 领域类型、常量、纯函数、IPC 合约                               |
@@ -209,7 +209,7 @@ npm run format:check
 
 ## 13. 已知技术债
 
-- 安装包未签名，未接入自动更新。
+- 安装包未签名。打包版的静默覆盖升级与自动启动仍需真实 Windows 验收。
 - 真实 Windows 安装/覆盖升级/卸载、Task Scheduler 定时触发与真实通知点击仍需目标环境验收。
 - 学习通页面解析依赖 DOM/HTML，平台改版可能导致部分字段失败；解析器必须保持可观测、可回退。
 - 部分作业不返回提交时间；详情页未完整读取时保持 `unread`，不得猜测。

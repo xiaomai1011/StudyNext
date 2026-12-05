@@ -4,11 +4,12 @@ import type {
   AnanasPdfPreviewDto,
   AppSettings,
   AppUpdateCheckResult,
+  AppUpdateState,
   BatchMaterialDownloadRequest,
   BatchMaterialDownloadResult,
   BatchRetryResult,
   BootstrapData,
-  ChaoxingCredentialStatus,
+  ChaoxingLogoutResult,
   ChaoxingSessionStatus,
   ChaoxingAvatarUpdatedEvent,
   ChaoxingWebLoginResult,
@@ -30,7 +31,6 @@ import type {
   OfficialEntryInput,
   PersonalBackupExportResult,
   PersonalBackupImportResult,
-  PortalAutoLoginResult,
   PortalDownload,
   PortalSecurityState,
   PortalState,
@@ -211,26 +211,7 @@ const api: StudyNextApi = {
         ipcRenderer.removeListener(IPC.chaoxingAvatarUpdated, listener)
       }
     },
-    credentialsStatus: () =>
-      ipcRenderer.invoke(IPC.chaoxingCredentialsStatus) as Promise<ChaoxingCredentialStatus>,
-    saveCredentials: (input) =>
-      ipcRenderer.invoke(IPC.chaoxingCredentialsSave, input) as Promise<ChaoxingCredentialStatus>,
-    clearCredentials: () =>
-      ipcRenderer.invoke(IPC.chaoxingCredentialsClear) as Promise<ChaoxingCredentialStatus>,
-    fillCredentials: () => ipcRenderer.invoke(IPC.chaoxingCredentialsFill) as Promise<boolean>,
-    autoLogin: (accountId?: string, operationId?: string, automatic?: boolean) =>
-      ipcRenderer.invoke(
-        IPC.chaoxingAutoLogin,
-        accountId,
-        operationId,
-        automatic === true
-      ) as Promise<PortalAutoLoginResult>,
-    removeAccount: (id: string) =>
-      ipcRenderer.invoke(IPC.chaoxingCredentialsRemove, id) as Promise<ChaoxingCredentialStatus>,
-    activateAccount: (id: string) =>
-      ipcRenderer.invoke(IPC.chaoxingCredentialsActivate, id) as Promise<ChaoxingCredentialStatus>,
-    switchAccount: (id: string) =>
-      ipcRenderer.invoke(IPC.chaoxingSwitchAccount, id) as Promise<ChaoxingCredentialStatus>,
+    logout: () => ipcRenderer.invoke(IPC.chaoxingLogout) as Promise<ChaoxingLogoutResult>,
     courseScoreOverview: (courseId: string) =>
       ipcRenderer.invoke(
         IPC.chaoxingCourseScoreOverview,
@@ -249,7 +230,6 @@ const api: StudyNextApi = {
     forward: () => ipcRenderer.invoke(IPC.portalForward) as Promise<void>,
     reload: () => ipcRenderer.invoke(IPC.portalReload) as Promise<void>,
     openInitialInBrowser: () => ipcRenderer.invoke(IPC.portalOpenInitialInBrowser) as Promise<void>,
-    clearSession: () => ipcRenderer.invoke(IPC.portalClearSession) as Promise<void>,
     clearNavigationLog: () => ipcRenderer.invoke(IPC.portalClearNavigationLog) as Promise<void>,
     securityState: () =>
       ipcRenderer.invoke(IPC.portalSecurityState) as Promise<PortalSecurityState>,
@@ -336,7 +316,16 @@ const api: StudyNextApi = {
     rendererReady: () => ipcRenderer.send(IPC.appRendererReady),
     openDataDirectory: () => ipcRenderer.invoke(IPC.appOpenDataDirectory) as Promise<void>,
     openExternal: (url: string) => ipcRenderer.invoke(IPC.appOpenExternal, url) as Promise<void>,
-    checkUpdate: () => ipcRenderer.invoke(IPC.appCheckUpdate) as Promise<AppUpdateCheckResult>
+    checkUpdate: () => ipcRenderer.invoke(IPC.appCheckUpdate) as Promise<AppUpdateCheckResult>,
+    update: {
+      state: () => ipcRenderer.invoke(IPC.appUpdateState) as Promise<AppUpdateState>,
+      check: () => ipcRenderer.invoke(IPC.appUpdateCheck) as Promise<AppUpdateState>,
+      download: () => ipcRenderer.invoke(IPC.appUpdateDownload) as Promise<AppUpdateState>,
+      cancel: () => ipcRenderer.invoke(IPC.appUpdateCancel) as Promise<AppUpdateState>,
+      installAndRestart: () =>
+        ipcRenderer.invoke(IPC.appUpdateInstall) as Promise<{ ok: boolean; message: string }>,
+      onState: (listener) => subscribe<AppUpdateState>(IPC.appUpdateStateEvent, listener)
+    }
   }
 }
 

@@ -78,6 +78,7 @@ export const settingsPatchSchema = z
     theme: z.enum(['system', 'light', 'dark']).optional(),
     closeToTray: z.boolean().optional(),
     launchAtLogin: z.boolean().optional(),
+    autoCheckUpdates: z.boolean().optional(),
     notificationsEnabled: z.boolean().optional(),
     defaultReminderOffsets: z.array(z.number().int().min(5).max(43200)).max(12).optional(),
     calendarWeekStartsOn: z.union([z.literal(0), z.literal(1)]).optional(),

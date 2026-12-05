@@ -102,6 +102,14 @@ export function formatMinutes(minutes: number): string {
   return rest ? `${hours} 小时 ${rest} 分钟` : `${hours} 小时`
 }
 
+export function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0 B'
+  if (value < 1024) return `${value} B`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+  if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`
+  return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
 const IPC_INVOKE_PREFIX_RE =
   /^(?:(?:[A-Za-z_$][\w$]*)?Error:\s*)*Error invoking remote method ['"][^'"]+['"]:\s*/i
 const ERROR_NAME_PREFIX_RE = /^(?:[A-Za-z_$][\w$]*)?Error:\s*/

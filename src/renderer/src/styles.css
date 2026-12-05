@@ -1738,42 +1738,6 @@ button:disabled {
   color: var(--text-faint);
 }
 
-.chaoxing-credentials {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.chaoxing-credential-form input {
-  flex: 1 1 160px;
-  min-width: 0;
-  color: var(--text);
-}
-
-.chaoxing-credential-form input:focus {
-  outline: 2px solid var(--accent-soft, var(--accent));
-  outline-offset: 1px;
-}
-
-.chaoxing-credential-form .password-field {
-  position: relative;
-  display: flex;
-  flex: 1 1 160px;
-  min-width: 0;
-}
-
-.chaoxing-credential-form .password-field input {
-  width: 100%;
-  padding-right: 34px;
-}
-
-.password-toggle {
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  cursor: pointer;
-}
-
 .exam-legend {
   display: flex;
   flex-wrap: wrap;
@@ -2528,71 +2492,6 @@ html[data-theme='dark'] {
   margin-top: 11px;
 }
 
-.chaoxing-credentials {
-  margin-top: 12px;
-  padding-top: 11px;
-  border-top: 1px solid var(--border);
-}
-
-.chaoxing-credentials-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.chaoxing-credentials-head strong {
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.chaoxing-credential-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
-.chaoxing-credential-form input {
-  height: 30px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--surface);
-  padding: 0 8px;
-  font-size: 11.5px;
-}
-
-.password-field {
-  position: relative;
-  flex: 1 1 160px;
-  display: flex;
-}
-
-.password-field input {
-  width: 100%;
-  padding-right: 32px;
-}
-
-.password-toggle {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 24px;
-  height: 24px;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--text-faint);
-  display: grid;
-  place-items: center;
-}
-
-.password-toggle:hover {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
 .chaoxing-progress {
   height: 3px;
   margin-top: 10px;
@@ -2745,85 +2644,6 @@ html[data-theme='dark'] {
   font-weight: 700;
 }
 
-.chaoxing-account-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0 0 10px;
-}
-
-.chaoxing-account-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-}
-
-.chaoxing-account-row.active {
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
-  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
-}
-
-.chaoxing-account-info {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.chaoxing-account-info strong,
-.chaoxing-account-info span,
-.chaoxing-account-info small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chaoxing-account-info strong {
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.chaoxing-account-info span,
-.chaoxing-account-info small {
-  color: var(--text-faint);
-  font-size: 10.5px;
-}
-
-.chaoxing-account-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.sidebar-account-form {
-  display: grid;
-  gap: 6px;
-  padding: 8px 0 4px;
-  border-top: 1px solid var(--border);
-}
-
-.sidebar-account-form input {
-  width: 100%;
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 11px;
-}
-
-.sidebar-account-form .btn {
-  width: 100%;
-  justify-content: center;
-}
-
 /* Login dialog: the official login page is rendered by the isolated WebContentsView above the stage. */
 .login-dialog-backdrop {
   position: fixed;
@@ -2890,41 +2710,6 @@ html[data-theme='dark'] {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: #fff;
-}
-
-.login-dialog-placeholder {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: var(--text-soft);
-  font-size: 12px;
-}
-
-.login-dialog-auto {
-  min-height: 260px;
-  margin: 0 18px 4px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: var(--text-soft);
-  background: var(--surface-muted);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.login-dialog-auto strong {
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.login-dialog-auto span {
-  font-size: 12px;
 }
 
 .login-dialog-foot {

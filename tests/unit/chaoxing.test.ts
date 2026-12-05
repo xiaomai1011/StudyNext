@@ -23,7 +23,7 @@ import {
 } from '../../src/main/integrations/chaoxing/parsers'
 import { UNKNOWN_DUE_AT } from '@shared/constants'
 import { computeTaskStats, dueBucket, formatRemainingCompact, isDueAtUnknown } from '@shared/domain'
-import type { ChaoxingCredentialStatus, Task } from '@shared/types'
+import type { Task } from '@shared/types'
 import { StudyNextStore } from '../../src/main/storage/store'
 import {
   ChaoxingAccessError,
@@ -32,9 +32,7 @@ import {
   type ChaoxingPullResult
 } from '../../src/main/integrations/chaoxing/adapter'
 import { buildDetail, ChaoxingSessionService } from '../../src/main/integrations/chaoxing/service'
-import { performAccountSwitch } from '../../src/main/account-switch'
-import type { WorkspaceRecord } from '../../src/main/storage/workspaces'
-import { buildCredentialFillScript, isChaoxingLoginUrl } from '../../src/main/portal/autofill'
+import { isChaoxingLoginUrl } from '../../src/main/portal/url-anchor'
 import {
   compressWeeks,
   lessonToSession,
@@ -898,55 +896,7 @@ describe('学习通会话状态机', () => {
       const retry = service.retryCourse(course.id)
       await new Promise((resolve) => setTimeout(resolve, 0))
 
-      const status: ChaoxingCredentialStatus = {
-        saved: true,
-        username: 'b@example.com',
-        encryptionAvailable: true,
-        accounts: [
-          {
-            id: 'account-b',
-            username: 'b@example.com',
-            displayName: '账号 B',
-            school: '测试学校',
-            platformUid: '100000001',
-            lastUsedAt: null
-          }
-        ],
-        activeAccountId: 'account-b'
-      }
-      const workspace: WorkspaceRecord = {
-        id: 'chaoxing-b',
-        accountId: 'account-b',
-        platformUid: '100000001',
-        displayName: '账号 B',
-        school: '测试学校',
-        filePath: join(tmpdir(), 'unused-workspace-b.sqlite'),
-        createdAt: new Date().toISOString(),
-        lastUsedAt: new Date().toISOString(),
-        status: 'active',
-        migrationSource: null
-      }
-      await performAccountSwitch(
-        {
-          credentials: {
-            status: async () => status,
-            setActive: async () => status
-          },
-          workspaces: {
-            beginAccountSwitch: () => workspace,
-            setActive: () => workspace
-          },
-          portal: {
-            canSwitchAccount: () => ({ ok: true, reason: null }),
-            suspendWritesForAccountSwitch: () => undefined,
-            clearSession: async () => undefined
-          },
-          chaoxing: service,
-          stopScheduler: () => undefined,
-          requestRelaunch: () => undefined
-        },
-        'account-b'
-      )
+      service.resetForAccountSwitch()
       release()
       const final = await retry
       expect(store.listTasks().some((task) => task.title === '不允许写入的旧任务')).toBe(false)
@@ -1324,21 +1274,12 @@ describe('学习通会话状态机', () => {
   })
 })
 
-describe('学习通登录页自动填充', () => {
+describe('学习通登录页识别', () => {
   it('只在官方 passport 登录页匹配', () => {
     expect(isChaoxingLoginUrl('https://passport2.chaoxing.com/login?fid=0')).toBe(true)
     expect(isChaoxingLoginUrl('https://i.chaoxing.com/base')).toBe(false)
     expect(isChaoxingLoginUrl('https://evil.example.com/login')).toBe(false)
     expect(isChaoxingLoginUrl('http://passport2.chaoxing.com/login')).toBe(false)
-  })
-
-  it('把账号密码安全地嵌入填充脚本', () => {
-    const script = buildCredentialFillScript('138"0000', 'p\\a<script>w')
-    expect(script).toContain('138\\"0000')
-    expect(script).toContain('p\\\\a<script>w')
-    expect(script).toContain('input#phone')
-    expect(script).toContain('input#pwd')
-    expect(script).toContain("dispatchEvent(new Event('input'")
   })
 })
 

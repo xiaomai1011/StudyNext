@@ -20,6 +20,22 @@ function dueIn(hours: number): string {
 }
 
 describe('SQLite 持久化', () => {
+  it('restores workspace data and connection settings when resuming after a failed update launch', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studynext-store-reopen-'))
+    const workspace = new StudyNextStore(join(dir, 'workspace.sqlite'))
+    try {
+      workspace.updateSettings({ autoCheckUpdates: false })
+      workspace.close()
+      workspace.reopen()
+      expect(workspace.getSettings().autoCheckUpdates).toBe(false)
+      expect(workspace.db.prepare('PRAGMA foreign_keys').get()).toMatchObject({ foreign_keys: 1 })
+      expect(workspace.db.prepare('PRAGMA busy_timeout').get()).toMatchObject({ timeout: 5000 })
+    } finally {
+      if (workspace.db.isOpen) workspace.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('首次冷启动默认不预置演示数据，按需载入演示数据后写入 5 门课程与 15 项任务', () => {
     expect(store.hasDemoData()).toBe(false)
     expect(store.listCourses()).toHaveLength(0)

@@ -18,11 +18,11 @@
 - 资料中心与下载：按课程合并、文件夹层级与跨子目录搜索、一键按可见资料 ID 分批限流下载（`materials:download-batch`）、下载队列、进度、取消、重试、再次下载、`failure_reason` 分类脱敏持久化、本机文件核验、内嵌预览与 `object_id` 在线 PDF 预览（`ananas/status`）。
 - 应用内隔离只读 PDF 预览（2026-12-03）：`materials:fetch-pdf-preview` 由主进程以匿名只读方式拉取字节流（独立于登录 Portal 的官方域白名单，逐跳校验重定向，强制 40 MB 上限与 `%PDF-` 魔数校验），`materials:read-local-pdf` 允许预览已登记的本机 PDF；渲染层通过 blob URL 在隔离 iframe 中只读展示（CSP `frame-src blob:`），不向第三方 CDN 暴露登录 Cookie。
 - 个人数据备份与迁移（2026-12-03）：`studynext-backup-v1` JSON 导出学习笔记、手动任务、逾期归档标记与可移植设置（主题、提醒偏移、调休规则、缩放等），严格不含密码、Cookie、Token、学号、学校与本机绝对路径；导入采用非破坏合并（按稳定 ID 去重、跳过重复、恢复归档、合并调休规则），只读历史工作区禁止导入。
-- 手动 GitHub Release 更新检查（2026-12-03）：设置页“版本更新检查”经 `app:check-update` 只读查询最新公开 Release，语义化版本比较（正式版高于同号预发布版），仅接受 `https://github.com/xiaomai1011/StudyNext/releases` 前缀的发布页链接；不后台下载、不自动安装。
+- 应用内版本更新：打包版默认在启动后静默查询 GitHub Releases，可在设置关闭。顶栏和设置共用更新状态。Windows 打包版可按需下载、查看进度并取消，安装包通过 SHA-256、大小和 MZ 校验后可复用。点击「立即重启并更新」会先保护作业提交和会话，再静默运行 NSIS 安装器并自动启动 StudyNext。开发模式及其他平台提供 GitHub 下载页。
 - 首启 5 步动画《快速开始》导览与已截止逾期平台作业归档（`0ee749f`）：新用户按同步、课程空间、作业暂存工作台与快捷键顺序上手；同步与探测自动识别已截止关闭（`submission_closed`），逾期未交平台作业可手动归档到「已截止归档」视图并随时恢复（保留 `status='todo'` 与 `platform_status_kind='not_submitted'`，绝不伪造完成）。
 - 全局检索与精准定位（修复 I-08）：`Ctrl+K` 命令面板支持课堂活动分组、嵌套资料目录检索与“导出课表/刷新课堂活动”快捷命令；点击嵌套资料自动切换目录并滚动高亮，点击考试/通知/活动一次性滚动高亮且无陈旧重放。
 - 课程学习笔记与复习闭环：课程空间双栏 Markdown 笔记、交互式待办清单、待复习/已掌握状态与置顶、章节/作业/考试/课件双向关联、批语一键复盘、考试一键生成章节复习清单、通知一键转为任务或笔记、今天页待复习笔记卡片、`Ctrl+K` 笔记检索与原生 `.md` 单篇/全科汇总导出。
-- 多账号与无密码官方 Web 登录（2026-12-05）：通过官方网页或扫码登录后直接经 `chaoxing:complete-web-login` 绑定实时平台 UID 并切入独立 SQLite 工作区，无需先在设置保存账密；仅在 Chromium 加密隔离分区 `persist:studynext-portal` 内为学习通白名单域名的 Session Cookie 赋予 14 天有界 TTL（打包版开启 `electronFuses.enableCookieEncryption: true`），重启与冷重开均保持会话；保存账密（DPAPI）仍作为可选的自动登录/填充能力保留；历史归属不明时继续保留只读历史库。
+- 学习通个人工作台通过通用官方网页或扫码登录。`chaoxing:complete-web-login` 核验实时 UID 并加载该账号的 SQLite 工作区。打包版加密存储隔离分区 `persist:studynext-portal` 中的 Cookie，白名单域名的 Session Cookie 最长持久化 14 天。StudyNext 已移除保存密码、自动填充与账号列表。作业暂存遇到会话过期时在当前工作区打开登录窗口。「退出登录 / 切换账号」通过 `chaoxing:logout` 清除会话，返回本机或只读历史工作区。
 - 新发布任务附件即时获取（2026-12-05）：`parseHomeworkDetail` 兼容未提交/作答中页面结构且不丢弃已明确提取的附件，`parseTaskAttachments` 扩展支持 UEditor JSON `data`、嵌套容器与学习通文档直链；课程作业详情拉取优先未交/未知/待批阅任务（上限 50 条）；新增单任务按需刷新 `tasks:refresh-detail` 与 `TaskDetail`「刷新题目与附件」入口（打开无附件进行中任务时静默补刷，绕过 5 分钟全量同步缓存）。
 - 应用图标与 Windows 安装包资产统一（2026-12-05）：从 `resources/icon.png` 统一派生 `build/icon.png` 与 7 档尺寸 `build/icon.ico`，删除冗余 `build/studynext-shortcut.ico` 与旧学士帽生成代码，`electron-builder.yml` 固定 `win.icon` 与 NSIS 图标配置，`build/installer.nsh` 安装/卸载阶段调用 `SHChangeNotify` 刷新 Windows 壳层图标缓存。
 - 系统级 DDL 提醒：进程内调度、Task Scheduler `--check-reminders` 无头检查、失败持久化退避、`studynext://task/<id>` 激活、Windows 系统通知设置快捷入口（`ms-settings:notifications`）。
@@ -36,10 +36,19 @@
 
 1. 真实 Windows 安装体验验收：双击已通过校验的 `StudyNext-Setup-0.5.0.exe` 完成真实覆盖安装/卸载、系统通知（含 `ms-settings:notifications` 跳转）与 Task Scheduler 定时触发验收。
 2. 真实学习通账号写操作与异常流验收：对一项处于开放期的真实作业执行一次人工最终提交与成绩/批语回读、真实大分页资料页、会话过期/安全验证恢复。
-3. 安装包签名与自动更新。
+3. 安装包代码签名，以及真实 Windows 打包版从旧版本静默升级并自动启动的验收。
 4. 学习通页面解析随平台改版维护；多教师合班课表展示与大分页资料持续完善。
 
 ## 4. 最近验证记录
+
+### 2026-12-05（应用内更新与作业重新登录）
+
+- 类型检查、零警告 lint、全仓格式检查和构建通过。1,005 项单测、7 项指定后台 Electron E2E 和 131 项全量 Electron E2E 全部通过。[测试记录](TESTING.md#2026-12-05应用内更新与作业重新登录)
+- 已用模拟安装器验证 NSIS 调用参数、退出顺序和启动失败恢复。真实 Windows 打包版覆盖升级及自动启动仍待验收。
+
+### 2026-12-05（个人工作台登录与退出）
+
+- 类型检查、零警告 lint、全仓格式检查、构建与 970 项单测通过。登录与退出相关的 5 项 Electron E2E 通过，覆盖 A → B → A 的任务隔离和生产路径退出重启。[测试记录](TESTING.md#2026-12-05个人工作台登录与退出)
 
 ### 2026-12-05（图标统一、无密码 Web 登录与会话持久化、新任务附件即时获取及真号冷启动复测）
 

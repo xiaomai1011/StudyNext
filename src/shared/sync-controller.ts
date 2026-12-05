@@ -2,7 +2,6 @@ import type {
   BootstrapData,
   ChaoxingSessionStatus,
   Course,
-  PortalAutoLoginResult,
   PortalSubmitEvent,
   SyncProgressEvent,
   SyncStatus
@@ -50,11 +49,6 @@ export interface SyncCoordinatorSnapshot {
 
 export interface SyncControllerApi {
   check: (operationId?: string) => Promise<ChaoxingSessionStatus>
-  autoLogin: (
-    accountId?: string,
-    operationId?: string,
-    automatic?: boolean
-  ) => Promise<Pick<PortalAutoLoginResult, 'ok' | 'message' | 'workspaceRestarting'>>
   sync: (force?: boolean, operationId?: string) => Promise<ChaoxingSessionStatus>
   retryCourse: (courseId: string, operationId?: string) => Promise<ChaoxingSessionStatus>
   cancel: (operationId?: string) => Promise<ChaoxingSessionStatus>
@@ -380,22 +374,8 @@ export class SyncController {
         return false
       }
       if (live.authState !== 'authenticated') {
-        const login = await this.deps.api.autoLogin(undefined, opId, true)
-        if (this.isCancelled(opId) || !this.deps.canRunAutoSync()) {
-          return false
-        }
-        if (!login.ok) throw new Error(login.message)
-        if (login.workspaceRestarting) return false
-        const afterLogin = await this.deps.api.check(opId)
-        if (this.isCancelled(opId) || !this.deps.canRunAutoSync()) {
-          return false
-        }
-        if (afterLogin.authState !== 'authenticated') {
-          throw new Error('保存的账号未能恢复学习通登录，请手动登录')
-        }
-        this.deps.setChaoxingStatus(afterLogin)
-      }
-      if (this.isCancelled(opId) || !this.deps.canRunAutoSync()) {
+        this.deps.setChaoxingStatus(live)
+        this.deps.setAutoSyncError(null)
         return false
       }
       const result = await this.deps.api.sync(false, opId)

@@ -155,6 +155,7 @@ describe('personal data backup export & non-destructive merge import', () => {
       source.setTaskArchived(srcOverdue.id, true)
       source.updateSettings({
         theme: 'light',
+        autoCheckUpdates: false,
         scheduleAdjustments: [
           {
             id: 'adj-swap-1',
@@ -220,6 +221,7 @@ describe('personal data backup export & non-destructive merge import', () => {
       expect(updatedPlatform?.status).toBe('todo')
 
       expect(target.getSettings().scheduleAdjustments).toHaveLength(2)
+      expect(target.getSettings().autoCheckUpdates).toBe(false)
 
       // Importing the exact same backup a second time must be idempotent (0 duplicates)
       const second = target.importPersonalBackup(rawJson)
@@ -232,6 +234,22 @@ describe('personal data backup export & non-destructive merge import', () => {
     } finally {
       source.close()
       target.close()
+    }
+  })
+
+  it('defaults older v1 backups to checking for updates on startup', () => {
+    const store = createTempStore()
+    try {
+      const backup = store.exportPersonalBackup('0.5.0')
+      expect(store.getSettings().autoCheckUpdates).toBe(true)
+      const legacy = { ...backup, settings: { ...backup.settings, autoCheckUpdates: undefined } }
+      const json = JSON.stringify(legacy)
+      expect(parsePersonalBackupJson(json).settings.autoCheckUpdates).toBe(true)
+      store.updateSettings({ autoCheckUpdates: false })
+      store.importPersonalBackup(json)
+      expect(store.getSettings().autoCheckUpdates).toBe(true)
+    } finally {
+      store.close()
     }
   })
 

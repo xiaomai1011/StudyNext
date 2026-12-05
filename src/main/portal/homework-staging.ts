@@ -91,6 +91,10 @@ export {
  */
 let activeOperationLock: { taskId: string; kind: 'probe' | 'stage' } | null = null
 
+export function isHomeworkOperationActive(): boolean {
+  return activeOperationLock !== null
+}
+
 function acquireOperationLock(taskId: string, kind: 'probe' | 'stage'): void {
   if (activeOperationLock) {
     throw new UserFacingError(
@@ -265,16 +269,7 @@ async function loadAndProbeHomework(
   }
 
   onPhase?.('opening', '正在后台加载学习通官方作业页面…')
-  let contents = await deps.portal.loadHomeworkPageForStaging(sourceUrl, { visible: false })
-  let triedAutoLogin = false
-
-  if (deps.portal.isCurrentPageLogin()) {
-    triedAutoLogin = true
-    const loginResult = await deps.portal.tryAutoLoginForStaging()
-    if (loginResult?.ok === true) {
-      contents = await deps.portal.loadHomeworkPageForStaging(sourceUrl, { visible: false })
-    }
-  }
+  const contents = await deps.portal.loadHomeworkPageForStaging(sourceUrl, { visible: false })
   if (contents.isDestroyed() || deps.portal.isCurrentPageLogin()) {
     return { needsLogin: true, ...pageSnapshot(contents) }
   }
@@ -288,21 +283,9 @@ async function loadAndProbeHomework(
   }
 
   onPhase?.('probing', '正在探测作业题目、答题框与附件控件…')
-  let frameWait = await waitForHomeworkFrame(contents, deps.portal, expectedMain)
-  if (frameWait.redirectedToLogin) {
-    if (!triedAutoLogin) {
-      triedAutoLogin = true
-      const loginResult = await deps.portal.tryAutoLoginForStaging()
-      if (loginResult?.ok === true) {
-        contents = await deps.portal.loadHomeworkPageForStaging(sourceUrl, { visible: false })
-        if (!contents.isDestroyed() && !deps.portal.isCurrentPageLogin()) {
-          frameWait = await waitForHomeworkFrame(contents, deps.portal, expectedMain)
-        }
-      }
-    }
-    if (frameWait.redirectedToLogin || contents.isDestroyed() || deps.portal.isCurrentPageLogin()) {
-      return { needsLogin: true, ...pageSnapshot(contents) }
-    }
+  const frameWait = await waitForHomeworkFrame(contents, deps.portal, expectedMain)
+  if (frameWait.redirectedToLogin || contents.isDestroyed() || deps.portal.isCurrentPageLogin()) {
+    return { needsLogin: true, ...pageSnapshot(contents) }
   }
 
   const anchor = buildVerifiedHomeworkAnchor(
@@ -685,7 +668,7 @@ async function runStageHomeworkToPortal(
 
   let firstFilledQuestionKey: string | null = null
 
-  // 任何自动登录重试之后、开始写入/上传之前，再确认一次实时登录身份。
+  // 开始写入或上传之前，再确认一次实时登录身份。
   if (verifyLiveAccount) await verifyLiveAccount()
 
   try {

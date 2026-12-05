@@ -132,6 +132,7 @@ function baseInput(): DiagnosticBundleInput {
       uiZoom: 1,
       closeToTray: true,
       launchAtLogin: false,
+      autoCheckUpdates: true,
       trustedSsoDomainCount: 1,
       scheduleAdjustmentCount: 2
     }
@@ -180,6 +181,7 @@ describe('buildRedactedDiagnostics', () => {
       'uiZoom',
       'closeToTray',
       'launchAtLogin',
+      'autoCheckUpdates',
       'trustedSsoDomainCount',
       'scheduleAdjustmentCount'
     ])
@@ -214,6 +216,7 @@ describe('buildRedactedDiagnostics', () => {
       uiZoom: 1,
       closeToTray: true,
       launchAtLogin: false,
+      autoCheckUpdates: true,
       trustedSsoDomainCount: 1,
       scheduleAdjustmentCount: 2
     })

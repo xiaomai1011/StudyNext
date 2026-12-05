@@ -3,7 +3,6 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { ChaoxingCredentialStatus } from '@shared/types'
 import { StudyNextStore } from '../../src/main/storage/store'
 import { ChaoxingSessionService } from '../../src/main/integrations/chaoxing/service'
 import type {
@@ -71,16 +70,9 @@ describe('账号工作区与数据库备份', () => {
 
   it('无密码工作区可从待切换记录和后续普通启动恢复', () => {
     const dir = tempDir()
-    const credentials: ChaoxingCredentialStatus = {
-      activeAccountId: null,
-      accounts: [],
-      saved: false,
-      username: null,
-      encryptionAvailable: false
-    }
     const manager = new WorkspaceManager(dir)
     manager.ensureLocalWorkspace()
-    expect(resolveVerifiedStartupAccount(credentials, manager)).toBeNull()
+    expect(resolveVerifiedStartupAccount(manager)).toBeNull()
     const platformUid = '10000010'
     const account = {
       id: sessionAccountIdForPlatformUid(platformUid),
@@ -90,43 +82,35 @@ describe('账号工作区与数据库备份', () => {
     }
     const serverWorkspace = manager.beginAccountSwitch(account)
     const reopened = new WorkspaceManager(dir)
-    expect(resolveVerifiedStartupAccount(credentials, reopened)).toEqual(account)
+    expect(resolveVerifiedStartupAccount(reopened)).toEqual(account)
     expect(reopened.resolveStartupWorkspace(account)).toMatchObject({
       id: serverWorkspace.id,
       filePath: join(dir, 'workspaces', `${account.id}.sqlite`)
     })
     reopened.clearPendingSwitch()
-    expect(resolveVerifiedStartupAccount(credentials, new WorkspaceManager(dir))).toEqual(account)
+    expect(resolveVerifiedStartupAccount(new WorkspaceManager(dir))).toEqual(account)
   })
 
-  it('启动优先匹配待切换身份和凭据，失效的目标记录不回退到其他账号', () => {
+  it('启动兼容旧 UUID，并优先使用通过校验的待切换工作区', () => {
     const manager = new WorkspaceManager(tempDir())
-    const ws = manager.ensureWorkspaceForAccount({ id: 'active-web', platformUid: '10000010' })
+    const legacyId = 'b48008a6-617a-4426-bc79-e2bde76bfefd'
+    const ws = manager.ensureWorkspaceForAccount({ id: legacyId, platformUid: '10000010' })
     manager.setActive(ws.id)
-    const saved = {
-      id: 'saved-account',
-      username: 'student@example.invalid',
+    expect(resolveVerifiedStartupAccount(manager)?.id).toBe(legacyId)
+    const account = {
+      id: 'web-account',
       platformUid: '10000011',
-      displayName: '保存的账号',
-      school: null,
-      lastUsedAt: null
+      displayName: '扫码账号',
+      school: null
     }
-    const credentials: ChaoxingCredentialStatus = {
-      activeAccountId: saved.id,
-      accounts: [saved],
-      saved: true,
-      username: saved.username,
-      encryptionAvailable: true
-    }
-    expect(resolveVerifiedStartupAccount(credentials, manager)?.id).toBe(saved.id)
-    const target = manager.beginAccountSwitch({ id: saved.id, platformUid: saved.platformUid })
-    expect(resolveVerifiedStartupAccount(credentials, manager)?.displayName).toBe(saved.displayName)
+    const target = manager.beginAccountSwitch(account)
+    expect(resolveVerifiedStartupAccount(manager)).toEqual(account)
     const replay = {
       getPendingSwitch: () => manager.getPendingSwitch(),
       list: () => [ws, { ...target, status: 'readonly' as const }],
       getActiveVerifiedAccount: () => manager.getActiveVerifiedAccount()
     }
-    expect(resolveVerifiedStartupAccount({ ...credentials, accounts: [] }, replay)).toBeNull()
+    expect(resolveVerifiedStartupAccount(replay)).toBeNull()
     expect(() => manager.resolveStartupWorkspace(null)).toThrow('待切换账号的身份')
   })
 
@@ -577,7 +561,7 @@ describe('账号工作区与数据库备份', () => {
       service.resetForAccountSwitch()
       resolvePull?.(result)
       const status = await pending
-      expect(status.message).toContain('已切换学习通账号')
+      expect(status).toMatchObject({ authState: 'logged_out', userDisconnected: true })
       expect(store.findTaskByExternalId('chaoxing', '266936191:154266737:assignment-1')).toBeNull()
       expect(store.findCourseByExternalId('chaoxing', '266936191:154266737')).toBeNull()
     } finally {

@@ -1,6 +1,17 @@
 import { isPortalLoginUrl } from '@shared/portal-url'
-import { isChaoxingLoginUrl } from './autofill'
 import { isAllowedPortalUrl, isTrustedSsoUrl } from './security'
+
+export function isChaoxingLoginUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:') return false
+    const hostname = parsed.hostname.toLowerCase()
+    if (hostname !== 'chaoxing.com' && !hostname.endsWith('.chaoxing.com')) return false
+    return hostname.startsWith('passport') || /(^|\/)(login|signin)(\/|$)/i.test(parsed.pathname)
+  } catch {
+    return false
+  }
+}
 
 /** 作业身份参数：同一作业页的任何跳转都必须保持这些取值一致。 */
 const ASSIGNMENT_IDENTITY_PARAM_NAMES = new Set([

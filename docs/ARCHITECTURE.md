@@ -9,7 +9,7 @@ StudyNext 是学习通桌面客户端，目标是把课程、章节、学习点�
 1. **本地优先**：课程、任务、资料、下载记录与提醒保存在本机 SQLite；断网时仍能查看已同步数据。
 2. **官方页面优先**：作业编辑、附件上传、草稿保存与提交在隔离的官方页面完成，应用只负责导航、检测与回读。
 3. **Web Session 只读同步**：课程、作业、考试、章节、通知、资料与课表通过用户本人已登录的 Web Session 读取。
-4. **多账号隔离**：每个学习通账号使用独立 SQLite 工作区，按平台数字 UID 隔离。
+4. **UID 工作区隔离**。个人工作台同一时间使用一个学习通会话，每个账号的 SQLite 数据按平台数字 UID 隔离。
 5. **诚实状态**：未配置、登录过期、部分成功、失败都必须如实显示，不把页面打开成功当成同步成功。
 6. **不进入平台灰区**：不自动刷课、不伪造签到/学习记录、不自动答题、不绕过验证码或监考。
 
@@ -46,10 +46,10 @@ StudyNext 是学习通桌面客户端，目标是把课程、章节、学习点�
 src/main/
   index.ts                    生命周期、窗口、托盘、通知、启动参数（含 `STUDYNEXT_TEST_BACKGROUND=1` 静默后台测试模式）
   ipc.ts                      IPC 路由、校验、错误转换
-  account-switch.ts           多账号切换与受控重启
+  logout-workspace.ts         会话退出、安全工作区恢复与受控重启
   startup-workspace.ts        启动工作区选择/迁移
   window-state.ts             窗口位置与尺寸
-  lib/                        横切工具：errors、time、user-data、update-check（GitHub Release 只读版本检查）
+  lib/                        横切工具：errors、time、user-data、update-check 与 app-updater（GitHub Releases 检查、下载、核验和安装）
   storage/
     store.ts                  AppStore 门面（432 行，统一组装各子域仓储）
     schema.ts / migrations.ts / rows.ts / mappers.ts / demo-seed.ts
@@ -63,17 +63,17 @@ src/main/
   integrations/snapshot.ts    JSON 快照导入
   integrations/sync.ts        同步状态机与旧 Provider 接口
   integrations/sync-status.ts 同步状态持久化
-  integrations/chaoxing/      Web Session 适配器、受控并发与全局请求限流（concurrency.ts）、逐跳重定向白名单客户端（session-client.ts）、DOM 解析器、只读课堂活动引擎（activities/）、凭据、下载
+  integrations/chaoxing/      Web Session 适配器、受控并发与全局请求限流（concurrency.ts）、逐跳重定向白名单客户端（session-client.ts）、DOM 解析器、只读课堂活动引擎（activities/）、下载
     cookie-api.ts             cookie-only 协议门面（360 行，路由到 cookie-api/ 无环子模块）
     cookie-api/               http、chapters、mobile-lists、notices-probes、stat2-score、score-weights、ananas-pdf、parse-utils、types
   materials/                  资料下载来源、批量下载并发编排（batch-download.ts）、本地文件核验与只读 PDF 预览（pdf-preview.ts：官方域白名单 + 逐跳重定向 + 40 MB 上限 + %PDF- 魔数校验）
   portal/                     URL 白名单、WebContentsView、安全、下载、上传事件
-    service.ts                Portal 门面（1,915 行）
-    url-anchor.ts             导航目标与同作业锚点判定
+    service.ts                Portal 门面
+    url-anchor.ts             登录页识别、导航目标与同作业锚点判定
     download-helpers.ts       下载发起/重试/核验辅助
     page-scrapers.ts          Portal 页面数据抓取
-    auto-login-scripts.ts     官方页面自动登录脚本
-    homework-staging.ts       作业一键暂存编排（967 行）
+    session-cookies.ts        学习通会话 Cookie 持久化
+    homework-staging.ts       作业一键暂存编排
     homework-dom-scripts.ts   作答页 DOM 探测与填报脚本（1,068 行）
     homework-verification.ts  暂存结果校验（660 行）
     homework-staging-types.ts 暂存类型定义（133 行）
@@ -129,10 +129,10 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 
 ## 5. 账号与工作区
 
-- 账号凭据由 `ChaoxingCredentialStore` 使用 Electron `safeStorage`（Windows DPAPI）保存；`StoredAccountV2` 包含 id、username、password、displayName、school、platformUid、lastUsedAt。
-- 每个账号按平台数字 UID 派生稳定工作区 id，数据库位于数据目录 `workspaces/` 下；注册表为 `account-workspaces.json`。
-- 新账号首次登录后绑定 `platformUid`；历史库归属不明时保留为只读历史库，不自动认领、不覆盖。
-- 账号切换通过主进程受控重启：检查作业编辑/上传状态，停止同步与调度器，写入 pending switch，再装载目标工作区。
+- `LoginDialog` 直接打开学习通官方登录页。`chaoxing:complete-web-login` 核验实时平台 UID，将登录会话保留在 Chromium 的隔离持久分区内。打包版启用 Cookie 加密。StudyNext 不在本地保存密码。
+- 每个账号按平台数字 UID 派生稳定工作区 ID。数据库位于数据目录 `workspaces/`，启动身份由 `account-workspaces.json` 中匹配的待切换记录或当前已验证工作区恢复。旧 UUID 绑定继续沿用原 UID 对应的数据库。
+- `chaoxing:logout` 检查作业暂存、编辑和上传状态，取消当前学习通操作，暂停提醒调度并清空 Portal 会话。工作区发生变化时受控重启至 `local-default` 或只读历史库。在原安全工作区退出时可立即重新登录。
+- 归属不明的历史数据库单独保留为只读副本。后台同步发现会话失效时等待用户通过官方页面重新登录。
 - 备份使用 `VACUUM INTO` 生成事务一致的 SQLite 副本，并验证表数量与完整性。
 
 ## 6. IPC 边界
@@ -149,15 +149,22 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 - notifications：系统提醒状态、重新注册/修复、打开 Windows 系统通知设置（`ms-settings:notifications`）；
 - imports：CSV、ICS、JSON 快照；
 - sync：状态、全量/手动同步、取消；
-- chaoxing：登录检查、同步、重试、进度、头像、凭据 CRUD、自动登录、账号切换、cookie-only 课程成绩构成与 PDF 预览解析；
-- portal：打开/隐藏/关闭、前进后退、刷新、清会话、安全状态、下载/上传/提交事件；
+- chaoxing 支持登录检查、官方登录确认、退出登录、同步、重试、进度、头像、cookie-only 课程成绩构成与 PDF 预览解析。
+- portal 支持打开、隐藏、关闭、前进后退、刷新、安全状态与下载、上传、提交事件。
 - materials：单文件下载、可见/目录批量下载（`materials:download-batch`，限流并发 2、只读拦截）、本地文件核验、应用内只读 PDF 预览（`materials:fetch-pdf-preview` / `materials:read-local-pdf`，主进程匿名拉取 + 官方域白名单 + 40 MB 上限）；
 - backup：个人数据备份导出与非破坏合并导入（`backup:export` / `backup:import`，`studynext-backup-v1`，只读工作区在 `READ_ONLY_BLOCKED_CHANNELS` 中禁止导入）；
-- app：`app:check-update` 手动只读 GitHub Release 版本检查（严格限制发布页 URL 前缀）；
+- app 更新保留 `app:check-update` 的发布检查结果。`app:update-state`、`app:update-check`、`app:update-download`、`app:update-cancel` 和 `app:update-install` 操作主进程状态。`event:app-update-state` 将状态推送给顶栏和设置页。
 - diagnostics：零自由文本固定错误码脱敏诊断包导出（`diagnostics:export`）；
 - events：导航、提醒、聚焦任务、窗口最大化、Portal 状态。
 
 新增 IPC 必须同时更新合约、preload、main handler 与 Zod 校验，并为输入校验补单测。
+
+### 应用内版本更新
+
+- 打包版在渲染器就绪约五秒后按 `autoCheckUpdates` 静默查询最新 GitHub Release。隔离数据目录使用手动检查。下载和安装均由用户发起。
+- 主进程从 StudyNext 发布地址匿名获取文件，逐跳验证 HTTPS 下载地址和 GitHub CDN 域。SHA-256 优先使用有效 `release-manifest.json`，其次为 `SHA256SUMS.txt`、GitHub 资产摘要。缺少有效摘要时保留手动下载入口。
+- 安装包流式写入数据目录 `updates/` 下的 `.part` 文件，限制 500 MB 并推送节流进度。通过 MZ、已知大小及 SHA-256 校验后再重命名并记录验证元数据。复用缓存时按当前发布的摘要重新核验。启动时清理残留 `.part` 和已安装版本的缓存。
+- 安装前重新核验文件，并由 `PortalService.canSwitchAccount()` 保护作业编辑与附件上传。主进程持久化会话、停止提醒调度并关闭数据库，再以 `/S --updated --force-run` 启动独立 NSIS 进程。NSIS 接管覆盖安装和 StudyNext 的再次启动。
 
 ## 7. 学习通同步
 
@@ -239,7 +246,7 @@ Renderer 触发
 1. **Web Session 而非官方 API**：官方 OAuth/机构 API 未获证实与授权；当前以用户本人 Web Session 只读同步为准，不把第三方项目当授权证明。
 2. **官方页面写操作**：作业编辑、附件上传、草稿保存与提交留在官方页面，避免协议漂移与平台行为不一致；应用只做提交检测与回读。
 3. **本地优先**：SQLite 保存已同步数据，断网仍可查看；同步失败不覆盖最后有效数据。
-4. **多账号独立库**：按平台 UID 隔离，避免账号串数据与历史库覆盖。
+4. **按 UID 隔离本地数据库**。退出后切回安全工作区，重新登录原账号时加载该 UID 的 SQLite 数据库。
 5. **系统提醒双通道**：进程内调度保证运行时可提醒；Task Scheduler 无头检查覆盖应用退出后的场景，二者共用幂等键。
 6. **移除 AI 解题**：产品方向已明确 AI 解题下线，避免未经授权的自动答题与隐私风险；仅保留旧库只读兼容。
 
@@ -249,4 +256,4 @@ Renderer 触发
 - 资料多页分页真实账号回归、复杂课表与单双周建模、`App.tsx` 顶层状态进一步拆分。
 - 更细粒度的同步进度与错误分类。
 - 多 Provider 抽象：保留学习通深度集成，同时支持其他教育平台适配器。
-- 代码签名、自动更新与正式品牌视觉。
+- 安装包代码签名、打包版静默覆盖升级验收与正式品牌视觉。

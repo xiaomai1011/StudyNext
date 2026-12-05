@@ -21,17 +21,13 @@ import {
 import type {
   AppNotice,
   AppSettings,
-  ChaoxingCredentialStatus,
+  ChaoxingLogoutResult,
   NavigateTarget,
   ReminderFiredEvent
 } from '@shared/types'
-import { StudyNextStore } from './storage/store'
-import {
-  resolveVerifiedStartupAccount,
-  WorkspaceManager,
-  type WorkspaceAccount
-} from './storage/workspaces'
-import { performAccountSwitch } from './account-switch'
+import type { StudyNextStore } from './storage/store'
+import type { WorkspaceManager, WorkspaceAccount } from './storage/workspaces'
+import { logoutToSafeWorkspace } from './logout-workspace'
 import {
   createNotificationScheduler,
   findNextReminderAt,
@@ -45,7 +41,6 @@ import { openStartupWorkspace } from './startup-workspace'
 import { SyncService } from './integrations/sync'
 import { ChaoxingSessionService } from './integrations/chaoxing/service'
 import { ChaoxingSessionAdapter } from './integrations/chaoxing/adapter'
-import { ChaoxingCredentialStore } from './integrations/chaoxing/credentials'
 import { PortalSessionHttpClient } from './integrations/chaoxing/session-client'
 import {
   ChaoxingActivityClient,
@@ -55,7 +50,8 @@ import {
 import { PortalService } from './portal/service'
 import { persistPortalPartitionSessionCookies } from './portal/session-cookies'
 import { registerIpc } from './ipc'
-import { errorMessage } from './lib/errors'
+import { AppUpdaterService } from './lib/app-updater'
+import { errorMessage, UserFacingError } from './lib/errors'
 import { ensureUserDataDirectory, userDataPathCandidates } from './lib/user-data'
 import { loadWindowState, trackWindowState } from './window-state'
 
@@ -65,11 +61,11 @@ let store: StudyNextStore | null = null
 let scheduler: NotificationScheduler | null = null
 let systemReminderService: SystemReminderService | null = null
 let portal: PortalService | null = null
-let credentialStore: ChaoxingCredentialStore | null = null
 let workspaceManager: WorkspaceManager | null = null
 let chaoxingService: ChaoxingSessionService | null = null
 let isQuitting = false
 let switchingAccount = false
+let installingUpdate = false
 let stopWindowStateTracking: (() => void) | null = null
 let lastAppliedUiZoom = 1
 let pendingFocusTaskId: string | null = null
@@ -100,7 +96,7 @@ function removeProtocolClient(): boolean {
 
 async function runHeadlessReminderProcess(): Promise<void> {
   const dataPath = app.getPath('userData')
-  const context = await openStartupWorkspace(dataPath)
+  const context = openStartupWorkspace(dataPath)
   if (context.store.readOnly) {
     context.store.close()
     app.exit(0)
@@ -152,7 +148,7 @@ async function runHeadlessReminderProcess(): Promise<void> {
 
 async function runInstallSystemRemindersProcess(): Promise<void> {
   const dataPath = app.getPath('userData')
-  const context = await openStartupWorkspace(dataPath)
+  const context = openStartupWorkspace(dataPath)
   let exitCode = 0
   try {
     if (context.store.readOnly) {
@@ -333,34 +329,11 @@ if (headlessReminderCheck || installSystemReminders || uninstallSystemReminders)
 
 async function initialize(): Promise<void> {
   const dataPath = app.getPath('userData')
-  const credentials = new ChaoxingCredentialStore()
-  const workspaces = new WorkspaceManager(dataPath)
-  credentialStore = credentials
+  const startup = openStartupWorkspace(dataPath)
+  const { workspaces, workspace: startupWorkspace } = startup
   workspaceManager = workspaces
-  const credentialStatus = await credentials.status()
-  const verifiedAccount = resolveVerifiedStartupAccount(credentialStatus, workspaces)
-  const startupWorkspace = workspaces.resolveStartupWorkspace(verifiedAccount, {
-    legacyPath: join(dataPath, 'studynext.sqlite')
-  })
-  if (
-    verifiedAccount &&
-    startupWorkspace.status !== 'readonly' &&
-    (startupWorkspace.accountId !== verifiedAccount.id ||
-      startupWorkspace.platformUid !== verifiedAccount.platformUid)
-  ) {
-    throw new Error('当前账号身份与启动数据库不一致，已阻止加载可写数据库')
-  }
-  workspaces.clearPendingSwitch()
-  store = new StudyNextStore(startupWorkspace.filePath, {
-    workspaceId: startupWorkspace.id,
-    accountId: startupWorkspace.accountId,
-    readOnly: startupWorkspace.status === 'readonly'
-  })
-  portal = new PortalService(
-    store,
-    () => mainWindow,
-    (accountId) => (accountId ? credentials.loadAccount(accountId) : credentials.load())
-  )
+  store = startup.store
+  portal = new PortalService(store, () => mainWindow)
 
   const notices = buildDemoNotices()
   const sync = new SyncService(store)
@@ -400,6 +373,7 @@ async function initialize(): Promise<void> {
     }
   )
   chaoxingService = chaoxing
+  chaoxing.prepareForStartupSessionCheck(workspaces.getActiveVerifiedAccount() !== null)
   if (!store.readOnly) {
     systemReminderService = new SystemReminderService({
       dataDir: dataPath,
@@ -438,6 +412,28 @@ async function initialize(): Promise<void> {
   }
   scheduler = notificationScheduler
 
+  const appUpdater = new AppUpdaterService({
+    userDataDir: dataPath,
+    currentVersion: app.getVersion(),
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    onStateChange: (state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC.appUpdateStateEvent, state)
+      }
+    },
+    beforeInstallAndQuit: prepareUpdateInstall,
+    quitApp: () => {
+      setTimeout(() => {
+        isQuitting = true
+        setTimeout(() => app.exit(0), 1500).unref()
+        app.quit()
+      }, 300)
+    }
+  })
+  appUpdater.cleanupStaleUpdateFiles()
+  let startupUpdateCheckScheduled = false
+
   createMainWindow()
   createTray()
 
@@ -459,10 +455,11 @@ async function initialize(): Promise<void> {
     sync,
     chaoxing,
     activities,
-    credentials,
-    workspaces: workspaceManager ?? workspaces,
+    workspaces,
     portal,
     getWindow: () => mainWindow,
+    appUpdater,
+    isInstallingUpdate: () => installingUpdate,
     appInfo: {
       version: app.getVersion(),
       platform: process.platform,
@@ -481,9 +478,7 @@ async function initialize(): Promise<void> {
     },
     notices,
     isSwitchingAccount: () => switchingAccount,
-    requestAccountSwitch: (accountId) => requestAccountSwitch(accountId),
-    requestRestartToSafeWorkspace: () => requestRestartToSafeWorkspace(),
-    requestRestartForAccount: (accountId) => requestRestartForAccount(accountId),
+    requestLogoutToSafeWorkspace,
     requestRestartForVerifiedAccount,
     persistSessionCookies: () => persistPortalPartitionSessionCookies().then(() => undefined),
     onSettingsChanged: (next) => {
@@ -496,6 +491,21 @@ async function initialize(): Promise<void> {
     onRendererReady: () => {
       rendererReady = true
       flushPendingFocusTask()
+      if (startupUpdateCheckScheduled || !app.isPackaged || process.env.STUDYNEXT_DATA_DIR) return
+      startupUpdateCheckScheduled = true
+      setTimeout(() => {
+        const { stage, checkedAt } = appUpdater.getState()
+        if (
+          !isQuitting &&
+          !switchingAccount &&
+          !installingUpdate &&
+          stage === 'idle' &&
+          !checkedAt &&
+          store?.getSettings().autoCheckUpdates
+        ) {
+          void appUpdater.checkForUpdates().catch(() => undefined)
+        }
+      }, 5000).unref()
     },
     onDemoReset: () => {
       scheduler?.refresh()
@@ -513,77 +523,67 @@ async function initialize(): Promise<void> {
   })
 }
 
-async function requestAccountSwitch(accountId: string): Promise<ChaoxingCredentialStatus> {
-  const credentials = credentialStore
-  const workspaces = workspaceManager
+async function prepareUpdateInstall(): Promise<() => void> {
+  const currentStore = store
   const currentPortal = portal
-  if (!credentials || !workspaces || !currentPortal || !chaoxingService) {
-    throw new Error('应用尚未完成初始化')
+  if (!currentStore || !currentPortal || switchingAccount || isQuitting) {
+    throw new UserFacingError('UPDATE_INSTALL_BUSY', '应用正在切换工作区或退出，请稍后重试。')
   }
-  if (switchingAccount) throw new Error('账号切换正在进行，请稍候')
-  switchingAccount = true
-  try {
-    return await performAccountSwitch(
-      {
-        credentials,
-        workspaces,
-        portal: currentPortal,
-        chaoxing: chaoxingService,
-        stopScheduler: () => scheduler?.stop(),
-        requestRelaunch: scheduleRelaunch
-      },
-      accountId
+  const initialSafety = currentPortal.canSwitchAccount()
+  if (!initialSafety.ok) {
+    throw new UserFacingError(
+      'UPDATE_INSTALL_BLOCKED',
+      initialSafety.reason ?? '请先结束作业提交操作。'
     )
+  }
+
+  installingUpdate = true
+  const resume = (): void => {
+    if (isQuitting) return
+    currentStore.reopen()
+    currentPortal.resumeWritesAfterAccountSwitch()
+    installingUpdate = false
+    if (!currentStore.readOnly) scheduler?.start()
+  }
+  try {
+    await persistPortalPartitionSessionCookies()
+    const safety = currentPortal.canSwitchAccount()
+    if (!safety.ok || switchingAccount || isQuitting) {
+      throw new UserFacingError(
+        'UPDATE_INSTALL_BLOCKED',
+        safety.reason ?? '应用当前无法重启，请稍后重试。'
+      )
+    }
   } catch (error) {
-    switchingAccount = false
+    installingUpdate = false
     throw error
   }
-}
 
-async function requestRestartForAccount(accountId: string): Promise<ChaoxingCredentialStatus> {
-  const credentials = credentialStore
-  const workspaces = workspaceManager
-  if (!credentials || !workspaces) throw new Error('应用尚未完成初始化')
-  if (switchingAccount) throw new Error('账号切换正在进行，请稍候')
-  const before = await credentials.status()
-  const account = before.accounts.find((item) => item.id === accountId)
-  if (!account?.platformUid) throw new Error('账号尚未完成平台身份校验，无法加载工作区')
-  switchingAccount = true
   try {
-    chaoxingService?.resetForAccountSwitch()
+    chaoxingService?.beginAccountSwitch()
+    currentPortal.suspendWritesForAccountSwitch()
     scheduler?.stop()
-    portal?.suspendWritesForAccountSwitch()
-    const workspace = workspaces.beginAccountSwitch({
-      id: account.id,
-      platformUid: account.platformUid,
-      displayName: account.displayName,
-      school: account.school
-    })
-    workspaces.setActive(workspace.id)
-    await credentials.setActive(account.id)
-    await persistPortalPartitionSessionCookies().catch(() => undefined)
-    scheduleRelaunch()
-    return credentials.status()
+    currentStore.close()
+    return resume
   } catch (error) {
-    switchingAccount = false
+    resume()
     throw error
   }
 }
 
-async function requestRestartForVerifiedAccount(account: WorkspaceAccount): Promise<void> {
-  const credentials = credentialStore
+function requestRestartForVerifiedAccount(account: WorkspaceAccount): void {
   const workspaces = workspaceManager
-  if (!credentials || !workspaces) throw new Error('应用尚未完成初始化')
-  if (switchingAccount) throw new Error('账号切换正在进行，请稍候')
+  if (!workspaces) throw new Error('应用尚未完成初始化')
+  if (installingUpdate)
+    throw new UserFacingError('UPDATE_INSTALLING', '更新正在安装，应用即将重启。')
+  if (switchingAccount) throw new UserFacingError('ACCOUNT_SWITCHING', '账号切换正在进行，请稍候')
   switchingAccount = true
   try {
+    const workspace = workspaces.beginAccountSwitch(account)
+    workspaces.setActive(workspace.id)
     chaoxingService?.beginAccountSwitch()
     scheduler?.stop()
     portal?.suspendWritesForAccountSwitch()
-    const workspace = workspaces.beginAccountSwitch(account)
-    workspaces.setActive(workspace.id)
-    if (await credentials.getAccount(account.id)) await credentials.setActive(account.id)
-    await persistPortalPartitionSessionCookies().catch(() => undefined)
     scheduleRelaunch()
   } catch (error) {
     switchingAccount = false
@@ -591,27 +591,23 @@ async function requestRestartForVerifiedAccount(account: WorkspaceAccount): Prom
   }
 }
 
-async function requestRestartToSafeWorkspace(): Promise<ChaoxingCredentialStatus> {
-  const credentials = credentialStore
-  const workspaces = workspaceManager
-  if (!credentials || !workspaces) throw new Error('应用尚未完成初始化')
-  if (switchingAccount) throw new Error('账号切换正在进行，请稍候')
-  switchingAccount = true
-  try {
-    chaoxingService?.resetForAccountSwitch()
-    scheduler?.stop()
-    portal?.suspendWritesForAccountSwitch()
-    await portal?.clearSession()
-    const safe = workspaces.resolveStartupWorkspace(null, {
-      legacyPath: join(app.getPath('userData'), 'studynext.sqlite')
-    })
-    workspaces.setActive(safe.id)
-    scheduleRelaunch()
-    return credentials.status()
-  } catch (error) {
-    switchingAccount = false
-    throw error
+async function requestLogoutToSafeWorkspace(): Promise<ChaoxingLogoutResult> {
+  if (!store || !workspaceManager || !portal || !chaoxingService) {
+    throw new Error('应用尚未完成初始化')
   }
+  if (switchingAccount) throw new UserFacingError('ACCOUNT_SWITCHING', '账号切换正在进行，请稍候')
+  return logoutToSafeWorkspace({
+    store,
+    workspaces: workspaceManager,
+    portal,
+    chaoxing: chaoxingService,
+    scheduler,
+    legacyPath: join(app.getPath('userData'), 'studynext.sqlite'),
+    setSwitchingAccount: (switching) => {
+      switchingAccount = switching
+    },
+    scheduleRelaunch
+  })
 }
 
 function scheduleRelaunch(): void {
@@ -625,7 +621,7 @@ function scheduleRelaunch(): void {
 }
 
 function createMainWindow(): void {
-  if (!store) return
+  if (!store || installingUpdate) return
   if (startupFocusTaskId) pendingFocusTaskId = startupFocusTaskId
   const state = loadWindowState(join(app.getPath('userData'), 'window-state.json'))
   const iconPath = resourcePath('icon.png')
@@ -699,7 +695,7 @@ function createMainWindow(): void {
   })
 
   mainWindow.on('close', (event) => {
-    if (!isQuitting && store?.getSettings().closeToTray) {
+    if (!isQuitting && !installingUpdate && store?.getSettings().closeToTray) {
       event.preventDefault()
       mainWindow?.hide()
     }
@@ -791,7 +787,7 @@ function refreshTrayMenu(): void {
       type: 'checkbox',
       checked: settings.notificationsEnabled,
       click: (item) => {
-        if (!store) return
+        if (!store || installingUpdate) return
         const next = store.updateSettings({ notificationsEnabled: item.checked })
         applySettings(next)
         scheduler?.refresh()
@@ -847,7 +843,7 @@ function sendNavigate(target: NavigateTarget): void {
 }
 
 function syncSystemReminderTrigger(): void {
-  if (!store || !systemReminderService) return
+  if (!store || !systemReminderService || installingUpdate) return
   const settings = store.getSettings()
   void systemReminderService
     .syncNextTrigger({
@@ -995,7 +991,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
-  store?.close()
+  if (store?.db.isOpen) store.close()
   store = null
 })
 

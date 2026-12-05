@@ -136,6 +136,7 @@ export interface DiagnosticSettingsSection {
   uiZoom: number
   closeToTray: boolean
   launchAtLogin: boolean
+  autoCheckUpdates: boolean
   trustedSsoDomainCount: number
   scheduleAdjustmentCount: number
 }
@@ -452,6 +453,7 @@ export function buildRedactedDiagnostics(input: DiagnosticBundleInput): Diagnost
           : 1,
       closeToTray: input.settings.closeToTray === true,
       launchAtLogin: input.settings.launchAtLogin === true,
+      autoCheckUpdates: input.settings.autoCheckUpdates === true,
       trustedSsoDomainCount: toCount(input.settings.trustedSsoDomainCount),
       scheduleAdjustmentCount: toCount(input.settings.scheduleAdjustmentCount)
     }

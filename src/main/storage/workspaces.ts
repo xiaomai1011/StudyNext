@@ -12,7 +12,6 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { ChaoxingCredentialStatus } from '@shared/types'
 
 export interface WorkspaceAccount {
   id: string
@@ -91,21 +90,9 @@ export function sessionAccountIdForPlatformUid(platformUid: string): string {
 }
 
 export function resolveVerifiedStartupAccount(
-  credentialStatus: ChaoxingCredentialStatus,
   workspaces: Pick<WorkspaceManager, 'getPendingSwitch' | 'list' | 'getActiveVerifiedAccount'>
 ): WorkspaceAccount | null {
   const pending = workspaces.getPendingSwitch()
-  const saved = credentialStatus.accounts.find(
-    (account) =>
-      account.platformUid?.trim() &&
-      (pending
-        ? account.id === pending.accountId && account.platformUid === pending.platformUid
-        : account.id === credentialStatus.activeAccountId)
-  )
-  if (saved?.platformUid) {
-    const { id, platformUid, displayName, school } = saved
-    return { id, platformUid, displayName, school }
-  }
   if (!pending) return workspaces.getActiveVerifiedAccount()
 
   const workspace = workspaces

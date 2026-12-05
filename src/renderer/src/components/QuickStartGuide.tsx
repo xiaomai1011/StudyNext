@@ -193,7 +193,7 @@ function AnimatedConnectFilm({
             </span>
             <strong>本机独立工作区</strong>
             <span className={secured ? 'qs-ws-shield is-shimmer' : 'qs-ws-shield'}>
-              <ShieldCheck size={12} /> DPAPI
+              <ShieldCheck size={12} /> UID 隔离
             </span>
           </div>
           <div className="qs-ws-metrics">

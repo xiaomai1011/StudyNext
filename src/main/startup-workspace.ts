@@ -1,6 +1,4 @@
 import { join } from 'node:path'
-import type { ChaoxingCredentialStatus } from '@shared/types'
-import { ChaoxingCredentialStore } from './integrations/chaoxing/credentials'
 import { StudyNextStore } from './storage/store'
 import {
   resolveVerifiedStartupAccount,
@@ -10,22 +8,18 @@ import {
 
 export interface StartupWorkspaceContext {
   dataPath: string
-  credentials: ChaoxingCredentialStore
   workspaces: WorkspaceManager
   workspace: WorkspaceRecord
   store: StudyNextStore
-  credentialStatus: ChaoxingCredentialStatus
 }
 
 /**
  * Resolve the exact workspace the interactive app would open. Headless
  * reminder checks must not invent a second data-directory or database path.
  */
-export async function openStartupWorkspace(dataPath: string): Promise<StartupWorkspaceContext> {
-  const credentials = new ChaoxingCredentialStore(dataPath)
+export function openStartupWorkspace(dataPath: string): StartupWorkspaceContext {
   const workspaces = new WorkspaceManager(dataPath)
-  const credentialStatus = await credentials.status()
-  const verifiedAccount = resolveVerifiedStartupAccount(credentialStatus, workspaces)
+  const verifiedAccount = resolveVerifiedStartupAccount(workspaces)
   const workspace = workspaces.resolveStartupWorkspace(verifiedAccount, {
     legacyPath: join(dataPath, 'studynext.sqlite')
   })
@@ -43,5 +37,5 @@ export async function openStartupWorkspace(dataPath: string): Promise<StartupWor
     accountId: workspace.accountId,
     readOnly: workspace.status === 'readonly'
   })
-  return { dataPath, credentials, workspaces, workspace, store, credentialStatus }
+  return { dataPath, workspaces, workspace, store }
 }

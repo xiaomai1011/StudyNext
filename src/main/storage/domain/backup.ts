@@ -85,6 +85,7 @@ export function buildPersonalBackup(
       defaultReminderOffsets: [...settings.defaultReminderOffsets],
       calendarWeekStartsOn: settings.calendarWeekStartsOn,
       catchUpMissedReminders: settings.catchUpMissedReminders,
+      autoCheckUpdates: settings.autoCheckUpdates,
       autoRefreshMinutes: settings.autoRefreshMinutes,
       uiZoom: settings.uiZoom,
       scheduleAdjustments: [...(settings.scheduleAdjustments ?? [])]
@@ -257,6 +258,7 @@ export function importPersonalBackup(
       defaultReminderOffsets: payload.settings.defaultReminderOffsets,
       calendarWeekStartsOn: payload.settings.calendarWeekStartsOn,
       catchUpMissedReminders: payload.settings.catchUpMissedReminders,
+      autoCheckUpdates: payload.settings.autoCheckUpdates,
       autoRefreshMinutes: payload.settings.autoRefreshMinutes,
       uiZoom: payload.settings.uiZoom,
       scheduleAdjustments: merged.next

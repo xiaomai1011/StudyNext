@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import type {
   BatchRetryResult,
   MaterialLocalFile,
-  PortalAutoLoginResult,
   PortalDownload,
   PortalNavigationEvent,
   PortalState,
@@ -25,7 +24,6 @@ import {
   safeDisplayUrl,
   upgradePortalHttpUrl
 } from './security'
-import { isChaoxingLoginUrl } from './autofill'
 import { describeUploadCompletion, describeUploadError } from './upload-events'
 import { recoverDownloads } from './download-recovery'
 import { isProtectedWorkUrl } from './guards'
@@ -37,6 +35,7 @@ import {
 import {
   classifyHomeworkLanding,
   extractSubmitDetectedIds,
+  isChaoxingLoginUrl,
   isSyncGeneratedPage,
   isUploadUrl,
   isWorkPromptPageUrl,
@@ -73,7 +72,7 @@ import {
   startNetDownloadTransfer,
   uniqueFilename
 } from './download-helpers'
-import { fillCredentialsInTrustedFrames, runPortalAutoLogin } from './auto-login-scripts'
+import { isHomeworkOperationActive } from './homework-staging'
 import { waitForPortalSessionCookiePersistence } from './session-cookies'
 
 export {
@@ -183,7 +182,6 @@ export class PortalService {
   private syncNavigationStartedAt = 0
   private syncNavigationVersion = 0
   private syncUserInteracted = false
-  private autoLoginGeneration = 0
   private activeUploads = 0
   private writesSuspended = false
   private activeUploadCapture: ActiveUploadCapture | null = null
@@ -194,9 +192,7 @@ export class PortalService {
   private lastCloudDraftSaveWindowEndedAt = 0
 
   /**
-   * Freeze all Portal-side persistence before an account switch. This is
-   * intentionally irreversible for the current process; the app relaunches
-   * into the target workspace instead of trying to hot-swap live services.
+   * Freeze Portal-side persistence while the current workspace is being closed.
    */
   suspendWritesForAccountSwitch(): void {
     this.writesSuspended = true
@@ -207,18 +203,27 @@ export class PortalService {
         // The request may already have completed.
       }
     }
+    for (const item of this.downloadItems.values()) {
+      try {
+        item.cancel()
+      } catch {
+        // The item may already have completed.
+      }
+    }
     this.downloadRequests.clear()
     this.downloadItems.clear()
     this.cancelledDownloads.clear()
     this.downloads.clear()
   }
 
+  resumeWritesAfterAccountSwitch(): void {
+    this.writesSuspended = false
+    this.downloadsHydrated = false
+  }
+
   constructor(
     private readonly store: StudyNextStore,
-    private readonly getWindow: () => BrowserWindow | null,
-    private readonly getCredentials?: (
-      accountId?: string
-    ) => Promise<{ username: string; password: string } | null>
+    private readonly getWindow: () => BrowserWindow | null
   ) {
     this.hydrateDownloads()
   }
@@ -232,6 +237,9 @@ export class PortalService {
    * while the user is editing/submitting a homework page or uploading a file.
    */
   canSwitchAccount(): { ok: boolean; reason: string | null } {
+    if (isHomeworkOperationActive()) {
+      return { ok: false, reason: '正在处理作业提交区，请等待操作完成后再切换账号。' }
+    }
     const contents = this.view?.webContents
     const url = contents && !contents.isDestroyed() ? contents.getURL() : ''
     if (isProtectedWorkUrl(url)) {
@@ -476,12 +484,12 @@ export class PortalService {
   }
 
   async openUrl(url: string): Promise<void> {
-    this.noteUserNavigation()
     const target = upgradePortalHttpUrl(url) ?? url
     if (!isAllowedPortalUrl(target)) {
       throw new UserFacingError('PORTAL_URL_BLOCKED', '仅支持在学习通官方页面中打开')
     }
-    if (!this.view) await this.open('entry-home')
+    if (!this.view || isChaoxingLoginUrl(target)) return this.openPage(target, null)
+    this.noteUserNavigation()
     const contents = this.view?.webContents
     if (!contents || contents.isDestroyed()) {
       throw new UserFacingError('PORTAL_NOT_OPEN', '官方页面尚未打开')
@@ -775,24 +783,11 @@ export class PortalService {
     this.emit()
   }
 
-  async tryAutoLoginForStaging(): Promise<PortalAutoLoginResult | null> {
-    const accountId = this.store.accountId
-    const workspaceAccountId = accountId && accountId !== 'local' ? accountId : undefined
-    const credentials = await this.getCredentials?.(workspaceAccountId)
-    if (!credentials) return null
-    return this.autoLogin(workspaceAccountId)
-  }
-
   async open(
     entryId: string,
     options: { visible?: boolean; signal?: AbortSignal } = {}
   ): Promise<void> {
     throwIfAborted(options.signal)
-    // 用户主动打开快捷入口/切换视图时推进导航版本；同步读取的隐藏页不改变用户视图。
-    if (options.visible !== false) {
-      this.noteUserNavigation()
-    }
-    const navigationVersion = this.userNavigationVersion
     const entry = this.store.getOfficialEntry(entryId)
     if (!entry || !entry.enabled) {
       throw new UserFacingError('ENTRY_NOT_FOUND', '官方入口不存在或已停用')
@@ -800,6 +795,17 @@ export class PortalService {
     if (!isAllowedPortalUrl(entry.url)) {
       throw new UserFacingError('PORTAL_URL_BLOCKED', '该入口不属于学习通官方域名，已拦截')
     }
+    return this.openPage(entry.url, entryId, options)
+  }
+
+  private async openPage(
+    url: string,
+    entryId: string | null,
+    options: { visible?: boolean; signal?: AbortSignal } = {}
+  ): Promise<void> {
+    // 用户主动打开快捷入口或切换视图时推进导航版本；后台读取保留当前版本。
+    if (options.visible !== false) this.noteUserNavigation()
+    const navigationVersion = this.userNavigationVersion
     const window = this.getWindow()
     if (!window || window.isDestroyed()) {
       throw new UserFacingError('WINDOW_NOT_READY', '主窗口尚未就绪')
@@ -809,6 +815,7 @@ export class PortalService {
     const view = new WebContentsView({ webPreferences: buildPortalWebPreferences() })
     this.view = view
     const showView = options.visible !== false || this.portalSurfaceActive
+    if (options.visible !== false) this.portalSurfaceActive = true
     view.webContents.on('before-input-event', (_event, input) => {
       if (!this.syncNavigationActive) return
       if (input.type === 'mouseDown' || input.type === 'keyDown') {
@@ -828,18 +835,18 @@ export class PortalService {
     this.state = {
       ...IDLE_STATE,
       entryId,
-      url: safeDisplayUrl(entry.url),
-      displayUrl: safeDisplayUrl(entry.url),
+      url: safeDisplayUrl(url),
+      displayUrl: safeDisplayUrl(url),
       state: 'loading',
       navigationLog: this.state.navigationLog
     }
-    this.currentUrl = entry.url
-    this.appendNavigation('open', entry.url, true, null)
+    this.currentUrl = url
+    this.appendNavigation('open', url, true, null)
     this.emit()
     const signal = options.signal
     let removeAbortListener: () => void = () => undefined
     try {
-      const load = view.webContents.loadURL(entry.url)
+      const load = view.webContents.loadURL(url)
       if (!signal) {
         await load
       } else {
@@ -925,53 +932,6 @@ export class PortalService {
     if (!this.view) return
     this.noteUserNavigation()
     this.view.webContents.reload()
-  }
-
-  /**
-   * Fills the official passport form with the locally encrypted account. It
-   * never submits the form: the user still reviews and clicks the login button,
-   * and any captcha / MFA challenge stays with the user.
-   */
-  async fillCredentials(): Promise<boolean> {
-    const contents = this.view?.webContents
-    if (!contents || contents.isDestroyed()) return false
-    if (!isChaoxingLoginUrl(contents.getURL())) return false
-    const credentials = await this.getCredentials?.()
-    if (!credentials) return false
-    return fillCredentialsInTrustedFrames(
-      contents,
-      credentials.username,
-      credentials.password,
-      this.store.getSettings().trustedSsoDomains
-    )
-  }
-
-  /**
-   * Logs in with the active saved account inside the isolated portal session.
-   * The page is opened invisibly; the caller only sees the official page if
-   * Chaoxing asks for a captcha or another manual verification step.
-   */
-  async autoLogin(accountId?: string, signal?: AbortSignal): Promise<PortalAutoLoginResult> {
-    return runPortalAutoLogin(
-      {
-        nextGeneration: () => ++this.autoLoginGeneration,
-        isCurrentGeneration: (generation) => generation === this.autoLoginGeneration,
-        getCredentials: async (id) => (await this.getCredentials?.(id)) ?? null,
-        getLoginState: () => this.state.loginState,
-        hasView: () => this.view !== null,
-        getContents: () => this.view?.webContents,
-        getTrustedSsoDomains: () => this.store.getSettings().trustedSsoDomains,
-        canSwitchAccount: () => this.canSwitchAccount(),
-        clearSession: (abortSignal) => this.clearSession(abortSignal),
-        openHomeHidden: (abortSignal) =>
-          this.open('entry-home', {
-            visible: false,
-            ...(abortSignal ? { signal: abortSignal } : {})
-          })
-      },
-      accountId,
-      signal
-    )
   }
 
   /**
@@ -1209,17 +1169,15 @@ export class PortalService {
     )
   }
 
-  async clearSession(signal?: AbortSignal): Promise<void> {
-    throwIfAborted(signal)
-    // Let pending cookie writes finish before removing the session.
-    await waitForPortalSessionCookiePersistence()
-    throwIfAborted(signal)
-    const portalSession = session.fromPartition(PORTAL_PARTITION)
-    await portalSession.clearStorageData()
-    throwIfAborted(signal)
-    await portalSession.clearCache()
-    throwIfAborted(signal)
+  async clearSession(): Promise<void> {
     this.close()
+    // Stop the old page and its requests before removing the persisted cookies.
+    const portalSession = session.fromPartition(PORTAL_PARTITION)
+    await portalSession.closeAllConnections()
+    await waitForPortalSessionCookiePersistence()
+    await portalSession.clearStorageData()
+    await portalSession.clearCache()
+    await portalSession.cookies.flushStore()
   }
 
   async clearNavigationLog(): Promise<void> {
@@ -1268,6 +1226,9 @@ export class PortalService {
       } | null
     } = {}
   ): Promise<PortalDownload> {
+    if (this.writesSuspended) {
+      throw new UserFacingError('ACCOUNT_SWITCHING', '正在切换学习通账号，已停止下载')
+    }
     assertNoActiveDownloadConflict(this.downloads.values(), materialId, options.attachment)
     const target = normalizeDownloadUrl(url, { allowCdn: options.allowCdn === true })
     const normalizedReferer = normalizeDownloadUrl(referer)
@@ -1740,9 +1701,6 @@ export class PortalService {
     })
     contents.on('did-stop-loading', () => {
       if (this.state.state === 'loading') this.updateState({ state: 'ready' })
-    })
-    contents.on('did-finish-load', () => {
-      if (this.getCredentials) void this.fillCredentials()
     })
     contents.on(
       'did-fail-load',

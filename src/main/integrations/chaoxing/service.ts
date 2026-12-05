@@ -557,8 +557,7 @@ export class ChaoxingSessionService {
   }
 
   /**
-   * 统一操作所有权入口。自动登录等非同步流程也必须在首次 await 前占用
-   * 当前操作槽，并使用同一 opId 与代次校验；不得另建无主的取消标记。
+   * Web 登录验证与同步共用操作槽。首次 await 前占用操作槽，并使用同一 opId 与代次校验。
    */
   beginOwnedOperation(kind: SyncOperationKind, operationId?: string): ChaoxingOwnedOperation {
     if (this.sessionResetting) {
@@ -733,48 +732,28 @@ export class ChaoxingSessionService {
     return this.getStatus()
   }
 
+  /** Block new operations until logout finishes or the process relaunches. */
   resetForAccountSwitch(): ChaoxingSessionStatus {
-    this.beginAccountSwitch()
     this.lastPullAt = 0
-    this.resetVerifiedAuth()
+    return this.beginSessionReset()
+  }
+
+  prepareForStartupSessionCheck(hasVerifiedWorkspace: boolean): void {
+    if (!hasVerifiedWorkspace) {
+      // Web login verification may have left an old profile in the local database.
+      const { authState, studentId } = this.status
+      if (authState === 'authenticated' || authState === 'expired' || studentId) {
+        this.resetForAccountSwitch()
+        this.endSessionReset()
+      }
+      return
+    }
     this.status = {
       ...this.status,
-      authState: 'logged_out',
-      message: '已切换学习通账号，请在新打开的登录页完成登录',
-      displayName: null,
-      school: null,
-      studentId: null,
-      avatarUrl: null,
-      checkedAt: null,
-      lastSyncAt: null,
-      lastCompleteSyncAt: null,
-      lastAttemptAt: null,
-      lastOutcome: null,
-      lastOutcomeMessage: null,
-      lastOutcomeDetail: null,
-      lastOutcomeAt: null,
-      lastCourseRetryOutcome: null,
-      lastCourseRetryObservedTaskExternalIds: null,
-      lastRunCached: null,
-      lastRunStage: null,
-      lastRunCommitted: null,
-      lastOperationId: null,
-      lastOperationKind: null,
-      lastOperationState: null,
-      userDisconnected: false,
-      syncedCourses: 0,
-      syncedTasks: 0,
-      syncedChapters: 0,
-      syncedExams: 0,
-      syncedNotices: 0,
-      syncedMaterials: 0,
-      transport: 'none',
-      httpStatus: null,
-      cookieDomainCount: 0,
-      detail: null
+      authState: 'unknown',
+      message: '正在确认学习通登录状态',
+      userDisconnected: false
     }
-    this.persist()
-    return this.getStatus()
   }
 
   getStatus(): ChaoxingSessionStatus {
@@ -1980,7 +1959,14 @@ export class ChaoxingSessionService {
             lastRunStage: parsed.lastRunStage ?? null,
             lastRunCommitted: parsed.lastRunCommitted ?? null,
             lastOperationId: parsed.lastOperationId ?? null,
-            lastOperationKind: parsed.lastOperationKind ?? null,
+            lastOperationKind:
+              parsed.lastOperationKind === 'manual_sync' ||
+              parsed.lastOperationKind === 'auto_sync' ||
+              parsed.lastOperationKind === 'retry_course' ||
+              parsed.lastOperationKind === 'submit_verify' ||
+              parsed.lastOperationKind === 'auth_check'
+                ? parsed.lastOperationKind
+                : null,
             lastOperationState: parsed.lastOperationState ?? null,
             userDisconnected: parsed.userDisconnected === true,
             syncedCourses: parsed.syncedCourses ?? 0,

@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
-import type { ChaoxingCredentialStatus, ChaoxingSessionStatus } from '@shared/types'
+import type { ChaoxingSessionStatus } from '@shared/types'
 import { registerIpc } from '../../src/main/ipc'
-import { ChaoxingCredentialStore } from '../../src/main/integrations/chaoxing/credentials'
+import { logoutToSafeWorkspace } from '../../src/main/logout-workspace'
 import { ChaoxingSessionService } from '../../src/main/integrations/chaoxing/service'
 import { StudyNextStore } from '../../src/main/storage/store'
 import { openStartupWorkspace } from '../../src/main/startup-workspace'
@@ -25,11 +25,6 @@ vi.mock('electron', () => ({
       handlers.set(channel, handler),
     on: vi.fn()
   },
-  safeStorage: {
-    isEncryptionAvailable: () => true,
-    encryptString: (value: string) => Buffer.from(value, 'utf8'),
-    decryptString: (value: Buffer) => value.toString('utf8')
-  },
   Notification: { isSupported: () => false },
   app: {},
   shell: {}
@@ -37,18 +32,17 @@ vi.mock('electron', () => ({
 
 const PLATFORM_UID = '10000123'
 const WEB_ACCOUNT = { id: sessionAccountIdForPlatformUid(PLATFORM_UID), platformUid: PLATFORM_UID }
+const LEGACY_ACCOUNT_ID = '4a410d8f-9de8-4f39-acb5-849624ad4187'
 const TASK_ID = 'a730553f-20f7-40e5-b929-1d266b5a60bf'
 const SOURCE_URL = 'https://mooc1.chaoxing.com/mooc2/work/task?workId=1'
 let directory: string
 let workspaces: WorkspaceManager
-let credentials: ChaoxingCredentialStore
 let store: StudyNextStore
 
 beforeEach(() => {
   handlers.clear()
   directory = mkdtempSync(join(tmpdir(), 'studynext-ipc-login-'))
   workspaces = new WorkspaceManager(directory)
-  credentials = new ChaoxingCredentialStore(directory)
   store = new StudyNextStore(':memory:')
 })
 
@@ -66,24 +60,24 @@ function invoke(channel: string, args: unknown[] = [], senderId = 1): Promise<un
 function install(
   options: {
     workspace?: 'account' | 'local' | 'readonly'
+    storedAccountId?: string
     liveUid?: string | null
     cachedUid?: string
-    credentialStatus?: ChaoxingCredentialStatus
   } = {}
 ) {
   const workspace =
     options.workspace === 'account'
-      ? workspaces.ensureWorkspaceForAccount(WEB_ACCOUNT)
+      ? workspaces.ensureWorkspaceForAccount({
+          ...WEB_ACCOUNT,
+          id: options.storedAccountId ?? WEB_ACCOUNT.id
+        })
       : workspaces.ensureLocalWorkspace()
   workspaces.setActive(workspace.id)
+  const readOnly = options.workspace === 'readonly'
   const storeContext = {
-    id: workspace.id,
-    accountId: workspace.accountId,
-    readOnly: options.workspace === 'readonly'
-  }
-  if (storeContext.readOnly) {
-    storeContext.id = 'legacy-test'
-    storeContext.accountId = 'legacy-readonly'
+    workspaceId: readOnly ? 'legacy-test' : workspace.id,
+    accountId: readOnly ? 'legacy-readonly' : workspace.accountId,
+    readOnly
   }
   if (options.cachedUid) {
     store.setMeta(
@@ -121,22 +115,28 @@ function install(
     }
   )
   const portal = {
-    clearSession: vi.fn(),
+    clearSession: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    suspendWritesForAccountSwitch: vi.fn(),
+    resumeWritesAfterAccountSwitch: vi.fn(),
     downloadAttachment: vi.fn(),
-    canSwitchAccount: () => ({ ok: true })
+    canSwitchAccount: vi.fn(
+      (): ReturnType<
+        import('../../src/main/portal/service').PortalService['canSwitchAccount']
+      > => ({ ok: true, reason: null })
+    )
   }
-  const requestRestartForVerifiedAccount = vi.fn(async (account: WorkspaceAccount) => {
+  const scheduler = { refresh: vi.fn(), start: vi.fn(() => 0), stop: vi.fn() }
+  const requestRestartForVerifiedAccount = vi.fn((account: WorkspaceAccount) => {
     chaoxing.beginAccountSwitch()
     const target = workspaces.beginAccountSwitch(account)
     workspaces.setActive(target.id)
   })
-  const requestRestartToSafeWorkspace = vi.fn()
+  let switching = false
+  const scheduleRelaunch = vi.fn()
   const persistSessionCookies = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
   registerIpc({
     store: {
-      workspaceId: storeContext.id,
-      accountId: storeContext.accountId,
-      readOnly: storeContext.readOnly,
+      ...storeContext,
       getTask: () => ({
         id: TASK_ID,
         source: 'chaoxing',
@@ -144,7 +144,7 @@ function install(
         attachments: [{ name: '题目.pdf', objectId: 'attachment-1' }]
       })
     },
-    scheduler: { refresh: vi.fn() },
+    scheduler,
     sync: {},
     chaoxing: {
       getStatus: () => chaoxing.getStatus(),
@@ -155,39 +155,44 @@ function install(
       refreshTaskDetail,
       sync: chaoxing.sync.bind(chaoxing)
     },
-    credentials: options.credentialStatus
-      ? { status: async () => options.credentialStatus }
-      : credentials,
     workspaces,
     portal,
     appInfo: {},
     notices: [],
-    isSwitchingAccount: () => false,
+    isSwitchingAccount: () => switching,
+    isInstallingUpdate: () => false,
     getWindow: () => ({ isDestroyed: () => false, webContents: { id: 1 } }),
     requestRestartForVerifiedAccount,
-    requestRestartToSafeWorkspace,
+    requestLogoutToSafeWorkspace: () =>
+      logoutToSafeWorkspace({
+        store: storeContext,
+        workspaces,
+        portal,
+        chaoxing,
+        scheduler,
+        legacyPath: join(directory, 'studynext.sqlite'),
+        setSwitchingAccount: (value) => {
+          switching = value
+        },
+        scheduleRelaunch
+      }),
     persistSessionCookies
   } as never)
   return {
     adapter,
+    chaoxing,
     portal,
     requestRestartForVerifiedAccount,
-    requestRestartToSafeWorkspace,
+    scheduleRelaunch,
+    scheduler,
     persistSessionCookies,
     refreshTaskDetail
   }
 }
 
-async function saveAccount(uid: string): Promise<string> {
-  const { activeAccountId } = await credentials.save('student@example.invalid', 'test-password')
-  if (!activeAccountId) throw new Error('missing saved account')
-  await credentials.bindIdentityAndActivate(activeAccountId, '已保存账号', null, uid)
-  return activeAccountId
-}
-
 describe('Web 登录 IPC', () => {
   it.each(['local', 'readonly'] as const)(
-    '从 %s 使用无密码登录后进入独立工作区',
+    '从 %s 使用官方登录后进入独立工作区',
     async (workspace) => {
       const { portal, requestRestartForVerifiedAccount, persistSessionCookies } = install({
         workspace
@@ -216,8 +221,7 @@ describe('Web 登录 IPC', () => {
         expect.objectContaining(WEB_ACCOUNT)
       )
       expect(portal.clearSession).not.toHaveBeenCalled()
-      expect((await credentials.status()).saved).toBe(false)
-      const startup = await openStartupWorkspace(directory)
+      const startup = openStartupWorkspace(directory)
       try {
         expect(startup.workspace).toMatchObject({
           id: WEB_ACCOUNT.id,
@@ -234,7 +238,7 @@ describe('Web 登录 IPC', () => {
     }
   )
 
-  it('匹配工作区立即绑定，不重启', async () => {
+  it('匹配工作区立即绑定，无需重启', async () => {
     const { requestRestartForVerifiedAccount, persistSessionCookies } = install({
       workspace: 'account'
     })
@@ -246,36 +250,22 @@ describe('Web 登录 IPC', () => {
     expect(requestRestartForVerifiedAccount).not.toHaveBeenCalled()
   })
 
-  it('匹配 UID 时复用已保存账号 ID', async () => {
-    const id = await saveAccount(PLATFORM_UID)
-    install()
-    await invoke(IPC.chaoxingCompleteWebLogin)
-    expect(workspaces.getActiveVerifiedAccount()).toMatchObject({
-      id,
+  it('同一 UID 复用旧 UUID 对应的数据库并更新账号 ID', async () => {
+    install({ workspace: 'account', storedAccountId: LEGACY_ACCOUNT_ID })
+    const previous = workspaces.getActive()
+    expect(previous?.accountId).toBe(LEGACY_ACCOUNT_ID)
+    await expect(invoke(IPC.tasksRefreshDetail, [TASK_ID])).resolves.toEqual({ id: TASK_ID })
+    await expect(invoke(IPC.chaoxingCompleteWebLogin)).resolves.toMatchObject({
+      accountBound: true,
+      workspaceRestarting: true
+    })
+    expect(workspaces.getActive()).toMatchObject({
+      id: previous?.id,
+      filePath: previous?.filePath,
+      accountId: WEB_ACCOUNT.id,
       platformUid: PLATFORM_UID,
       displayName: '扫码账号'
     })
-    expect((await credentials.status()).activeAccountId).toBe(id)
-  })
-
-  it('不同 UID 的凭据保留，普通重启仍使用已绑定的 Web 工作区', async () => {
-    const saved = await saveAccount('10000456')
-    const { requestRestartToSafeWorkspace } = install()
-    await invoke(IPC.chaoxingCompleteWebLogin)
-    expect(await credentials.status()).toMatchObject({
-      saved: true,
-      activeAccountId: null,
-      accounts: [{ id: saved, platformUid: '10000456' }]
-    })
-    workspaces.clearPendingSwitch()
-    const startup = await openStartupWorkspace(directory)
-    try {
-      expect(startup.workspace.accountId).toBe(WEB_ACCOUNT.id)
-    } finally {
-      startup.store.close()
-    }
-    await invoke(IPC.chaoxingCredentialsClear)
-    expect(requestRestartToSafeWorkspace).not.toHaveBeenCalled()
   })
 
   it('拒绝缓存 UID、错误发送者和多余参数', async () => {
@@ -293,6 +283,93 @@ describe('Web 登录 IPC', () => {
     })
     expect(persistSessionCookies).not.toHaveBeenCalled()
     expect(requestRestartForVerifiedAccount).not.toHaveBeenCalled()
+  })
+})
+
+describe('退出登录 IPC', () => {
+  it('从账号工作区退出会立即取消旧操作，清理会话并重启至本机工作区', async () => {
+    const { chaoxing, portal, scheduleRelaunch, scheduler } = install({
+      workspace: 'account',
+      cachedUid: PLATFORM_UID
+    })
+    workspaces.beginAccountSwitch(WEB_ACCOUNT)
+    let finishClearing!: () => void
+    portal.clearSession.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishClearing = resolve
+      })
+    )
+    const op = chaoxing.beginOwnedOperation('auth_check')
+    const logout = invoke(IPC.chaoxingLogout)
+    try {
+      expect(op.signal.aborted).toBe(true)
+      expect(scheduler.stop).toHaveBeenCalledOnce()
+      expect(portal.suspendWritesForAccountSwitch).toHaveBeenCalledBefore(portal.clearSession)
+      expect(portal.clearSession).toHaveBeenCalledOnce()
+      expect(workspaces.getActive()?.id).toBe(WEB_ACCOUNT.id)
+      expect(scheduleRelaunch).not.toHaveBeenCalled()
+      await expect(invoke(IPC.chaoxingCompleteWebLogin)).rejects.toThrow('正在切换学习通账号')
+      await expect(chaoxing.check()).rejects.toThrow('正在清除学习通会话')
+    } finally {
+      finishClearing()
+    }
+    await expect(logout).resolves.toMatchObject({
+      workspaceRestarting: true,
+      status: { authState: 'logged_out', userDisconnected: true, studentId: null }
+    })
+    expect(workspaces.getActive()?.id).toBe('local-default')
+    expect(workspaces.getPendingSwitch()).toBeNull()
+    expect(portal.suspendWritesForAccountSwitch).toHaveBeenCalledOnce()
+    expect(portal.resumeWritesAfterAccountSwitch).not.toHaveBeenCalled()
+    expect(scheduleRelaunch).toHaveBeenCalledOnce()
+    expect(scheduler.start).not.toHaveBeenCalled()
+  })
+
+  it('本机工作区退出后无需重启，立即可以重新登录', async () => {
+    const { portal, scheduleRelaunch, scheduler } = install({ cachedUid: PLATFORM_UID })
+    await expect(invoke(IPC.chaoxingLogout)).resolves.toMatchObject({
+      workspaceRestarting: false,
+      status: { authState: 'logged_out', userDisconnected: true, studentId: null }
+    })
+    expect(portal.clearSession).toHaveBeenCalledOnce()
+    expect(workspaces.getActive()?.id).toBe('local-default')
+    expect(portal.suspendWritesForAccountSwitch).not.toHaveBeenCalled()
+    expect(scheduleRelaunch).not.toHaveBeenCalled()
+    expect(scheduler.stop).toHaveBeenCalledOnce()
+    expect(scheduler.start).toHaveBeenCalledOnce()
+    await expect(invoke(IPC.chaoxingCompleteWebLogin)).resolves.toMatchObject({
+      accountBound: true
+    })
+  })
+
+  it('作业暂存期间或 IPC 参数无效时拒绝退出且不改变会话或工作区', async () => {
+    const { chaoxing, portal, scheduleRelaunch, scheduler } = install({
+      workspace: 'account',
+      cachedUid: PLATFORM_UID
+    })
+    portal.canSwitchAccount.mockReturnValue({ ok: false, reason: '正在处理作业提交区' })
+    await expect(invoke(IPC.chaoxingLogout, [WEB_ACCOUNT.id])).rejects.toThrow()
+    await expect(invoke(IPC.chaoxingLogout, [], 9)).rejects.toThrow('请求来源无效')
+    expect(portal.canSwitchAccount).not.toHaveBeenCalled()
+    await expect(invoke(IPC.chaoxingLogout)).rejects.toThrow('正在处理作业提交区')
+    expect(portal.clearSession).not.toHaveBeenCalled()
+    expect(portal.suspendWritesForAccountSwitch).not.toHaveBeenCalled()
+    expect(scheduleRelaunch).not.toHaveBeenCalled()
+    expect(scheduler.stop).not.toHaveBeenCalled()
+    expect(workspaces.getActive()?.id).toBe(WEB_ACCOUNT.id)
+    expect(chaoxing.getStatus().authState).toBe('authenticated')
+  })
+
+  it('清理会话失败时仍可重试退出', async () => {
+    const { portal, scheduleRelaunch, scheduler } = install({ workspace: 'account' })
+    portal.clearSession.mockRejectedValueOnce(new Error('会话清理失败'))
+    await expect(invoke(IPC.chaoxingLogout)).rejects.toThrow('会话清理失败')
+    expect(workspaces.getActive()?.id).toBe(WEB_ACCOUNT.id)
+    expect(portal.suspendWritesForAccountSwitch).toHaveBeenCalledOnce()
+    expect(portal.resumeWritesAfterAccountSwitch).toHaveBeenCalledOnce()
+    expect(scheduleRelaunch).not.toHaveBeenCalled()
+    expect(scheduler.start).toHaveBeenCalledOnce()
+    await expect(invoke(IPC.chaoxingLogout)).resolves.toMatchObject({ workspaceRestarting: true })
   })
 })
 
@@ -343,9 +420,13 @@ describe('作业附件工作区权限 IPC', () => {
     expect(portal.downloadAttachment).not.toHaveBeenCalled()
   })
 
-  it('活动凭据和工作区的 UID 冲突时阻止鉴权和写入', async () => {
-    await saveAccount('10000456')
+  it('活动工作区变更时阻止旧数据库的鉴权和写入', async () => {
     const { adapter } = install({ workspace: 'account' })
+    const other = workspaces.ensureWorkspaceForAccount({
+      id: 'another-account',
+      platformUid: '10000456'
+    })
+    workspaces.setActive(other.id)
     await expect(invoke(IPC.tasksRefreshDetail, [TASK_ID])).rejects.toThrow(
       '当前数据库不属于该学习通账号'
     )

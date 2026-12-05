@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   test,
@@ -42,7 +42,6 @@ async function openTasks(): Promise<void> {
 }
 
 test.beforeAll(async () => {
-  mkdirSync(join(ROOT, 'test-results'), { recursive: true })
   await launch()
 })
 
@@ -78,7 +77,7 @@ test('无账号冷启动引导、任务 CRUD、重启持久化与渲染进程隔
   expect(coldBootstrap.tasks).toHaveLength(0)
   expect(coldBootstrap.notices).toHaveLength(0)
   expect(coldBootstrap.studyNotes).toHaveLength(0)
-  await page.screenshot({ path: join(ROOT, 'test-results', 'dashboard.png') })
+  await page.screenshot({ path: test.info().outputPath('dashboard.png') })
 
   const exposedKeys = await page.evaluate(() =>
     Object.keys((window as unknown as { studynext: Record<string, unknown> }).studynext).sort()
@@ -111,7 +110,7 @@ test('无账号冷启动引导、任务 CRUD、重启持久化与渲染进程隔
   await expect(page.getByText('任务修改已保存，提醒已重新调度')).toBeVisible()
   await expect(page.locator('.task-row').filter({ hasText: EDITED_TITLE })).toBeVisible()
 
-  await page.screenshot({ path: join(ROOT, 'test-results', 'tasks.png') })
+  await page.screenshot({ path: test.info().outputPath('tasks.png') })
 
   await app.close()
   await launch()
@@ -129,11 +128,10 @@ test('无账号冷启动引导、任务 CRUD、重启持久化与渲染进程隔
 
   await page.locator('button[aria-label="设置"]').click()
   await expect(page.getByRole('heading', { name: '偏好与数据' })).toBeVisible()
-  await page.screenshot({ path: join(ROOT, 'test-results', 'settings.png') })
+  await page.screenshot({ path: test.info().outputPath('settings.png') })
 
-  await page.getByRole('button', { name: /清除登录会话/ }).click()
-  await page.getByRole('button', { name: '清除会话', exact: true }).click()
-  await expect(page.getByText('学习通隔离会话中的 Cookie 与缓存已清除')).toBeVisible()
+  const logout = await page.evaluate(() => window.studynext.chaoxing.logout())
+  expect(logout.workspaceRestarting).toBe(false)
   const afterClear = await page.evaluate(async () => {
     const api = (
       window as unknown as {
@@ -143,4 +141,57 @@ test('无账号冷启动引导、任务 CRUD、重启持久化与渲染进程隔
     return api.bootstrap()
   })
   expect(afterClear.chaoxing.userDisconnected).toBe(true)
+})
+
+test('版本检查通过应用 IPC 更新顶栏和设置，并保存自动检查偏好', async () => {
+  const releaseUrl = 'https://github.com/xiaomai1011/StudyNext/releases/tag/v9.0.0'
+  const originalFetch = await app.evaluateHandle(async (_electron, url) => {
+    const original = globalThis.fetch
+    globalThis.fetch = async (input, options) => {
+      if (String(input) === 'https://api.github.com/repos/xiaomai1011/StudyNext/releases/latest') {
+        return Response.json({ tag_name: 'v9.0.0', html_url: url, body: '更新测试说明' })
+      }
+      return original(input, options)
+    }
+    return original
+  }, releaseUrl)
+  try {
+    await page.locator('button[aria-label="设置"]').click()
+    await page.getByRole('button', { name: '数据与关于', exact: true }).click()
+    const settings = page.getByRole('region', { name: '数据与关于' })
+    const toggle = settings.getByRole('switch', { name: '启动时自动检查更新' })
+    await expect(toggle).toBeChecked()
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+    expect(
+      await page.evaluate(
+        async () => (await window.studynext.bootstrap()).settings.autoCheckUpdates
+      )
+    ).toBe(false)
+
+    await settings.getByRole('button', { name: '检查新版本' }).click()
+    const banner = page.locator('.app-update-banner')
+    await expect(banner).toContainText('发现新版本 v9.0.0')
+    await expect(banner.getByRole('button', { name: '前往下载页' })).toBeVisible()
+    await expect(settings).toContainText('更新测试说明')
+    await expect(settings.getByRole('button', { name: '前往下载页' })).toBeVisible()
+    await banner.getByRole('button', { name: '关闭更新提示' }).click()
+    await expect(banner).toHaveCount(0)
+
+    expect(await page.evaluate(() => window.studynext.app.checkUpdate())).toMatchObject({
+      status: 'update_available',
+      latestVersion: '9.0.0'
+    })
+    expect(await page.evaluate(() => window.studynext.app.update.state())).toMatchObject({
+      stage: 'available',
+      canAutoInstall: false,
+      releaseUrl
+    })
+    await expect(banner).toHaveCount(0)
+  } finally {
+    await app.evaluate((_electron, original) => {
+      globalThis.fetch = original
+    }, originalFetch)
+    await originalFetch.dispose()
+  }
 })

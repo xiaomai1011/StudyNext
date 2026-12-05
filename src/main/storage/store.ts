@@ -76,12 +76,8 @@ export class StudyNextStore {
     this.db = this.readOnly
       ? new DatabaseSync(filePath, { readOnly: true })
       : new DatabaseSync(filePath)
-    this.db.exec('PRAGMA foreign_keys = ON;')
-    this.db.exec('PRAGMA busy_timeout = 5000;')
-    if (this.readOnly) {
-      this.db.exec('PRAGMA query_only = ON;')
-      return
-    }
+    this.configureConnection()
+    if (this.readOnly) return
     if (filePath !== ':memory:') {
       this.db.exec('PRAGMA journal_mode = WAL;')
     }
@@ -92,6 +88,17 @@ export class StudyNextStore {
 
   close(): void {
     this.db.close()
+  }
+
+  reopen(): void {
+    if (this.db.isOpen) return
+    this.db.open()
+    this.configureConnection()
+  }
+
+  private configureConnection(): void {
+    this.db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;')
+    if (this.readOnly) this.db.exec('PRAGMA query_only = ON;')
   }
 
   hasDemoData(): boolean {

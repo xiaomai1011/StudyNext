@@ -46,12 +46,12 @@ export const QUICK_START_STEPS: readonly [QuickStartStep, ...QuickStartStep[]] =
       'StudyNext 在隔离的内置学习通视图中由你本人完成登录，采用纯 HTTP 优先的只读流式同步，数秒内把本学期课程、DDL、通知、课件与周课表整理到本机。',
     highlights: [
       {
-        title: '多账号独立工作区',
-        detail: '每个学习通账号拥有独立 SQLite 数据库与设置，切换账号互不串数据。'
+        title: '独立账号工作区',
+        detail: '课程、任务和设置按学习通 UID 隔离。点击「退出登录 / 切换账号」后可重新登录。'
       },
       {
-        title: '凭据仅存 Windows 本机',
-        detail: '保存账号走系统 DPAPI 加密存储，不上传任何第三方服务器，也不绕过验证码。'
+        title: '官方网页或扫码登录',
+        detail: '账号密码只在学习通官方页面输入。StudyNext 在隔离分区保留登录会话，不保存密码。'
       },
       {
         title: '暂不登录也能离线使用',

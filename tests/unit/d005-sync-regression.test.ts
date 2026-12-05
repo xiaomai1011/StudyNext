@@ -326,7 +326,6 @@ describe('D-005 同步生命周期回归', () => {
     const controller = new SyncController({
       api: {
         check: async () => authStatus(),
-        autoLogin: async () => ({ ok: true, message: 'ok' }),
         sync: async () => authStatus(),
         retryCourse: async () => authStatus(),
         cancel: async () => authStatus()
@@ -361,7 +360,6 @@ describe('D-005 同步生命周期回归', () => {
     const controller = new SyncController({
       api: {
         check: async () => authStatus(),
-        autoLogin: async () => ({ ok: true, message: 'ok' }),
         sync: async () => authStatus(),
         retryCourse: async () => authStatus(),
         cancel: async () => authStatus()
@@ -379,6 +377,41 @@ describe('D-005 同步生命周期回归', () => {
     expect(result.outcome).toBe('partial')
     expect(result.toastKind).toBe('info')
     expect(result.message).toContain('部分数据读取失败')
+  })
+
+  it('自动同步在会话过期时刷新登录状态并等待用户重新登录', async () => {
+    const expired: ChaoxingSessionStatus = {
+      ...authStatus(),
+      authState: 'expired',
+      message: '学习通登录态已失效，请重新登录'
+    }
+    const sync = vi.fn()
+    const setChaoxingStatus = vi.fn()
+    const setAutoSyncError = vi.fn()
+    const notify = vi.fn()
+    const controller = new SyncController({
+      api: {
+        check: async () => expired,
+        sync,
+        retryCourse: vi.fn(),
+        cancel: vi.fn()
+      },
+      getData: () => null,
+      setChaoxingStatus,
+      refreshBootstrap: vi.fn(),
+      setAutoSyncError,
+      notify,
+      errorMessage: String,
+      canRunAutoSync: () => true,
+      getRecentOpenedTask: () => null
+    })
+
+    await expect(controller.runAutoSync('interval')).resolves.toBe(false)
+    expect(setChaoxingStatus).toHaveBeenCalledExactlyOnceWith(expired)
+    expect(setAutoSyncError).toHaveBeenCalledExactlyOnceWith(null)
+    expect(sync).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+    expect(controller.isBusy()).toBe(false)
   })
 
   it('R05: 缓存结果只属于本次响应，不污染可持久化状态', async () => {

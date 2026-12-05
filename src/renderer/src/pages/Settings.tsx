@@ -6,13 +6,12 @@ import {
   Database,
   Download,
   ExternalLink,
-  Eye,
-  EyeOff,
   FolderOpen,
   Import,
-  KeyRound,
   Laptop,
   LockKeyhole,
+  LogIn,
+  LogOut,
   Minus,
   Moon,
   Plus,
@@ -28,9 +27,8 @@ import {
 import type {
   AppInfo,
   AppSettings,
-  AppUpdateCheckResult,
+  AppUpdateState,
   BootstrapData,
-  ChaoxingCredentialStatus,
   ChaoxingSessionStatus,
   ImportResult,
   PersonalBackupImportResult,
@@ -55,8 +53,8 @@ import {
   type ScheduleAdjustmentKind,
   type ScheduleWeekday
 } from '@shared/schedule-rules'
+import { UpdateDownloadProgress } from '../components/AppUpdateBanner'
 import type { ToastKind } from '../components/ToastStack'
-import { ConfirmDialog } from '../components/ConfirmDialog'
 import { errorMessage, formatOptionalDateTime } from '../lib/format'
 import { PageHeader } from '../ui/primitives'
 import { SETTINGS_SECTION_IDS, type SettingsSectionId } from '@shared/settings-scroll-spy'
@@ -70,12 +68,21 @@ interface SettingsProps {
   chaoxing: ChaoxingSessionStatus
   appInfo: AppInfo
   reminderRuntime: BootstrapData['reminderRuntime']
+  updateState: AppUpdateState | null
+  onCheckUpdate: () => void
+  onDownloadUpdate: () => void
+  onCancelUpdateDownload: () => void
+  onInstallUpdate: () => void
+  onOpenUpdateRelease: () => void
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>
   onSyncRun: () => Promise<SyncRunResult>
   onChaoxingCheck: () => Promise<ChaoxingSessionStatus>
   onChaoxingSync: (force?: boolean) => Promise<ManualSyncResult>
   onCancelSync?: () => Promise<boolean>
-  onSessionCleared?: () => Promise<void> | void
+  accountBusy: boolean
+  onConnectChaoxing: () => void
+  onLogout: () => void
+  onOpenChaoxingHome: () => void
   onImported: () => Promise<void>
   onOpenQuickStart?: (() => void) | undefined
   notify: (kind: ToastKind, message: string) => void
@@ -157,12 +164,21 @@ export function Settings({
   chaoxing,
   appInfo,
   reminderRuntime,
+  updateState,
+  onCheckUpdate,
+  onDownloadUpdate,
+  onCancelUpdateDownload,
+  onInstallUpdate,
+  onOpenUpdateRelease,
   onUpdateSettings,
   onSyncRun,
   onChaoxingCheck,
   onChaoxingSync,
   onCancelSync,
-  onSessionCleared,
+  accountBusy,
+  onConnectChaoxing,
+  onLogout,
+  onOpenChaoxingHome,
   onImported,
   onOpenQuickStart,
   notify
@@ -172,7 +188,6 @@ export function Settings({
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [snapshotImporting, setSnapshotImporting] = useState(false)
   const [snapshotResult, setSnapshotResult] = useState<SnapshotImportResult | null>(null)
-  const [confirm, setConfirm] = useState<'clear' | null>(null)
   const [busy, setBusy] = useState(false)
   const [syncingChaoxing, setSyncingChaoxing] = useState(false)
   const [syncProgress, setSyncProgress] = useState<SyncProgressEvent | null>(null)
@@ -180,19 +195,20 @@ export function Settings({
   const [systemReminderBusy, setSystemReminderBusy] = useState(false)
   const [ssoDomainsText, setSsoDomainsText] = useState(settings.trustedSsoDomains.join('\n'))
   const [ssoSaving, setSsoSaving] = useState(false)
-  const [credential, setCredential] = useState<ChaoxingCredentialStatus | null>(null)
-  const [credentialUser, setCredentialUser] = useState('')
-  const [credentialPassword, setCredentialPassword] = useState('')
-  const [credentialBusy, setCredentialBusy] = useState(false)
-  const [showCredentialPassword, setShowCredentialPassword] = useState(false)
   const [exportingDiagnostics, setExportingDiagnostics] = useState(false)
   const [backupExporting, setBackupExporting] = useState(false)
   const [backupImporting, setBackupImporting] = useState(false)
   const [backupImportResult, setBackupImportResult] = useState<PersonalBackupImportResult | null>(
     null
   )
-  const [updateChecking, setUpdateChecking] = useState(false)
-  const [updateResult, setUpdateResult] = useState<AppUpdateCheckResult | null>(null)
+  const updateStage = updateState?.stage ?? 'idle'
+  const updateTransferring = updateStage === 'downloading' || updateStage === 'verifying'
+  const updateBusy =
+    updateStage === 'checking' || updateTransferring || updateStage === 'installing'
+  const showReleaseLink = Boolean(
+    updateState?.releaseUrl && ['available', 'downloaded', 'error'].includes(updateStage)
+  )
+  const manualDownload = updateStage === 'available' && !updateState?.canAutoInstall
   const [adjustmentDate, setAdjustmentDate] = useState('')
   const [adjustmentKind, setAdjustmentKind] = useState<ScheduleAdjustmentKind>('holiday')
   const [adjustmentWeekday, setAdjustmentWeekday] = useState<ScheduleWeekday>(1)
@@ -220,10 +236,6 @@ export function Settings({
     return () => observer.disconnect()
   }, [activeId])
 
-  const initialAuthStateRef = useRef(chaoxing.authState)
-  const onChaoxingCheckRef = useRef(onChaoxingCheck)
-  onChaoxingCheckRef.current = onChaoxingCheck
-
   useEffect(() => {
     let alive = true
     void window.studynext.portal
@@ -232,16 +244,6 @@ export function Settings({
         if (alive) setSecurity(next)
       })
       .catch(() => undefined)
-    void window.studynext.chaoxing
-      .credentialsStatus()
-      .then((status) => {
-        if (alive) setCredential(status)
-      })
-      .catch(() => undefined)
-    if (initialAuthStateRef.current === 'unknown') {
-      // Opening Settings after a fresh login should not require an extra click.
-      void onChaoxingCheckRef.current()
-    }
     return () => {
       alive = false
     }
@@ -350,25 +352,6 @@ export function Settings({
     }
   }
 
-  const handleCheckUpdate = async (): Promise<void> => {
-    setUpdateChecking(true)
-    try {
-      const result = await window.studynext.app.checkUpdate()
-      setUpdateResult(result)
-      if (result.status === 'update_available') {
-        notify('info', result.message)
-      } else if (result.status === 'error') {
-        notify('error', result.message)
-      } else {
-        notify('success', result.message)
-      }
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setUpdateChecking(false)
-    }
-  }
-
   const addScheduleAdjustment = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     const label = adjustmentLabel.trim()
@@ -461,20 +444,6 @@ export function Settings({
     }
   }
 
-  const clearSession = async (): Promise<void> => {
-    setBusy(true)
-    try {
-      await window.studynext.portal.clearSession()
-      await onSessionCleared?.()
-      notify('success', '学习通隔离会话中的 Cookie 与缓存已清除')
-      setConfirm(null)
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setBusy(false)
-    }
-  }
-
   const runSync = async (): Promise<void> => {
     setBusy(true)
     setSyncingChaoxing(true)
@@ -547,88 +516,6 @@ export function Settings({
       notify('success', `资料下载目录已更新：${directory}`)
     } catch (error) {
       notify('error', errorMessage(error))
-    }
-  }
-
-  const saveCredentials = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
-    if (!credentialUser.trim() || !credentialPassword) return
-    setCredentialBusy(true)
-    try {
-      const status = await window.studynext.chaoxing.saveCredentials({
-        username: credentialUser.trim(),
-        password: credentialPassword
-      })
-      setCredential(status)
-      setCredentialPassword('')
-      notify(
-        'success',
-        chaoxing.authState === 'authenticated'
-          ? '账号已加密保存在本机，可用于自动登录和填充。'
-          : '账号已加密保存。请点击顶部「登录学习通」完成官方登录，随后即可同步。'
-      )
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setCredentialBusy(false)
-    }
-  }
-
-  const clearCredentials = async (): Promise<void> => {
-    setCredentialBusy(true)
-    try {
-      const status = await window.studynext.chaoxing.clearCredentials()
-      setCredential(status)
-      setCredentialUser('')
-      setCredentialPassword('')
-      notify('success', '已清除本机保存的学习通账号。')
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setCredentialBusy(false)
-    }
-  }
-
-  const fillCredentials = async (): Promise<void> => {
-    setCredentialBusy(true)
-    try {
-      const filled = await window.studynext.chaoxing.fillCredentials()
-      if (filled) {
-        notify('success', '已填充官方登录页，请核对后手动点击登录。')
-      } else {
-        notify('info', '当前不在学习通登录页，或本机尚未保存账号。')
-      }
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setCredentialBusy(false)
-    }
-  }
-
-  const activateCredentialAccount = async (id: string): Promise<void> => {
-    if (credentialBusy || id === credential?.activeAccountId) return
-    setCredentialBusy(true)
-    try {
-      const status = await window.studynext.chaoxing.switchAccount(id)
-      setCredential(status)
-      notify('info', '正在切换到目标学习通账号，应用即将重启以载入独立工作区…')
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setCredentialBusy(false)
-    }
-  }
-
-  const removeCredentialAccount = async (id: string): Promise<void> => {
-    setCredentialBusy(true)
-    try {
-      const status = await window.studynext.chaoxing.removeAccount(id)
-      setCredential(status)
-      notify('success', '已从本机删除该学习通账号。')
-    } catch (error) {
-      notify('error', errorMessage(error))
-    } finally {
-      setCredentialBusy(false)
     }
   }
 
@@ -1149,7 +1036,10 @@ export function Settings({
           >
             <div className="settings-section-head">
               <h2 id="settings-portal-title">学习通与同步</h2>
-              <p>官方页面在隔离视图中运行；登录后可在本页检查状态并手动同步课程与作业。</p>
+              <p>
+                使用学习通官方网页或扫码登录。StudyNext 保留隔离的 Web
+                Session，不在本地保存登录密码。课程、任务和设置按学习通 UID 隔离。
+              </p>
             </div>
             <div className="settings-rows">
               <div className="chaoxing-card">
@@ -1157,7 +1047,7 @@ export function Settings({
                   <div>
                     <div className="setting-label">学习通连接</div>
                     <div className="setting-desc">
-                      连接方式：Web Session（用户本人在 Portal 登录，应用只读同步） · 传输：
+                      Web Session 只读同步 · 传输：
                       {chaoxing.transport === 'none'
                         ? '未建立'
                         : chaoxing.transport === 'session_fetch'
@@ -1223,11 +1113,30 @@ export function Settings({
                   {chaoxing.detail ? ` ${chaoxing.detail}` : ''}
                 </div>
                 <div className="chaoxing-actions">
+                  {chaoxing.authState === 'authenticated' ? (
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={onLogout}
+                      disabled={accountBusy}
+                    >
+                      <LogOut size={13} /> 退出登录 / 切换账号
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      onClick={onConnectChaoxing}
+                      disabled={accountBusy}
+                    >
+                      <LogIn size={13} /> 登录学习通
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn small"
                     onClick={() => void checkChaoxing()}
-                    disabled={busy}
+                    disabled={busy || accountBusy}
                   >
                     <ShieldCheck size={13} /> 检查登录状态
                   </button>
@@ -1235,9 +1144,17 @@ export function Settings({
                     type="button"
                     className="btn small"
                     onClick={() => void syncChaoxing()}
-                    disabled={busy || chaoxing.authState !== 'authenticated'}
+                    disabled={busy || accountBusy || chaoxing.authState !== 'authenticated'}
                   >
                     <RefreshCw size={13} /> 仅同步学习通
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={onOpenChaoxingHome}
+                    disabled={accountBusy}
+                  >
+                    <ExternalLink size={13} /> 打开学习通官方页面
                   </button>
                   {syncingChaoxing ? (
                     <button
@@ -1309,125 +1226,6 @@ export function Settings({
                       </button>
                     ) : null}
                   </div>
-                </div>
-                <div className="chaoxing-credentials">
-                  <div className="chaoxing-credentials-head">
-                    <div>
-                      <div className="setting-label">记住账号密码</div>
-                      <div className="setting-desc">
-                        保存账号密码为可选项。通过学习通官方网页或扫码登录后，即可同步并使用全部功能。保存的账号密码由
-                        Windows DPAPI 加密，仅用于自动登录和填充，可保存多个账号。
-                      </div>
-                    </div>
-                    {credential && credential.accounts.length > 0 ? (
-                      <span className="chaoxing-badge">{credential.accounts.length} 个账号</span>
-                    ) : null}
-                  </div>
-                  {credential && credential.accounts.length > 0 ? (
-                    <div className="chaoxing-account-list">
-                      {credential.accounts.map((account) => (
-                        <div
-                          className={
-                            account.id === credential.activeAccountId
-                              ? 'chaoxing-account-row active'
-                              : 'chaoxing-account-row'
-                          }
-                          key={account.id}
-                        >
-                          <div className="chaoxing-account-info">
-                            <strong>{account.displayName || account.username}</strong>
-                            <span>{account.username}</span>
-                            {account.school ? <small>{account.school}</small> : null}
-                          </div>
-                          <div className="chaoxing-account-actions">
-                            {account.id === credential.activeAccountId ? (
-                              <span className="chaoxing-badge">当前</span>
-                            ) : (
-                              <button
-                                type="button"
-                                className="btn small"
-                                onClick={() => void activateCredentialAccount(account.id)}
-                                disabled={credentialBusy}
-                              >
-                                使用
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="btn small danger-link"
-                              onClick={() => void removeCredentialAccount(account.id)}
-                              disabled={credentialBusy}
-                            >
-                              删除
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-                  <form
-                    className="chaoxing-credential-form"
-                    onSubmit={(event) => void saveCredentials(event)}
-                  >
-                    <input
-                      type="text"
-                      value={credentialUser}
-                      onChange={(event) => setCredentialUser(event.target.value)}
-                      placeholder="学习通账号（手机号或邮箱）"
-                      autoComplete="username"
-                      disabled={credentialBusy}
-                    />
-                    <div className="password-field">
-                      <input
-                        type={showCredentialPassword ? 'text' : 'password'}
-                        value={credentialPassword}
-                        onChange={(event) => setCredentialPassword(event.target.value)}
-                        placeholder="密码"
-                        autoComplete="current-password"
-                        disabled={credentialBusy}
-                      />
-                      <button
-                        type="button"
-                        className="password-toggle"
-                        onClick={() => setShowCredentialPassword((visible) => !visible)}
-                        aria-label={showCredentialPassword ? '隐藏密码' : '显示密码'}
-                        title={showCredentialPassword ? '隐藏密码' : '显示密码'}
-                        disabled={credentialBusy}
-                      >
-                        {showCredentialPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                      </button>
-                    </div>
-                    <button
-                      type="submit"
-                      className="btn small"
-                      disabled={credentialBusy || !credentialUser.trim() || !credentialPassword}
-                    >
-                      <Save size={13} /> {credential?.accounts.length ? '添加账号' : '保存'}
-                    </button>
-                  </form>
-                  {credential && credential.accounts.length > 0 ? (
-                    <div className="chaoxing-actions">
-                      <button
-                        type="button"
-                        className="btn small"
-                        onClick={() => void fillCredentials()}
-                        disabled={credentialBusy}
-                      >
-                        <KeyRound size={13} /> 填充当前登录页
-                      </button>
-                      <button
-                        type="button"
-                        className="btn small danger-link"
-                        onClick={() => void clearCredentials()}
-                        disabled={credentialBusy}
-                      >
-                        <Trash2 size={13} /> 清除全部账号
-                      </button>
-                    </div>
-                  ) : null}
-                  {credential && !credential.encryptionAvailable ? (
-                    <div className="setting-desc">当前系统未提供 DPAPI 加密，账号不会被保存。</div>
-                  ) : null}
                 </div>
               </div>
 
@@ -1530,13 +1328,6 @@ export function Settings({
                   </div>
                 </div>
                 <div style={{ marginTop: 10, display: 'flex', gap: 6 }}>
-                  <button
-                    type="button"
-                    className="btn small danger-link"
-                    onClick={() => setConfirm('clear')}
-                  >
-                    <Trash2 size={13} /> 清除登录会话
-                  </button>
                   <button
                     type="button"
                     className="btn small"
@@ -1819,66 +1610,93 @@ export function Settings({
                 </button>
               </div>
               <div className="setting-row setting-row-stack">
-                <div className="setting-copy">
-                  <div className="setting-label">版本更新检查</div>
-                  <div className="setting-desc">
-                    手动向 GitHub Releases 查询最新公开版本（当前 v{appInfo.version}
-                    ），仅只读检测，不会在后台自动下载或安装。
+                <div className="app-update-heading">
+                  <div className="setting-copy">
+                    <div className="setting-label">版本更新检查</div>
+                    <div className="setting-desc">
+                      当前版本 v{appInfo.version}
+                      {updateStage === 'idle' && !updateState?.checkedAt ? ' · 尚未检查更新' : ''}
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    className="app-update-preference"
+                    aria-checked={settings.autoCheckUpdates}
+                    disabled={appInfo.workspace.mode === 'readonly'}
+                    onClick={() => void update({ autoCheckUpdates: !settings.autoCheckUpdates })}
+                  >
+                    启动时自动检查更新
+                    <span
+                      className={settings.autoCheckUpdates ? 'switch on' : 'switch'}
+                      aria-hidden="true"
+                    />
+                  </button>
                 </div>
-                <div
-                  className="setting-actions"
-                  style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
-                >
+                <div className="setting-actions app-update-actions">
                   <button
                     type="button"
                     className="btn small"
-                    disabled={updateChecking}
-                    onClick={() => void handleCheckUpdate()}
+                    disabled={updateBusy}
+                    onClick={onCheckUpdate}
                   >
-                    <RefreshCw size={13} className={updateChecking ? 'spin' : undefined} />
-                    {updateChecking ? '正在检查…' : '检查新版本'}
+                    <RefreshCw
+                      size={13}
+                      className={updateStage === 'checking' ? 'spin' : undefined}
+                    />{' '}
+                    检查新版本
                   </button>
-                  {updateResult?.status === 'update_available' && updateResult.releaseUrl ? (
+                  {updateStage === 'available' && updateState?.canAutoInstall && (
+                    <button type="button" className="btn small primary" onClick={onDownloadUpdate}>
+                      <Download size={13} /> 下载更新
+                    </button>
+                  )}
+                  {updateTransferring && (
                     <button
                       type="button"
-                      className="btn small primary"
-                      onClick={() => {
-                        if (!updateResult.releaseUrl) return
-                        void window.studynext.app
-                          .openExternal(updateResult.releaseUrl)
-                          .catch((error: unknown) => notify('error', errorMessage(error)))
-                      }}
+                      className="btn small ghost"
+                      onClick={onCancelUpdateDownload}
                     >
-                      <ExternalLink size={13} /> 前往下载页
+                      取消下载
                     </button>
-                  ) : null}
+                  )}
+                  {updateStage === 'downloaded' && (
+                    <button type="button" className="btn small primary" onClick={onInstallUpdate}>
+                      立即重启并更新
+                    </button>
+                  )}
+                  {showReleaseLink && (
+                    <button
+                      type="button"
+                      className={`btn small ${manualDownload ? 'primary' : 'ghost'}`}
+                      onClick={onOpenUpdateRelease}
+                    >
+                      <ExternalLink size={13} />{' '}
+                      {manualDownload ? '前往下载页' : '前往 GitHub Releases'}
+                    </button>
+                  )}
                 </div>
-                {updateResult ? (
+                {updateState && (updateStage !== 'idle' || updateState.checkedAt) && (
                   <div
-                    className={`import-result settings-inline-banner ${
-                      updateResult.status === 'error'
-                        ? 'failure'
-                        : updateResult.status === 'up_to_date' ||
-                            updateResult.status === 'update_available'
-                          ? 'success'
-                          : ''
-                    }`}
+                    className={`import-result settings-inline-banner ${updateStage === 'error' ? 'failure' : ''}`}
                     role="status"
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {updateResult.status === 'up_to_date' ? (
+                    <div className="app-update-status">
+                      {(updateStage === 'up_to_date' || updateStage === 'downloaded') && (
                         <CheckCircle2 size={13} aria-hidden="true" />
-                      ) : null}
-                      <span>{updateResult.message}</span>
+                      )}
+                      <span>{updateState.message}</span>
                     </div>
-                    {updateResult.notesPreview ? (
-                      <div className="settings-inline-note" style={{ marginTop: 4 }}>
-                        更新摘要：{updateResult.notesPreview}
+                    {updateStage === 'downloading' && (
+                      <UpdateDownloadProgress state={updateState} />
+                    )}
+                    {updateState.notesPreview && (
+                      <div className="settings-inline-note">
+                        更新摘要：{updateState.notesPreview}
                       </div>
-                    ) : null}
+                    )}
                   </div>
-                ) : null}
+                )}
               </div>
               <div className="setting-row">
                 <div className="setting-copy">
@@ -1894,19 +1712,6 @@ export function Settings({
           </section>
         </div>
       </div>
-
-      {confirm === 'clear' ? (
-        <ConfirmDialog
-          title="清除学习通隔离会话？"
-          message="将清除内置浏览器视图中的 Cookie、LocalStorage 与缓存。下次打开官方页面时需要重新登录。"
-          warning="本地任务、课程、设置与应用数据库不会被删除。"
-          confirmLabel="清除会话"
-          danger
-          busy={busy}
-          onCancel={() => setConfirm(null)}
-          onConfirm={() => void clearSession()}
-        />
-      ) : null}
     </div>
   )
 }

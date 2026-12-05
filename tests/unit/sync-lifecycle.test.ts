@@ -222,7 +222,6 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
     const controller = new SyncController({
       api: {
         check: () => service.check(),
-        autoLogin: async () => ({ ok: true, message: 'ok' }),
         sync: (force) => service.sync(force),
         retryCourse: (courseId) => service.retryCourse(courseId),
         cancel: async () => service.cancel()
@@ -385,7 +384,6 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
     const controller = new SyncController({
       api: {
         check: () => service.check(),
-        autoLogin: async () => ({ ok: true, message: 'ok' }),
         sync: (force) => service.sync(force),
         retryCourse: (courseId) => service.retryCourse(courseId),
         cancel: async () => service.cancel()
@@ -572,7 +570,6 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
     const autoController = new SyncController({
       api: {
         check: () => checkGate.promise,
-        autoLogin: async () => ({ ok: true, message: 'ok' }),
         sync: syncSpy,
         retryCourse: async () => secondStatus,
         cancel: async () => service.cancel()
@@ -642,7 +639,6 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
     const lateController = new SyncController({
       api: {
         check: () => lateService.check(),
-        autoLogin: async () => ({ ok: true, message: 'ok' }),
         sync: (force) => lateService.sync(force),
         retryCourse: (id) => lateService.retryCourse(id),
         cancel: async () => lateService.cancel()
@@ -716,7 +712,6 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
     const controller = new SyncController({
       api: {
         check: () => service.check(),
-        autoLogin: async () => ({ ok: true, message: 'ok' }),
         sync: (force) => service.sync(force),
         retryCourse: (id) => service.retryCourse(id),
         cancel: async () => service.cancel()
@@ -819,7 +814,6 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
     const controller = new SyncController({
       api: {
         check: () => service.check(),
-        autoLogin: async () => ({ ok: true, message: 'ok' }),
         sync: (force) => service.sync(force),
         retryCourse: (id) => service.retryCourse(id),
         cancel: async () => service.cancel()
@@ -961,7 +955,6 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
     const controller = new SyncController({
       api: {
         check: () => service.check(),
-        autoLogin: async () => ({ ok: true, message: 'ok' }),
         sync: (force) => service.sync(force),
         retryCourse: (id) => service.retryCourse(id),
         cancel: async () => service.cancel()
@@ -1077,7 +1070,6 @@ describe('N-003-R 同步身份、互斥、取消与单课结果回归', () => {
     const controller = new SyncController({
       api: {
         check: () => checkGate.promise,
-        autoLogin: async () => ({ ok: true, message: 'ok' }),
         sync: syncSpy,
         retryCourse: async () => authStatus,
         cancel: cancelSpy

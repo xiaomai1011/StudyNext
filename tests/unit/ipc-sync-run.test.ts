@@ -61,7 +61,6 @@ function install(
       | 'retry_course'
       | 'submit_verify'
       | 'auth_check'
-      | 'auto_login'
       | null
     lastOperationState?:
       | 'success'
@@ -95,29 +94,64 @@ function install(
     getStatus: vi.fn(() => checkResult)
   }
 
+  const appUpdater = {
+    getState: vi.fn(),
+    checkForUpdates: vi.fn(),
+    checkForRelease: vi.fn(),
+    downloadUpdate: vi.fn(),
+    cancelDownload: vi.fn(),
+    installUpdateAndRestart: vi.fn()
+  }
   handlers.clear()
   registerIpc({
     store,
     scheduler: { refresh: vi.fn() },
     sync,
     chaoxing,
-    credentials: {},
     workspaces: {},
     portal: {},
     getWindow: () => ({ isDestroyed: () => false, webContents: { id: 1 } }),
     appInfo: {},
+    appUpdater,
     notices: [],
     isSwitchingAccount: () => false,
-    requestAccountSwitch: vi.fn(),
-    requestRestartToSafeWorkspace: vi.fn(),
-    requestRestartForAccount: vi.fn(),
+    isInstallingUpdate: () => false,
+    requestLogoutToSafeWorkspace: vi.fn(),
+    requestRestartForVerifiedAccount: vi.fn(),
     onSettingsChanged: vi.fn(),
     onTestNotification: vi.fn(),
     onDemoReset: vi.fn()
   } as never)
 
-  return { getCurrent: () => sync.getStatus(), sync }
+  return { getCurrent: () => sync.getStatus(), sync, appUpdater }
 }
+
+describe('app update IPC', () => {
+  it.each([
+    [IPC.appUpdateState, 'getState'],
+    [IPC.appUpdateCheck, 'checkForUpdates'],
+    [IPC.appCheckUpdate, 'checkForRelease'],
+    [IPC.appUpdateDownload, 'downloadUpdate'],
+    [IPC.appUpdateCancel, 'cancelDownload'],
+    [IPC.appUpdateInstall, 'installUpdateAndRestart']
+  ] as const)('validates sender and accepts no arguments for %s', async (channel, action) => {
+    const { appUpdater } = install(null, {
+      authState: 'logged_out',
+      message: '',
+      lastSyncAt: null,
+      lastCompleteSyncAt: null
+    })
+    const handler = handlers.get(channel)
+    if (!handler) throw new Error(`Missing ${channel}`)
+    await expect(handler({ sender: { id: 2 } })).rejects.toThrow('请求来源无效')
+    await expect(handler({ sender: { id: 1 } }, { path: 'untrusted.exe' })).rejects.toThrow()
+    expect(appUpdater[action]).not.toHaveBeenCalled()
+    const result = { channel }
+    appUpdater[action].mockReturnValue(result)
+    await expect(handler({ sender: { id: 1 } })).resolves.toEqual(result)
+    expect(appUpdater[action]).toHaveBeenCalledExactlyOnceWith()
+  })
+})
 
 async function runSync() {
   const handler = handlers.get(IPC.syncRun)
@@ -219,24 +253,20 @@ describe('IPC syncRun 未认证分支', () => {
     expect(getCurrent().lastSuccessAt).toBe(T1)
   })
 
-  it('blocks automatic login after the user explicitly cleared the session', async () => {
+  it('主动退出后同步要求重新登录官方页面', async () => {
     install(T1, {
       authState: 'logged_out',
       message: '已清除学习通会话，请重新登录',
       lastSyncAt: T2,
       lastCompleteSyncAt: T1,
+      lastRunStage: 'auth',
       userDisconnected: true
     })
-    const handler = handlers.get(IPC.chaoxingAutoLogin)
-    if (!handler) throw new Error('autoLogin handler not registered')
-    const result = (await handler({ sender: { id: 1 } }, undefined, undefined, true)) as {
-      ok: boolean
-      needsManual: boolean
-      message: string
-    }
-    expect(result.ok).toBe(false)
-    expect(result.needsManual).toBe(true)
-    expect(result.message).toContain('主动断开')
+    await expect(runSync()).resolves.toMatchObject({
+      state: 'not_configured',
+      message: '已清除学习通会话，请重新登录',
+      lastSuccessAt: T1
+    })
   })
 
   it('完整同步历史 + 本次 cached 仍使用本次缓存提示', async () => {

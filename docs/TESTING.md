@@ -35,6 +35,7 @@ npm run clean:tmp
 - Playwright 必须传 `--no-sandbox --disable-gpu --user-data-dir=<工作区内可写目录>`，并设置 `STUDYNEXT_DATA_DIR` 到同一目录，避免系统临时目录的 Chromium 锁权限问题。
 - 截图类 E2E 应等待 `page-in` 动画（≥300ms）结束后再拍，否则会出现过渡帧。
 - 测试数据使用临时工作区，不触碰真实 `%APPDATA%\StudyNext` / `%LOCALAPPDATA%\StudyNext`。
+- 验证 Web 登录与退出流程时，先构建再运行 `npx playwright test tests/e2e/account-workspace.spec.ts tests/e2e/account-restart.spec.ts tests/e2e/chaoxing-ui.spec.ts`。
 
 ## 3. 单元测试范围（`tests/unit/`）
 
@@ -42,9 +43,9 @@ npm run clean:tmp
 
 - 领域与任务：`domain`、`task-state`、`task-workflow`、`task-activation`、`task-protection`、`dashboard-tasks`、`dashboard-empty`、`today-schedule`、`week-timetable`、`semesters`、`schedule-rules`、`ics-export`、`diagnostics`。
 - 课程与学习：`course-context`、`course-workflow`、`study-progress`、`study-search`、`markdown`、`notes`、`materials`、`materials-folder`、`materials-objectid`、`batch-download`、`material-local-files`、`material-download-source`、`attachment-download`、`download-state`、`download-error`、`download-recovery`、`pdf-preview`（`isAllowedPdfPreviewUrl` 白名单与 `hasPdfMagicHeader` 魔数校验）。
-- 本地数据与发布：`personal-backup`（`studynext-backup-v1` 导出/导入 schema 与非破坏合并校验）、`update-check`（语义化版本比较、GitHub Release 响应解析与发布页 URL 白名单）。
+- 本地数据与发布：`personal-backup` 覆盖 `studynext-backup-v1` 合并和旧备份的自动检查默认值。`update-check` 覆盖版本比较、发布资产解析、逐跳 URL 白名单和 SHA-256 来源优先级。`app-updater` 使用临时目录及模拟下载和安装进程验证进度、取消、损坏文件拒绝、缓存复用、安装前复验与启动清理。
 - 同步与快照：`sync`、`sync-service`、`sync-status`、`sync-feedback`、`sync-lifecycle`、`d005-sync-regression`、`d006-sync-operation`、`d006-transaction`、`d006-portal-guard`、`snapshot`、`import`。
-- 学习通：`chaoxing`、`chaoxing-sync-perf`、`chaoxing-service-perf`、`chaoxing-cookie-api`、`chaoxing-stat2-score`、`chaoxing-activities`、`chaoxing-activity-client`、`chaoxing-activity-repository`、`chaoxing-activity-service`、`chaoxing-identity`、`chaoxing-transport-abort`、`homework-submission`、`credentials`、`portal-guards`、`portal-navigation`、`session-cookies`、`security`。
+- 学习通：`chaoxing`、`chaoxing-sync-perf`、`chaoxing-service-perf`、`chaoxing-cookie-api`、`chaoxing-stat2-score`、`chaoxing-activities`、`chaoxing-activity-client`、`chaoxing-activity-repository`、`chaoxing-activity-service`、`chaoxing-identity`、`chaoxing-transport-abort`、`homework-submission`、`portal-guards`、`portal-navigation`、`session-cookies`、`security`。
 - 提醒：`scheduler`、`notification-retry`、`stale-delivery-retry`、`headless-reminders`、`system-reminder`。
 - 存储与工作区：`storage`、`storage-migration-v05`、`workspaces`、`user-data`。
 - UI/其他：`settings-scroll-spy`、`command-search`、`modal-focus`（如存在对应单测）、`release-integrity`、`icon-assets`、`upload-events`、`ipc-sync-run`、`ipc-web-login`。
@@ -55,14 +56,14 @@ npm run clean:tmp
 
 现有主要规格：
 
-- `app.spec.ts`：应用启动、基础窗口与导航。
+- `app.spec.ts` 覆盖应用启动、窗口导航及更新检查贯通。使用 GitHub Release 夹具验证顶栏与设置状态联动、关闭提示、自动检查偏好和开发模式的手动下载入口。
 - `navigation.spec.ts`、`responsive.spec.ts`、`views.spec.ts`：三顶层标签、各页面渲染、响应式与截图。
 - `command-palette.spec.ts`：Ctrl+K 命令面板搜索与跳转。
 - `features.spec.ts`：任务/课程等基础功能。
 - `course-workflow.spec.ts`、`study-notes.spec.ts`、`task-workflow.spec.ts`、`materials-workflow.spec.ts`：课程空间、课程学习笔记与复习闭环、作业工作流、资料下载。
 - `today-schedule.spec.ts`：今日页、日程、视图切换。
-- `portal.spec.ts`、`chaoxing-ui.spec.ts`：Portal 隔离、登录态 UI、学习通页面入口。
-- `account-workspace.spec.ts`、`account-restart.spec.ts`、`legacy-readonly.spec.ts`：多账号工作区、重启、只读历史库。
+- `portal.spec.ts` 与 `chaoxing-ui.spec.ts` 覆盖 Portal 隔离、官方登录入口和设置页会话操作。
+- `account-workspace.spec.ts` 使用官方页夹具覆盖账号间的 Cookie 持久化、清理与 SQLite 任务隔离，也验证作业页跳转登录时保留当前账号工作区。`account-restart.spec.ts` 验证退出触发真实进程重启，`legacy-readonly.spec.ts` 验证只读历史库。
 - `task-activation.spec.ts`：`studynext://task/<id>` 深链激活。
 - `download-init-failure.spec.ts`、`checkpoint4d-download-fix.spec.ts`：下载失败与修复。
 - `checkpoint4a/4b/4c/4d/4e-*`：历史 checkpoint 回归（保留作回归覆盖，不新增同类过程报告）。
@@ -74,6 +75,19 @@ npm run clean:tmp
 E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-teardown.ts` 自动清理 `.tmp-*`；涉及真实学习通账号的流程必须手动执行并记录在 [STATUS.md](STATUS.md)。
 
 ## 5. 带日期的基线
+
+### 2026-12-05（应用内更新与作业重新登录）
+
+- `npm run typecheck`、`npm run lint`（0 警告）、`npm run format:check` 和 `npm run build` 均通过。
+- `npm test` 通过 79 个文件中的 1,005 项用例。下载、校验、缓存和重启前的保护使用模拟网络与安装进程验证。
+- `STUDYNEXT_TEST_BACKGROUND=1 npx playwright test tests/e2e/app.spec.ts tests/e2e/account-workspace.spec.ts tests/e2e/chaoxing-ui.spec.ts` 通过全部 7 项，包括更新状态联动与作业页会话过期时的重新登录。
+- `STUDYNEXT_TEST_BACKGROUND=1 npm run test:e2e` 通过全部 131 项，包含设置末节在有更新区块时的滚动定位回归。
+
+### 2026-12-05（个人工作台登录与退出）
+
+- `npm run typecheck`、`npm run lint`（0 警告）、`npm run format:check`、`npm run build` 均通过。
+- `npm test` 通过 78 个文件中的 970 项用例，覆盖实时 UID 校验、旧 UUID 兼容、作业暂存阻止退出及会话清理失败重试。
+- 静默后台 Electron E2E 全量通过 129 项。最终登录入口更新后，`account-workspace.spec.ts`、`account-restart.spec.ts` 和 `chaoxing-ui.spec.ts` 的 5 项用例复测通过。登录采用本地页面夹具，Cookie 清理、退出重启与任务隔离使用真实 Electron 进程验证。
 
 ### 2026-12-05（图标统一、无密码 Web 登录与会话持久化、新任务附件即时获取及真号冷启动复测）
 
@@ -167,7 +181,7 @@ E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-tear
 
 ## 6. 已知测试缺口
 
-- 真实 Windows 安装、覆盖升级、卸载、代码签名与自动更新。
+- 真实 Windows 安装、覆盖升级、卸载、代码签名及通过 NSIS 静默升级后自动启动。
 - Task Scheduler 真实定时触发、通知权限关闭、睡眠/唤醒、多用户/无 SID、SQLite 锁、并发无头检查。
 - 真实学习通账号的提交作业、成绩/批语回读、资料分页、复杂课表、会话过期与风控页面。
 - 真实 Portal 长期运行稳定性、网络切换、代理/证书异常。

@@ -378,6 +378,7 @@ html[data-theme='dark'] .studio-shell .studio-pill-nav .studio-pill-item.active 
   background: var(--ds-accent);
 }
 
+.app-update-banner,
 .studio-sync-progress-bar {
   display: flex;
   align-items: center;
@@ -389,6 +390,79 @@ html[data-theme='dark'] .studio-shell .studio-pill-nav .studio-pill-item.active 
   color: var(--ds-text);
   font-size: 12px;
   flex-shrink: 0;
+}
+
+.app-update-banner {
+  flex-wrap: wrap;
+}
+
+.app-update-banner-main,
+.app-update-actions,
+.app-update-status,
+.app-update-progress {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-update-banner-main > svg {
+  color: var(--ds-accent);
+  flex-shrink: 0;
+}
+
+.app-update-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.app-update-preference {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ds-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.app-update-preference:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.app-update-progress {
+  color: var(--ds-text-secondary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-update-progress progress {
+  width: 96px;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  accent-color: var(--ds-accent);
+}
+
+.app-update-progress progress::-webkit-progress-bar {
+  background: var(--ds-border-strong);
+}
+
+.app-update-progress progress::-webkit-progress-value {
+  background: var(--ds-accent);
+  border-radius: inherit;
+}
+
+.settings-inline-banner > .app-update-progress {
+  margin-top: 6px;
 }
 
 .studio-sync-progress-main {
@@ -587,12 +661,9 @@ html[data-theme='dark'] .studio-shell .studio-pill-nav .studio-pill-item.active 
   color: var(--ds-text);
 }
 
-.studio-popover-item em {
-  margin-left: auto;
-  font-style: normal;
-  font-size: 10.5px;
-  color: var(--ds-accent);
-  font-weight: 600;
+.studio-popover-item:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .studio-popover-divider {

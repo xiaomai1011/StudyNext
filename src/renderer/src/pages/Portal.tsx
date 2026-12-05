@@ -25,7 +25,7 @@ import type {
 } from '@shared/types'
 import type { ToastKind } from '../components/ToastStack'
 import { hasOpenModal } from '../components/modal-focus'
-import { errorMessage } from '../lib/format'
+import { errorMessage, formatBytes } from '../lib/format'
 
 interface PortalProps {
   entries: OfficialEntry[]
@@ -48,7 +48,7 @@ interface PortalProps {
   onDismissStagedBanner?: (() => void) | undefined
   onLaunchHandled: () => void
   onClose: () => void
-  onSessionCleared?: () => Promise<void> | void
+  onLogout: () => Promise<void>
   notify: (kind: ToastKind, message: string) => void
 }
 
@@ -73,14 +73,6 @@ const NAV_ACTION_LABEL: Record<string, string> = {
   popup: '弹窗'
 }
 
-function formatBytes(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '0 B'
-  if (value < 1024) return `${value} B`
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
-  if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`
-  return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`
-}
-
 export function Portal({
   entries,
   launchEntryId,
@@ -90,7 +82,7 @@ export function Portal({
   onDismissStagedBanner,
   onLaunchHandled,
   onClose,
-  onSessionCleared,
+  onLogout,
   notify
 }: PortalProps): JSX.Element {
   const [state, setState] = useState<PortalState>(EMPTY_STATE)
@@ -258,11 +250,10 @@ export function Portal({
     }
   }
 
-  const runAction = async (action: () => Promise<void>, success?: string): Promise<void> => {
+  const runAction = async (action: () => Promise<void>): Promise<void> => {
     setBusy(true)
     try {
       await action()
-      if (success) notify('success', success)
     } catch (error) {
       notify('error', errorMessage(error))
     } finally {
@@ -660,15 +651,10 @@ export function Portal({
                   <button
                     type="button"
                     className="btn small danger"
-                    onClick={() =>
-                      void runAction(async () => {
-                        await api.portal.clearSession()
-                        await onSessionCleared?.()
-                      }, '隔离会话已清除')
-                    }
+                    onClick={() => void runAction(onLogout)}
                     disabled={busy}
                   >
-                    确认清除会话
+                    确认退出登录
                   </button>
                   <button
                     type="button"
@@ -680,7 +666,7 @@ export function Portal({
                 </>
               ) : (
                 <button type="button" className="btn small" onClick={() => setConfirmClear(true)}>
-                  <Trash2 size={12} /> 清除会话 Cookie
+                  <Trash2 size={12} /> 退出登录 / 切换账号
                 </button>
               )}
               <button

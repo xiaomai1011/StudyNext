@@ -4,10 +4,11 @@ import type {
   PersonalBackupImportResult,
   PersonalBackupPayload
 } from './backup'
-import type { AppUpdateCheckResult } from './update-check'
+import type { AppUpdateCheckResult, AppUpdateState } from './update-check'
 
 export type {
   AppUpdateCheckResult,
+  AppUpdateState,
   PersonalBackupExportResult,
   PersonalBackupImportResult,
   PersonalBackupPayload,
@@ -43,7 +44,6 @@ export type SyncOperationKind =
   | 'retry_course'
   | 'submit_verify'
   | 'auth_check'
-  | 'auto_login'
 
 export type SyncOperationState =
   | 'success'
@@ -75,29 +75,9 @@ export type PlatformStatusKind =
   | 'done'
   | 'unknown'
 
-export interface ChaoxingSavedAccount {
-  id: string
-  username: string
-  displayName: string | null
-  school: string | null
-  /** 可靠绑定后的学习通平台 UID；null 表示尚未完成身份校验。 */
-  platformUid: string | null
-  lastUsedAt: string | null
-}
-
-export interface ChaoxingCredentialStatus {
-  saved: boolean
-  username: string | null
-  encryptionAvailable: boolean
-  accounts: ChaoxingSavedAccount[]
-  activeAccountId: string | null
-}
-
-export interface PortalAutoLoginResult {
-  ok: boolean
-  message: string
-  needsManual: boolean
-  workspaceRestarting?: boolean
+export interface ChaoxingLogoutResult {
+  workspaceRestarting: boolean
+  status: ChaoxingSessionStatus
 }
 
 export interface ChaoxingWebLoginResult {
@@ -431,6 +411,7 @@ export interface AppSettings {
   theme: ThemeMode
   closeToTray: boolean
   launchAtLogin: boolean
+  autoCheckUpdates: boolean
   notificationsEnabled: boolean
   defaultReminderOffsets: number[]
   calendarWeekStartsOn: 0 | 1
@@ -1068,21 +1049,7 @@ export interface StudyNextApi {
     onSyncProgress: (callback: (event: SyncProgressEvent) => void) => () => void
     onSyncDataUpdated: (callback: (event: SyncDataUpdatedEvent) => void) => () => void
     onAvatarUpdated: (callback: (event: ChaoxingAvatarUpdatedEvent) => void) => () => void
-    credentialsStatus: () => Promise<ChaoxingCredentialStatus>
-    saveCredentials: (input: {
-      username: string
-      password: string
-    }) => Promise<ChaoxingCredentialStatus>
-    clearCredentials: () => Promise<ChaoxingCredentialStatus>
-    fillCredentials: () => Promise<boolean>
-    autoLogin: (
-      accountId?: string,
-      operationId?: string,
-      automatic?: boolean
-    ) => Promise<PortalAutoLoginResult>
-    removeAccount: (id: string) => Promise<ChaoxingCredentialStatus>
-    activateAccount: (id: string) => Promise<ChaoxingCredentialStatus>
-    switchAccount: (id: string) => Promise<ChaoxingCredentialStatus>
+    logout: () => Promise<ChaoxingLogoutResult>
     courseScoreOverview: (courseId: string) => Promise<CourseScoreOverviewDto>
     pdfPreview: (objectId: string) => Promise<AnanasPdfPreviewDto | null>
   }
@@ -1096,7 +1063,6 @@ export interface StudyNextApi {
     forward: () => Promise<void>
     reload: () => Promise<void>
     openInitialInBrowser: () => Promise<void>
-    clearSession: () => Promise<void>
     clearNavigationLog: () => Promise<void>
     securityState: () => Promise<PortalSecurityState>
     setBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<void>
@@ -1153,5 +1119,13 @@ export interface StudyNextApi {
     openDataDirectory: () => Promise<void>
     openExternal: (url: string) => Promise<void>
     checkUpdate: () => Promise<AppUpdateCheckResult>
+    update: {
+      state: () => Promise<AppUpdateState>
+      check: () => Promise<AppUpdateState>
+      download: () => Promise<AppUpdateState>
+      cancel: () => Promise<AppUpdateState>
+      installAndRestart: () => Promise<{ ok: boolean; message: string }>
+      onState: (listener: (state: AppUpdateState) => void) => () => void
+    }
   }
 }

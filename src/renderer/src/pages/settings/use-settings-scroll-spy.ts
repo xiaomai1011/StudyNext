@@ -98,7 +98,9 @@ export function useSettingsScrollSpy({
       // Clamp to the actual scroll range so the last section's target compares
       // correctly with the browser's maximum scrollTop.
       const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight)
-      const top = Math.min(maxScrollTop, Math.max(0, targetTop + 2))
+      // The last navigation item reaches the end of Settings even when its section grows.
+      const top =
+        id === sectionIds.at(-1) ? maxScrollTop : Math.min(maxScrollTop, Math.max(0, targetTop + 2))
 
       setActive(id)
 
@@ -122,7 +124,7 @@ export function useSettingsScrollSpy({
 
       container.scrollTo({ top, behavior: 'smooth' })
     },
-    [finishProgrammatic, getActivationOffset, getContainer, setActive]
+    [finishProgrammatic, getActivationOffset, getContainer, sectionIds, setActive]
   )
 
   useEffect(() => {

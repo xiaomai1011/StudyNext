@@ -972,6 +972,7 @@ describe('ChaoxingSessionService 操作绑定的鉴权校验', () => {
     resettable.endSessionReset()
     resettable.resetForAccountSwitch()
     expect(resetSessionState).toHaveBeenCalledTimes(2)
+    resettable.endSessionReset()
 
     // 清理后即使再 check() 成功，也不能把旧账号的 UID 传给下一次同步。
     const pull = vi.fn(async (_signal?: AbortSignal, _options?: PullOptions) => emptyPull())
@@ -981,6 +982,7 @@ describe('ChaoxingSessionService 操作绑定的鉴权校验', () => {
     })
     await service.check()
     service.resetForAccountSwitch()
+    service.endSessionReset()
     await service.sync(false)
     expect(pull.mock.calls[0]?.[1]?.skipSessionCheck).toBe(false)
   })

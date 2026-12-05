@@ -20,6 +20,7 @@ export function getSettings(db: DatabaseSync): AppSettings {
       return DEFAULT_SETTINGS[key]
     }
   }
+  const autoCheckUpdates = read('autoCheckUpdates')
   const rawZoom = read('uiZoom')
   const uiZoom =
     typeof rawZoom === 'number' && Number.isFinite(rawZoom)
@@ -35,6 +36,8 @@ export function getSettings(db: DatabaseSync): AppSettings {
     theme: read('theme'),
     closeToTray: read('closeToTray'),
     launchAtLogin: read('launchAtLogin'),
+    autoCheckUpdates:
+      typeof autoCheckUpdates === 'boolean' ? autoCheckUpdates : DEFAULT_SETTINGS.autoCheckUpdates,
     notificationsEnabled: read('notificationsEnabled'),
     defaultReminderOffsets: read('defaultReminderOffsets'),
     calendarWeekStartsOn: read('calendarWeekStartsOn'),

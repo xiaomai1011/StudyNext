@@ -28,6 +28,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   closeToTray: true,
   launchAtLogin: false,
+  autoCheckUpdates: true,
   notificationsEnabled: true,
   defaultReminderOffsets: [4320, 1440, 180, 60],
   calendarWeekStartsOn: 1,
@@ -148,3 +149,5 @@ export const BUILTIN_ENTRIES = [
 export const ALLOWED_PORTAL_HOSTS = ['chaoxing.com', 'xuexitong.com'] as const
 
 export const PORTAL_PARTITION = 'persist:studynext-portal'
+export const CHAOXING_LOGIN_URL =
+  'https://passport2.chaoxing.com/login?fid=&newversion=true&refer=https%3A%2F%2Fi.chaoxing.com%2Fbase'

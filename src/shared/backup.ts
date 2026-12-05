@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { UI_ZOOM_MAX, UI_ZOOM_MIN } from './constants'
+import { DEFAULT_SETTINGS, UI_ZOOM_MAX, UI_ZOOM_MIN } from './constants'
 import { validateScheduleAdjustment } from './schedule-rules'
 import type {
   AppSettings,
@@ -52,6 +52,7 @@ export type PortableBackupSettings = Pick<
   | 'defaultReminderOffsets'
   | 'calendarWeekStartsOn'
   | 'catchUpMissedReminders'
+  | 'autoCheckUpdates'
   | 'autoRefreshMinutes'
   | 'uiZoom'
   | 'scheduleAdjustments'
@@ -166,6 +167,7 @@ const portableSettingsSchema = z
     defaultReminderOffsets: z.array(z.number().int().min(5).max(43_200)).max(12),
     calendarWeekStartsOn: z.union([z.literal(0), z.literal(1)]),
     catchUpMissedReminders: z.boolean(),
+    autoCheckUpdates: z.boolean().optional().default(DEFAULT_SETTINGS.autoCheckUpdates),
     autoRefreshMinutes: z.number().int().min(0).max(180),
     uiZoom: z.number().min(UI_ZOOM_MIN).max(UI_ZOOM_MAX),
     scheduleAdjustments: z.array(scheduleAdjustmentBackupSchema).max(200).optional()
@@ -219,6 +221,7 @@ export function parsePersonalBackupJson(rawText: string): PersonalBackupPayload 
       defaultReminderOffsets: data.settings.defaultReminderOffsets,
       calendarWeekStartsOn: data.settings.calendarWeekStartsOn,
       catchUpMissedReminders: data.settings.catchUpMissedReminders,
+      autoCheckUpdates: data.settings.autoCheckUpdates,
       autoRefreshMinutes: data.settings.autoRefreshMinutes,
       uiZoom: data.settings.uiZoom,
       ...(data.settings.scheduleAdjustments !== undefined

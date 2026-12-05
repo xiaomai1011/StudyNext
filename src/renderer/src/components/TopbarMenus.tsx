@@ -3,9 +3,8 @@ import {
   Compass,
   Download,
   ExternalLink,
-  Eye,
-  EyeOff,
   LogIn,
+  LogOut,
   Minus,
   Moon,
   Plus,
@@ -13,7 +12,7 @@ import {
   Sun,
   ZoomIn
 } from 'lucide-react'
-import type { ChaoxingCredentialStatus, ThemeMode } from '@shared/types'
+import type { ThemeMode } from '@shared/types'
 import { UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_PRESETS, UI_ZOOM_STEP } from '@shared/constants'
 
 export function SidebarAccountAvatar({
@@ -138,19 +137,10 @@ export interface TopbarAccountMenuProps {
   accountSchool: string
   accountId: string | null
   theme: ThemeMode
-  credentialStatus: ChaoxingCredentialStatus | null
   accountBusy: boolean
-  quickUsername: string
-  quickPassword: string
-  showQuickPassword: boolean
-  quickSaving: boolean
   onToggleOpen: () => void
-  onQuickUsernameChange: (value: string) => void
-  onQuickPasswordChange: (value: string) => void
-  onToggleShowQuickPassword: () => void
-  onSaveQuickAccount: () => void
-  onSwitchAccount: (accountId: string) => void
   onStartLogin: () => void
+  onLogout: () => void
   onOpenDownloads: () => void
   onOpenQuickStart?: (() => void) | undefined
   onToggleTheme: () => void
@@ -167,19 +157,10 @@ export function TopbarAccountMenu({
   accountSchool,
   accountId,
   theme,
-  credentialStatus,
   accountBusy,
-  quickUsername,
-  quickPassword,
-  showQuickPassword,
-  quickSaving,
   onToggleOpen,
-  onQuickUsernameChange,
-  onQuickPasswordChange,
-  onToggleShowQuickPassword,
-  onSaveQuickAccount,
-  onSwitchAccount,
   onStartLogin,
+  onLogout,
   onOpenDownloads,
   onOpenQuickStart,
   onToggleTheme,
@@ -191,102 +172,44 @@ export function TopbarAccountMenu({
         type="button"
         className="studio-account-btn"
         onClick={onToggleOpen}
-        aria-label={authenticated ? `学习通账号 ${accountName}` : '登录或管理账号'}
+        aria-label={authenticated ? `学习通账号 ${accountName}` : '学习通账号菜单'}
         aria-expanded={open}
       >
-        <SidebarAccountAvatar src={avatarUrl} name={displayName} />
+        <SidebarAccountAvatar
+          src={authenticated ? avatarUrl : null}
+          name={authenticated ? displayName : null}
+        />
         <span className="studio-account-label">{authenticated ? accountName : '未登录'}</span>
       </button>
 
       {open ? (
         <div className="studio-account-popover">
           <div className="studio-account-profile">
-            <SidebarAccountAvatar src={avatarUrl} name={displayName} />
+            <SidebarAccountAvatar
+              src={authenticated ? avatarUrl : null}
+              name={authenticated ? displayName : null}
+            />
             <div className="studio-account-profile-copy">
               <strong>{authenticated ? accountName : '未登录学习通'}</strong>
               <span>
                 {authenticated
-                  ? `${accountSchool}${accountId ? ` · ${accountId}` : ''}`
+                  ? [accountSchool, accountId].filter(Boolean).join(' · ')
                   : '登录后自动同步课程、作业与课件'}
               </span>
             </div>
           </div>
 
           <div className="studio-popover-actions">
-            {credentialStatus && credentialStatus.accounts.length > 0
-              ? credentialStatus.accounts.map((account) => {
-                  const isActive = account.id === credentialStatus.activeAccountId
-                  return (
-                    <button
-                      key={account.id}
-                      type="button"
-                      className="studio-popover-item"
-                      onClick={() => onSwitchAccount(account.id)}
-                      disabled={isActive || accountBusy}
-                      title={
-                        isActive
-                          ? '当前正在使用该账号'
-                          : `切换到账号 ${account.displayName || account.username}`
-                      }
-                    >
-                      <LogIn size={12} />
-                      <span>{account.displayName || account.username}</span>
-                      {isActive ? <em>当前</em> : null}
-                    </button>
-                  )
-                })
-              : null}
-          </div>
-
-          <form
-            className="sidebar-account-form"
-            onSubmit={(event) => {
-              event.preventDefault()
-              onSaveQuickAccount()
-            }}
-          >
-            <input
-              value={quickUsername}
-              onChange={(event) => onQuickUsernameChange(event.target.value)}
-              placeholder="学习通手机号或邮箱"
-              autoComplete="username"
-              disabled={quickSaving}
-            />
-            <div className="password-field">
-              <input
-                type={showQuickPassword ? 'text' : 'password'}
-                value={quickPassword}
-                onChange={(event) => onQuickPasswordChange(event.target.value)}
-                placeholder="密码"
-                autoComplete="current-password"
-                disabled={quickSaving}
-              />
-              <button
-                type="button"
-                className="password-toggle"
-                onClick={onToggleShowQuickPassword}
-                aria-label={showQuickPassword ? '隐藏密码' : '显示密码'}
-              >
-                {showQuickPassword ? <EyeOff size={13} /> : <Eye size={13} />}
-              </button>
-            </div>
-            <button type="submit" className="btn small" disabled={quickSaving}>
-              {quickSaving ? '保存中…' : '保存账号'}
-            </button>
-          </form>
-
-          <div className="studio-popover-divider" />
-
-          <div className="studio-popover-actions">
             <button
               type="button"
               className="studio-popover-item"
-              onClick={onStartLogin}
+              onClick={authenticated ? onLogout : onStartLogin}
               disabled={accountBusy}
             >
-              <LogIn size={13} />
-              <span>{authenticated ? '登录其他学习通账号' : '立即登录学习通'}</span>
+              {authenticated ? <LogOut size={13} /> : <LogIn size={13} />}
+              <span>{authenticated ? '退出登录 / 切换账号' : '登录学习通'}</span>
             </button>
+            <div className="studio-popover-divider" />
             <button type="button" className="studio-popover-item" onClick={onOpenDownloads}>
               <Download size={13} />
               <span>下载管理</span>

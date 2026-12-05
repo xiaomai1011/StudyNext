@@ -4,10 +4,7 @@ const LATEST_RELEASE_API = 'https://api.github.com/repos/xiaomai1011/StudyNext/r
 const RELEASES_PAGE = 'https://github.com/xiaomai1011/StudyNext/releases'
 const CHECK_TIMEOUT_MS = 8_000
 
-/**
- * 仅在用户主动点击“检查新版本”时执行一次只读 GitHub Release 查询。
- * 不附带任何用户身份、账号或设备标识，也不自动下载或静默安装。
- */
+/** Read the latest public release without sending credentials or device identifiers. */
 export async function checkForGithubUpdate(
   currentVersion: string,
   fetchImpl: typeof fetch = fetch
@@ -17,6 +14,7 @@ export async function checkForGithubUpdate(
     response = await fetchImpl(LATEST_RELEASE_API, {
       method: 'GET',
       credentials: 'omit',
+      redirect: 'error',
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': `StudyNext/${currentVersion}`

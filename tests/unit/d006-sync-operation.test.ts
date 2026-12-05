@@ -129,22 +129,22 @@ describe('D-006 unified operation identity', () => {
     expect(result.lastRunCommitted).toBe(false)
   })
 
-  it('owns an auto-login operation, ignores unrelated cancellation, and releases the slot afterwards', () => {
+  it('owns a Web login verification operation, ignores unrelated cancellation, and releases the slot afterwards', () => {
     const store = openStore()
     const service = new ChaoxingSessionService(store, authenticatedAdapter())
-    const op = service.beginOwnedOperation('auto_login', 'd006-auto-login')
+    const op = service.beginOwnedOperation('auth_check', 'd006-web-login')
 
-    expect(op.kind).toBe('auto_login')
-    expect(service.getStatus().lastOperationId).toBe('d006-auto-login')
-    expect(service.getStatus().lastOperationKind).toBe('auto_login')
+    expect(op.kind).toBe('auth_check')
+    expect(service.getStatus().lastOperationId).toBe('d006-web-login')
+    expect(service.getStatus().lastOperationKind).toBe('auth_check')
     service.cancel('another-operation')
     expect(op.signal.aborted).toBe(false)
-    service.cancel('d006-auto-login')
+    service.cancel('d006-web-login')
     expect(op.signal.aborted).toBe(true)
     expect(() => op.assertActive()).toThrow(ChaoxingAccessError)
-    service.finishOwnedOperation('d006-auto-login')
-    const next = service.beginOwnedOperation('auto_login', 'd006-auto-login-2')
-    expect(next.id).toBe('d006-auto-login-2')
+    service.finishOwnedOperation('d006-web-login')
+    const next = service.beginOwnedOperation('auth_check', 'd006-web-login-2')
+    expect(next.id).toBe('d006-web-login-2')
     service.finishOwnedOperation(next.id)
   })
 
@@ -183,7 +183,7 @@ describe('D-006 unified operation identity', () => {
     expect(resetStatus.authState).toBe('logged_out')
     expect(service.getStatus().authState).toBe('logged_out')
     expect(service.getStatus().lastSyncAt).toBe(before.lastSyncAt)
-    expect(() => service.beginOwnedOperation('auto_login', 'd006-during-reset')).toThrow(
+    expect(() => service.beginOwnedOperation('auth_check', 'd006-during-reset')).toThrow(
       '正在清除学习通会话'
     )
     rejectPull(new ChaoxingAccessError('CANCELLED', '同步已取消'))

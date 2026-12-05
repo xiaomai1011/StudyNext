@@ -13,9 +13,9 @@ import { sanitizeExportFilename } from '@shared/notes'
 import type {
   AppNotice,
   AppSettings,
-  AppUpdateCheckResult,
   BatchMaterialDownloadResult,
   BootstrapData,
+  ChaoxingLogoutResult,
   ChaoxingSessionStatus,
   ChaoxingWebLoginResult,
   CourseActivitiesSnapshot,
@@ -66,7 +66,6 @@ import type { SyncService } from './integrations/sync'
 import type { PortalService } from './portal/service'
 import { probeHomeworkPage, stageHomeworkToPortal } from './portal/homework-staging'
 import type { ChaoxingSessionService } from './integrations/chaoxing/service'
-import type { ChaoxingCredentialStore } from './integrations/chaoxing/credentials'
 import {
   activityCoursesFromCourses,
   type ChaoxingActivityService
@@ -77,11 +76,12 @@ import { isAllowedPortalUrl } from './portal/security'
 import { planBatchMaterialDownload, runBatchMaterialDownloads } from './materials/batch-download'
 import { resolveMaterialDownloadSource } from './materials/download-source'
 import { fetchVerifiedPdfBytes, readLocalVerifiedPdfBytes } from './materials/pdf-preview'
-import { checkForGithubUpdate } from './lib/update-check'
+import type { AppUpdaterService } from './lib/app-updater'
 import { resolveEffectiveSyncStatus } from './integrations/sync-status'
 import { errorMessage, UserFacingError } from './lib/errors'
 import {
   sessionAccountIdForPlatformUid,
+  workspaceIdForPlatformUid,
   type WorkspaceAccount,
   type WorkspaceManager
 } from './storage/workspaces'
@@ -139,21 +139,16 @@ interface RegisterIpcOptions {
   sync: SyncService
   chaoxing: ChaoxingSessionService
   activities?: ChaoxingActivityService
-  credentials: ChaoxingCredentialStore
   workspaces: WorkspaceManager
   portal: PortalService
   getWindow: () => BrowserWindow | null
   appInfo: BootstrapData['appInfo']
+  appUpdater: AppUpdaterService
+  isInstallingUpdate: () => boolean
   notices: AppNotice[]
   isSwitchingAccount: () => boolean
-  requestAccountSwitch: (
-    accountId: string
-  ) => Promise<import('@shared/types').ChaoxingCredentialStatus>
-  requestRestartToSafeWorkspace: () => Promise<import('@shared/types').ChaoxingCredentialStatus>
-  requestRestartForAccount: (
-    accountId: string
-  ) => Promise<import('@shared/types').ChaoxingCredentialStatus>
-  requestRestartForVerifiedAccount: (account: WorkspaceAccount) => Promise<void>
+  requestLogoutToSafeWorkspace: () => Promise<ChaoxingLogoutResult>
+  requestRestartForVerifiedAccount: (account: WorkspaceAccount) => void
   persistSessionCookies?: () => Promise<void>
   onSettingsChanged: (settings: AppSettings) => void
   onTestNotification: () => void
@@ -312,6 +307,7 @@ function toSettingsPatch(parsed: z.infer<typeof settingsPatchSchema>): Partial<A
   if (parsed.theme !== undefined) patch.theme = parsed.theme
   if (parsed.closeToTray !== undefined) patch.closeToTray = parsed.closeToTray
   if (parsed.launchAtLogin !== undefined) patch.launchAtLogin = parsed.launchAtLogin
+  if (parsed.autoCheckUpdates !== undefined) patch.autoCheckUpdates = parsed.autoCheckUpdates
   if (parsed.notificationsEnabled !== undefined)
     patch.notificationsEnabled = parsed.notificationsEnabled
   if (parsed.defaultReminderOffsets !== undefined)
@@ -345,16 +341,15 @@ export function registerIpc(options: RegisterIpcOptions): void {
     sync,
     chaoxing,
     activities,
-    credentials,
     workspaces,
     portal,
     getWindow,
     appInfo,
+    appUpdater,
+    isInstallingUpdate,
     notices,
     isSwitchingAccount,
-    requestAccountSwitch,
-    requestRestartToSafeWorkspace,
-    requestRestartForAccount,
+    requestLogoutToSafeWorkspace,
     requestRestartForVerifiedAccount,
     persistSessionCookies,
     onSettingsChanged,
@@ -371,7 +366,10 @@ export function registerIpc(options: RegisterIpcOptions): void {
       if (!window || window.isDestroyed() || event.sender.id !== window.webContents.id) {
         throw new Error('请求来源无效')
       }
-      if (isSwitchingAccount() && channel !== IPC.chaoxingCredentialsStatus) {
+      if (isInstallingUpdate()) {
+        throw new UserFacingError('UPDATE_INSTALLING', '更新正在安装，应用即将重启，请稍候。')
+      }
+      if (isSwitchingAccount()) {
         throw new UserFacingError('ACCOUNT_SWITCHING', '正在切换学习通账号，应用即将重启，请稍候')
       }
       if (store.readOnly && READ_ONLY_BLOCKED_CHANNELS.has(channel)) {
@@ -400,71 +398,29 @@ export function registerIpc(options: RegisterIpcOptions): void {
     })
   }
 
-  const requireVerifiedActiveAccount = async (
-    signal?: AbortSignal,
-    allowLocalHomework = false
-  ): Promise<void> => {
-    const credentialStatus = await credentials.status()
-    const activeCred = credentialStatus.accounts.find(
-      (item) => item.id === credentialStatus.activeAccountId
-    )
-    const activeWorkspace = workspaces.getActive?.() ?? null
-    const verifiedWorkspace =
-      activeWorkspace?.status === 'active' &&
-      activeWorkspace.platformUid?.trim() &&
-      activeWorkspace.accountId?.trim() &&
-      activeWorkspace.accountId !== 'local' &&
-      activeWorkspace.accountId !== 'legacy-readonly'
-        ? activeWorkspace
-        : null
-    if (
-      allowLocalHomework &&
-      !credentialStatus.activeAccountId &&
-      !verifiedWorkspace &&
-      (!store.accountId || store.accountId === 'local')
-    ) {
-      return
+  const requireVerifiedActiveAccount = async (signal?: AbortSignal): Promise<void> => {
+    const account = workspaces.getActiveVerifiedAccount()
+    if (!account) {
+      throw new UserFacingError(
+        'CHAOXING_IDENTITY_UNVERIFIED',
+        '当前尚未绑定学习通账号工作区，请先登录学习通。'
+      )
     }
-
-    const mismatch = (): UserFacingError =>
-      new UserFacingError(
+    if (
+      store.readOnly ||
+      store.accountId !== account.id ||
+      store.workspaceId !== workspaceIdForPlatformUid(account.platformUid)
+    ) {
+      throw new UserFacingError(
         'CHAOXING_WORKSPACE_MISMATCH',
         '当前数据库不属于该学习通账号，已停止操作。请重启应用以载入账号工作区。'
       )
-    let expectedAccount: Pick<WorkspaceAccount, 'id' | 'platformUid'>
-    if (
-      verifiedWorkspace &&
-      store.workspaceId === verifiedWorkspace.id &&
-      store.accountId === verifiedWorkspace.accountId
-    ) {
-      if (activeCred?.platformUid && activeCred.platformUid !== verifiedWorkspace.platformUid) {
-        throw mismatch()
-      }
-      expectedAccount = {
-        id: verifiedWorkspace.accountId,
-        platformUid: verifiedWorkspace.platformUid
-      }
-    } else if (activeCred?.platformUid) {
-      if (store.accountId !== activeCred.id || verifiedWorkspace) throw mismatch()
-      expectedAccount = { id: activeCred.id, platformUid: activeCred.platformUid }
-    } else {
-      throw new UserFacingError(
-        'CHAOXING_IDENTITY_UNVERIFIED',
-        activeCred
-          ? '当前学习通账号尚未完成身份校验，请重新登录。'
-          : '当前尚未绑定学习通账号工作区，请先登录学习通。'
-      )
     }
-    if (store.readOnly || store.accountId === 'local' || store.accountId === 'legacy-readonly') {
-      throw mismatch()
-    }
-    const { status, liveUid } = chaoxing.checkLiveIdentity
-      ? await chaoxing.checkLiveIdentity(signal)
-      : await chaoxing.check(signal).then((status) => ({ status, liveUid: status.studentId }))
+    const { status, liveUid } = await chaoxing.checkLiveIdentity(signal)
     if (status.authState !== 'authenticated') {
       throw new UserFacingError('CHAOXING_NOT_AUTHENTICATED', status.message)
     }
-    if (liveUid !== expectedAccount.platformUid) {
+    if (liveUid !== account.platformUid) {
       throw new UserFacingError(
         'CHAOXING_IDENTITY_MISMATCH',
         '当前学习通登录身份与目标账号不一致，已停止操作。'
@@ -472,8 +428,18 @@ export function registerIpc(options: RegisterIpcOptions): void {
     }
   }
 
-  const verifyLiveHomeworkAccount = (): Promise<void> =>
-    requireVerifiedActiveAccount(undefined, true)
+  const verifyLiveHomeworkAccount = async (): Promise<void> => {
+    // Local homework staging has no account workspace to match against.
+    if (
+      !store.readOnly &&
+      store.accountId === 'local' &&
+      store.workspaceId === 'local-default' &&
+      !workspaces.getActiveVerifiedAccount()
+    ) {
+      return
+    }
+    await requireVerifiedActiveAccount()
+  }
 
   const persistAuthenticatedSessionCookies = async (
     status: ChaoxingSessionStatus
@@ -928,32 +894,18 @@ export function registerIpc(options: RegisterIpcOptions): void {
       }
       await persistAuthenticatedSessionCookies(status)
       op.assertActive()
-      const credentialStatus = await credentials.status()
-      op.assertActive()
-      const matched = credentialStatus.accounts.find((account) => account.platformUid === liveUid)
-      const targetAccount = {
-        id: matched?.id ?? sessionAccountIdForPlatformUid(liveUid),
+      const targetAccount: WorkspaceAccount = {
+        id: sessionAccountIdForPlatformUid(liveUid),
         platformUid: liveUid,
         displayName: status.displayName,
         school: status.school
       }
-      if (matched) {
-        await credentials.bindIdentityAndActivate(
-          matched.id,
-          status.displayName,
-          status.school,
-          liveUid,
-          op.signal
-        )
-      } else if (credentialStatus.activeAccountId) {
-        await credentials.clearActive(credentialStatus.activeAccountId, op.signal)
-      }
       const workspace = workspaces.ensureWorkspaceForAccount(targetAccount)
-      workspaces.setActive(workspace.id)
-      op.commit()
       const workspaceRestarting =
         store.readOnly || store.workspaceId !== workspace.id || store.accountId !== targetAccount.id
-      if (workspaceRestarting) await requestRestartForVerifiedAccount(targetAccount)
+      op.commit()
+      if (workspaceRestarting) requestRestartForVerifiedAccount(targetAccount)
+      else workspaces.setActive(workspace.id)
       return { status, accountBound: true, workspaceRestarting, platformUid: liveUid }
     } finally {
       chaoxing.finishOwnedOperation(op.id)
@@ -991,161 +943,9 @@ export function registerIpc(options: RegisterIpcOptions): void {
     chaoxing.fetchPdfPreview(parseInput(ananasObjectIdSchema, objectId))
   )
 
-  handle(IPC.chaoxingCredentialsStatus, () => credentials.status())
-  handle(IPC.chaoxingCredentialsSave, (_event, input) => {
-    const parsed = parseInput(
-      z.object({
-        username: z.string().trim().min(1, '请输入学习通账号').max(120),
-        password: z.string().min(1, '请输入学习通密码').max(200)
-      }),
-      input
-    )
-    return credentials.save(parsed.username, parsed.password)
-  })
-  handle(IPC.chaoxingCredentialsClear, async () => {
-    const before = await credentials.status()
-    const removesWorkspaceCredential = before.accounts.some(
-      (account) => account.id === store.accountId
-    )
-    if (removesWorkspaceCredential) {
-      const safety = portal.canSwitchAccount()
-      if (!safety.ok) {
-        throw new UserFacingError(
-          'CHAOXING_SWITCH_BLOCKED',
-          safety.reason ?? '当前页面不适宜切换账号'
-        )
-      }
-    }
-    const status = await credentials.clear()
-    if (removesWorkspaceCredential) await requestRestartToSafeWorkspace()
-    return status
-  })
-  handle(IPC.chaoxingCredentialsFill, () => portal.fillCredentials())
-  handle(
-    IPC.chaoxingAutoLogin,
-    async (_event, requestedAccountId, operationId?: unknown, automatic?: unknown) => {
-      if (automatic === true && chaoxing.getStatus().userDisconnected) {
-        return {
-          ok: false,
-          message: '用户已主动断开学习通连接，后台不会自动登录；请手动重新连接。',
-          needsManual: true
-        }
-      }
-      const requested =
-        typeof requestedAccountId === 'string' && requestedAccountId.length > 0
-          ? parseInput(z.string().max(120), requestedAccountId)
-          : null
-      // 首次异步等待前占用统一操作槽；账号切换、清会话和取消都通过同一 opId 失效。
-      const op = chaoxing.beginOwnedOperation('auto_login', parseOperationId(operationId))
-      let identityCommitted = false
-      try {
-        const before = await credentials.status()
-        op.assertActive()
-        const previousActiveId = before.activeAccountId
-        const accountId = requested ?? before.activeAccountId
-        if (!accountId) {
-          throw new UserFacingError('CHAOXING_CREDENTIAL_MISSING', '请先保存学习通账号和密码')
-        }
-        const target = await credentials.getAccount(accountId)
-        op.assertActive()
-        if (!target)
-          throw new UserFacingError('CHAOXING_CREDENTIAL_MISSING', '找不到目标学习通账号')
-        if (
-          automatic === true &&
-          appInfo.workspace?.mode === 'account' &&
-          store.accountId !== target.id
-        ) {
-          return { ok: false, message: '请重新登录当前工作区对应的学习通账号。', needsManual: true }
-        }
-
-        const result = await portal.autoLogin(accountId, op.signal)
-        op.assertActive()
-        if (!result.ok) return result
-
-        const { status, liveUid: uid } = await chaoxing.checkLiveIdentity(op.signal)
-        op.assertActive()
-        if (status.authState !== 'authenticated' || !uid) {
-          await portal.clearSession()
-          throw new UserFacingError(
-            'CHAOXING_IDENTITY_UNVERIFIED',
-            '登录成功但平台未返回可靠身份标识，已停止写入，请重新登录。'
-          )
-        }
-        if (target.platformUid && target.platformUid !== uid) {
-          await portal.clearSession()
-          throw new UserFacingError(
-            'CHAOXING_IDENTITY_MISMATCH',
-            '登录身份与目标账号不一致，已停止写入，请确认账号后重新登录。'
-          )
-        }
-        await persistAuthenticatedSessionCookies(status)
-        op.assertActive()
-        const current = await credentials.status()
-        op.assertActive()
-        if (current.activeAccountId !== previousActiveId) {
-          await portal.clearSession()
-          throw new UserFacingError(
-            'CHAOXING_ACCOUNT_CHANGED',
-            '登录期间账号已切换，本次结果已丢弃。'
-          )
-        }
-        await credentials.bindIdentityAndActivate(
-          accountId,
-          status.displayName,
-          status.school,
-          uid,
-          op.signal
-        )
-        op.commit()
-        identityCommitted = true
-        // 身份已经原子提交后不再用可取消断言阻断工作区激活；否则会出现
-        // “凭据已绑定、工作区未激活”的半完成状态。取消只应阻止提交前的副作用。
-        const verifiedAccount = await credentials.getAccount(accountId)
-        if (verifiedAccount?.platformUid) {
-          const workspace = workspaces.ensureWorkspaceForAccount({
-            id: verifiedAccount.id,
-            platformUid: verifiedAccount.platformUid,
-            displayName: verifiedAccount.displayName,
-            school: verifiedAccount.school
-          })
-          workspaces.setActive(workspace.id)
-          if (store.accountId !== verifiedAccount.id || store.workspaceId !== workspace.id) {
-            await requestRestartForAccount(verifiedAccount.id)
-            return { ...result, workspaceRestarting: true }
-          }
-        }
-        return result
-      } catch (error) {
-        if (op.signal.aborted && !identityCommitted) {
-          throw new UserFacingError('CHAOXING_AUTO_LOGIN_CANCELLED', '同步已取消')
-        }
-        throw error
-      } finally {
-        chaoxing.finishOwnedOperation(op.id)
-      }
-    }
-  )
-  handle(IPC.chaoxingCredentialsRemove, async (_event, id) => {
-    const parsedId = parseInput(z.string().min(1).max(120), id)
-    const wasActive = store.accountId === parsedId
-    if (wasActive) {
-      const safety = portal.canSwitchAccount()
-      if (!safety.ok) {
-        throw new UserFacingError(
-          'CHAOXING_SWITCH_BLOCKED',
-          safety.reason ?? '当前页面不适宜切换账号'
-        )
-      }
-    }
-    const status = await credentials.remove(parsedId)
-    if (wasActive) await requestRestartToSafeWorkspace()
-    return status
-  })
-  handle(IPC.chaoxingCredentialsActivate, async (_event, id) => {
-    return requestAccountSwitch(parseInput(z.string().min(1).max(120), id))
-  })
-  handle(IPC.chaoxingSwitchAccount, async (_event, id) => {
-    return requestAccountSwitch(parseInput(z.string().min(1).max(120), id))
+  handle(IPC.chaoxingLogout, (_event, ...args) => {
+    parseInput(z.tuple([]), args)
+    return requestLogoutToSafeWorkspace()
   })
 
   handle(IPC.portalOpen, (_event, entryId) => {
@@ -1161,15 +961,6 @@ export function registerIpc(options: RegisterIpcOptions): void {
   handle(IPC.portalForward, () => portal.forward())
   handle(IPC.portalReload, () => portal.reload())
   handle(IPC.portalOpenInitialInBrowser, () => portal.openInitialInBrowser())
-  handle(IPC.portalClearSession, async () => {
-    // 必须先于首次 await 使旧会话代次失效并中止旧操作；清理期间新操作会被拒绝。
-    chaoxing.beginSessionReset()
-    try {
-      await portal.clearSession()
-    } finally {
-      chaoxing.endSessionReset()
-    }
-  })
   handle(IPC.portalClearNavigationLog, () => portal.clearNavigationLog())
   handle(IPC.portalSecurityState, () => portal.getSecurityState())
   handle(IPC.portalSetBounds, (_event, bounds) => {
@@ -1468,9 +1259,19 @@ export function registerIpc(options: RegisterIpcOptions): void {
     return importResult
   })
 
-  handle(IPC.appCheckUpdate, async (): Promise<AppUpdateCheckResult> => {
-    return checkForGithubUpdate(appInfo.version)
-  })
+  const noArguments = z.tuple([])
+  const handleUpdate = (channel: string, action: () => unknown): void => {
+    handle(channel, (_event, ...args) => {
+      parseInput(noArguments, args)
+      return action()
+    })
+  }
+  handleUpdate(IPC.appCheckUpdate, () => appUpdater.checkForRelease())
+  handleUpdate(IPC.appUpdateState, () => appUpdater.getState())
+  handleUpdate(IPC.appUpdateCheck, () => appUpdater.checkForUpdates())
+  handleUpdate(IPC.appUpdateDownload, () => appUpdater.downloadUpdate())
+  handleUpdate(IPC.appUpdateCancel, () => appUpdater.cancelDownload())
+  handleUpdate(IPC.appUpdateInstall, () => appUpdater.installUpdateAndRestart())
 
   handle(IPC.diagnosticsExport, async (): Promise<DiagnosticExportResult> => {
     const settings = store.getSettings()
@@ -1560,6 +1361,7 @@ export function registerIpc(options: RegisterIpcOptions): void {
         uiZoom: settings.uiZoom,
         closeToTray: settings.closeToTray,
         launchAtLogin: settings.launchAtLogin,
+        autoCheckUpdates: settings.autoCheckUpdates,
         trustedSsoDomainCount: settings.trustedSsoDomains.length,
         scheduleAdjustmentCount: settings.scheduleAdjustments?.length ?? 0
       }
@@ -1653,7 +1455,12 @@ export function registerIpc(options: RegisterIpcOptions): void {
     await shell.openExternal(url)
   })
 
-  ipcMain.on(IPC.appRendererReady, () => options.onRendererReady())
+  ipcMain.on(IPC.appRendererReady, (event) => {
+    const window = getWindow()
+    if (window && !window.isDestroyed() && event.sender.id === window.webContents.id) {
+      options.onRendererReady()
+    }
+  })
 
   ipcMain.on(IPC.windowMinimize, () => getWindow()?.minimize())
   ipcMain.on(IPC.windowToggleMaximize, () => {

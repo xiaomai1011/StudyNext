@@ -27,6 +27,7 @@ import {
 import type {
   AppNotice,
   AppSettings,
+  AppUpdateState,
   BootstrapData,
   ChaoxingSessionStatus,
   Course,
@@ -62,6 +63,7 @@ import { Tasks } from './pages/Tasks'
 import { Notices } from './pages/Notices'
 import { Portal } from './pages/Portal'
 import { Settings } from './pages/Settings'
+import { AppUpdateBanner } from './components/AppUpdateBanner'
 import { TaskEditor } from './components/TaskEditor'
 import { TaskDetail } from './components/TaskDetail'
 import { HomeworkSubmissionModal } from './components/HomeworkSubmissionModal'
@@ -155,6 +157,8 @@ export default function App(): JSX.Element {
   const [confirmTask, setConfirmTask] = useState<Task | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [toasts, setToasts] = useState<ToastItem[]>([])
+  const [updateState, setUpdateState] = useState<AppUpdateState | null>(null)
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null)
   const [autoSyncError, setAutoSyncError] = useState<string | null>(null)
   const [syncSnapshot, setSyncSnapshot] = useState<SyncCoordinatorSnapshot>({
     isSyncing: false,
@@ -216,6 +220,36 @@ export default function App(): JSX.Element {
     }, 5000)
     toastTimers.current.push(timer)
   }, [])
+
+  const handleCheckUpdate = (): void => {
+    void api.app.update.check().catch((error: unknown) => notify('error', errorMessage(error)))
+  }
+  const handleDownloadUpdate = (): void => {
+    setDismissedUpdateVersion(null)
+    void api.app.update
+      .download()
+      .then((next) => {
+        if (next.stage === 'error') notify('error', next.message)
+      })
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+  }
+  const handleCancelUpdateDownload = (): void => {
+    void api.app.update.cancel().catch((error: unknown) => notify('error', errorMessage(error)))
+  }
+  const handleInstallUpdate = (): void => {
+    void api.app.update
+      .installAndRestart()
+      .then((result) => {
+        if (!result.ok) notify('error', result.message)
+      })
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+  }
+  const handleOpenUpdateRelease = (): void => {
+    if (!updateState?.releaseUrl) return
+    void api.app
+      .openExternal(updateState.releaseUrl)
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+  }
 
   const openNewTaskEditor = useCallback(
     (options?: {
@@ -322,31 +356,17 @@ export default function App(): JSX.Element {
   )
 
   const {
-    credentialStatus,
     accountMenuOpen,
     setAccountMenuOpen,
     accountBusy,
+    accountBusyRef,
     loginDialogOpen,
     setLoginDialogOpen,
-    loginAccountId,
-    setLoginAccountId,
-    loginAccountLabel,
-    setLoginAccountLabel,
-    quickUsername,
-    setQuickUsername,
-    quickPassword,
-    setQuickPassword,
-    showQuickPassword,
-    setShowQuickPassword,
-    quickSaving,
     accountMenuRef,
     loginDialogOpenRef,
-    startupAutoLoginPendingRef,
-    refreshCredentialStatus,
-    handleSaveQuickAccount,
     handleOpenChaoxingHome,
     handleStartLogin,
-    handleSwitchAccount,
+    handleLogout,
     handleLoginAuthenticated
   } = useAccountMenu({
     api,
@@ -513,18 +533,10 @@ export default function App(): JSX.Element {
     }
   }, [zoomMenuOpen, commandOpen])
 
-  const handleSessionCleared = useCallback(async (): Promise<void> => {
-    // 主动清会话后立即阻断自动调度，避免在 bootstrap 返回前又用旧身份拉起操作。
-    syncSuspendUntilRef.current = Date.now() + 60_000
-    await refreshBootstrap()
-  }, [refreshBootstrap])
-
   if (!syncControllerRef.current) {
     syncControllerRef.current = new SyncController({
       api: {
         check: (operationId?: string) => api.chaoxing.check(operationId),
-        autoLogin: (accountId?: string, operationId?: string, automatic?: boolean) =>
-          api.chaoxing.autoLogin(accountId, operationId, automatic),
         sync: (force?: boolean, operationId?: string) => api.chaoxing.sync(force, operationId),
         retryCourse: (courseId: string, operationId?: string) =>
           api.chaoxing.retryCourse(courseId, operationId),
@@ -542,7 +554,7 @@ export default function App(): JSX.Element {
         const snapshot = dataRef.current
         return (
           Boolean(snapshot) &&
-          !startupAutoLoginPendingRef.current &&
+          !accountBusyRef.current &&
           !snapshot?.chaoxing.userDisconnected &&
           snapshot?.chaoxing.authState === 'authenticated' &&
           !portalOverlayOpenRef.current &&
@@ -623,7 +635,7 @@ export default function App(): JSX.Element {
       const snapshot = dataRef.current
       return (
         Boolean(snapshot) &&
-        !startupAutoLoginPendingRef.current &&
+        !accountBusyRef.current &&
         !snapshot?.chaoxing.userDisconnected &&
         snapshot?.chaoxing.authState === 'authenticated' &&
         !portalOverlayOpen &&
@@ -654,6 +666,24 @@ export default function App(): JSX.Element {
       alive = false
     }
   }, [api, setData])
+
+  useEffect(() => {
+    let useInitialState = true
+    const unsubscribe = api.app.update.onState((next) => {
+      useInitialState = false
+      setUpdateState(next)
+    })
+    void api.app.update
+      .state()
+      .then((initial) => {
+        if (useInitialState) setUpdateState(initial)
+      })
+      .catch(() => undefined)
+    return () => {
+      useInitialState = false
+      unsubscribe()
+    }
+  }, [api])
 
   useEffect(() => {
     const unsubNavigate = api.app.onNavigate((target) => {
@@ -1042,7 +1072,7 @@ export default function App(): JSX.Element {
 
   const accountAuthenticated = data.chaoxing.authState === 'authenticated'
   const accountName = data.chaoxing.displayName?.trim() || '学习通账号'
-  const accountSchool = data.chaoxing.school?.trim() || '未连接学习通'
+  const accountSchool = data.chaoxing.school?.trim() ?? ''
   const accountId = data.chaoxing.studentId?.trim() || null
   const chaoxingConnected = accountAuthenticated
   const syncProgress = syncSnapshot.progress
@@ -1110,7 +1140,7 @@ export default function App(): JSX.Element {
     if (chaoxingConnected) {
       void handleChaoxingSync(true).catch(() => undefined)
     } else {
-      void handleStartLogin(true)
+      void handleStartLogin()
     }
   }
 
@@ -1147,7 +1177,7 @@ export default function App(): JSX.Element {
           void openPortalUrlWithFeedback(url, '已在官方页面打开课堂活动')
         }
         onExportScheduleIcs={() => void handleExportScheduleIcs()}
-        onConnectChaoxing={() => void handleStartLogin(true)}
+        onConnectChaoxing={() => void handleStartLogin()}
         onOpenCommandPalette={() => setCommandOpen(true)}
         onToggleTheme={handlePaletteTheme}
         onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
@@ -1166,7 +1196,7 @@ export default function App(): JSX.Element {
         downloads={downloads}
         readOnly={isWorkspaceReadOnly}
         authenticated={chaoxingConnected}
-        onConnectChaoxing={() => void handleStartLogin(true)}
+        onConnectChaoxing={() => void handleStartLogin()}
         onQuickSync={handleTopSync}
         localFiles={materialLocalFiles}
         onOpenLocalMaterial={(materialId) =>
@@ -1304,7 +1334,7 @@ export default function App(): JSX.Element {
         onOpenCourse={handlePaletteCourse}
         onOpenExamReviewNote={handleOpenExamReviewNote}
         noteCountByExamId={noteCountByExamId}
-        onConnectChaoxing={() => void handleStartLogin(true)}
+        onConnectChaoxing={() => void handleStartLogin()}
         onQuickSync={handleTopSync}
         onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
         onEdit={(task) => setEditor({ task })}
@@ -1317,7 +1347,7 @@ export default function App(): JSX.Element {
         notices={data.notices}
         courses={data.courses}
         authenticated={chaoxingConnected}
-        onConnectChaoxing={() => void handleStartLogin(true)}
+        onConnectChaoxing={() => void handleStartLogin()}
         onQuickSync={handleTopSync}
         focusCourseName={noticeFocusCourseName}
         focusedNoticeId={focusedNoticeId}
@@ -1334,12 +1364,21 @@ export default function App(): JSX.Element {
         chaoxing={data.chaoxing}
         appInfo={data.appInfo}
         reminderRuntime={data.reminderRuntime}
+        updateState={updateState}
+        onCheckUpdate={handleCheckUpdate}
+        onDownloadUpdate={handleDownloadUpdate}
+        onCancelUpdateDownload={handleCancelUpdateDownload}
+        onInstallUpdate={handleInstallUpdate}
+        onOpenUpdateRelease={handleOpenUpdateRelease}
         onUpdateSettings={handleSettingsUpdate}
         onSyncRun={() => handleSyncRun({ silent: true })}
         onChaoxingCheck={handleChaoxingCheck}
         onChaoxingSync={(force) => handleChaoxingSync(force, { silent: true })}
         onCancelSync={handleCancelSync}
-        onSessionCleared={handleSessionCleared}
+        accountBusy={accountBusy}
+        onConnectChaoxing={() => void handleStartLogin()}
+        onLogout={() => void handleLogout()}
+        onOpenChaoxingHome={handleOpenChaoxingHome}
         onImported={async () => {
           await refreshBootstrap()
         }}
@@ -1461,22 +1500,10 @@ export default function App(): JSX.Element {
             accountSchool={accountSchool}
             accountId={accountId}
             theme={data.settings.theme}
-            credentialStatus={credentialStatus}
             accountBusy={accountBusy}
-            quickUsername={quickUsername}
-            quickPassword={quickPassword}
-            showQuickPassword={showQuickPassword}
-            quickSaving={quickSaving}
-            onToggleOpen={() => {
-              setAccountMenuOpen((open) => !open)
-              void refreshCredentialStatus()
-            }}
-            onQuickUsernameChange={setQuickUsername}
-            onQuickPasswordChange={setQuickPassword}
-            onToggleShowQuickPassword={() => setShowQuickPassword((visible) => !visible)}
-            onSaveQuickAccount={() => void handleSaveQuickAccount()}
-            onSwitchAccount={(id) => void handleSwitchAccount(id)}
-            onStartLogin={() => void handleStartLogin(true)}
+            onToggleOpen={() => setAccountMenuOpen((open) => !open)}
+            onStartLogin={() => void handleStartLogin()}
+            onLogout={() => void handleLogout()}
             onOpenDownloads={() => {
               setAccountMenuOpen(false)
               setMaterialDownloadsOpen(true)
@@ -1534,6 +1561,19 @@ export default function App(): JSX.Element {
         </div>
       </header>
 
+      {updateState?.latestVersion &&
+        (updateState.latestVersion !== dismissedUpdateVersion ||
+          updateState.stage === 'installing') && (
+          <AppUpdateBanner
+            state={updateState}
+            onDownload={handleDownloadUpdate}
+            onCancel={handleCancelUpdateDownload}
+            onInstall={handleInstallUpdate}
+            onOpenRelease={handleOpenUpdateRelease}
+            onDismiss={() => setDismissedUpdateVersion(updateState.latestVersion)}
+          />
+        )}
+
       {isSyncingNow ? (
         <div className="studio-sync-progress-bar" role="status" aria-live="polite">
           <span className="studio-sync-progress-main">
@@ -1568,7 +1608,7 @@ export default function App(): JSX.Element {
           <button
             type="button"
             className="studio-strip-cta"
-            onClick={() => void handleStartLogin(true)}
+            onClick={() => void handleStartLogin()}
           >
             <LogIn size={12} /> 登录学习通
           </button>
@@ -1634,20 +1674,10 @@ export default function App(): JSX.Element {
             onDismissStagedBanner={() => setPortalStagedBanner(null)}
             onLaunchHandled={handleLaunchHandled}
             onClose={() => {
-              setPortalOverlayOpen(false)
-              setPortalLaunch(null)
               setPortalStagedBanner(null)
-              void api.portal.hide()
-              if (dataRef.current?.chaoxing.authState !== 'authenticated') {
-                void api.portal
-                  .state()
-                  .then((state) => {
-                    if (state.loginState === 'logged_in') void handleLoginAuthenticated()
-                  })
-                  .catch(() => undefined)
-              }
+              closePortal()
             }}
-            onSessionCleared={handleSessionCleared}
+            onLogout={handleLogout}
             notify={notify}
           />
         </div>
@@ -1655,16 +1685,10 @@ export default function App(): JSX.Element {
 
       {loginDialogOpen ? (
         <LoginDialog
-          entries={data.officialEntries}
-          onClose={() => {
-            setLoginDialogOpen(false)
-            setLoginAccountId(null)
-            setLoginAccountLabel(null)
-          }}
+          onClose={() => setLoginDialogOpen(false)}
           onAuthenticated={handleLoginAuthenticated}
+          busy={accountBusy}
           notify={notify}
-          autoAccountId={loginAccountId}
-          autoAccountLabel={loginAccountLabel}
         />
       ) : null}
 
@@ -1781,7 +1805,7 @@ export default function App(): JSX.Element {
           }}
           onNeedsLogin={() => {
             setSubmissionModal(null)
-            void handleStartLogin(true)
+            handleStartLogin()
           }}
           onRefreshTasks={() => void refreshBootstrap().catch(() => undefined)}
           notify={notify}
@@ -1821,7 +1845,7 @@ export default function App(): JSX.Element {
               noteCount: data.studyNotes.length
             }}
             theme={data.settings.theme}
-            onConnectChaoxing={() => void handleStartLogin(true)}
+            onConnectChaoxing={() => void handleStartLogin()}
             onCreateTask={() => {
               setQuickStartOpen(false)
               openNewTaskEditor()

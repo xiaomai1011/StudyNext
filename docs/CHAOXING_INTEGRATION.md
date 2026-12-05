@@ -56,14 +56,16 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 - 导航日志只记录 `safeDisplayUrl()` 处理后的地址：去掉 query、hash、userinfo；不记录 Cookie、Token、账号、密码或表单内容。
 - 主进程通过 `PortalSessionHttpClient` 发请求：优先 `session.fetch`（`credentials:'include'`），失败回退 `net.request({ session, useSessionCookies: true })`；请求前做 URL 白名单校验，只统计 Cookie 域数量，不读取值。
 - 不同 `chaoxing.com` 子域的 Cookie 作用域由 Chromium 管理；不手工拼 Cookie，不复制到 `defaultSession`。
+- 账号密码和扫码均在 `LoginDialog` 内的学习通官方页面完成。`chaoxing:complete-web-login` 通过受保护的个人空间核验实时 UID，加载该 UID 的 SQLite 工作区。白名单域名的 Session Cookie 在隔离分区内按最多 14 天持久化，打包版启用 Cookie 加密。
+- 「退出登录 / 切换账号」调用 `chaoxing:logout`。主进程取消当前学习通操作并清除隔离分区里的 Cookie、站点存储与缓存，工作区变化时重启至本机或只读历史工作区。再次登录同一 UID 会打开原工作区。
 
 ### 3.2 数据流
 
 ```text
-用户在 Portal 手动登录
-  -> 主进程 session.fromPartition('persist:studynext-portal')
-  -> GET https://i.chaoxing.com/base（受保护页面，验证登录态）
-  -> 解析个人资料 + 课程列表（courseId + clazzId + cpi）
+用户在 LoginDialog 的官方页面登录
+  -> chaoxing:complete-web-login 核验 GET https://i.chaoxing.com/base
+  -> 持久化隔离分区的会话 Cookie，按实时 UID 加载 SQLite 工作区
+  -> 同步前核对实时 UID，解析课程列表（courseId + clazzId + cpi）
   -> 逐课 GET 课程页，读取隐藏域 enc / openc / workEnc
   -> GET mooc2/work/list（带课程上下文与 Referer）
   -> 解析作业列表；对未完成作业 GET 详情，解析截止时间
@@ -103,7 +105,7 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 | `authenticated` | `/base` 返回个人空间结构（账号 aria-label、个人资料字段） |
 | `expired`       | 上次为 `authenticated`，本次检查变为登出                  |
 
-这是页面级启发式，不是服务端身份校验；学习通改版、跨域 SSO 或登录页嵌入方式变化都可能使状态不准确。真实账号验收必须由用户本人手动完成。
+登录状态依据受保护页面的响应。工作区绑定与同步前的身份核对必须使用本次请求返回的 UID。会话失效后，自动同步更新登录状态并等待用户重新登录，作业暂存返回需要登录的提示。
 
 ## 5. 能力矩阵
 

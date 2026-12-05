@@ -19,7 +19,7 @@ import {
   isCompatibleHomeworkPath,
   parsePortalUrlAnchor,
   type PortalUrlAnchor
-} from './service'
+} from './url-anchor'
 import type {
   AttachmentSnapshot,
   CloudDraftTrackedResult,
