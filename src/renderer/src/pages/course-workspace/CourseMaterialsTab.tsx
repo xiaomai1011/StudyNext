@@ -49,6 +49,13 @@ import type {
   UseCourseMaterialsControllerInput
 } from './types'
 
+const MATERIAL_EXTENSION_PATTERN = /\.([a-z0-9]{1,6})$/i
+
+/** Lower-cased file extension used only for the Finder-style file-type badge. */
+function materialFileExtension(name: string): string {
+  return MATERIAL_EXTENSION_PATTERN.exec(name.trim())?.[1]?.toLowerCase() ?? ''
+}
+
 export function useCourseMaterialsController({
   course,
   materials,
@@ -1172,10 +1179,12 @@ export function CourseMaterialsTab({
               previewKind !== 'none' &&
               !(showOnlinePreview && previewKind !== 'external')
             const Icon = item.kind === 'folder' ? Folder : item.kind === 'link' ? Link2 : FileText
+            const fileExt = item.kind === 'file' ? materialFileExtension(item.name) : ''
             return (
               <div
                 key={item.id}
                 data-material-id={item.id}
+                data-file-ext={fileExt}
                 data-focused={isFocused ? 'true' : undefined}
                 className={[
                   'materials-item',

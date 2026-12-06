@@ -2854,3 +2854,1031 @@ html[data-theme='dark'] :is(.n7-ddl-next, .exam-card, .studio-course-shell .cour
     transform: none;
   }
 }
+
+/* ==========================================================================
+   19. Wave 4 — Apple Minimalist Unification
+       The four remaining high-frequency surfaces now speak the exact same
+       Apple Calendar × Craft × Finder language as the Week Timetable
+       (commit 22719c1): one 16px ceramic (Light) / obsidian (Dark) sheet,
+       recessed segmented steppers, satin course-hue tiles with a top
+       specular rim, 6px course dots and oklab deep-hue title ink.
+       Geometry is never touched — only surface, ink and hairline dialect.
+   ========================================================================== */
+
+:root {
+  /* Shared hairline / soft-surface dialect for the calendar siblings */
+  --ds-hairline: var(--craft-divider);
+  --ds-surface-soft: var(--craft-surface-soft);
+
+  /* File-type badge hues (Finder list) */
+  --craft-ink-violet: #6d3fd6;
+  --craft-ink-rose: #c42b37;
+  --craft-ink-amber: #a85d00;
+  --craft-ink-cobalt: #2558d9;
+
+  /* Homework workbench top wash — 8% Light, never loud */
+  --craft-glow-hw: 8%;
+}
+
+html[data-theme='dark'] {
+  --craft-ink-violet: #b79bff;
+  --craft-ink-rose: #ff949b;
+  --craft-ink-amber: #f7c259;
+  --craft-ink-cobalt: #74a4ff;
+
+  --craft-glow-hw: 13%;
+}
+
+/* --------------------------------------------------------------------------
+   19.1 Day View — one seamless sheet, recessed stepper, satin course tiles
+   -------------------------------------------------------------------------- */
+
+/* ONE unified elevated ceramic / obsidian sheet — zero nested card-in-card. */
+.studio-day-wrap {
+  border-radius: var(--craft-radius-outer);
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+  overflow: hidden;
+}
+
+.studio-day-wrap .studio-timetable-bar {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--craft-divider);
+  background: var(--craft-surface);
+}
+
+/* The recessed stepper is shared verbatim with the Week Timetable. */
+.studio-day-wrap .studio-timetable-stepper .btn {
+  height: 24px;
+}
+
+/* Hairline column split + quietly tinted right column surface. */
+.studio-day-grid {
+  background: var(--craft-surface);
+}
+
+.studio-day-col + .studio-day-col {
+  border-left: 1px solid var(--ds-hairline);
+  background: color-mix(in srgb, var(--ds-surface-soft) 50%, var(--ds-surface));
+}
+
+.studio-day-section-head h3 {
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+  font-weight: 640;
+  letter-spacing: 0.01em;
+}
+
+/* Satin ceramic course tile (light) — identical recipe to `.week-session`. */
+.studio-day-session {
+  --craft-session-tone: var(--course-color, var(--ds-accent));
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--craft-session-tone) 15%, rgba(15, 23, 42, 0.065));
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--craft-session-tone) 8%, #ffffff),
+    color-mix(in srgb, var(--craft-session-tone) 3%, #ffffff)
+  );
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  transition:
+    opacity 170ms ease,
+    transform 170ms ease,
+    border-color 170ms ease,
+    box-shadow 170ms ease;
+}
+
+.studio-day-session:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--craft-session-tone) 32%, rgba(15, 23, 42, 0.1));
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.055),
+    0 10px 20px -10px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+/* Satin-tinted obsidian course tile (dark) — top specular rim. */
+html[data-theme='dark'] .studio-day-session {
+  border-color: color-mix(in srgb, var(--craft-session-tone) 24%, rgba(255, 255, 255, 0.065));
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--craft-session-tone) 17%, #141925),
+    color-mix(in srgb, var(--craft-session-tone) 8%, #111622)
+  );
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.085);
+}
+
+html[data-theme='dark'] .studio-day-session:hover {
+  border-color: color-mix(in srgb, var(--craft-session-tone) 42%, rgba(255, 255, 255, 0.12));
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    0 12px 24px -12px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Ended sessions gently recede — matte, no glare. */
+.studio-day-session.is-done {
+  opacity: 0.62;
+  box-shadow: none;
+}
+
+/* Ongoing session — subtle emerald live glow, never a loud fill. */
+.studio-day-session.is-live {
+  border-color: color-mix(in srgb, var(--ds-success) 42%, var(--craft-border));
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    0 8px 18px -10px color-mix(in srgb, var(--ds-success) 42%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+html[data-theme='dark'] .studio-day-session.is-live {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.32),
+    0 10px 20px -10px color-mix(in srgb, var(--ds-success) 46%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* Crisp tabular-nums left time rail with a hairline split. */
+.studio-day-wrap .studio-day-time {
+  width: 80px;
+  padding-right: 12px;
+  border-right: 1px solid var(--ds-hairline);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-day-wrap .studio-day-time strong {
+  color: var(--ds-text);
+  font-weight: 650;
+}
+
+/* 6px course-color jewel dot inline before the course name. */
+.studio-day-session-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.studio-day-session .week-session-dot {
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--craft-session-tone);
+}
+
+.studio-day-session .studio-day-session-title {
+  min-width: 0;
+  color: color-mix(in oklab, var(--craft-session-tone) 38%, #111827);
+}
+
+html[data-theme='dark'] .studio-day-session .studio-day-session-title {
+  color: color-mix(in oklab, var(--craft-session-tone) 24%, #f4f7fc);
+}
+
+.studio-day-session .studio-day-session-sub {
+  color: color-mix(in oklab, var(--craft-session-tone) 22%, var(--ds-text-secondary));
+}
+
+/* Exams & tasks — quiet hairline-separated rows inside the sheet. */
+.studio-day-wrap .studio-day-list {
+  gap: 0;
+}
+
+.studio-day-wrap .studio-day-task-row {
+  padding: 10px 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transition: background-color var(--craft-motion-fast);
+}
+
+.studio-day-wrap .studio-day-task-row + .studio-day-task-row {
+  border-top: 1px solid var(--ds-hairline);
+}
+
+.studio-day-wrap .studio-day-task-row:hover {
+  background: var(--craft-surface-hover);
+}
+
+.studio-day-wrap .studio-day-task-row.is-overdue {
+  background: var(--craft-danger-wash);
+}
+
+.studio-day-wrap .studio-day-task-row.is-overdue:hover {
+  background: color-mix(in srgb, var(--ds-danger) 7%, var(--craft-surface));
+}
+
+.studio-day-wrap .studio-day-empty {
+  padding: 18px 12px;
+  border: 1px dashed var(--craft-border-strong);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ds-surface-soft) 40%, transparent);
+  color: var(--ds-text-muted);
+}
+
+/* Re-declare the single-column fallback (this layer loads after studio.css). */
+@media (max-width: 980px) {
+  .studio-day-col + .studio-day-col {
+    border-left: 0;
+    border-top: 1px solid var(--ds-hairline);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   19.2 Month View — one seamless sheet with ultra-fine hairline grid lines
+   -------------------------------------------------------------------------- */
+
+.calendar-shell {
+  border-radius: var(--craft-radius-outer);
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+  overflow: hidden;
+}
+
+.calendar-toolbar {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--craft-divider);
+  background: var(--craft-surface);
+}
+
+.calendar-weekdays {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-bottom: 1px solid var(--ds-hairline);
+  background: color-mix(in srgb, var(--ds-surface-soft) 50%, var(--ds-surface));
+}
+
+.calendar-weekday {
+  min-width: 0;
+  padding: 9px 8px;
+  color: var(--ds-text-muted);
+  font-size: 10.5px;
+  font-weight: 620;
+  letter-spacing: 0.06em;
+}
+
+.calendar-month-grid {
+  background: var(--craft-surface);
+}
+
+.calendar-day {
+  padding: 7px 8px 8px;
+  gap: 5px;
+  border-right: 1px solid var(--ds-hairline);
+  border-bottom: 1px solid var(--ds-hairline);
+  background: var(--craft-surface);
+  transition: background-color 120ms ease;
+}
+
+.calendar-day.other-month {
+  background: color-mix(in srgb, var(--ds-surface-soft) 62%, var(--ds-surface));
+}
+
+.calendar-day:not(.today):hover {
+  background: var(--craft-surface-hover);
+}
+
+/* Today — an ultra-quiet whisper, never a stark blue fill. */
+.calendar-day.today {
+  background: color-mix(in srgb, var(--ds-accent) 2.5%, transparent);
+}
+
+html[data-theme='dark'] .calendar-day.today {
+  background: color-mix(in srgb, var(--ds-accent) 4.5%, transparent);
+}
+
+/* Crisp subtle selected ring. */
+.calendar-day.selected {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ds-accent) 55%, transparent);
+}
+
+/* Apple Calendar cobalt circular date badge. */
+.calendar-day .calendar-day-number {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--ds-text-secondary);
+  font-size: 11.5px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color var(--craft-motion-fast),
+    color var(--craft-motion-fast);
+}
+
+.calendar-day .calendar-day-number:hover {
+  background: var(--craft-surface-hover);
+  color: var(--ds-text);
+}
+
+.calendar-day.other-month .calendar-day-number {
+  color: var(--ds-text-faint);
+}
+
+.calendar-day.today .calendar-day-number,
+.calendar-day.today .calendar-day-number:hover {
+  background: var(--ds-accent-solid);
+  color: #ffffff;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ds-accent-solid) 34%, transparent);
+}
+
+/* Refined session-dot cluster. */
+.calendar-session-dots {
+  gap: 4px;
+}
+
+.calendar-session-dot {
+  width: 5px;
+  height: 5px;
+  background: var(--dot-color, var(--ds-accent));
+  opacity: 0.88;
+}
+
+/* Satin-tinted event chips. */
+.calendar-event {
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid
+    color-mix(in srgb, var(--event-color, var(--ds-accent)) 18%, var(--craft-border));
+  border-left: 2px solid var(--event-color, var(--ds-accent));
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--event-color, var(--ds-accent)) 11%, var(--craft-surface)),
+    color-mix(in srgb, var(--event-color, var(--ds-accent)) 5%, var(--craft-surface))
+  );
+  color: color-mix(in oklab, var(--event-color, var(--ds-accent)) 38%, #111827);
+  font-size: 10.5px;
+  font-weight: 540;
+  transition:
+    border-color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast);
+}
+
+.calendar-event:hover {
+  border-color: color-mix(in srgb, var(--event-color, var(--ds-accent)) 38%, var(--craft-border));
+  border-left-color: var(--event-color, var(--ds-accent));
+  background: color-mix(in srgb, var(--event-color, var(--ds-accent)) 16%, var(--craft-surface));
+}
+
+/* Archived deadlines recede into quiet matte neutral ghost chips. */
+.calendar-event.is-archived {
+  border: 1px solid transparent;
+  border-left: 2px solid color-mix(in srgb, var(--ds-text-muted) 30%, transparent);
+  background: color-mix(in srgb, var(--craft-pill-track) 82%, transparent);
+  color: var(--ds-text-muted);
+  opacity: 0.62;
+  font-weight: 500;
+}
+
+.calendar-exam-event {
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--ds-danger) 26%, var(--craft-border));
+  background: color-mix(in srgb, var(--ds-danger) 9%, var(--craft-surface));
+  color: var(--ds-danger);
+  font-size: 10.5px;
+}
+
+.calendar-more {
+  padding-left: 6px;
+  color: var(--ds-text-faint);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------------------
+   19.3 Timeline View — same sheet, consistent rails, satin course blocks
+       Geometry guard: only colours / shadows change here. Every grid track,
+       border width and offset stays byte-identical so the 8-column alignment
+       and zero-overflow E2E invariants at 1440px / 1024px keep passing.
+   -------------------------------------------------------------------------- */
+
+.week-timeline-scroll,
+.week-grid.week-timeline-grid {
+  background: var(--craft-surface);
+}
+
+.week-timeline-grid .week-corner,
+.week-timeline-grid button.week-day-head {
+  border-right-color: var(--ds-hairline);
+  border-bottom-color: var(--craft-divider);
+  background: color-mix(in srgb, var(--ds-surface-soft) 50%, var(--ds-surface));
+  color: var(--ds-text-secondary);
+}
+
+.week-timeline-grid .week-corner {
+  border-right-color: var(--ds-hairline);
+}
+
+.week-timeline-grid button.week-day-head:hover {
+  background: var(--craft-surface-hover);
+  color: var(--ds-text);
+}
+
+.week-timeline-grid button.week-day-head.today {
+  background: var(--craft-surface);
+  color: var(--ds-accent);
+}
+
+.week-timeline-grid button.week-day-head.selected {
+  box-shadow: inset 0 -2px 0 var(--ds-accent);
+  color: var(--ds-accent);
+}
+
+.week-timeline-grid .week-time-col,
+.week-timeline-grid .week-day-col,
+.week-timeline-grid .week-allday-cell,
+.week-timeline-grid .week-allday-label {
+  border-right-color: var(--ds-hairline);
+}
+
+.week-timeline-grid .week-time-label {
+  border-bottom-color: var(--ds-hairline);
+  background: color-mix(in srgb, var(--ds-surface-soft) 50%, var(--ds-surface));
+  color: var(--ds-text-faint);
+}
+
+.week-timeline-grid .week-hour-cell {
+  border-bottom-color: var(--ds-hairline);
+}
+
+.week-timeline-grid .week-allday-label,
+.week-timeline-grid .week-allday-cell {
+  border-bottom-color: var(--craft-divider);
+}
+
+.week-timeline-grid .week-allday-label {
+  background: color-mix(in srgb, var(--ds-surface-soft) 50%, var(--ds-surface));
+}
+
+.week-timeline-grid .week-allday-cell {
+  background: var(--craft-surface);
+}
+
+/* Satin ceramic course block (light) + 6px course dot + oklab ink. */
+.week-timeline-grid .week-course-block {
+  --craft-session-tone: var(--block-color, var(--ds-accent));
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--craft-session-tone) 16%, rgba(15, 23, 42, 0.065));
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--craft-session-tone) 11%, #ffffff),
+    color-mix(in srgb, var(--craft-session-tone) 4%, #ffffff)
+  );
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  color: color-mix(in oklab, var(--craft-session-tone) 30%, var(--ds-text-secondary));
+  font-size: 9.5px;
+  line-height: 1.36;
+  transition:
+    transform 170ms ease,
+    border-color 170ms ease,
+    box-shadow 170ms ease;
+}
+
+.week-timeline-grid .week-course-block:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--craft-session-tone) 34%, rgba(15, 23, 42, 0.1));
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.055),
+    0 10px 20px -10px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+html[data-theme='dark'] .week-timeline-grid .week-course-block {
+  border-color: color-mix(in srgb, var(--craft-session-tone) 24%, rgba(255, 255, 255, 0.065));
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--craft-session-tone) 18%, #141925),
+    color-mix(in srgb, var(--craft-session-tone) 8%, #111622)
+  );
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.085);
+}
+
+html[data-theme='dark'] .week-timeline-grid .week-course-block:hover {
+  border-color: color-mix(in srgb, var(--craft-session-tone) 42%, rgba(255, 255, 255, 0.12));
+}
+
+/* 6px jewel dot inline before the course name — pseudo-element, zero DOM cost. */
+.week-timeline-grid .week-course-block strong {
+  color: color-mix(in oklab, var(--craft-session-tone) 38%, #111827);
+  font-size: 10px;
+  font-weight: 620;
+}
+
+.week-timeline-grid .week-course-block strong::before {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--craft-session-tone);
+  content: '';
+  vertical-align: 1px;
+}
+
+html[data-theme='dark'] .week-timeline-grid .week-course-block strong {
+  color: color-mix(in oklab, var(--craft-session-tone) 24%, #f4f7fc);
+}
+
+/* Quiet deadline chips inside the hourly columns. */
+.week-timeline-grid .week-task-chip {
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--ds-warning) 24%, var(--craft-border));
+  background: color-mix(in srgb, var(--ds-warning) 9%, var(--craft-surface));
+  color: var(--craft-amber-ink);
+  font-size: 9.5px;
+  font-weight: 540;
+}
+
+/* Delicate 1px current-time needle. */
+.week-timeline-grid .week-day-col .week-now-needle {
+  inset-inline: 3px;
+}
+
+/* --------------------------------------------------------------------------
+   19.4 Homework Submission Workbench — Apple Pages / Craft document sheet
+   -------------------------------------------------------------------------- */
+
+/* Soft radial accent wash on the top bar — 8% Light / 13% Dark, never loud. */
+.hw-workbench-head {
+  padding: 13px 15px;
+  border: 1px solid var(--craft-border);
+  border-radius: var(--craft-radius-inner);
+  background:
+    radial-gradient(
+      ellipse 72% 150% at 0% 0%,
+      color-mix(in srgb, var(--hw-accent, var(--ds-accent)) var(--craft-glow-hw), transparent),
+      transparent 72%
+    ),
+    var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+/* Editor mode switch + write-mode switch — Apple recessed segmented controls. */
+.hw-mode-switch {
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--craft-border);
+  border-radius: var(--craft-radius-track);
+  background: var(--craft-pill-track);
+}
+
+.hw-mode-switch button {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--craft-radius-thumb);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: 11.5px;
+  font-weight: 540;
+  transition:
+    color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast),
+    box-shadow var(--craft-motion-fast);
+}
+
+.hw-mode-switch button:hover:not(.active):not(:disabled) {
+  background: color-mix(in srgb, var(--craft-surface) 58%, transparent);
+  color: var(--ds-text);
+}
+
+.hw-mode-switch button.active {
+  border-color: var(--craft-border);
+  background: var(--craft-pill-thumb);
+  color: var(--ds-text);
+  font-weight: 620;
+  box-shadow: var(--craft-pill-thumb-shadow);
+}
+
+.hw-mode-switch button:disabled {
+  opacity: 0.5;
+}
+
+.hw-mode-switch button:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+/* Calm paper-like editor card — crisp hairline + subtle focus ring. */
+.hw-editor-card {
+  border: 1px solid var(--craft-border);
+  border-radius: 12px;
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+  transition:
+    border-color var(--craft-motion-fast),
+    box-shadow var(--craft-motion-fast);
+}
+
+.hw-editor-card:focus-within {
+  border-color: color-mix(in srgb, var(--ds-accent) 42%, var(--craft-border));
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--ds-accent) 12%, transparent),
+    var(--craft-card-shadow);
+}
+
+.hw-editor-bar {
+  padding: 9px 13px;
+  border-bottom: 1px solid var(--craft-divider);
+  border-radius: 12px 12px 0 0;
+  background: color-mix(in srgb, var(--ds-surface-soft) 50%, var(--ds-surface));
+}
+
+.hw-textarea {
+  padding: 14px 15px;
+  background: transparent;
+  color: var(--ds-text);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.hw-textarea:focus-visible {
+  box-shadow: none;
+}
+
+.hw-preview-box {
+  padding: 14px 15px;
+  background: color-mix(in srgb, var(--ds-surface-soft) 36%, var(--craft-surface));
+  line-height: 1.65;
+}
+
+/* Refined prompt quote surface. */
+.hw-prompt-card,
+.hw-template-card,
+.hw-files-card {
+  border: 1px solid var(--craft-border);
+  border-radius: 12px;
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+.hw-prompt-body {
+  gap: 7px;
+  padding: 2px 4px 2px 12px;
+  border-left: 2px solid color-mix(in srgb, var(--hw-accent, var(--ds-accent)) 46%, transparent);
+  line-height: 1.65;
+}
+
+/* Frosted bottom footer dock — quiet attachment chips + auto-save caption. */
+.modal:has(.hw-workbench) .modal-footer {
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--craft-divider);
+  background: var(--craft-glass);
+  backdrop-filter: var(--craft-glass-filter);
+  -webkit-backdrop-filter: var(--craft-glass-filter);
+}
+
+.hw-file-row {
+  padding: 8px 11px;
+  border: 1px solid var(--craft-border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ds-surface-soft) 46%, var(--craft-surface));
+  transition:
+    border-color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast);
+}
+
+.hw-file-row:hover {
+  border-color: var(--craft-border-strong);
+  background: var(--craft-surface-hover);
+}
+
+.hw-file-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ds-accent) 18%, var(--craft-border));
+  background: color-mix(in srgb, var(--ds-accent) 7%, var(--craft-surface));
+  color: var(--ds-accent);
+}
+
+.hw-saved-hint {
+  color: var(--ds-text-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------------------
+   19.5 Course Chapters — 4px pill progress, hairline accordion, quiet actions
+   -------------------------------------------------------------------------- */
+
+.studio-chapter-list {
+  gap: 10px;
+}
+
+/* Sleek 4px rounded pill track. The fill keeps its inline percentage width —
+   never a min-width, never padding — so 0% / 50% / 100% stay pixel-exact. */
+.studio-chapter-track {
+  width: 76px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(
+    in srgb,
+    var(--craft-course-tone, var(--ds-accent)) 14%,
+    var(--craft-pill-track)
+  );
+  overflow: hidden;
+}
+
+.studio-chapter-track .progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--craft-course-tone, var(--ds-accent));
+  transition: none;
+}
+
+.studio-chapter-head {
+  gap: 12px;
+  padding: 11px 14px;
+}
+
+.studio-chapter-toggle {
+  gap: 9px;
+}
+
+.studio-chapter-idx {
+  color: var(--ds-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-chapter-pct {
+  color: var(--ds-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-course-shell .chapter-card {
+  transition:
+    border-color var(--craft-motion-fast),
+    box-shadow var(--craft-motion-fast),
+    background-color var(--craft-motion-fast);
+}
+
+.studio-course-shell .chapter-card:hover {
+  border-color: var(--craft-border-strong);
+  box-shadow: var(--craft-card-shadow-hover);
+}
+
+/* Active / in-progress chapter — a whisper of course accent, never a fill. */
+.studio-course-shell .chapter-card.expanded {
+  border-color: color-mix(
+    in srgb,
+    var(--craft-course-tone, var(--ds-accent)) 26%,
+    var(--craft-border)
+  );
+  background:
+    radial-gradient(
+      ellipse 60% 160% at 0% 0%,
+      color-mix(in srgb, var(--craft-course-tone, var(--ds-accent)) 5%, transparent),
+      transparent 72%
+    ),
+    var(--craft-surface);
+}
+
+.studio-course-shell .chapter-card.focused {
+  border-color: color-mix(
+    in srgb,
+    var(--craft-course-tone, var(--ds-accent)) 52%,
+    var(--craft-border)
+  );
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--craft-course-tone, var(--ds-accent)) 12%, transparent),
+    var(--craft-card-shadow);
+}
+
+/* 笔记 / 去学习 — hover-quiet secondary pills. */
+.studio-course-shell .studio-chapter-right .studio-action-pill {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--craft-pill-track) 72%, transparent);
+  color: var(--ds-text-secondary);
+  transition:
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast),
+    color var(--craft-motion-fast);
+}
+
+.studio-course-shell
+  .studio-chapter-right
+  .studio-action-pill:hover:not(:disabled):not(.is-disabled),
+.studio-course-shell .studio-chapter-right .studio-action-pill:focus-visible {
+  border-color: var(--craft-border-strong);
+  background: var(--craft-surface);
+  color: var(--ds-text);
+}
+
+/* --------------------------------------------------------------------------
+   19.6 Course Materials — Apple Finder list polish
+   -------------------------------------------------------------------------- */
+
+.materials-item .studio-mat-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--craft-border);
+  background: color-mix(in srgb, var(--ds-surface-soft) 70%, var(--craft-surface));
+  color: var(--ds-text-secondary);
+  transition:
+    border-color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast),
+    color var(--craft-motion-fast);
+}
+
+.materials-item:hover .studio-mat-icon,
+.materials-item:focus-within .studio-mat-icon {
+  border-color: var(--craft-border-strong);
+}
+
+/* Crisp file-type colour badges. */
+.materials-item[data-file-ext='pdf'] .studio-mat-icon {
+  border-color: color-mix(in srgb, var(--craft-ink-rose) 24%, var(--craft-border));
+  background: color-mix(in srgb, var(--craft-ink-rose) 9%, var(--craft-surface));
+  color: var(--craft-ink-rose);
+}
+
+.materials-item[data-file-ext='ppt'] .studio-mat-icon,
+.materials-item[data-file-ext='pptx'] .studio-mat-icon {
+  border-color: color-mix(in srgb, var(--craft-ink-amber) 26%, var(--craft-border));
+  background: color-mix(in srgb, var(--craft-ink-amber) 10%, var(--craft-surface));
+  color: var(--craft-ink-amber);
+}
+
+.materials-item[data-file-ext='doc'] .studio-mat-icon,
+.materials-item[data-file-ext='docx'] .studio-mat-icon {
+  border-color: color-mix(in srgb, var(--craft-ink-cobalt) 24%, var(--craft-border));
+  background: color-mix(in srgb, var(--craft-ink-cobalt) 9%, var(--craft-surface));
+  color: var(--craft-ink-cobalt);
+}
+
+.materials-item[data-file-ext='zip'] .studio-mat-icon,
+.materials-item[data-file-ext='rar'] .studio-mat-icon,
+.materials-item[data-file-ext='7z'] .studio-mat-icon {
+  border-color: color-mix(in srgb, var(--craft-ink-violet) 24%, var(--craft-border));
+  background: color-mix(in srgb, var(--craft-ink-violet) 9%, var(--craft-surface));
+  color: var(--craft-ink-violet);
+}
+
+/* Tabular file size / status metadata. */
+.materials-item .studio-work-sub,
+.materials-item .download-inline-state {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Quiet secondary actions that brighten cleanly on hover / focus-within. */
+.materials-item .studio-work-tail .studio-action-pill:not(.primary) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--craft-pill-track) 72%, transparent);
+  color: var(--ds-text-secondary);
+  transition:
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast),
+    color var(--craft-motion-fast);
+}
+
+.materials-item .studio-work-tail .studio-action-pill:not(.primary):hover:not(:disabled),
+.materials-item .studio-work-tail .studio-action-pill:not(.primary):focus-visible {
+  border-color: var(--craft-border-strong);
+  background: var(--craft-surface);
+  color: var(--ds-text);
+}
+
+/* --------------------------------------------------------------------------
+   19.7 Today Ribbon — same satin recipe as `.week-session`
+   -------------------------------------------------------------------------- */
+
+.studio-today .today-ribbon-card {
+  --craft-session-tone: var(--course-color, var(--ds-accent));
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--craft-session-tone) 15%, rgba(15, 23, 42, 0.065));
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--craft-session-tone) 8%, #ffffff),
+    color-mix(in srgb, var(--craft-session-tone) 3%, #ffffff)
+  );
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  transition:
+    opacity 170ms ease,
+    transform 170ms ease,
+    border-color 170ms ease,
+    box-shadow 170ms ease;
+}
+
+.studio-today .today-ribbon-card:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--craft-session-tone) 32%, rgba(15, 23, 42, 0.1));
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.055),
+    0 10px 20px -10px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+html[data-theme='dark'] .studio-today .today-ribbon-card {
+  border-color: color-mix(in srgb, var(--craft-session-tone) 24%, rgba(255, 255, 255, 0.065));
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--craft-session-tone) 17%, #141925),
+    color-mix(in srgb, var(--craft-session-tone) 8%, #111622)
+  );
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.085);
+}
+
+html[data-theme='dark'] .studio-today .today-ribbon-card:hover {
+  border-color: color-mix(in srgb, var(--craft-session-tone) 42%, rgba(255, 255, 255, 0.12));
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    0 12px 24px -12px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Ongoing / upcoming — soft course-colour satin wash + glow. */
+.studio-today .today-ribbon-card:is(.is-ongoing, .is-upcoming) {
+  border-color: color-mix(in srgb, var(--craft-session-tone) 30%, var(--craft-border));
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    0 8px 18px -10px color-mix(in srgb, var(--craft-session-tone) 30%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+html[data-theme='dark'] .studio-today .today-ribbon-card:is(.is-ongoing, .is-upcoming) {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.32),
+    0 10px 20px -10px color-mix(in srgb, var(--craft-session-tone) 34%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* Ended — softly recede, neutral surface, no glare. */
+.studio-today .today-ribbon-card.is-ended {
+  opacity: 0.62;
+  border-color: var(--craft-border);
+  background: var(--craft-surface-soft);
+  box-shadow: none;
+}
+
+.studio-today .today-ribbon-card.is-ended:hover {
+  border-color: var(--craft-border-strong);
+  box-shadow: var(--craft-card-shadow);
+}
+
+/* Apple Calendar deep hue-matched ink — always well above the 7:1 floor. */
+.studio-today .today-ribbon-name {
+  color: color-mix(in oklab, var(--craft-session-tone) 38%, #111827);
+}
+
+html[data-theme='dark'] .studio-today .today-ribbon-name {
+  color: color-mix(in oklab, var(--craft-session-tone) 24%, #f4f7fc);
+}
+
+.studio-today .today-ribbon-place {
+  color: color-mix(in oklab, var(--craft-session-tone) 22%, var(--ds-text-secondary));
+}
+
+/* Crisp 6px course jewel dot. */
+.studio-today .today-course-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--craft-session-tone) 16%, transparent);
+}
+
+/* --------------------------------------------------------------------------
+   19.8 Wave-4 Reduced Motion
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-day-session,
+  .studio-day-session:hover,
+  .week-timeline-grid .week-course-block,
+  .week-timeline-grid .week-course-block:hover,
+  .studio-today .today-ribbon-card,
+  .studio-today .today-ribbon-card:hover,
+  .hw-editor-card,
+  .hw-mode-switch button,
+  .hw-file-row,
+  .studio-course-shell .chapter-card,
+  .materials-item .studio-mat-icon,
+  .materials-item .studio-work-tail .studio-action-pill {
+    transition: none;
+  }
+
+  .studio-day-session:hover,
+  .week-timeline-grid .week-course-block:hover,
+  .studio-today .today-ribbon-card:hover {
+    transform: none;
+  }
+}

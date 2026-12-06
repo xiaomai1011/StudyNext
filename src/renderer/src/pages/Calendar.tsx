@@ -577,25 +577,27 @@ export function Calendar({
     <section className="studio-day-wrap" aria-label="当日学习日程">
       <div className="studio-timetable-bar">
         <div className="studio-timetable-nav">
-          <button
-            type="button"
-            className="btn icon-only small"
-            onClick={() => move(-1)}
-            aria-label="上一天"
-          >
-            <ChevronLeft size={14} />
-          </button>
-          <button type="button" className="btn small" onClick={goToday}>
-            今天
-          </button>
-          <button
-            type="button"
-            className="btn icon-only small"
-            onClick={() => move(1)}
-            aria-label="下一天"
-          >
-            <ChevronRight size={14} />
-          </button>
+          <div className="studio-timetable-stepper">
+            <button
+              type="button"
+              className="btn icon-only small"
+              onClick={() => move(-1)}
+              aria-label="上一天"
+            >
+              <ChevronLeft size={14} />
+            </button>
+            <button type="button" className="btn small" onClick={goToday}>
+              今天
+            </button>
+            <button
+              type="button"
+              className="btn icon-only small"
+              onClick={() => move(1)}
+              aria-label="下一天"
+            >
+              <ChevronRight size={14} />
+            </button>
+          </div>
           <span className="studio-timetable-range">
             {format(selectedDate, 'yyyy年M月d日')} · 周{WEEKDAY_NAMES[selectedDate.getDay()]}
           </span>
@@ -648,7 +650,10 @@ export function Calendar({
                         <span>{session.endTime}</span>
                       </span>
                       <span className="studio-day-session-main">
-                        <span className="studio-day-session-title">{identity.title}</span>
+                        <span className="studio-day-session-title-row">
+                          <span className="week-session-dot" aria-hidden="true" />
+                          <span className="studio-day-session-title">{identity.title}</span>
+                        </span>
                         {identity.classTag ? (
                           <span className="today-class-tag">{identity.classTag}</span>
                         ) : null}
@@ -1000,67 +1005,76 @@ export function Calendar({
             ))}
           </div>
 
-          {weekData.map(({ key, sessions, timed }) => (
-            <div
-              className="week-day-col"
-              key={`col-${key}`}
-              data-date-key={key}
-              style={{ height: (HOUR_END - HOUR_START) * HOUR_HEIGHT }}
-            >
-              {Array.from({ length: HOUR_END - HOUR_START }, (_, index) => (
-                <div className="week-hour-cell" key={index} />
-              ))}
-              {sessions.map(({ course, session }) => {
-                const start = parseTimeToMinutes(session.startTime)
-                const end = parseTimeToMinutes(session.endTime)
-                const top = Math.max(0, ((start - HOUR_START * 60) / 60) * HOUR_HEIGHT)
-                const height = Math.max(24, ((end - start) / 60) * HOUR_HEIGHT - 2)
-                if (start < HOUR_START * 60 || start >= HOUR_END * 60) return null
-                const identity = courseDisplay(course)
-                return (
-                  <button
-                    type="button"
-                    key={`${course.id}-${session.id}`}
-                    className="week-course-block"
-                    style={{
-                      top,
-                      height,
-                      ['--block-color' as string]: course.color
-                    }}
-                    title={`${identity.fullLabel} ${session.startTime}-${session.endTime} ${session.location}`}
-                    aria-label={`打开课程 ${course.name}`}
-                    onClick={() => onOpenCourse(course)}
-                  >
-                    <strong>{identity.title}</strong>
-                    {identity.classTag ? (
-                      <span className="week-session-class">{identity.classTag}</span>
-                    ) : null}
-                    <span>
-                      {session.startTime}–{session.endTime}
-                    </span>
-                    <br />
-                    <span>{session.location}</span>
-                  </button>
-                )
-              })}
-              {timed.map((task) => {
-                const due = new Date(task.dueAt)
-                const minutes = due.getHours() * 60 + due.getMinutes()
-                return (
-                  <button
-                    type="button"
-                    key={task.id}
-                    className="week-task-chip"
-                    style={{ top: Math.max(0, ((minutes - HOUR_START * 60) / 60) * HOUR_HEIGHT) }}
-                    onClick={() => onOpenTask(task)}
-                    title={`${task.title} · ${formatTime(task.dueAt)} 截止`}
-                  >
-                    {formatTime(task.dueAt)} {task.title}
-                  </button>
-                )
-              })}
-            </div>
-          ))}
+          {weekData.map(({ day, key, sessions, timed }) => {
+            const nowMinutes = now.getHours() * 60 + now.getMinutes()
+            const needleTop = ((nowMinutes - HOUR_START * 60) / 60) * HOUR_HEIGHT
+            const showNeedle =
+              isToday(day) && nowMinutes >= HOUR_START * 60 && nowMinutes <= HOUR_END * 60
+            return (
+              <div
+                className="week-day-col"
+                key={`col-${key}`}
+                data-date-key={key}
+                style={{ height: (HOUR_END - HOUR_START) * HOUR_HEIGHT }}
+              >
+                {Array.from({ length: HOUR_END - HOUR_START }, (_, index) => (
+                  <div className="week-hour-cell" key={index} />
+                ))}
+                {showNeedle ? (
+                  <span className="week-now-needle" style={{ top: needleTop }} aria-hidden="true" />
+                ) : null}
+                {sessions.map(({ course, session }) => {
+                  const start = parseTimeToMinutes(session.startTime)
+                  const end = parseTimeToMinutes(session.endTime)
+                  const top = Math.max(0, ((start - HOUR_START * 60) / 60) * HOUR_HEIGHT)
+                  const height = Math.max(24, ((end - start) / 60) * HOUR_HEIGHT - 2)
+                  if (start < HOUR_START * 60 || start >= HOUR_END * 60) return null
+                  const identity = courseDisplay(course)
+                  return (
+                    <button
+                      type="button"
+                      key={`${course.id}-${session.id}`}
+                      className="week-course-block"
+                      style={{
+                        top,
+                        height,
+                        ['--block-color' as string]: course.color
+                      }}
+                      title={`${identity.fullLabel} ${session.startTime}-${session.endTime} ${session.location}`}
+                      aria-label={`打开课程 ${course.name}`}
+                      onClick={() => onOpenCourse(course)}
+                    >
+                      <strong>{identity.title}</strong>
+                      {identity.classTag ? (
+                        <span className="week-session-class">{identity.classTag}</span>
+                      ) : null}
+                      <span>
+                        {session.startTime}–{session.endTime}
+                      </span>
+                      <br />
+                      <span>{session.location}</span>
+                    </button>
+                  )
+                })}
+                {timed.map((task) => {
+                  const due = new Date(task.dueAt)
+                  const minutes = due.getHours() * 60 + due.getMinutes()
+                  return (
+                    <button
+                      type="button"
+                      key={task.id}
+                      className="week-task-chip"
+                      style={{ top: Math.max(0, ((minutes - HOUR_START * 60) / 60) * HOUR_HEIGHT) }}
+                      onClick={() => onOpenTask(task)}
+                      title={`${task.title} · ${formatTime(task.dueAt)} 截止`}
+                    >
+                      {formatTime(task.dueAt)} {task.title}
+                    </button>
+                  )
+                })}
+              </div>
+            )
+          })}
         </div>
       </div>
     )
@@ -1138,25 +1152,27 @@ export function Calendar({
       <div className="calendar-layout">
         <section className="card calendar-shell">
           <div className="calendar-toolbar">
-            <button
-              type="button"
-              className="btn icon-only small"
-              onClick={() => move(-1)}
-              aria-label="上一页"
-            >
-              <ChevronLeft />
-            </button>
-            <button type="button" className="btn small" onClick={goToday}>
-              今天
-            </button>
-            <button
-              type="button"
-              className="btn icon-only small"
-              onClick={() => move(1)}
-              aria-label="下一页"
-            >
-              <ChevronRight />
-            </button>
+            <div className="studio-timetable-stepper">
+              <button
+                type="button"
+                className="btn icon-only small"
+                onClick={() => move(-1)}
+                aria-label="上一页"
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <button type="button" className="btn small" onClick={goToday}>
+                今天
+              </button>
+              <button
+                type="button"
+                className="btn icon-only small"
+                onClick={() => move(1)}
+                aria-label="下一页"
+              >
+                <ChevronRight size={14} />
+              </button>
+            </div>
             <div className="calendar-title">{title}</div>
             <span className="spacer" style={{ flex: 1 }} />
             <span style={{ color: 'var(--text-faint)', fontSize: 10 }}>

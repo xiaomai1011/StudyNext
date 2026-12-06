@@ -1,13 +1,15 @@
 import { execFile, execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { hostname, userInfo } from 'node:os'
 import type { SystemReminderStatus } from '@shared/types'
+import { buildCompanionReminderArguments, packagedCompanionReminderPath } from './companion'
 
 const STATE_FILE = 'notification-system.json'
 const TASK_DESCRIPTION = 'StudyNext Windows DDL reminder. Safe to remove.'
 const POWERSHELL_TIMEOUT_MS = 20_000
+const ELECTRON_REMINDER_ARGUMENTS = '--check-reminders'
 
 /** Windows Settings deep link for per-app notification permissions. */
 export const WINDOWS_NOTIFICATION_SETTINGS_URI = 'ms-settings:notifications'
@@ -54,6 +56,9 @@ interface TaskQuery {
 export interface SystemReminderServiceOptions {
   dataDir: string
   executablePath: string
+  companionExecutablePath?: string | null
+  appId?: string
+  iconPath?: string | null
   taskName?: string
   sid?: string | null
   legacyTaskNames?: string[]
@@ -64,7 +69,7 @@ export interface SystemReminderServiceOptions {
 }
 
 function quotePowerShell(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`
+  return `'${value.replace(/['‘’]/g, (quote) => quote + quote)}'`
 }
 
 function sanitizeTaskPart(value: string): string {
@@ -96,7 +101,8 @@ export function buildLegacySystemReminderTaskName(
 export function readCurrentUserSid(): string | null {
   if (process.platform !== 'win32') return null
   try {
-    const output = execFileSync('whoami.exe', ['/user', '/fo', 'csv', '/nh'], {
+    const whoami = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe')
+    const output = execFileSync(whoami, ['/user', '/fo', 'csv', '/nh'], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 5_000
@@ -121,11 +127,13 @@ export function buildRegisterTaskScript(input: {
   executablePath: string
   runAt: string
   principalUserId?: string
+  arguments?: string
 }): string {
   const taskName = quotePowerShell(input.taskName)
   const executable = quotePowerShell(input.executablePath)
   const runAt = quotePowerShell(input.runAt)
   const principalUserId = quotePowerShell(input.principalUserId ?? currentPrincipalName())
+  const argumentsText = quotePowerShell(input.arguments ?? ELECTRON_REMINDER_ARGUMENTS)
   return [
     "$ErrorActionPreference='Stop'",
     '$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8',
@@ -133,7 +141,7 @@ export function buildRegisterTaskScript(input: {
     `$exe=${executable}`,
     `$runAt=([DateTimeOffset]::Parse(${runAt})).LocalDateTime`,
     `$principalUserId=${principalUserId}`,
-    "$action=New-ScheduledTaskAction -Execute $exe -Argument '--check-reminders'",
+    `$action=New-ScheduledTaskAction -Execute $exe -Argument ${argumentsText}`,
     '$trigger=New-ScheduledTaskTrigger -Once -At $runAt',
     '$settings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10)',
     '$principal=New-ScheduledTaskPrincipal -UserId $principalUserId -LogonType Interactive -RunLevel Limited',
@@ -231,6 +239,10 @@ function defaultExecutor(script: string): Promise<PowerShellResult> {
 export class SystemReminderService {
   private readonly dataDir: string
   private readonly executablePath: string
+  private readonly electronExecutablePath: string
+  private readonly companionExecutablePath: string
+  private readonly taskArguments: string
+  private readonly engine: NonNullable<SystemReminderStatus['engine']>
   private readonly taskName: string
   private readonly sid: string | null
   private readonly principalUserId: string
@@ -247,11 +259,26 @@ export class SystemReminderService {
   constructor(options: SystemReminderServiceOptions) {
     const platform = options.platform ?? process.platform
     this.dataDir = options.dataDir
-    this.executablePath = options.executablePath
+    const companion = options.companionExecutablePath?.trim()
+      ? options.companionExecutablePath
+      : null
+    this.electronExecutablePath = options.executablePath
+    this.companionExecutablePath =
+      companion ?? packagedCompanionReminderPath(join(dirname(options.executablePath), 'resources'))
+    this.executablePath = companion ?? options.executablePath
+    this.engine = companion ? 'go-companion' : 'electron'
     const sid = options.sid !== undefined ? options.sid : readCurrentUserSid()
     this.taskName =
       options.taskName ??
       (sid ? buildSystemReminderTaskName(sid) : buildLegacySystemReminderTaskName())
+    this.taskArguments = companion
+      ? buildCompanionReminderArguments({
+          dataDir: options.dataDir,
+          taskName: this.taskName,
+          ...(options.appId !== undefined ? { appId: options.appId } : {}),
+          ...(options.iconPath !== undefined ? { iconPath: options.iconPath } : {})
+        })
+      : ELECTRON_REMINDER_ARGUMENTS
     this.principalUserId = sid ?? currentPrincipalName()
     this.sid = sid
     this.identityBlocked = !sid && !options.taskName
@@ -277,6 +304,7 @@ export class SystemReminderService {
       supported: this.supported,
       taskName: this.supported ? this.taskName : null,
       registered,
+      engine: this.engine,
       executablePath: this.state.executablePath ?? null,
       nextRunAt: this.state.nextRunAt ?? null,
       lastCheckAt: this.state.lastCheckAt ?? null,
@@ -289,6 +317,7 @@ export class SystemReminderService {
   }
 
   recordCheck(input: { at?: string; delivered?: number; error?: string | null }): void {
+    this.refreshCheckState()
     this.state.lastCheckAt = input.at ?? this.now().toISOString()
     if (input.delivered && input.delivered > 0) {
       this.state.lastDeliveryAt = this.state.lastCheckAt
@@ -296,11 +325,12 @@ export class SystemReminderService {
     // Delivery errors and Task Scheduler errors have different lifetimes:
     // registering the next trigger must never erase a failed notification.
     this.state.lastDeliveryError = input.error ?? null
-    this.writeState()
+    this.writeState(false)
   }
 
   async refreshStatus(): Promise<SystemReminderStatus> {
     if (!this.supported) return this.getStatus()
+    this.refreshCheckState()
     const wasRegistered = this.state.registered === true
     try {
       const query = await this.queryTask()
@@ -309,9 +339,7 @@ export class SystemReminderService {
       this.state.nextRunAt = query.nextRunAt ?? null
       if (query.execute) this.state.executablePath = query.execute
       this.state.lastScheduleError = null
-      this.needsRepair =
-        wasRegistered &&
-        (!query.exists || normalizePath(query.execute) !== normalizePath(this.executablePath))
+      this.needsRepair = query.exists ? !this.matchesAction(query) : wasRegistered
     } catch (error) {
       this.state.lastScheduleError = error instanceof Error ? error.message : String(error)
     }
@@ -352,7 +380,7 @@ export class SystemReminderService {
       if (current.exists && !this.isOwnedTask(current)) {
         throw new Error('计划任务名称已被其他任务占用，已停止覆盖')
       }
-      if (current.exists && current.nextRunAt) {
+      if (current.nextRunAt && this.matchesAction(current)) {
         const currentMs = Date.parse(current.nextRunAt)
         if (Number.isFinite(currentMs) && Math.abs(currentMs - runAtMs) < 2_000) {
           this.state.registered = true
@@ -360,6 +388,7 @@ export class SystemReminderService {
           this.state.nextRunAt = current.nextRunAt
           this.state.scheduledFor = runAt
           this.state.lastScheduleError = null
+          this.needsRepair = false
           this.writeState()
           return
         }
@@ -396,11 +425,13 @@ export class SystemReminderService {
           taskName: this.taskName,
           executablePath: this.executablePath,
           runAt,
-          principalUserId: this.principalUserId
+          principalUserId: this.principalUserId,
+          arguments: this.taskArguments
         })
       )
       const query = parseTaskQuery(result.stdout)
       if (!query.exists) throw new Error('任务计划注册后未找到任务')
+      if (!this.matchesAction(query)) throw new Error('任务计划注册后的执行命令不匹配')
       this.lastQuery = query
       this.state.registered = true
       this.state.executablePath = query.execute ?? this.executablePath
@@ -461,10 +492,14 @@ export class SystemReminderService {
 
   private isOwnedTask(query: TaskQuery, requirePrincipal = false): boolean {
     if (!query.exists) return false
-    if (normalizePath(query.execute) !== normalizePath(this.executablePath)) {
+    const executable = normalizePath(query.execute)
+    if (
+      executable !== normalizePath(this.electronExecutablePath) &&
+      executable !== normalizePath(this.companionExecutablePath)
+    ) {
       return false
     }
-    if (!(query.arguments ?? '').includes('--check-reminders')) return false
+    if (!/(?:^|\s)--check-reminders(?:\s|$)/.test(query.arguments ?? '')) return false
     if (!query.principalUserId && !query.principalSid) return !requirePrincipal
     // Task Scheduler resolves a SID principal back to an account name when the
     // task is queried. Translate that name to a SID (done by the query script)
@@ -481,6 +516,14 @@ export class SystemReminderService {
     )
   }
 
+  private matchesAction(query: TaskQuery): boolean {
+    return (
+      query.exists &&
+      normalizePath(query.execute) === normalizePath(this.executablePath) &&
+      query.arguments === this.taskArguments
+    )
+  }
+
   private async queryTask(name = this.taskName): Promise<TaskQuery> {
     const result = await this.executor.run(buildQueryTaskScript(name))
     return parseTaskQuery(result.stdout)
@@ -490,54 +533,69 @@ export class SystemReminderService {
     return join(this.dataDir, STATE_FILE)
   }
 
-  private readState(): StoredSystemReminderState {
-    if (!existsSync(this.statePath)) return { version: 1 }
+  private readStateFile(): Record<string, unknown> {
     try {
-      const parsed = JSON.parse(
-        readFileSync(this.statePath, 'utf8')
-      ) as Partial<StoredSystemReminderState> & { lastError?: string | null }
-      return {
-        version: 1,
-        ...(typeof parsed.taskName === 'string' ? { taskName: parsed.taskName } : {}),
-        ...(typeof parsed.executablePath === 'string'
-          ? { executablePath: parsed.executablePath }
-          : {}),
-        ...(typeof parsed.scheduledFor === 'string' || parsed.scheduledFor === null
-          ? { scheduledFor: parsed.scheduledFor }
-          : {}),
-        ...(typeof parsed.registered === 'boolean' ? { registered: parsed.registered } : {}),
-        ...(typeof parsed.nextRunAt === 'string' || parsed.nextRunAt === null
-          ? { nextRunAt: parsed.nextRunAt }
-          : {}),
-        ...(typeof parsed.lastCheckAt === 'string' || parsed.lastCheckAt === null
-          ? { lastCheckAt: parsed.lastCheckAt }
-          : {}),
-        ...(typeof parsed.lastDeliveryAt === 'string' || parsed.lastDeliveryAt === null
-          ? { lastDeliveryAt: parsed.lastDeliveryAt }
-          : {}),
-        ...(typeof parsed.lastDeliveryError === 'string' || parsed.lastDeliveryError === null
-          ? { lastDeliveryError: parsed.lastDeliveryError }
-          : {}),
-        ...(typeof parsed.lastScheduleError === 'string' || parsed.lastScheduleError === null
-          ? { lastScheduleError: parsed.lastScheduleError }
-          : {}),
-        // v0.5.0 stored one `lastError` field for both delivery and scheduler
-        // failures. Migrate it to the scheduler slot; a real delivery failure
-        // will be re-read from the durable queue on the next check.
-        ...(!('lastScheduleError' in parsed) &&
-        (typeof parsed.lastError === 'string' || parsed.lastError === null)
-          ? { lastScheduleError: parsed.lastError }
-          : {})
-      }
+      const parsed: unknown = JSON.parse(readFileSync(this.statePath, 'utf8'))
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {}
     } catch {
-      return { version: 1 }
+      return {}
     }
   }
 
-  private writeState(): void {
+  private readState(): StoredSystemReminderState {
+    const parsed = this.readStateFile()
+    return {
+      version: 1,
+      ...(typeof parsed.taskName === 'string' ? { taskName: parsed.taskName } : {}),
+      ...(typeof parsed.executablePath === 'string'
+        ? { executablePath: parsed.executablePath }
+        : {}),
+      ...(typeof parsed.scheduledFor === 'string' || parsed.scheduledFor === null
+        ? { scheduledFor: parsed.scheduledFor }
+        : {}),
+      ...(typeof parsed.registered === 'boolean' ? { registered: parsed.registered } : {}),
+      ...(typeof parsed.nextRunAt === 'string' || parsed.nextRunAt === null
+        ? { nextRunAt: parsed.nextRunAt }
+        : {}),
+      ...(typeof parsed.lastCheckAt === 'string' || parsed.lastCheckAt === null
+        ? { lastCheckAt: parsed.lastCheckAt }
+        : {}),
+      ...(typeof parsed.lastDeliveryAt === 'string' || parsed.lastDeliveryAt === null
+        ? { lastDeliveryAt: parsed.lastDeliveryAt }
+        : {}),
+      ...(typeof parsed.lastDeliveryError === 'string' || parsed.lastDeliveryError === null
+        ? { lastDeliveryError: parsed.lastDeliveryError }
+        : {}),
+      ...(typeof parsed.lastScheduleError === 'string' || parsed.lastScheduleError === null
+        ? { lastScheduleError: parsed.lastScheduleError }
+        : {}),
+      // v0.5.0 stored a single error field. Treat it as a scheduler error.
+      ...(!('lastScheduleError' in parsed) &&
+      (typeof parsed.lastError === 'string' || parsed.lastError === null)
+        ? { lastScheduleError: parsed.lastError }
+        : {})
+    }
+  }
+
+  private refreshCheckState(saved = this.readStateFile()): void {
+    for (const key of ['lastCheckAt', 'lastDeliveryAt', 'lastDeliveryError'] as const) {
+      const value = saved[key]
+      if (typeof value === 'string' || value === null) this.state[key] = value
+    }
+  }
+
+  private writeState(refreshCheck = true): void {
+    const saved = this.readStateFile()
+    if (refreshCheck) this.refreshCheckState(saved)
     mkdirSync(dirname(this.statePath), { recursive: true })
-    const temporary = `${this.statePath}.tmp`
-    writeFileSync(temporary, JSON.stringify(this.state, null, 2), 'utf8')
-    renameSync(temporary, this.statePath)
+    const temporary = `${this.statePath}.tmp-${randomUUID()}`
+    try {
+      writeFileSync(temporary, JSON.stringify({ ...saved, ...this.state }, null, 2), 'utf8')
+      renameSync(temporary, this.statePath)
+    } finally {
+      rmSync(temporary, { force: true })
+    }
   }
 }

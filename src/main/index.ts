@@ -35,6 +35,7 @@ import {
   type NotificationScheduler
 } from './notifications/scheduler'
 import { earliestIso } from './notifications/retry-policy'
+import { resolveCompanionReminderExecutable } from './notifications/companion'
 import { runHeadlessReminderCheck } from './notifications/headless'
 import { readCurrentUserSid, SystemReminderService } from './notifications/system-reminder'
 import { openStartupWorkspace } from './startup-workspace'
@@ -94,6 +95,21 @@ function removeProtocolClient(): boolean {
   return app.removeAsDefaultProtocolClient(TASK_ACTIVATION_PROTOCOL)
 }
 
+function createSystemReminderService(dataDir: string): SystemReminderService {
+  return new SystemReminderService({
+    dataDir,
+    executablePath: process.execPath,
+    companionExecutablePath: resolveCompanionReminderExecutable({
+      packaged: app.isPackaged,
+      repoRoot: app.getAppPath()
+    }),
+    appId: APP_ID,
+    iconPath: pathToFileURL(resourcePath('icon.png')).toString(),
+    packaged: app.isPackaged,
+    sid: readCurrentUserSid()
+  })
+}
+
 async function runHeadlessReminderProcess(): Promise<void> {
   const dataPath = app.getPath('userData')
   const context = openStartupWorkspace(dataPath)
@@ -102,12 +118,7 @@ async function runHeadlessReminderProcess(): Promise<void> {
     app.exit(0)
     return
   }
-  const systemReminder = new SystemReminderService({
-    dataDir: dataPath,
-    executablePath: process.execPath,
-    packaged: app.isPackaged,
-    sid: readCurrentUserSid()
-  })
+  const systemReminder = createSystemReminderService(dataPath)
   const notifications: Notification[] = []
   let exitCode = 0
   try {
@@ -154,12 +165,7 @@ async function runInstallSystemRemindersProcess(): Promise<void> {
     if (context.store.readOnly) {
       throw new Error('当前数据目录为只读历史工作区，未注册系统级提醒')
     }
-    const service = new SystemReminderService({
-      dataDir: dataPath,
-      executablePath: process.execPath,
-      packaged: app.isPackaged,
-      sid: readCurrentUserSid()
-    })
+    const service = createSystemReminderService(dataPath)
     await service.initialize()
     const settings = context.store.getSettings()
     const nextRunAt = settings.notificationsEnabled
@@ -183,12 +189,7 @@ async function runInstallSystemRemindersProcess(): Promise<void> {
 
 async function runUninstallSystemRemindersProcess(): Promise<void> {
   try {
-    const service = new SystemReminderService({
-      dataDir: app.getPath('userData'),
-      executablePath: process.execPath,
-      packaged: app.isPackaged,
-      sid: readCurrentUserSid()
-    })
+    const service = createSystemReminderService(app.getPath('userData'))
     await service.initialize()
     await service.removeAllOwnedTasks()
     removeProtocolClient()
@@ -375,12 +376,7 @@ async function initialize(): Promise<void> {
   chaoxingService = chaoxing
   chaoxing.prepareForStartupSessionCheck(workspaces.getActiveVerifiedAccount() !== null)
   if (!store.readOnly) {
-    systemReminderService = new SystemReminderService({
-      dataDir: dataPath,
-      executablePath: process.execPath,
-      packaged: app.isPackaged,
-      sid: readCurrentUserSid()
-    })
+    systemReminderService = createSystemReminderService(dataPath)
     await systemReminderService.initialize()
   }
   const processScheduler = createNotificationScheduler({

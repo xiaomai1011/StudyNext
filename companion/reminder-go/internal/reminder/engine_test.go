@@ -1,0 +1,259 @@
+package reminder
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"studynext-reminder/internal/toast"
+)
+
+const testSchema = `
+CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE courses(id TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE tasks(id TEXT PRIMARY KEY, title TEXT NOT NULL, course_id TEXT REFERENCES courses(id),
+  status TEXT NOT NULL, due_at TEXT NOT NULL, submission_closed INTEGER NOT NULL DEFAULT 0, archived_at TEXT);
+CREATE TABLE task_reminders(id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+  offset_minutes INTEGER NOT NULL, enabled INTEGER NOT NULL);
+CREATE TABLE notification_deliveries(dedupe_key TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+  rule_id TEXT NOT NULL REFERENCES task_reminders(id), due_at TEXT NOT NULL, scheduled_for TEXT NOT NULL,
+  delivered_at TEXT NOT NULL);
+CREATE TABLE notification_delivery_failures(dedupe_key TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+  rule_id TEXT NOT NULL REFERENCES task_reminders(id), due_at TEXT NOT NULL, scheduled_for TEXT NOT NULL,
+  attempt_count INTEGER NOT NULL, last_error TEXT NOT NULL, last_attempt_at TEXT NOT NULL, next_retry_at TEXT);
+INSERT INTO courses VALUES('course', '计算机导论');`
+
+var testNow = time.Date(2026, time.November, 22, 10, 0, 0, 0, time.UTC)
+
+type notifierFunc func(context.Context, toast.Reminder) error
+
+func (fn notifierFunc) Notify(ctx context.Context, reminder toast.Reminder) error {
+	return fn(ctx, reminder)
+}
+
+func fixture(t *testing.T) (*Store, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "study & next.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(testSchema); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenStore(t.Context(), path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return store, path
+}
+
+func execFixture(t *testing.T, store *Store, query string, args ...any) {
+	t.Helper()
+	if _, err := store.db.ExecContext(t.Context(), query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func addTask(t *testing.T, store *Store, id, due string, offset int) {
+	t.Helper()
+	execFixture(t, store, `INSERT INTO tasks(id, title, course_id, status, due_at) VALUES (?, ?, 'course', 'todo', ?)`, id, "实验报告", due)
+	execFixture(t, store, `INSERT INTO task_reminders VALUES (?, ?, ?, 1)`, id+"-rule", id, offset)
+}
+
+func check(t *testing.T, store *Store, options Options) Result {
+	t.Helper()
+	result, err := Check(t.Context(), store, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func assertNext(t *testing.T, result Result, want string) {
+	t.Helper()
+	if result.NextReminderAt == nil {
+		if want != "" {
+			t.Fatalf("next reminder is nil, want %s", want)
+		}
+		return
+	}
+	if *result.NextReminderAt != want {
+		t.Fatalf("next reminder is %s, want %s", *result.NextReminderAt, want)
+	}
+}
+
+func TestCandidateWindowAndDedupe(t *testing.T) {
+	store, path := fixture(t)
+	for _, item := range []struct{ id, due string }{
+		{"due", "2026-11-22T10:30:00.000Z"},
+		{"future", "2026-11-22T13:00:00+01:00"},
+		{"done", "2026-11-22T11:00:00.000Z"},
+		{"closed", "2026-11-22T11:00:00.000Z"},
+		{"archived", "2026-11-22T11:00:00.000Z"},
+		{"disabled", "2026-11-22T11:00:00.000Z"},
+		{"already-due", "2026-11-22T10:00:00.000Z"},
+		{"outside-window", "2026-11-22T10:29:59.999Z"},
+		{"unknown", "2099-12-31T23:59:59+08:00"},
+		{"after-sentinel", "2100-01-01T00:00:00Z"},
+		{"invalid", "not a date"},
+		{"empty", ""},
+	} {
+		addTask(t, store, item.id, item.due, 60)
+	}
+	execFixture(t, store, `UPDATE tasks SET status = 'done' WHERE id = 'done';
+		UPDATE tasks SET submission_closed = 1 WHERE id = 'closed';
+		UPDATE tasks SET archived_at = '2026-11-01T00:00:00.000Z' WHERE id = 'archived';
+		UPDATE task_reminders SET enabled = 0 WHERE task_id = 'disabled';`)
+
+	readOnly, err := OpenStore(t.Context(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readOnly.Close()
+	preview := check(t, readOnly, Options{Now: testNow, Preview: true})
+	if preview.Candidates != 1 || preview.Delivered != 0 {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+	assertNext(t, preview, "2026-11-22T11:00:00.000Z")
+
+	options := Options{Now: testNow, Notifier: notifierFunc(func(_ context.Context, r toast.Reminder) error {
+		if r.TaskID != "due" || r.CourseName != "计算机导论" || r.TaskTitle != "实验报告" || r.OffsetMinutes != 60 {
+			t.Errorf("unexpected toast: %+v", r)
+		}
+		return nil
+	})}
+	if result := check(t, store, options); result.Delivered != 1 || result.Candidates != 1 {
+		t.Fatalf("unexpected check: %+v", result)
+	}
+	if result := check(t, store, options); result.Delivered != 0 || result.Candidates != 0 {
+		t.Fatalf("unexpected second check: %+v", result)
+	}
+}
+
+func TestRetryBackoffAndExhaustion(t *testing.T) {
+	store, _ := fixture(t)
+	addTask(t, store, "task", "2026-11-22T10:30:00.000Z", 60)
+	failure := errors.New("toast unavailable")
+	notifier := notifierFunc(func(context.Context, toast.Reminder) error { return failure })
+	for index, minutes := range []int{0, 1, 6, 21} {
+		now := testNow.Add(time.Duration(minutes) * time.Minute)
+		result := check(t, store, Options{Now: now, Notifier: notifier})
+		if result.Failed != 1 || result.Delivered != 0 || result.Errors[0] != failure.Error() {
+			t.Fatalf("unexpected attempt %d: %+v", index+1, result)
+		}
+		var attempts int
+		var next sql.NullString
+		var claims int
+		if err := store.db.QueryRow(`SELECT attempt_count, next_retry_at, (SELECT COUNT(*) FROM notification_deliveries)
+			FROM notification_delivery_failures`).Scan(&attempts, &next, &claims); err != nil {
+			t.Fatal(err)
+		}
+		if attempts != index+1 || claims != 0 {
+			t.Fatalf("attempt count %d, retained %d claims", attempts, claims)
+		}
+		if index == 3 {
+			assertNext(t, result, "")
+			if next.Valid || result.RetriesExhausted != 1 {
+				t.Fatalf("the fourth attempt must exhaust retries: %+v", result)
+			}
+		} else {
+			want := isoTime(now.Add([]time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}[index]))
+			assertNext(t, result, want)
+			if !next.Valid || next.String != want || result.RetriesScheduled != 1 {
+				t.Fatalf("attempt %d did not schedule %s: %+v", index+1, want, result)
+			}
+		}
+	}
+	if result := check(t, store, Options{Now: testNow.Add(22 * time.Minute), Notifier: notifier}); result.Candidates != 0 {
+		t.Fatalf("unexpected retry after exhaustion: %+v", result)
+	}
+}
+
+func TestRetryDeadlineAndStaleCandidate(t *testing.T) {
+	store, _ := fixture(t)
+	addTask(t, store, "deadline", "2026-11-22T10:01:00.000Z", 5)
+	addTask(t, store, "stale", "2026-11-22T10:20:00.000Z", 60)
+	staleKey := "stale:stale-rule:2026-11-22T10:20:00.000Z"
+	execFixture(t, store, `INSERT INTO notification_delivery_failures VALUES
+		(?, 'stale', 'stale-rule', '2026-11-22T10:20:00.000Z', '2026-11-22T09:15:00.000Z', 1, 'old rule', ?, ?)`,
+		staleKey, isoTime(testNow.Add(-time.Minute)), isoTime(testNow))
+	result := check(t, store, Options{Now: testNow, Notifier: notifierFunc(func(_ context.Context, r toast.Reminder) error {
+		if r.TaskID != "deadline" {
+			t.Errorf("notified a stale candidate: %s", r.TaskID)
+		}
+		return errors.New("toast unavailable")
+	})})
+	assertNext(t, result, "")
+	if result.Candidates != 1 || result.RetriesExhausted != 2 || result.Failed != 1 {
+		t.Fatalf("unexpected stale or deadline result: %+v", result)
+	}
+	var retry sql.NullString
+	if err := store.db.QueryRow("SELECT next_retry_at FROM notification_delivery_failures WHERE dedupe_key = ?", staleKey).Scan(&retry); err != nil || retry.Valid {
+		t.Fatalf("stale retry was not exhausted: %v, %v", retry, err)
+	}
+}
+
+func TestNotificationSetting(t *testing.T) {
+	store, _ := fixture(t)
+	addTask(t, store, "task", "2026-11-22T10:30:00.000Z", 60)
+	addTask(t, store, "future", "2026-11-22T12:00:00.000Z", 60)
+	execFixture(t, store, "INSERT INTO settings VALUES ('notificationsEnabled', 'false')")
+	execFixture(t, store, `INSERT INTO notification_delivery_failures VALUES
+		('task:task-rule:2026-11-22T10:30:00.000Z', 'task', 'task-rule', '2026-11-22T10:30:00.000Z',
+		'2026-11-22T09:30:00.000Z', 1, 'old error', '2026-11-22T09:59:00.000Z', '2026-11-22T10:05:00.000Z')`)
+	result := check(t, store, Options{Now: testNow, Notifier: notifierFunc(func(context.Context, toast.Reminder) error {
+		return fmt.Errorf("notification setting ignored")
+	})})
+	if result.NotificationsEnabled || result.Candidates != 0 {
+		t.Fatalf("unexpected result with notifications disabled: %+v", result)
+	}
+	assertNext(t, result, "2026-11-22T10:05:00.000Z")
+	execFixture(t, store, "UPDATE settings SET value = 'invalid JSON'")
+	if result := check(t, store, Options{Now: testNow, Preview: true}); !result.NotificationsEnabled {
+		t.Fatalf("invalid JSON must use the default setting: %+v", result)
+	}
+}
+
+func TestConcurrentChecksClaimOnce(t *testing.T) {
+	store, path := fixture(t)
+	other, err := OpenStore(t.Context(), path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	addTask(t, store, "task", "2026-11-22T10:30:00.000Z", 60)
+	var delivered atomic.Int32
+	options := Options{Now: testNow, Notifier: notifierFunc(func(context.Context, toast.Reminder) error {
+		delivered.Add(1)
+		return nil
+	})}
+	start := make(chan struct{})
+	finished := make(chan error, 2)
+	for _, connection := range []*Store{store, other} {
+		go func() {
+			<-start
+			_, err := Check(t.Context(), connection, options)
+			finished <- err
+		}()
+	}
+	close(start)
+	for range 2 {
+		if err := <-finished; err != nil {
+			t.Error(err)
+		}
+	}
+	if count := delivered.Load(); count != 1 {
+		t.Fatalf("%d notifications delivered, want 1", count)
+	}
+}

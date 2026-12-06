@@ -1,0 +1,133 @@
+package workspace
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+type Workspace struct {
+	Path     string
+	ReadOnly bool
+}
+
+type workspaceRecord struct {
+	ID          string `json:"id"`
+	AccountID   string `json:"accountId"`
+	PlatformUID string `json:"platformUid"`
+	Path        string `json:"filePath"`
+	Status      string `json:"status"`
+}
+
+func (w workspaceRecord) verified() bool {
+	return w.Status == "active" && strings.TrimSpace(w.PlatformUID) != "" &&
+		strings.TrimSpace(w.AccountID) != "" && w.AccountID != "local" && w.AccountID != "legacy-readonly"
+}
+
+func (w workspaceRecord) resolve(dataDir string) (Workspace, error) {
+	if strings.TrimSpace(w.Path) == "" {
+		return Workspace{}, fmt.Errorf("workspace %q has no database path", w.ID)
+	}
+	path := w.Path
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dataDir, path)
+	}
+	return Workspace{Path: path, ReadOnly: w.Status == "readonly"}, nil
+}
+
+type pendingSwitch struct {
+	AccountID   string `json:"accountId"`
+	WorkspaceID string `json:"workspaceId"`
+	PlatformUID string `json:"platformUid"`
+}
+
+type registry struct {
+	Version    int               `json:"version"`
+	ActiveID   string            `json:"activeWorkspaceId"`
+	Workspaces []workspaceRecord `json:"workspaces"`
+	Pending    *pendingSwitch    `json:"pendingSwitch"`
+}
+
+// Resolve reads the startup selection. Electron owns registry updates and
+// migrations, so the companion never completes or clears a pending switch.
+func Resolve(dataDir string) (Workspace, error) {
+	local := filepath.Join(dataDir, "workspaces", "local.sqlite")
+	legacy := filepath.Join(dataDir, "studynext.sqlite")
+	contents, err := os.ReadFile(filepath.Join(dataDir, "account-workspaces.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		exists, err := fileExists(local)
+		if exists || err != nil {
+			return Workspace{Path: local}, err
+		}
+		return Workspace{Path: legacy}, nil
+	}
+	if err != nil {
+		return Workspace{}, fmt.Errorf("read workspace registry: %w", err)
+	}
+
+	var saved registry
+	if err := json.Unmarshal(contents, &saved); err != nil {
+		return Workspace{}, fmt.Errorf("parse workspace registry: %w", err)
+	}
+	if saved.Version != 1 {
+		return Workspace{}, fmt.Errorf("unsupported workspace registry version %d", saved.Version)
+	}
+	if pending := saved.Pending; pending != nil {
+		index := slices.IndexFunc(saved.Workspaces, func(w workspaceRecord) bool {
+			return w.ID == pending.WorkspaceID
+		})
+		if index < 0 {
+			return Workspace{}, fmt.Errorf("pending workspace %q is missing", pending.WorkspaceID)
+		}
+		w := saved.Workspaces[index]
+		if !w.verified() || w.AccountID != pending.AccountID || w.PlatformUID != pending.PlatformUID {
+			return Workspace{}, fmt.Errorf("pending workspace %q does not match the verified account", w.ID)
+		}
+		return w.resolve(dataDir)
+	}
+
+	if saved.ActiveID != "" {
+		index := slices.IndexFunc(saved.Workspaces, func(w workspaceRecord) bool {
+			return w.ID == saved.ActiveID
+		})
+		if index >= 0 {
+			active := saved.Workspaces[index]
+			if active.Status == "readonly" {
+				return active.resolve(dataDir)
+			}
+			if active.verified() {
+				index := slices.IndexFunc(saved.Workspaces, func(w workspaceRecord) bool {
+					return w.PlatformUID == active.PlatformUID
+				})
+				selected := saved.Workspaces[index]
+				if selected.Status != "active" || selected.AccountID != active.AccountID {
+					return Workspace{}, fmt.Errorf("workspace %q does not match the verified account", selected.ID)
+				}
+				return selected.resolve(dataDir)
+			}
+		}
+	}
+
+	// With a registry but no verified account, Electron views legacy data as
+	// read-only history. There's no need to make a SQLite copy to skip it.
+	exists, err := fileExists(legacy)
+	if exists || err != nil {
+		return Workspace{Path: legacy, ReadOnly: true}, err
+	}
+	return Workspace{Path: local}, nil
+}
+
+func fileExists(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().IsRegular(), nil
+}

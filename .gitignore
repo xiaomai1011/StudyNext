@@ -3,6 +3,7 @@ out/
 release/
 release-d004/
 dist/
+/companion/reminder-go/dist/
 coverage/
 playwright-report/
 test-results/

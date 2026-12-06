@@ -772,6 +772,7 @@ export interface SystemReminderStatus {
   supported: boolean
   taskName: string | null
   registered: boolean
+  engine?: 'go-companion' | 'electron'
   executablePath: string | null
   nextRunAt: string | null
   lastCheckAt: string | null

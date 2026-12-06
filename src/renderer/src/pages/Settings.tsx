@@ -1004,6 +1004,10 @@ export function Settings({
                         : systemReminderStatus.registered
                           ? `已注册计划任务：${systemReminderStatus.taskName ?? 'Windows 任务'}。`
                           : '计划任务尚未注册，应用完全退出后可能无法提醒。'}
+                    {settings.notificationsEnabled &&
+                      systemReminderStatus.registered &&
+                      systemReminderStatus.engine === 'go-companion' &&
+                      '（Go 轻量化伴侣引擎）'}
                     {systemReminderStatus.nextRunAt
                       ? ` 下一次 Windows 检查：${formatOptionalDateTime(systemReminderStatus.nextRunAt)}。`
                       : ''}

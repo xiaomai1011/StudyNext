@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -72,6 +72,17 @@ describe('system reminder scripts', () => {
     expect(script).toContain("$principalUserId='S-1-5-21-111-222-333-1001'")
     expect(script).toContain('-UserId $principalUserId')
     expect(script).not.toContain('$env:USERDOMAIN')
+  })
+
+  it('keeps the Electron action with explicit default arguments', () => {
+    expect(
+      buildRegisterTaskScript({
+        taskName: 'StudyNext-DDL-test',
+        executablePath: 'C:\\StudyNext.exe',
+        runAt: '2026-11-22T10:00:00.000Z',
+        arguments: '--check-reminders'
+      })
+    ).toContain("New-ScheduledTaskAction -Execute $exe -Argument '--check-reminders'")
   })
 
   it('queries and removes only the named task', () => {
@@ -291,6 +302,35 @@ describe('system reminder scripts', () => {
     service.recordCheck({ at: '2026-11-22T01:01:00.000Z', error: null })
     expect(service.getStatus().lastDeliveryError).toBeNull()
     expect(service.getStatus().lastScheduleError).toContain('任务计划服务不可用')
+  })
+
+  it('reads delivery status written by the companion after the service was created', async () => {
+    const dataDir = tempDir()
+    const executor: PowerShellExecutor = {
+      run: vi.fn(async () => ({ stdout: '{"exists":false}', stderr: '' }))
+    }
+    const service = new SystemReminderService({
+      dataDir,
+      executablePath: 'C:\\StudyNext.exe',
+      taskName: 'StudyNext-DDL-test',
+      sid: 'S-1-5-21-111-222-333-1001',
+      platform: 'win32',
+      packaged: true,
+      executor
+    })
+    const state = {
+      version: 1,
+      lastCheckAt: '2026-11-22T01:00:00.000Z',
+      lastDeliveryError: '投递失败',
+      futureField: { enabled: true }
+    }
+    const path = join(dataDir, 'notification-system.json')
+    writeFileSync(path, JSON.stringify(state), 'utf8')
+    expect(await service.refreshStatus()).toMatchObject({
+      lastCheckAt: state.lastCheckAt,
+      lastDeliveryError: state.lastDeliveryError
+    })
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject(state)
   })
 
   it('writes status only for supported Windows packaged builds', async () => {

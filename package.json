@@ -24,7 +24,8 @@
     "lint": "eslint src tests --max-warnings=0",
     "clean:tmp": "node -e \"const fs=require('fs');for(const e of fs.readdirSync('.'))if(e.startsWith('.tmp-'))fs.rmSync(e,{recursive:true,force:true});\"",
     "build": "npm run typecheck && electron-vite build",
-    "build:win": "npm run build && electron-builder --win nsis && node scripts/generate-release-manifest.cjs",
+    "build:companion": "node scripts/build-companion.cjs",
+    "build:win": "npm run build:companion && npm run build && electron-builder --win nsis && node scripts/generate-release-manifest.cjs",
     "verify:release": "node scripts/verify-release.cjs",
     "format:check": "prettier --check .",
     "format": "prettier --write ."
