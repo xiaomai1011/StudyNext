@@ -323,25 +323,27 @@ export function Calendar({
     <section className="studio-timetable-wrap">
       <div className="studio-timetable-bar">
         <div className="studio-timetable-nav">
-          <button
-            type="button"
-            className="btn icon-only small"
-            onClick={() => move(-1)}
-            aria-label="上一周"
-          >
-            <ChevronLeft size={14} />
-          </button>
-          <button type="button" className="btn small" onClick={goToday}>
-            本周
-          </button>
-          <button
-            type="button"
-            className="btn icon-only small"
-            onClick={() => move(1)}
-            aria-label="下一周"
-          >
-            <ChevronRight size={14} />
-          </button>
+          <div className="studio-timetable-stepper">
+            <button
+              type="button"
+              className="btn icon-only small"
+              onClick={() => move(-1)}
+              aria-label="上一周"
+            >
+              <ChevronLeft size={14} />
+            </button>
+            <button type="button" className="btn small" onClick={goToday}>
+              本周
+            </button>
+            <button
+              type="button"
+              className="btn icon-only small"
+              onClick={() => move(1)}
+              aria-label="下一周"
+            >
+              <ChevronRight size={14} />
+            </button>
+          </div>
           <span className="studio-timetable-range">
             {timetableDays[0] && timetableDays[6]
               ? `${format(timetableDays[0].date, 'M月d日')} – ${format(timetableDays[6].date, 'M月d日')}`
@@ -532,7 +534,10 @@ export function Calendar({
                         {...spotlightHandlers(entry.course.id)}
                       >
                         <span className="week-session-head">
-                          <span className="week-session-name">{identity.title}</span>
+                          <span className="week-session-title-wrap">
+                            <span className="week-session-dot" aria-hidden="true" />
+                            <span className="week-session-name">{identity.title}</span>
+                          </span>
                           <span className="week-session-tags">
                             {parityBadge ? (
                               <span className="week-parity-badge">{parityBadge}</span>
@@ -549,9 +554,12 @@ export function Calendar({
                           <span className="week-session-place">
                             {entry.session.location || '地点待确认'}
                           </span>
-                          <span className="week-session-time">
-                            {entry.session.startTime}–{entry.session.endTime}
-                          </span>
+                          {entry.session.startTime !== period.start ||
+                          entry.session.endTime !== period.end ? (
+                            <span className="week-session-time">
+                              {entry.session.startTime}–{entry.session.endTime}
+                            </span>
+                          ) : null}
                         </span>
                       </button>
                     )

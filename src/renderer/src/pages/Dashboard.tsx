@@ -678,6 +678,7 @@ export function Dashboard({
                         'today-ribbon-card',
                         `is-${state}`,
                         state === 'live' ? 'is-ongoing' : '',
+                        state === 'next' || state === 'later' ? 'is-upcoming' : '',
                         state === 'done' ? 'is-ended' : ''
                       ]
                         .filter(Boolean)

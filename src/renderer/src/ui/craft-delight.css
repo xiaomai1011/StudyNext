@@ -609,20 +609,130 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
 }
 
 /* ==========================================================================
-   6. Week Timetable — Elevated Grid, Course Spotlight & Live Time Needle
+   6. Week Timetable — Single Seamless Sheet, Apple Stepper, Spotlight & Needle
    ========================================================================== */
 
-.studio-full-week-table {
-  border-radius: 14px;
+/* ONE unified elevated ceramic / obsidian sheet — zero nested card-in-card. */
+.studio-timetable-wrap {
+  border-radius: var(--craft-radius-outer, 16px);
   border: 1px solid var(--craft-border);
   background: var(--craft-surface);
   box-shadow: var(--craft-card-shadow);
   overflow: hidden;
 }
 
+.studio-timetable-wrap .studio-timetable-bar {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--craft-divider);
+  background: var(--craft-surface);
+}
+
+/* Apple recessed segmented stepper — [‹] [本周] [›] */
+.studio-timetable-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-pill-track);
+}
+
+.studio-timetable-stepper .btn {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+  font-weight: 560;
+  transition:
+    background-color var(--craft-motion-fast),
+    color var(--craft-motion-fast),
+    box-shadow var(--craft-motion-fast),
+    transform var(--craft-press-duration) ease;
+}
+
+.studio-timetable-stepper .btn.icon-only {
+  width: 26px;
+  padding: 0;
+}
+
+.studio-timetable-stepper .btn:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--craft-pill-thumb);
+  color: var(--ds-text);
+  box-shadow: var(--craft-pill-thumb-shadow);
+}
+
+/* The grid sits edge-to-edge inside the sheet — no second border, radius or shadow. */
+.studio-full-week-table {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+/* Clean pure header / time-rail surfaces — no muddy gray bars. */
+.studio-full-week-table
+  :is(.week-table-corner, .week-table-day, .week-table-time, .week-table-agenda-label) {
+  background: color-mix(in srgb, var(--craft-surface-soft) 50%, var(--craft-surface));
+}
+
+.studio-full-week-table .week-table-agenda-cell {
+  background: var(--craft-surface);
+}
+
 .studio-full-week-table .week-table-cell {
   position: relative;
   min-width: 0;
+}
+
+/* Today column — an ultra-quiet whisper, never a stark blue fill. */
+.studio-full-week-table :is(.week-table-cell, .week-table-agenda-cell).today {
+  background: color-mix(in srgb, var(--ds-accent) 2.5%, transparent);
+}
+
+html[data-theme='dark']
+  .studio-full-week-table
+  :is(.week-table-cell, .week-table-agenda-cell).today {
+  background: color-mix(in srgb, var(--ds-accent) 4.5%, transparent);
+}
+
+/* Today header — Apple Calendar cobalt date pill, no inset top bar. */
+.studio-full-week-table .week-table-day.today,
+.studio-full-week-table .week-table-day.today:hover {
+  background: var(--craft-surface);
+  box-shadow: none;
+}
+
+.studio-full-week-table .week-table-day.today .week-table-day-top > strong {
+  color: var(--ds-accent);
+}
+
+.studio-full-week-table .week-table-day.today .week-table-day-top > span {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ds-accent-solid);
+  color: #ffffff;
+  font-weight: 620;
+  line-height: 1.35;
+}
+
+/* Day badges keep their semantic ink inside the header (outranks the generic header span rule). */
+.studio-full-week-table .week-table-day .week-table-day-badge.task {
+  color: var(--craft-amber-ink);
+}
+
+.studio-full-week-table .week-table-day .week-table-day-badge:is(.exam, .holiday) {
+  color: var(--ds-danger);
+}
+
+.studio-full-week-table .week-table-day .week-table-day-badge.swap {
+  color: var(--ds-accent);
 }
 
 .studio-full-week-table :is(.week-table-cell, .week-table-agenda-cell).is-spotlight-match {
@@ -638,28 +748,24 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
     box-shadow 170ms ease;
 }
 
-.studio-full-week-table .week-session:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.14);
-}
-
+/* Active / upcoming deadlines — refined satin micro-pills. */
 .studio-full-week-table .week-agenda-chip {
   --craft-chip-tone: var(--chip-color, var(--ds-accent));
-  border: 1px solid color-mix(in srgb, var(--craft-chip-tone) 22%, var(--craft-border));
-  background: color-mix(in srgb, var(--craft-chip-tone) 6%, var(--craft-surface));
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--craft-chip-tone) 20%, var(--craft-border));
+  background: color-mix(in srgb, var(--craft-chip-tone) 7%, var(--craft-surface));
+  color: color-mix(in oklab, var(--craft-chip-tone) 26%, var(--ds-text));
+  font-weight: 540;
 }
 
 .studio-full-week-table .week-agenda-chip:is(.is-exam, .is-overdue) {
   --craft-chip-tone: var(--ds-danger);
 }
 
-.studio-full-week-table .week-agenda-chip:is(.is-done, .is-archived) {
-  opacity: 0.78;
-}
-
 .studio-full-week-table.has-spotlight
   :is(.week-session, .week-agenda-chip):not(.is-spotlight-match, :focus-visible) {
-  opacity: 0.36;
+  opacity: 0.34;
 }
 
 .studio-full-week-table :is(.week-session, .week-agenda-chip).is-spotlight-match,
@@ -668,16 +774,36 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--ds-accent) 34%, transparent);
 }
 
+/* Completed / archived deadlines recede into quiet matte neutral ghost chips. */
+.studio-full-week-table .week-agenda-chip:is(.is-done, .is-archived) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--craft-pill-track) 82%, transparent);
+  color: var(--ds-text-muted);
+  opacity: 0.62;
+  font-weight: 500;
+}
+
+/* Live time needle — 1px hairline + 5px jewel dot with a soft halo. */
 .week-now-needle {
   position: absolute;
   z-index: 2;
-  inset-inline: 4px 2px;
-  height: 6px;
-  transform: translateY(-3px);
+  inset-inline: 4px 3px;
+  height: 10px;
+  transform: translateY(-5px);
   background:
-    radial-gradient(circle at center, var(--ds-accent) 2.5px, transparent 3px) left / 6px 6px
-      no-repeat,
-    linear-gradient(var(--ds-accent), var(--ds-accent)) center / 100% 1.5px no-repeat;
+    radial-gradient(circle at center, var(--ds-accent) 2.5px, transparent 3px) left center / 10px
+      10px no-repeat,
+    radial-gradient(
+        circle at center,
+        color-mix(in srgb, var(--ds-accent) 24%, transparent) 5px,
+        transparent 5.5px
+      )
+      left center / 10px 10px no-repeat,
+    linear-gradient(
+        color-mix(in srgb, var(--ds-accent) 55%, transparent),
+        color-mix(in srgb, var(--ds-accent) 55%, transparent)
+      )
+      center / calc(100% - 8px) 1px no-repeat;
   pointer-events: none;
 }
 
@@ -2091,6 +2217,640 @@ html[data-theme] .studio-shell .ds-settings-page .settings-section:last-child {
   }
 
   .exam-card:hover {
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   18. Wave 3 — Apple Minimalist Craft & Four Precision Ambient Glows
+       Concentric corners · tactile micro-press · unified segmented controls ·
+       quiet sync whisper · airy week timetable · macOS vibrancy glass ·
+       four precision glow anchors + hover specular rim.
+       Core rule: minimal, tactile, optically luminous — never boxy, never noisy.
+   ========================================================================== */
+
+:root {
+  /* Concentric corner ladder: 16px outer chrome → 10px inner cards → 8px controls */
+  --craft-radius-outer: 16px;
+  --craft-radius-inner: 10px;
+  --craft-radius-control: 8px;
+  --craft-radius-track: 10px;
+  --craft-radius-thumb: 7px;
+
+  /* Tactile micro-press (transform only — zero layout shift) */
+  --craft-press-scale: 0.986;
+  --craft-press-duration: 100ms;
+
+  /* macOS Vibrancy glass */
+  --craft-glass: rgba(255, 255, 255, 0.86);
+  --craft-glass-filter: blur(22px) saturate(180%);
+  --craft-glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+
+  /* Precision ambient glow anchors — reserved for the 4 semantic anchors only */
+  --craft-glow-ribbon: 10%;
+  --craft-glow-amber: 6%;
+  --craft-glow-cobalt: 8%;
+  --craft-glow-emerald: 8%;
+  --craft-glow-brand: 9%;
+}
+
+html[data-theme='dark'] {
+  --craft-glass: rgba(20, 25, 38, 0.84);
+  --craft-glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --craft-specular-hover: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --craft-glow-ribbon: 15%;
+  --craft-glow-amber: 10%;
+  --craft-glow-cobalt: 12%;
+  --craft-glow-emerald: 13%;
+  --craft-glow-brand: 14%;
+}
+
+/* --------------------------------------------------------------------------
+   18.1 Concentric corners — 16px outer → 10px inner → 8px controls
+   -------------------------------------------------------------------------- */
+
+.modal,
+.modal:has(.hw-workbench),
+.modal:has(.b2-detail-body),
+.command-palette,
+.login-dialog,
+.titlebar-zoom-popover,
+.studio-account-popover,
+.studio-topbar .studio-sync-progress-bar {
+  border-radius: var(--craft-radius-outer);
+}
+
+.semester-pulse-tip {
+  border-radius: 12px;
+}
+
+.login-dialog-stage,
+.hw-workbench-head,
+.b2-detail-body > .b2-detail-hero,
+.b2-hero-score,
+.titlebar-zoom-stepper {
+  border-radius: var(--craft-radius-inner);
+}
+
+.modal .modal-close,
+.command-item,
+.zoom-preset-btn,
+.zoom-step-btn,
+.titlebar-zoom-reset,
+.studio-popover-item,
+.login-dialog-foot .btn {
+  border-radius: var(--craft-radius-control);
+}
+
+/* --------------------------------------------------------------------------
+   18.2 Tactile micro-press — crisp 100ms scale, never a layout shift
+   -------------------------------------------------------------------------- */
+
+.studio-shell :is(.ds-button--primary, .ds-button--secondary) {
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-ease-standard),
+    border-color var(--ds-duration-fast) var(--ds-ease-standard),
+    color var(--ds-duration-fast) var(--ds-ease-standard),
+    transform var(--craft-press-duration) ease;
+}
+
+.n7-ddl-next {
+  transition:
+    box-shadow var(--craft-motion-fast),
+    border-color var(--craft-motion-fast),
+    transform var(--craft-press-duration) ease;
+}
+
+.studio-shell .course-rail-item {
+  transition:
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast),
+    box-shadow var(--craft-motion-fast),
+    transform var(--craft-press-duration) ease;
+}
+
+.studio-shell :is(.ds-button--primary, .ds-button--secondary):active:not(:disabled),
+.studio-shell .segmented button:active:not(:disabled),
+.studio-shell .course-tab:active:not(:disabled),
+.studio-shell .nb-mode-switch button:active:not(:disabled),
+.studio-shell .today-ribbon-card:active:not(:disabled),
+.studio-shell .exam-card:active:not(:disabled),
+.studio-shell .n7-ddl-next:active:not(:disabled),
+.studio-shell .course-rail-item:active:not(:disabled) {
+  transform: scale(var(--craft-press-scale));
+  transition-duration: var(--craft-press-duration);
+}
+
+/* --------------------------------------------------------------------------
+   18.3 Unified Apple segmented controls — recessed track + elevated thumb
+   -------------------------------------------------------------------------- */
+
+.studio-shell .segmented,
+.studio-shell .course-tabs,
+.studio-shell .nb-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--craft-border);
+  border-radius: var(--craft-radius-track);
+  background: var(--craft-pill-track);
+  box-shadow: none;
+}
+
+.studio-shell .segmented button,
+.studio-shell .course-tab,
+.studio-shell .nb-mode-switch button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: var(--craft-radius-thumb);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-weight: 540;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast),
+    box-shadow var(--craft-motion-fast),
+    transform var(--craft-press-duration) ease;
+}
+
+.studio-shell .segmented button {
+  height: 26px;
+  font-size: 11.5px;
+}
+
+.studio-shell .course-tab {
+  height: 30px;
+  font-size: 12.5px;
+}
+
+.studio-shell .nb-mode-switch button {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+.studio-shell .segmented button:hover:not(.active),
+.studio-shell .course-tab:hover:not(.active),
+.studio-shell .nb-mode-switch button:hover:not(.active) {
+  background: color-mix(in srgb, var(--craft-surface) 58%, transparent);
+  color: var(--ds-text);
+}
+
+.studio-shell .segmented button.active,
+.studio-shell .course-tab.active,
+.studio-shell .nb-mode-switch button.active {
+  border-color: var(--craft-border);
+  background: var(--craft-pill-thumb);
+  color: var(--ds-text);
+  font-weight: 620;
+  box-shadow: var(--craft-pill-thumb-shadow);
+}
+
+/* Course tabs: retire the flat bottom underline; the elevated pill owns emphasis */
+.studio-shell .course-tab::after {
+  content: none;
+}
+
+.studio-shell .course-tab.active svg {
+  color: var(--craft-course-tone, var(--ds-accent));
+}
+
+.studio-shell .course-tab.active .course-tab-count {
+  color: color-mix(in oklab, var(--craft-course-tone, var(--ds-accent)) 50%, var(--ds-text));
+}
+
+/* --------------------------------------------------------------------------
+   18.4 Radical de-boxing — quiet sync whisper & tamed badge soup
+   -------------------------------------------------------------------------- */
+
+.studio-shell .today-sync-strip:is(.tone-neutral, .tone-info, .tone-muted) {
+  padding: 7px 12px;
+  margin-bottom: 12px;
+  border: 1px solid color-mix(in srgb, var(--craft-border) 72%, transparent);
+  background: color-mix(in srgb, var(--craft-surface) 46%, transparent);
+  box-shadow: none;
+}
+
+.studio-shell
+  .today-sync-strip:is(.tone-neutral, .tone-info, .tone-muted)
+  :is(.today-sync-strip-icon, .today-sync-strip-label) {
+  color: var(--ds-text-secondary);
+}
+
+/* Exam head: status pill + ticket badge own priority, chips become quiet metadata */
+.exam-card .exam-status {
+  padding: 2px 9px;
+  border: 1px solid var(--craft-border);
+  border-radius: 999px;
+  background: var(--craft-surface-soft);
+  color: var(--ds-text-secondary);
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0.01em;
+}
+
+.exam-card .exam-status.exam-tone-live {
+  border-color: var(--ds-success-border);
+  background: var(--ds-success-soft);
+  color: var(--ds-success);
+}
+
+.exam-card .exam-status.exam-tone-soon {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+.exam-card .exam-status.exam-tone-done {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.exam-card .exam-card-head .exam-chip {
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+/* Task rows: borderless translucent micro-pill instead of a boxed badge */
+.studio-shell .task-row .priority-badge {
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-danger) 12%, transparent);
+  color: var(--ds-danger);
+  font-size: 10.5px;
+  font-weight: 620;
+  letter-spacing: 0.01em;
+}
+
+.studio-shell .task-row .priority-badge.low {
+  background: color-mix(in srgb, var(--ds-text) 7%, transparent);
+  color: var(--ds-text-muted);
+}
+
+/* --------------------------------------------------------------------------
+   18.5 Apple Calendar-grade satin event tiles & whisper-clean agenda row
+   -------------------------------------------------------------------------- */
+
+.studio-full-week-table
+  :is(
+    .week-table-corner,
+    .week-table-day,
+    .week-table-time,
+    .week-table-cell,
+    .week-table-agenda-label,
+    .week-table-agenda-cell
+  ) {
+  border-right-color: color-mix(in srgb, var(--craft-divider) 42%, transparent);
+}
+
+.studio-full-week-table
+  :is(.week-table-time, .week-table-cell, .week-table-agenda-label, .week-table-agenda-cell) {
+  border-bottom-color: var(--craft-divider);
+}
+
+/* Satin ceramic course tile (light) — translucent tint + tactile ceramic elevation. */
+.studio-full-week-table .week-session {
+  --craft-session-tone: var(--course-color, var(--ds-accent));
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--craft-session-tone) 15%, rgba(15, 23, 42, 0.065));
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--craft-session-tone) 8%, #ffffff),
+    color-mix(in srgb, var(--craft-session-tone) 3%, #ffffff)
+  );
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.studio-full-week-table .week-session:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--craft-session-tone) 32%, rgba(15, 23, 42, 0.1));
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.055),
+    0 10px 20px -10px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+/* Satin-tinted obsidian course tile (dark) — top specular rim. */
+html[data-theme='dark'] .studio-full-week-table .week-session {
+  border-color: color-mix(in srgb, var(--craft-session-tone) 24%, rgba(255, 255, 255, 0.065));
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--craft-session-tone) 17%, #141925),
+    color-mix(in srgb, var(--craft-session-tone) 8%, #111622)
+  );
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.085);
+}
+
+html[data-theme='dark'] .studio-full-week-table .week-session:hover {
+  border-color: color-mix(in srgb, var(--craft-session-tone) 42%, rgba(255, 255, 255, 0.12));
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    0 12px 24px -12px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* 6px course-color jewel dot inline before the course name. */
+.studio-full-week-table .week-session-title-wrap {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.studio-full-week-table .week-session-dot {
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--craft-session-tone);
+}
+
+/* Apple Calendar deep hue-matched ink — always well above the 7:1 floor. */
+.studio-full-week-table .week-session-name {
+  color: color-mix(in oklab, var(--craft-session-tone) 38%, #111827);
+}
+
+html[data-theme='dark'] .studio-full-week-table .week-session-name {
+  color: color-mix(in oklab, var(--craft-session-tone) 24%, #f4f7fc);
+}
+
+.studio-full-week-table .week-session-place {
+  color: color-mix(in oklab, var(--craft-session-tone) 22%, var(--ds-text-secondary));
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+html[data-theme='dark'] .studio-full-week-table .week-session-place {
+  color: color-mix(in oklab, var(--craft-session-tone) 30%, var(--ds-text-secondary));
+}
+
+.studio-full-week-table .week-session-time {
+  color: color-mix(in oklab, var(--craft-session-tone) 14%, var(--ds-text-muted));
+}
+
+.studio-full-week-table .week-session-class {
+  color: var(--ds-text-muted);
+  font-size: 10.5px;
+}
+
+.studio-full-week-table .week-session-pending {
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ds-warning-soft);
+  color: var(--craft-amber-ink);
+  font-size: 10.5px;
+  font-weight: 620;
+  line-height: 1.35;
+}
+
+/* --------------------------------------------------------------------------
+   18.6 macOS Vibrancy glass popovers, modals & spring unfold
+   -------------------------------------------------------------------------- */
+
+@keyframes craft-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(-3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.titlebar-zoom-popover,
+.studio-account-popover,
+.semester-pulse-tip,
+.studio-topbar .studio-sync-progress-bar {
+  background: var(--craft-glass);
+  backdrop-filter: var(--craft-glass-filter);
+  -webkit-backdrop-filter: var(--craft-glass-filter);
+  box-shadow: var(--ds-shadow-popover), var(--craft-glass-rim);
+}
+
+.modal,
+.modal:has(.b2-detail-body),
+.command-palette {
+  background: var(--craft-glass);
+  backdrop-filter: var(--craft-glass-filter);
+  -webkit-backdrop-filter: var(--craft-glass-filter);
+  box-shadow: var(--ds-shadow-dialog), var(--craft-glass-rim);
+}
+
+.titlebar-zoom-popover,
+.studio-account-popover,
+.studio-topbar .studio-sync-progress-bar,
+.command-palette,
+.login-dialog {
+  animation: craft-pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* --------------------------------------------------------------------------
+   18.7 Four precision ambient glow anchors (+ hover specular rim)
+   -------------------------------------------------------------------------- */
+
+/* Anchor 1 — Today active / next class ribbon cards */
+.studio-today .today-ribbon-card:is(.is-ongoing, .is-upcoming) {
+  border-color: color-mix(in srgb, var(--course-color, var(--ds-accent)) 26%, var(--craft-border));
+  background:
+    radial-gradient(
+      ellipse 118% 140% at 0% 0%,
+      color-mix(
+        in srgb,
+        var(--course-color, var(--ds-accent)) var(--craft-glow-ribbon),
+        transparent
+      ),
+      transparent 70%
+    ),
+    var(--craft-surface);
+}
+
+/* Anchor 2 — Today waiting-for-review & upcoming exams blocks */
+.studio-today .today-review-block {
+  background:
+    radial-gradient(
+      ellipse 72% 135% at 0% 0%,
+      color-mix(in srgb, var(--ds-warning) var(--craft-glow-amber), transparent),
+      transparent 72%
+    ),
+    var(--craft-surface);
+}
+
+.today-exam-block {
+  --craft-exam-glow-tone: var(--ds-accent);
+}
+
+.today-exam-block.has-ongoing {
+  --craft-exam-glow-tone: var(--ds-danger);
+}
+
+.today-exam-block,
+.today-exam-block.has-ongoing {
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--craft-exam-glow-tone) 26%, var(--craft-border));
+  background:
+    radial-gradient(
+      ellipse 75% 135% at 0% 0%,
+      color-mix(in srgb, var(--craft-exam-glow-tone) var(--craft-glow-cobalt), transparent),
+      transparent 72%
+    ),
+    var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+/* Anchor 3 — Today activities (live only) & course score panel */
+.studio-shell .act-card,
+.studio-shell .today-activities-block .act-card {
+  border-radius: 14px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+.studio-shell .act-card.has-live,
+.studio-shell .today-activities-block .act-card.has-live {
+  background:
+    radial-gradient(
+      ellipse 72% 140% at 0% 0%,
+      color-mix(in srgb, var(--ds-success) var(--craft-glow-emerald), transparent),
+      transparent 72%
+    ),
+    var(--craft-surface);
+}
+
+.studio-shell .score-panel {
+  border-radius: 14px;
+  border: 1px solid var(--craft-border);
+  background:
+    radial-gradient(
+      ellipse 72% 145% at 4% 0%,
+      color-mix(
+        in srgb,
+        var(--craft-course-tone, var(--ds-accent)) var(--craft-hero-wash-pct),
+        transparent
+      ),
+      transparent 72%
+    ),
+    var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+/* Anchor 4 — Homework submission workbench & login dialog */
+.hw-workbench-head {
+  border: 1px solid var(--craft-border);
+  background:
+    radial-gradient(
+      ellipse 70% 140% at 0% 0%,
+      color-mix(in srgb, var(--hw-accent, var(--ds-accent)) var(--craft-glow-cobalt), transparent),
+      transparent 72%
+    ),
+    var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+.login-dialog {
+  border: 1px solid var(--craft-border-strong);
+  background:
+    radial-gradient(
+      ellipse 68% 130% at 0% 0%,
+      color-mix(in srgb, var(--ds-accent) var(--craft-glow-brand), transparent),
+      transparent 72%
+    ),
+    var(--craft-glass);
+  backdrop-filter: var(--craft-glass-filter);
+  -webkit-backdrop-filter: var(--craft-glass-filter);
+  box-shadow: var(--ds-shadow-dialog), var(--craft-glass-rim);
+}
+
+.login-dialog-head,
+.login-dialog-foot {
+  border-color: var(--craft-divider);
+}
+
+.login-dialog-status {
+  background: color-mix(in srgb, var(--craft-surface-soft) 62%, transparent);
+  color: var(--ds-text-secondary);
+}
+
+.login-dialog-stage {
+  border-color: var(--craft-border);
+}
+
+/* Hover specular highlight on flagship hero cards */
+:is(.n7-ddl-next, .exam-card, .studio-course-shell .course-hero):hover {
+  border-color: var(--craft-border-strong);
+  box-shadow: var(--craft-card-shadow-hover);
+}
+
+html[data-theme='dark'] :is(.n7-ddl-next, .exam-card, .studio-course-shell .course-hero):hover {
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.48),
+    0 16px 34px -14px rgba(0, 0, 0, 0.72),
+    var(--craft-specular-hover);
+}
+
+/* --------------------------------------------------------------------------
+   18.8 Wave-3 Reduced Motion
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .titlebar-zoom-popover,
+  .studio-account-popover,
+  .studio-topbar .studio-sync-progress-bar,
+  .modal,
+  .command-palette,
+  .login-dialog {
+    animation: none;
+  }
+
+  .studio-shell .segmented button,
+  .studio-shell .course-tab,
+  .studio-shell .nb-mode-switch button,
+  .n7-ddl-next,
+  .studio-shell .course-rail-item,
+  .studio-full-week-table .week-session,
+  .studio-timetable-stepper .btn,
+  .studio-shell :is(.ds-button--primary, .ds-button--secondary) {
+    transition: none;
+  }
+
+  .studio-shell :is(.ds-button--primary, .ds-button--secondary):active:not(:disabled),
+  .studio-shell .segmented button:active:not(:disabled),
+  .studio-shell .course-tab:active:not(:disabled),
+  .studio-shell .nb-mode-switch button:active:not(:disabled),
+  .studio-shell .today-ribbon-card:active:not(:disabled),
+  .studio-shell .exam-card:active:not(:disabled),
+  .studio-shell .n7-ddl-next:active:not(:disabled),
+  .studio-shell .course-rail-item:active:not(:disabled),
+  .studio-timetable-stepper .btn:active:not(:disabled),
+  .studio-full-week-table .week-session:hover {
     transform: none;
   }
 }

@@ -176,7 +176,11 @@ export function TodayActivitiesCard({
   const activeCount = relevant.filter((activity) => activity.status === 'active').length
 
   return (
-    <section className="act-card" aria-label="今日课堂活动（只读）" aria-busy={loading}>
+    <section
+      className={activeCount > 0 ? 'act-card has-live' : 'act-card'}
+      aria-label="今日课堂活动（只读）"
+      aria-busy={loading}
+    >
       <header className="act-card-head">
         <div className="act-card-heading">
           <h2>课堂活动</h2>

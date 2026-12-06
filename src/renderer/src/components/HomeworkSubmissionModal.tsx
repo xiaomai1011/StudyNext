@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
 import {
   formatAttachmentBytes,
   MAX_HOMEWORK_ATTACHMENT_BYTES,
@@ -461,7 +461,10 @@ export function HomeworkSubmissionModal({
         />
       }
     >
-      <div className="hw-workbench">
+      <div
+        className="hw-workbench"
+        {...(course?.color ? { style: { '--hw-accent': course.color } as CSSProperties } : {})}
+      >
         <WorkbenchTopBar
           taskTitle={task.title}
           dueAt={task.dueAt}
