@@ -21,6 +21,12 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: companion/reminder-go/go.mod
+          cache-dependency-path: companion/reminder-go/go.sum
+
       - name: Clear ELECTRON_RUN_AS_NODE
         shell: pwsh
         run: |
@@ -29,6 +35,15 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Go companion tests & build
+        shell: pwsh
+        run: |
+          Push-Location companion/reminder-go
+          go test -v ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          npm run build:companion
 
       - name: Check formatting
         run: npm run format:check
