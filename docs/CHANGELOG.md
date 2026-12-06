@@ -2,6 +2,24 @@
 
 > 本文件记录版本级变更。历史条目中的测试数字是当时基线；当前基线与测试命令见 [TESTING.md](TESTING.md)。已删除的过程报告不再链接，需要追溯请查 git 历史。
 
+## v0.6.0 — 2026-12-06
+
+### 苹果式极简全站视觉重塑（Wave 1 – Wave 4）
+
+- **全站材质与几何秩序重塑**：确立浅色「雪花石膏底面 + 陶瓷白卡片」与深色「深黑曜石底面 + 阳极氧化顶边微光」双主题体系；落地同心圆角阶梯、按压微压反馈、macOS 液态毛玻璃浮层与弹性展开、6px 极细半透明滚动条，以及悬停显露的静谧次级行操作。
+- **Apple Calendar 级日历与课表家族统一**：周课表、日视图、月视图与时间轴全面统一为单层 16px 陶瓷/黑曜石整板，内置统一凹槽步进器、缎面课程色块 + 6px 课程色点 + `oklab` 深色协调字色、钴蓝今日徽章、1px 当前时间细针、哑光幽灵态已完成截止芯片与同课程全周悬停聚光灯；今日首页课程丝带与周课表视觉完全同源。
+- **高频学习工作台精修**：顶栏与作业/课表/课程空间/笔记切换器统一为 macOS 凹槽分段滑块；新增 13px 行内 SVG 倒计时微环、双栏实时预览 `Ctrl+K` 命令面板、准考证式考试卡片、36×36 SVG 成绩环与教师批语引用卡片、Pages/Craft 风格作业暂存写作台、4px 圆弧章节进度条、Finder 风格课件类型色标及 Apple System Settings 偏好设置页。
+
+### Go 超轻量化后台提醒伴侣引擎（`studynext-reminder.exe`）
+
+- 新增纯 Go、零 CGO 模块 `companion/reminder-go/`（基于 `modernc.org/sqlite` + WinRT Toast），编译产物 `studynext-reminder.exe` 仅 **7.28 MiB**（实测单次 SQLite 检查耗时 **33 ms**），随 `electron-builder` 的 `extraResources` 自动打包分发。
+- `SystemReminderService` 优先将 Windows 计划任务注册至 `studynext-reminder.exe`，与主应用共享 WAL 数据库、精确复刻 `taskId:ruleId:dueAt` 去重键、30 分钟补发窗及 1m/5m/15m 有界重试策略，并按当前 Windows 会话 ID 自动避让已运行主程序；伴侣缺失时无缝回退原有 `StudyNext.exe --check-reminders`，并在设置页展示引擎状态。
+
+### 核心架构模块化拆解与全量验证
+
+- 将 `src/main/integrations/chaoxing/parsers.ts`（1,742→49 行 + 7 模块）、`adapter.ts`（2,718→634 行 + 6 模块）及 `src/renderer/src/App.tsx`（1,862→1,226 行 + `app-shell/` 3 模块）拆分为无循环依赖的清晰子模块。
+- **验证（2026-12-06）**：`go test -v ./...`（**12/12 通过**）、`npm run format:check`、`npm run lint`（`--max-warnings=0`）、`npm run typecheck`、`npm test`（**80 文件 / 1,014 项通过**）与 `npm run test:e2e`（**131/131 全部通过**）。
+
 ## v0.5.0 — 2026-12-05
 
 ### 应用内更新与学习通重新登录（2026-12-05）
