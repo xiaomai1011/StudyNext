@@ -60,6 +60,11 @@ import { persistPortalPartitionSessionCookies } from './portal/session-cookies'
 import { registerIpc, sendUnipusLoginDetected } from './ipc'
 import { AppUpdaterService } from './lib/app-updater'
 import { errorMessage, UserFacingError } from './lib/errors'
+import {
+  isIsolatedRuntime,
+  shouldMutateHostOsIntegrations,
+  shouldRegisterProtocolHandler
+} from './lib/runtime-isolation'
 import { ensureUserDataDirectory, userDataPathCandidates } from './lib/user-data'
 import { loadWindowState, trackWindowState } from './window-state'
 
@@ -93,8 +98,7 @@ app.setName(APP_NAME)
 app.setAppUserModelId(APP_ID)
 
 function registerProtocolClient(): boolean {
-  // Background tests use isolated workspaces and should leave the OS handler alone.
-  if (backgroundTestMode) return false
+  if (!shouldRegisterProtocolHandler()) return false
   if (app.isPackaged) {
     return app.setAsDefaultProtocolClient(TASK_ACTIVATION_PROTOCOL)
   }
@@ -104,6 +108,7 @@ function registerProtocolClient(): boolean {
 }
 
 function removeProtocolClient(): boolean {
+  if (!shouldRegisterProtocolHandler()) return false
   return app.removeAsDefaultProtocolClient(TASK_ACTIVATION_PROTOCOL)
 }
 
@@ -117,7 +122,7 @@ function createSystemReminderService(dataDir: string): SystemReminderService {
     }),
     appId: APP_ID,
     iconPath: pathToFileURL(resourcePath('icon.png')).toString(),
-    packaged: app.isPackaged,
+    packaged: shouldMutateHostOsIntegrations({ isPackaged: app.isPackaged }),
     sid: readCurrentUserSid()
   })
 }
@@ -463,7 +468,7 @@ async function initialize(): Promise<void> {
     userDataDir: dataPath,
     currentVersion: app.getVersion(),
     platform: process.platform,
-    isPackaged: app.isPackaged,
+    isPackaged: shouldMutateHostOsIntegrations({ isPackaged: app.isPackaged }),
     onStateChange: (state) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send(IPC.appUpdateStateEvent, state)
@@ -478,7 +483,7 @@ async function initialize(): Promise<void> {
       }, 300)
     }
   })
-  appUpdater.cleanupStaleUpdateFiles()
+  if (!isIsolatedRuntime()) appUpdater.cleanupStaleUpdateFiles()
   let startupUpdateCheckScheduled = false
 
   createMainWindow()
@@ -546,7 +551,7 @@ async function initialize(): Promise<void> {
     onRendererReady: () => {
       rendererReady = true
       flushPendingFocusTask()
-      if (startupUpdateCheckScheduled || !app.isPackaged || process.env.STUDYNEXT_DATA_DIR) return
+      if (startupUpdateCheckScheduled || !app.isPackaged || isIsolatedRuntime()) return
       startupUpdateCheckScheduled = true
       setTimeout(() => {
         const { stage, checkedAt } = appUpdater.getState()
@@ -972,7 +977,7 @@ function applySettings(settings: AppSettings): void {
       mainWindow.webContents.setZoomFactor(settings.uiZoom)
     }
   }
-  if (app.isPackaged) {
+  if (shouldMutateHostOsIntegrations({ isPackaged: app.isPackaged })) {
     app.setLoginItemSettings({
       openAtLogin: settings.launchAtLogin,
       args: ['--hidden']

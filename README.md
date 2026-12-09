@@ -175,7 +175,7 @@ node out/mcp/studynext-mcp.cjs --list-tools
 node out/mcp/studynext-mcp.cjs query studynext_get_briefing '{}'
 ```
 
-12 个工具支持离线查询本地课表、任务、课程、成绩、考试、通知、笔记、资料与课堂活动。默认查询合并学习通、U校园、手动与导入数据，支持 `source: "chaoxing"` 或 `source: "unipus"` 的工具可按平台筛选。`freshness` 包含两平台的登录态和同步时间，可用 `studynext_refresh_data` 的 `scope: "status"` 读取详细状态。可用 `--data-dir <path>` 或 `STUDYNEXT_DATA_DIR` 指定数据目录。
+12 个工具支持离线查询本地课表、任务、课程、成绩、考试、通知、笔记、资料与课堂活动。默认查询合并学习通、U校园、手动与导入数据，支持 `source: "chaoxing"` 或 `source: "unipus"` 的工具可按平台筛选。`freshness` 包含两平台的登录态和同步时间，可用 `studynext_refresh_data` 的 `scope: "status"` 读取详细状态。可用 `--data-dir <path>` 或 `STUDYNEXT_DATA_DIR` 指定数据目录。复制数据目录后，注册表中的旧绝对路径会在副本内重新定位，查询不会回到原目录。
 
 MCP 进程对 SQLite 和工作区注册表只读。实时刷新和新下载由同工作区的桌面端执行，可能更新本地缓存或写入下载目录。返回内容包含个人学习数据、笔记及已下载文件的路径，适合交给你信任的 Agent 客户端。响应移除链接中的查询串、片段和凭据，接口只开放学习数据查询、刷新及已知文件下载。现有账号会话由桌面端持有。[架构与工具列表](docs/ARCHITECTURE.md#独立-stdio-mcp-与-cli)
 
@@ -183,7 +183,7 @@ MCP 进程对 SQLite 和工作区注册表只读。实时刷新和新下载由�
 
 - 目前仅支持 **Windows 10 / 11 x64**。
 - 安装包暂未购买商业代码签名证书，可能出现 SmartScreen 提示。开发模式和其他平台可通过 GitHub Releases 手动下载。
-- Windows 任务计划程序提醒需要安装时成功注册任务，并允许系统通知；若权限或计划任务被禁用，提醒可能不触发，设置页会显示状态与错误。
+- Windows 任务计划程序提醒需要安装时成功注册任务，并允许系统通知；若权限或计划任务被禁用，提醒可能不触发，设置页会显示状态与错误。设置 `STUDYNEXT_TEST_BACKGROUND=1` 或非空白的 `STUDYNEXT_DATA_DIR` 时，桌面应用不修改开机启动、协议处理器或 Task Scheduler，也不会自动检查更新或运行应用内安装器。
 - 学习通页面解析依赖平台 DOM / HTML，平台改版可能导致部分字段失败；应用会展示部分成功、读取不完整或失败原因，不会把失败描述为成功。
 - 真实 Windows 安装、覆盖升级、卸载与真实学习通账号的完整写操作流程仍在持续验收；当前状态与剩余项以 [docs/STATUS.md](docs/STATUS.md) 和 [docs/ISSUES.md](docs/ISSUES.md) 为准。
 

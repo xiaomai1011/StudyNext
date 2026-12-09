@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -29,14 +30,78 @@ func (w workspaceRecord) verified() bool {
 }
 
 func (w workspaceRecord) resolve(dataDir string) (Workspace, error) {
-	if strings.TrimSpace(w.Path) == "" {
-		return Workspace{}, fmt.Errorf("workspace %q has no database path", w.ID)
-	}
-	path := w.Path
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(dataDir, path)
+	path, err := resolveWorkspaceFilePath(dataDir, w.Path)
+	if err != nil {
+		return Workspace{}, fmt.Errorf("workspace %q: %w", w.ID, err)
 	}
 	return Workspace{Path: path, ReadOnly: w.Status == "readonly"}, nil
+}
+
+func isPathWithinDir(root, candidate string) bool {
+	if runtime.GOOS == "windows" {
+		root, candidate = strings.ToLower(root), strings.ToLower(candidate)
+	}
+	rel, err := filepath.Rel(root, candidate)
+	return err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
+}
+
+// Keep this registry-path contract in sync with src/main/storage/workspace-path.ts.
+func resolveWorkspaceFilePath(dataDir, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	invalidPath := errors.New("invalid database path")
+	if raw == "" || strings.ContainsRune(raw, 0) {
+		return "", invalidPath
+	}
+	root, err := filepath.Abs(dataDir)
+	if err != nil {
+		return "", err
+	}
+
+	hasDrive := len(raw) >= 2 && raw[1] == ':' &&
+		(('A' <= raw[0] && raw[0] <= 'Z') || ('a' <= raw[0] && raw[0] <= 'z'))
+	nativeAbsolute := filepath.IsAbs(raw) || raw[0] == '/' ||
+		(runtime.GOOS == "windows" && raw[0] == '\\')
+	windowsAbsolute := (hasDrive && len(raw) >= 3 && (raw[2] == '\\' || raw[2] == '/')) ||
+		(len(raw) >= 2 && raw[0] == '\\' && raw[1] == '\\')
+	if !nativeAbsolute && !windowsAbsolute {
+		if hasDrive {
+			return "", invalidPath
+		}
+		candidate := filepath.Join(root, raw)
+		if !isPathWithinDir(root, candidate) {
+			return "", invalidPath
+		}
+		return candidate, nil
+	}
+	if nativeAbsolute {
+		candidate, err := filepath.Abs(raw)
+		if err == nil && isPathWithinDir(root, candidate) {
+			return candidate, nil
+		}
+	}
+
+	segments := strings.Split(strings.ReplaceAll(raw, "\\", "/"), "/")
+	base := segments[len(segments)-1]
+	if base == "" || base == "." || base == ".." {
+		return "", invalidPath
+	}
+	parentName := strings.ToLower(segments[len(segments)-2])
+	atRoot := filepath.Join(root, base)
+	inWorkspaces := filepath.Join(root, "workspaces", base)
+	reanchored := inWorkspaces
+	if parentName != "workspaces" {
+		_, rootErr := os.Stat(atRoot)
+		if rootErr == nil {
+			reanchored = atRoot
+		} else if _, workspacesErr := os.Stat(inWorkspaces); workspacesErr != nil &&
+			strings.ToLower(base) == "studynext.sqlite" {
+			reanchored = atRoot
+		}
+	}
+	if !isPathWithinDir(root, reanchored) {
+		return "", invalidPath
+	}
+	return reanchored, nil
 }
 
 type pendingSwitch struct {

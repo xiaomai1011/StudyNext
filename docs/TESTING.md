@@ -80,6 +80,11 @@ E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-tear
 
 ## 5. 带日期的基线
 
+### 2026-12-09（隔离运行与工作区路径搬迁）
+
+- `go test -v ./...`、`npm run build:companion`、格式检查、lint、类型检查及桌面和 MCP 构建通过。Vitest 97 个文件 1,352 项通过，Electron E2E 134 项通过。
+- 回归覆盖后台标记与数据目录覆盖的组合、旧绝对路径在副本内重新定位，以及拒绝相对路径越界。未运行真实 Windows 安装/卸载验收。
+
 ### 2026-12-09（工程加固与 CI 冒烟）
 
 - `npm run format:check`、`npm run lint`、`npm run typecheck` 和 `npm run build` 通过；`npm test`：95 个测试文件、1296 项通过，包含 IPC 错误码、Agent Bridge `Host` 和打包 fuse 配置回归。

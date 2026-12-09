@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { z } from 'zod'
 import { userDataPathCandidates } from '../main/lib/user-data'
+import { resolveWorkspaceFilePath } from '../main/storage/workspace-path'
 import type { WorkspaceRecord } from '../main/storage/workspaces'
 
 export class WorkspaceResolutionError extends Error {}
@@ -28,7 +29,7 @@ const registrySchema = z.object({
         accountId: z.string(),
         platformUid: z.string(),
         status: z.enum(['active', 'readonly']),
-        filePath: z.string().trim().min(1),
+        filePath: z.string(),
         displayName: z.string().nullish(),
         school: z.string().nullish()
       })
@@ -121,14 +122,17 @@ export function resolveWorkspace(dataDir: string): ResolvedWorkspace {
     throw new WorkspaceResolutionError('工作区注册表无效。')
   }
 
-  const describeRecord = (record: (typeof registry.workspaces)[number]): ResolvedWorkspace =>
-    describe(
-      resolve(root, record.filePath),
+  const describeRecord = (record: (typeof registry.workspaces)[number]): ResolvedWorkspace => {
+    const dbPath = resolveWorkspaceFilePath(root, record.filePath)
+    if (dbPath === null) throw new WorkspaceResolutionError('工作区数据库路径无效。')
+    return describe(
+      dbPath,
       record.id,
       record.status === 'readonly' ? 'readonly' : 'account',
       record.displayName ?? null,
       record.school ?? null
     )
+  }
   const pending = registry.pendingSwitch
   if (pending) {
     const target = registry.workspaces.find((item) => item.id === pending.workspaceId)

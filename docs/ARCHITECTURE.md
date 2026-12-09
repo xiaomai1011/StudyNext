@@ -152,7 +152,7 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 ## 5. 账号与工作区
 
 - `LoginDialog` 直接打开学习通官方登录页。`chaoxing:complete-web-login` 核验实时平台 UID，将登录会话保留在 Chromium 的隔离持久分区内。打包版启用 Cookie 加密。StudyNext 不在本地保存密码。
-- 每个账号按平台数字 UID 派生稳定工作区 ID。数据库位于数据目录 `workspaces/`，启动身份由 `account-workspaces.json` 中匹配的待切换记录或当前已验证工作区恢复。旧 UUID 绑定继续沿用原 UID 对应的数据库。
+- 每个账号按平台数字 UID 派生稳定工作区 ID。数据库位于数据目录 `workspaces/`，启动身份由 `account-workspaces.json` 中匹配的待切换记录或当前已验证工作区恢复。旧 UUID 绑定继续沿用原 UID 对应的数据库。桌面、MCP 和 Go 提醒伴侣按相同的路径规则读取注册表：拒绝越界的相对路径，保留目录内的绝对路径；目录外的绝对路径按文件名在当前数据目录重新定位。原父目录名为 `workspaces` 则保留该层级，其余优先查找根目录、再查找 `workspaces/` 中的同名文件；均不存在时只有 `studynext.sqlite` 默认使用根目录。
 - `chaoxing:logout` 检查作业暂存、编辑和上传状态，取消当前学习通操作，暂停提醒调度并清空 Portal 会话。工作区发生变化时受控重启至 `local-default` 或只读历史库。在原安全工作区退出时可立即重新登录。
 - 归属不明的历史数据库单独保留为只读副本。后台同步发现会话失效时等待用户通过官方页面重新登录。
 - U校园登录窗口使用独立持久分区，直达官方 `/portal/sso/login`。主进程监听登录窗口导航，只在返回可读取会话的官方页面后轮询；读取到会话后复用手动登录校验、账号绑定和首次只读同步。SSO 页面可在可见登录窗口中正常使用，但会中断嵌入浏览视图的会话或隐藏恢复。
@@ -297,7 +297,7 @@ Renderer 触发
 - **单元测试**：Vitest，覆盖纯函数、SQLite schema/迁移、提醒调度与重试、导入、安全、同步状态、IPC 校验。
 - **E2E**：Playwright 启动真实 Electron，覆盖导航、视图渲染、任务 CRUD、资料工作流、Portal 安全、账号切换、提醒与响应式。
 - **截图**：`views.spec.ts` 截取浅色与深色主题的主要视图，缩放回归截图写入 Playwright 测试输出目录。截图前等待 `page-in` 动画（≥300ms）。
-- **测试隔离**：E2E 使用工作区内临时 `STUDYNEXT_DATA_DIR`，不触碰真实 `%LOCALAPPDATA%`；测试结束清理进程与目录。
+- **测试隔离**：E2E 使用工作区内临时 `STUDYNEXT_DATA_DIR`，不触碰真实 `%LOCALAPPDATA%`；测试结束清理进程与目录。非空白的 `STUDYNEXT_DATA_DIR` 或 `STUDYNEXT_TEST_BACKGROUND=1` 均禁止桌面主进程变更开机启动、协议处理器、计划任务及安装更新，也跳过启动时检查更新。
 - **真实账号验收**：由用户本人在真实环境执行；Mock/单测通过不等于真实平台通过。
 
 详细命令与最近基线见 [TESTING.md](TESTING.md)。

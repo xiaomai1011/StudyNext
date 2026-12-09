@@ -10,7 +10,7 @@
 | 会话     | Electron `WebContentsView` + `persist:studynext-portal` 持久分区，所有外部请求由主进程/Portal 会话发出        | `src/main/portal/service.ts`、`src/main/portal/security.ts`                                |
 | 登录     | 内嵌学习通官方网页或扫码登录，主进程核验实时 UID，Chromium 持久化隔离会话                                     | [LoginDialog](../src/renderer/src/components/LoginDialog.tsx)、[IPC](../src/main/ipc.ts)   |
 | 数据读取 | 学习通 cookie-only 只读协议优先（自动回退 DOM/HTML 解析）+ 独立只读课堂活动引擎，不复制 Cookie 到默认 Session | `src/main/integrations/chaoxing/adapter.ts`、`cookie-api.ts`、`parsers.ts`、`activities/*` |
-| 数据存储 | SQLite（`node:sqlite`）模块化仓储，保存课程、任务、章节、学习点、通知、资料、下载、笔记与课堂活动缓存         | `src/main/storage/store.ts`、`src/main/storage/domain/*`、`src/main/storage/workspaces.ts` |
+| 数据存储 | SQLite（`node:sqlite`）保存本地学习缓存；搬迁后在当前数据目录内定位工作区数据库                               | `src/main/storage/store.ts`、`src/main/storage/domain/*`、`src/main/storage/workspaces.ts` |
 | 自动刷新 | `useSyncScheduler`：启动检查、前台 30 秒 tick、后台恢复、失败退避；同步由主进程串行执行                       | `src/renderer/src/hooks/useSyncScheduler.ts`、`src/main/integrations/chaoxing/service.ts`  |
 | 提醒     | 进程内 `ReminderScheduler` + Windows Task Scheduler `--check-reminders` 无头检查 + 系统通知设置深链           | `src/main/notifications/*`                                                                 |
 | UI       | React 19 + 13 份原生模块化 CSS（已移除未使用的 Tailwind，由 lightningcss 压缩）；三顶层标签“今天/课程/作业”   | `src/renderer/src/App.tsx`、`src/renderer/src/pages/*`、`src/renderer/src/ui/*`            |

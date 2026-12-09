@@ -7,7 +7,8 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { StudyNextStore } from '../../src/main/storage/store'
@@ -17,12 +18,12 @@ import { resolveDataDir, resolveWorkspace } from '../../src/mcp/workspace'
 let directory: string
 
 beforeEach(() => {
-  directory = mkdtempSync(join(process.cwd(), '.tmp-mcp-reader-'))
+  directory = mkdtempSync(join(tmpdir(), 'studynext-mcp-reader-'))
 })
 afterEach(() => rmSync(directory, { recursive: true, force: true }))
 
-function writeRegistry(overrides: Record<string, unknown>): string {
-  const path = join(directory, 'account-workspaces.json')
+function writeRegistry(overrides: Record<string, unknown>, dataDir = directory): string {
+  const path = join(dataDir, 'account-workspaces.json')
   const json = JSON.stringify({ version: 1, activeWorkspaceId: null, workspaces: [], ...overrides })
   writeFileSync(path, json, 'utf8')
   return json
@@ -98,6 +99,45 @@ describe('MCP workspace selection', () => {
     })
     expect(readFileSync(join(directory, 'account-workspaces.json'), 'utf8')).toBe(saved)
     expect(readdirSync(directory).sort()).toEqual(['account-workspaces.json', 'primary.sqlite'])
+  })
+
+  it('reads the copied SQLite file rather than the original absolute registry path', () => {
+    const original = join(directory, 'original', 'workspaces', 'primary.sqlite')
+    const cloneDir = join(directory, 'clone')
+    const copy = join(cloneDir, 'workspaces', 'primary.sqlite')
+    mkdirSync(dirname(original), { recursive: true })
+    mkdirSync(dirname(copy), { recursive: true })
+    const source = new StudyNextStore(original)
+    try {
+      source.createImportedCourse('Copied course')
+    } finally {
+      source.close()
+    }
+    copyFileSync(original, copy)
+    const clone = new StudyNextStore(copy)
+    try {
+      clone.createImportedCourse('Clone only')
+    } finally {
+      clone.close()
+    }
+    const saved = writeRegistry(
+      { activeWorkspaceId: primary.id, workspaces: [{ ...primary, filePath: original }] },
+      cloneDir
+    )
+    const before = readFileSync(original)
+    const files = readdirSync(dirname(original)).sort()
+
+    const workspace = resolveWorkspace(cloneDir)
+    expect(workspace).toMatchObject({ dbPath: copy, exists: true })
+    expect(readWorkspaceSnapshot(workspace).courses.map(({ name }) => name)).toContain('Clone only')
+    expect(readFileSync(original)).toEqual(before)
+    expect(readdirSync(dirname(original)).sort()).toEqual(files)
+    expect(readFileSync(join(cloneDir, 'account-workspaces.json'), 'utf8')).toBe(saved)
+  })
+
+  it.each(['../escape.sqlite', '  ', '.'])('rejects an invalid database path %j', (filePath) => {
+    writeRegistry({ activeWorkspaceId: primary.id, workspaces: [{ ...primary, filePath }] })
+    expect(() => resolveWorkspace(directory)).toThrow('工作区数据库路径无效。')
   })
 
   it('fails closed on a pending identity mismatch or a corrupt registry', () => {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -58,6 +58,67 @@ afterEach(() => {
 })
 
 describe('账号工作区与数据库备份', () => {
+  it('opens and updates the cloned database rather than the original absolute path', () => {
+    const originalDir = tempDir()
+    const cloneDir = tempDir()
+    const originalManager = new WorkspaceManager(originalDir)
+    const account = { id: 'account-a', platformUid: '468846679' }
+    const original = originalManager.ensureWorkspaceForAccount(account)
+    originalManager.setActive(original.id)
+    const source = new StudyNextStore(original.filePath)
+    try {
+      source.createImportedCourse('Original course')
+    } finally {
+      source.close()
+    }
+    const originalHash = fileHash(original.filePath)
+    const originalFiles = readdirSync(join(originalDir, 'workspaces')).sort()
+    cpSync(originalDir, cloneDir, { recursive: true })
+
+    const cloneManager = new WorkspaceManager(cloneDir)
+    const workspace = cloneManager.resolveStartupWorkspace(
+      resolveVerifiedStartupAccount(cloneManager)
+    )
+    expect(workspace.filePath).toBe(join(cloneDir, 'workspaces', `${original.id}.sqlite`))
+    const clone = new StudyNextStore(workspace.filePath)
+    try {
+      expect(clone.listCourses().map(({ name }) => name)).toContain('Original course')
+      clone.createImportedCourse('Clone only')
+    } finally {
+      clone.close()
+    }
+    expect(fileHash(workspace.filePath)).not.toBe(originalHash)
+    expect(fileHash(original.filePath)).toBe(originalHash)
+    expect(readdirSync(join(originalDir, 'workspaces')).sort()).toEqual(originalFiles)
+  })
+
+  it('discards a registry record whose relative database path escapes the data directory', () => {
+    const originalDir = tempDir()
+    const dataDir = join(originalDir, 'clone')
+    const manager = new WorkspaceManager(dataDir)
+    const account = { id: 'account-a', platformUid: '468846679' }
+    const original = createLegacyDatabase(originalDir)
+    const originalHash = fileHash(original)
+    const record = manager.ensureWorkspaceForAccount(account)
+    writeFileSync(
+      join(dataDir, 'account-workspaces.json'),
+      JSON.stringify({
+        version: 1,
+        activeWorkspaceId: record.id,
+        workspaces: [{ ...record, filePath: '../legacy.sqlite' }]
+      }),
+      'utf8'
+    )
+
+    expect(manager.list()).toEqual([])
+    expect(manager.getActive()).toBeNull()
+    expect(() => manager.setActive(record.id)).toThrow('账号工作区不存在')
+    expect(manager.resolveStartupWorkspace(null).filePath).toBe(
+      join(dataDir, 'workspaces', 'local.sqlite')
+    )
+    expect(fileHash(original)).toBe(originalHash)
+  })
+
   it('工作区 ID 由平台 UID 稳定派生且不同账号不同', () => {
     const a1 = workspaceIdForPlatformUid('468846679')
     const a2 = workspaceIdForPlatformUid('468846679')

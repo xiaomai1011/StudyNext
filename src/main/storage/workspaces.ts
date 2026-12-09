@@ -12,6 +12,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { resolveWorkspaceFilePath } from './workspace-path'
 
 export interface WorkspaceAccount {
   id: string
@@ -200,12 +201,14 @@ export function publishMigrationFile(temporaryPath: string, targetPath: string):
  * passwords or tokens. The actual database lives under workspaces/.
  */
 export class WorkspaceManager {
+  private readonly dataDir: string
   private readonly registryPath: string
   private readonly workspacesDir: string
 
-  constructor(private readonly dataDir: string) {
-    this.registryPath = join(dataDir, REGISTRY_FILE)
-    this.workspacesDir = join(dataDir, WORKSPACES_DIR)
+  constructor(dataDir: string) {
+    this.dataDir = resolve(dataDir)
+    this.registryPath = join(this.dataDir, REGISTRY_FILE)
+    this.workspacesDir = join(this.dataDir, WORKSPACES_DIR)
     mkdirSync(this.workspacesDir, { recursive: true })
   }
 
@@ -218,15 +221,20 @@ export class WorkspaceManager {
         readFileSync(this.registryPath, 'utf8')
       ) as Partial<WorkspaceRegistry>
       const workspaces = Array.isArray(parsed.workspaces)
-        ? parsed.workspaces.filter(
-            (item): item is WorkspaceRecord =>
-              typeof item === 'object' &&
-              item !== null &&
-              typeof (item as WorkspaceRecord).id === 'string' &&
-              typeof (item as WorkspaceRecord).accountId === 'string' &&
-              typeof (item as WorkspaceRecord).platformUid === 'string' &&
-              typeof (item as WorkspaceRecord).filePath === 'string'
-          )
+        ? parsed.workspaces
+            .filter(
+              (item): item is WorkspaceRecord =>
+                typeof item === 'object' &&
+                item !== null &&
+                typeof (item as WorkspaceRecord).id === 'string' &&
+                typeof (item as WorkspaceRecord).accountId === 'string' &&
+                typeof (item as WorkspaceRecord).platformUid === 'string' &&
+                typeof (item as WorkspaceRecord).filePath === 'string'
+            )
+            .flatMap((record) => {
+              const filePath = resolveWorkspaceFilePath(this.dataDir, record.filePath)
+              return filePath === null ? [] : [{ ...record, filePath }]
+            })
         : []
       const rawPending = parsed.pendingSwitch
       const pendingSwitch =
