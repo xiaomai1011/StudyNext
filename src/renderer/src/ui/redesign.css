@@ -1079,7 +1079,6 @@ html[data-theme='dark'] .panel {
   animation: c3-dialog-in 190ms var(--ds-ease-out);
 }
 .b2-records-toolbar {
-  padding: 11px 13px;
   margin-bottom: 12px;
 }
 
@@ -1116,16 +1115,7 @@ html[data-theme='dark'] .panel {
 }
 
 .b2-records-summary {
-  gap: 8px;
   margin-bottom: 12px;
-}
-
-.b2-summary-item {
-  padding: 9px 12px;
-  border-radius: var(--ds-radius-md);
-  border: 1px solid var(--ds-border);
-  background: var(--ds-surface);
-  transition: all var(--ds-duration-fast) var(--ds-ease-standard);
 }
 
 .b2-summary-item span {
@@ -1136,11 +1126,6 @@ html[data-theme='dark'] .panel {
   font-family: var(--ds-font-mono);
   font-size: 17px;
   font-variant-numeric: tabular-nums;
-}
-
-.b2-summary-item.active {
-  border-color: var(--ds-accent-border);
-  background: var(--ds-accent-soft);
 }
 
 .b2-records-scroll {
@@ -1155,8 +1140,6 @@ html[data-theme='dark'] .panel {
 .b2-records-table thead th {
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--ds-text-faint);
-  background: var(--ds-surface-muted);
   padding: 9px 11px;
 }
 
@@ -1195,10 +1178,6 @@ html[data-theme='dark'] .panel {
     border-color var(--ds-duration-fast) var(--ds-ease-standard),
     background-color var(--ds-duration-fast) var(--ds-ease-standard),
     transform var(--ds-duration-fast) var(--ds-ease-out);
-}
-.exam-card:hover {
-  transform: translateY(-1.5px);
-  border-color: var(--ds-border-strong);
 }
 
 /* 10. Settings Page & UI Zoom Control -------------------------------------- */

@@ -215,9 +215,7 @@
 }
 
 .b2-task-filters {
-  display: grid;
   grid-template-columns: minmax(220px, 1fr) minmax(150px, 190px) 142px 150px;
-  gap: 8px;
   align-items: center;
 }
 
@@ -494,20 +492,14 @@
 }
 
 .b2-records-summary {
-  display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   overflow: hidden;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-md);
-  background: var(--ds-border);
 }
 
 .b2-summary-item {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  min-width: 0;
-  color: var(--ds-text-soft);
   text-align: left;
   cursor: pointer;
 }
@@ -515,10 +507,6 @@
 .b2-summary-item:hover {
   background: var(--ds-surface-muted);
   color: var(--ds-text);
-}
-
-.b2-summary-item.active {
-  color: var(--ds-accent-strong);
 }
 
 .b2-summary-item span {
@@ -534,16 +522,10 @@
   line-height: 1.2;
 }
 
-.b2-summary-item.active strong {
-  color: var(--ds-accent-strong);
-}
-
 .b2-records-toolbar {
   display: flex;
   align-items: center;
-  gap: 9px;
   min-width: 0;
-  padding: 9px 10px;
 }
 
 .b2-records-toolbar .search-box {
@@ -582,7 +564,6 @@
 
 .b2-records-card {
   padding: 0;
-  overflow: hidden;
 }
 
 .b2-records-scroll {
@@ -634,7 +615,6 @@
 .b2-records-table td {
   padding: 10px 11px;
   border-bottom: 1px solid var(--ds-border);
-  background: var(--ds-surface);
   color: var(--ds-text-soft);
   font-size: 11px;
   line-height: 1.45;
@@ -643,10 +623,6 @@
 
 .b2-records-table tr:last-child td {
   border-bottom: 0;
-}
-
-.b2-records-table tbody tr:hover td {
-  background: var(--ds-surface-muted);
 }
 
 .b2-col-task {
@@ -753,20 +729,10 @@
 }
 
 .b2-record-score {
-  display: block;
-  max-width: 100%;
   overflow: hidden;
-  color: var(--ds-text);
   font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.b2-record-score[data-score-state='missing'] {
-  color: var(--ds-text-faint);
-  font-weight: 400;
 }
 
 .b2-record-feedback {
@@ -999,13 +965,6 @@
 
 .b2-hero-score {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-  padding: 8px 13px;
-  border-radius: var(--ds-radius-md);
-  border: 1px solid var(--ds-border);
-  background: var(--ds-surface-muted);
   flex-shrink: 0;
 }
 

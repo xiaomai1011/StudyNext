@@ -6,11 +6,6 @@
 
 /* 0. Browser Surfaces (Selection, Caret, Scrollbars) ----------------------- */
 
-::selection {
-  background: color-mix(in srgb, var(--ds-accent) 24%, transparent);
-  color: var(--ds-text);
-}
-
 input,
 textarea {
   caret-color: var(--ds-accent);
@@ -46,7 +41,6 @@ textarea {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  background: var(--ds-canvas);
   color: var(--ds-text);
 }
 
@@ -58,8 +52,6 @@ textarea {
   align-items: center;
   gap: 12px;
   padding: 0 8px 0 16px;
-  background: var(--ds-bg);
-  border-bottom: 1px solid var(--ds-border);
   -webkit-app-region: drag;
   z-index: var(--ds-z-titlebar);
 }
@@ -141,11 +133,6 @@ html[data-theme='light'] .studio-topbar {
 .studio-pill-nav {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 10px;
-  border: 1px solid var(--ds-border);
-  background: color-mix(in srgb, var(--ds-surface-muted) 88%, transparent);
   -webkit-app-region: no-drag;
 }
 
@@ -217,10 +204,6 @@ html[data-theme='dark'] .studio-shell .studio-pill-nav .studio-pill-item.active 
     0 2px 6px rgba(0, 0, 0, 0.36);
 }
 
-.studio-shell .studio-pill-nav .studio-pill-item.active svg {
-  color: #ffffff;
-}
-
 .studio-shell .studio-pill-nav .studio-pill-item:focus-visible {
   outline: 0;
   box-shadow: var(--ds-focus-ring);
@@ -240,11 +223,6 @@ html[data-theme='dark'] .studio-shell .studio-pill-nav .studio-pill-item.active 
   align-items: center;
   justify-content: center;
   font-variant-numeric: tabular-nums;
-}
-
-.studio-shell .studio-pill-nav .studio-pill-item.active .studio-pill-badge {
-  background: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
 }
 
 .studio-shell kbd {
@@ -895,23 +873,14 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
   max-width: 290px;
   flex: 1 1 220px;
   padding: 9px 12px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--course-color, var(--ds-accent)) 28%, var(--ds-border));
-  background: color-mix(in srgb, var(--course-color, var(--ds-accent)) 8%, var(--ds-surface));
   display: flex;
   flex-direction: column;
   gap: 4px;
   text-align: left;
   cursor: pointer;
-  transition:
-    transform var(--ds-duration-fast) var(--ds-ease-out),
-    border-color var(--ds-duration-fast) var(--ds-ease-standard),
-    box-shadow var(--ds-duration-fast) var(--ds-ease-standard);
 }
 
 .today-ribbon-card:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--course-color, var(--ds-accent)) 56%, var(--ds-border));
   box-shadow: var(--ds-shadow-xs);
 }
 
@@ -1931,31 +1900,19 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
   align-items: center;
   gap: 9px;
   padding: 8px 9px;
-  border-radius: 8px;
-  border: 1px solid transparent;
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: all var(--ds-duration-fast) var(--ds-ease-standard);
 }
 
 .course-rail-item:hover {
   background: var(--ds-surface);
 }
 
-.course-rail-item.active {
-  background: var(--ds-surface);
-  border-color: var(--ds-border);
-  box-shadow: var(--ds-shadow-xs);
-}
-
 .course-rail-dot {
-  width: 3px;
-  height: 24px;
   border-radius: 999px;
   background: var(--course-color, var(--ds-accent));
   flex-shrink: 0;
-  opacity: 0.72;
 }
 
 .course-rail-item.active .course-rail-dot {
@@ -2284,7 +2241,6 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
 .studio-chapter-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .studio-chapter {
@@ -2298,8 +2254,6 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
 }
 
 .studio-chapter-toggle {
@@ -2310,7 +2264,6 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
   padding: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
   text-align: left;
   cursor: pointer;
 }
@@ -2324,7 +2277,6 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
   font-family: var(--ds-font-mono);
   font-size: 11px;
   font-weight: 600;
-  color: var(--ds-text-faint);
 }
 
 .studio-chapter-title {
@@ -2343,25 +2295,11 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
   flex-shrink: 0;
 }
 
-.studio-chapter-track {
-  width: 72px;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--ds-surface-muted);
-  overflow: hidden;
-}
-
-.studio-chapter-track .progress-fill {
-  height: 100%;
-  background: var(--ds-accent);
-}
-
 .studio-chapter-pct {
   min-width: 34px;
   text-align: right;
   font-family: var(--ds-font-mono);
   font-size: 11px;
-  color: var(--ds-text-secondary);
   white-space: nowrap;
 }
 
@@ -2633,10 +2571,6 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
   background: var(--ds-surface-muted);
 }
 
-.studio-point-row.done .studio-sec-icon {
-  color: var(--ds-success);
-}
-
 .studio-point-row.done .studio-sec-title {
   color: var(--ds-text-faint);
   text-decoration: line-through;
@@ -2842,14 +2776,6 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
 
 /* 4. Full-Width Weekly Timetable inside 课表 ------------------------------- */
 
-.studio-timetable-wrap {
-  border-radius: var(--ds-radius-lg);
-  border: 1px solid var(--ds-border);
-  background: var(--ds-surface);
-  box-shadow: var(--ds-shadow-card);
-  overflow: hidden;
-}
-
 .studio-timetable-bar {
   display: flex;
   align-items: center;
@@ -2970,10 +2896,6 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
 .studio-full-week-table .week-session {
   width: 100%;
   flex: 1;
-  padding: 9px 11px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--course-color, var(--ds-accent)) 36%, var(--ds-border));
-  background: color-mix(in srgb, var(--course-color, var(--ds-accent)) 11%, var(--ds-surface));
   text-align: left;
   display: flex;
   flex-direction: column;
@@ -2986,17 +2908,10 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
     box-shadow var(--ds-duration-fast) var(--ds-ease-standard);
 }
 
-.studio-full-week-table .week-session:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--course-color, var(--ds-accent)) 64%, var(--ds-border));
-  box-shadow: var(--ds-shadow-xs);
-}
-
 .studio-full-week-table .week-session-name {
   font-size: 12.5px;
   font-weight: 630;
   line-height: 1.32;
-  color: var(--ds-text);
 }
 
 .studio-full-week-table .week-session-meta {
@@ -3007,15 +2922,9 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
   flex-wrap: wrap;
 }
 
-.studio-full-week-table .week-session-place {
-  font-size: 11px;
-  color: var(--ds-text-secondary);
-}
-
 .studio-full-week-table .week-session-time {
   font-family: var(--ds-font-mono);
   font-size: 11px;
-  color: var(--ds-text-faint);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3247,12 +3156,6 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 16px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--ds-border);
-  background: var(--ds-surface);
-  font-size: 12.5px;
-  color: var(--ds-text-secondary);
 }
 
 .studio-exams-summary-bar strong {
@@ -4067,32 +3970,13 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
 }
 
 .n7-ddl-next {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   flex-wrap: wrap;
   padding-top: 9px;
   border-top: 1px solid var(--ds-border-subtle);
 }
 
-.n7-ddl-next-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1 1 280px;
-}
-
 .n7-ddl-next-tag {
   flex-shrink: 0;
-  padding: 1px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--ds-accent-border);
-  background: var(--ds-accent-soft);
-  color: var(--ds-accent);
-  font-size: 11px;
-  font-weight: 620;
 }
 
 .n7-ddl-next-tag.is-overdue {
@@ -4105,10 +3989,6 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   border: 0;
   background: transparent;
   padding: 0;
-  color: var(--ds-text);
-  font-size: 13px;
-  font-weight: 600;
-  text-align: left;
   cursor: pointer;
   min-width: 0;
   white-space: nowrap;
@@ -4122,8 +4002,6 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
 }
 
 .n7-ddl-next-meta {
-  font-size: 11.5px;
-  color: var(--ds-text-secondary);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -4578,13 +4456,6 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
 
 /* Day View (日视图) */
 
-.studio-day-wrap {
-  border-radius: var(--ds-radius-lg);
-  border: 1px solid var(--ds-border);
-  background: var(--ds-surface);
-  overflow: hidden;
-}
-
 .studio-day-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
@@ -4599,10 +4470,6 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   min-width: 0;
 }
 
-.studio-day-col + .studio-day-col {
-  border-left: 1px solid var(--ds-border-subtle);
-}
-
 .studio-day-section-head {
   display: flex;
   align-items: center;
@@ -4612,9 +4479,6 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
 
 .studio-day-section-head h3 {
   margin: 0;
-  font-size: 12.5px;
-  font-weight: 660;
-  color: var(--ds-text-secondary);
 }
 
 .studio-day-list {
@@ -4628,25 +4492,11 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 10px 12px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--course-color, var(--ds-accent)) 28%, var(--ds-border));
-  background: color-mix(in srgb, var(--course-color, var(--ds-accent)) 7%, var(--ds-surface));
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--ds-duration-fast) var(--ds-ease-standard);
-}
-
-.studio-day-session:hover {
-  border-color: color-mix(in srgb, var(--course-color, var(--ds-accent)) 58%, var(--ds-border));
-}
-
-.studio-day-session.is-done {
-  opacity: 0.7;
 }
 
 .studio-day-session.is-live {
-  border-color: var(--ds-success-border);
   background: color-mix(in srgb, var(--ds-success) 9%, var(--ds-surface));
 }
 
@@ -4758,13 +4608,7 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
 
 .calendar-exam-event {
   width: 100%;
-  padding: 2px 5px;
   margin-top: 2px;
-  border-radius: 4px;
-  border: 1px solid var(--ds-danger-border);
-  background: var(--ds-danger-soft);
-  color: var(--ds-danger);
-  font-size: 10.5px;
   font-weight: 620;
   text-align: left;
   white-space: nowrap;
@@ -4810,8 +4654,6 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   border: 0;
   border-right: 1px solid var(--ds-border-subtle);
   border-bottom: 1px solid var(--ds-border);
-  background: var(--ds-surface);
-  color: var(--ds-text-secondary);
   font-size: 10.5px;
   font-weight: 640;
   text-align: center;
@@ -4819,27 +4661,9 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   min-width: 0;
 }
 
-.week-timeline-grid .week-corner {
-  border-right-color: var(--ds-border);
-}
-
 .week-timeline-grid button.week-day-head {
   cursor: pointer;
   transition: background-color var(--ds-duration-fast) var(--ds-ease-standard);
-}
-
-.week-timeline-grid button.week-day-head:hover {
-  background: color-mix(in srgb, var(--ds-accent) 7%, var(--ds-surface));
-}
-
-.week-timeline-grid button.week-day-head.today {
-  background: color-mix(in srgb, var(--ds-accent) 10%, var(--ds-surface));
-  color: var(--ds-accent);
-}
-
-.week-timeline-grid button.week-day-head.selected {
-  box-shadow: inset 0 -2px 0 var(--ds-accent);
-  color: var(--ds-accent);
 }
 
 .week-timeline-grid .week-day-col {

@@ -277,7 +277,6 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   max-width: min(260px, 56vw);
   padding: 7px 10px;
   border: 1px solid var(--craft-border-strong);
-  border-radius: 9px;
   background: var(--craft-surface);
   color: var(--ds-text);
   box-shadow: var(--ds-shadow-popover);
@@ -399,7 +398,6 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
 .studio-today .today-review-block {
   border-radius: 14px;
   border: 1px solid var(--craft-border);
-  background: var(--craft-surface);
   box-shadow: var(--craft-card-shadow);
 }
 
@@ -920,9 +918,6 @@ html[data-theme='dark']
     ),
     var(--craft-surface);
   box-shadow: var(--craft-card-shadow);
-  transition:
-    box-shadow var(--craft-motion-fast),
-    border-color var(--craft-motion-fast);
 }
 
 .n7-ddl-next:hover {
@@ -2678,7 +2673,6 @@ html[data-theme='dark'] .studio-full-week-table .week-session-place {
 
 /* Anchor 1 — Today active / next class ribbon cards */
 .studio-today .today-ribbon-card:is(.is-ongoing, .is-upcoming) {
-  border-color: color-mix(in srgb, var(--course-color, var(--ds-accent)) 26%, var(--craft-border));
   background:
     radial-gradient(
       ellipse 118% 140% at 0% 0%,
@@ -2763,17 +2757,6 @@ html[data-theme='dark'] .studio-full-week-table .week-session-place {
 }
 
 /* Anchor 4 — Homework submission workbench & login dialog */
-.hw-workbench-head {
-  border: 1px solid var(--craft-border);
-  background:
-    radial-gradient(
-      ellipse 70% 140% at 0% 0%,
-      color-mix(in srgb, var(--hw-accent, var(--ds-accent)) var(--craft-glow-cobalt), transparent),
-      transparent 72%
-    ),
-    var(--craft-surface);
-  box-shadow: var(--craft-card-shadow);
-}
 
 .login-dialog {
   border: 1px solid var(--craft-border-strong);

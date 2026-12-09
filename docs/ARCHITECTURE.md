@@ -103,7 +103,7 @@ src/renderer/src/
   hooks/                      useSyncScheduler、usePortalAndDownloads、useStudyNotesWorkflow、useActivitiesAndScores、useAccountMenu
   pages/                      Dashboard、CourseWorkspace（+ course-workspace/ 子模块）、Tasks、Calendar、Records、Exams、Notices、Settings
   components/                 CommandPalette、TopbarMenus、TaskDetail、TaskEditor、DownloadQueue、CourseNotebook、CourseActivitiesPanel、TodayActivitiesCard、CourseScorePanel、LoginDialog、Modal、Toast、PdfPreviewModal（隔离只读 PDF 预览）、QuickStartGuide（5 步动画快速开始）、homework-submission/（9 个作业暂存工作台子模块）
-  styles.css + ui/            13 份原生 CSS（styles + tokens/primitives/pages/redesign/settings/studio/notebook/activities/score-panel/calendar/homework-submission/quick-start），已移除未使用的 Tailwind，由 lightningcss 压缩
+  styles.css + ui/            15 份原生 CSS（styles + tokens/primitives/pages/settings/unipus/redesign/studio/notebook/activities/score-panel/calendar/homework-submission/quick-start/craft-delight），已移除未使用的 Tailwind，由 lightningcss 压缩
 src/mcp/                      独立只读 stdio MCP / CLI
 companion/reminder-go/        Go 无头 DDL 提醒引擎：读取工作区、去重投递 Windows 通知
 tests/unit/                   Vitest 单元测试
