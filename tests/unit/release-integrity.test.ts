@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -60,6 +60,17 @@ function check(root: string, manifest: ReleaseManifest | null) {
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+it('hardens packaged Electron fuses while retaining packaged smoke test and file support', () => {
+  const config = readFileSync(join(__dirname, '../../electron-builder.yml'), 'utf8')
+  const fuses = /^electronFuses:\r?\n((?:[ \t]+[^\r\n]*\r?\n)+)/m.exec(config)?.[1]
+  expect(fuses).toMatch(/^[ \t]+runAsNode: false\r?$/m)
+  expect(fuses).toMatch(/^[ \t]+enableCookieEncryption: true\r?$/m)
+  expect(fuses).toMatch(/^[ \t]+enableNodeOptionsEnvironmentVariable: false\r?$/m)
+  expect(fuses).toMatch(/^[ \t]+onlyLoadAppFromAsar: true\r?$/m)
+  expect(fuses).not.toMatch(/^[ \t]+enableNodeCliInspectArguments: false\r?$/m)
+  expect(fuses).not.toMatch(/^[ \t]+grantFileProtocolExtraPrivileges: false\r?$/m)
 })
 
 describe('release-integrity build manifest', () => {

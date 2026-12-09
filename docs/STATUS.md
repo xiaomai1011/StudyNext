@@ -5,7 +5,7 @@
 ## 1. 当前基线
 
 - 日期为 2026-12-09，当前开发分支为 `v0.4.0-development`，`package.json` 版本为 `0.6.0`。
-- 已发布的 Windows x64 安装包、SHA256 校验和与清单见 [GitHub Release v0.5.0](https://github.com/xiaomai1011/StudyNext/releases/tag/v0.5.0)。
+- 已发布的 Windows x64 安装包、SHA256 校验和与清单见 [GitHub Release v0.6.0](https://github.com/xiaomai1011/StudyNext/releases/tag/v0.6.0)。
 - StudyNext 以学习通为主平台，在「今天 / 课程 / 作业」汇总已接入的平台数据。其他平台从设置的「第三方学习平台接入（可选）」按需连接。
 
 ## 2. 已完成能力
@@ -27,7 +27,7 @@
 - 学习通个人工作台通过通用官方网页或扫码登录。`chaoxing:complete-web-login` 核验实时 UID 并加载该账号的 SQLite 工作区。打包版加密存储隔离分区 `persist:studynext-portal` 中的 Cookie，白名单域名的 Session Cookie 最长持久化 14 天。StudyNext 已移除保存密码、自动填充与账号列表。作业暂存遇到会话过期时在当前工作区打开登录窗口。「退出登录 / 切换账号」通过 `chaoxing:logout` 清除会话，返回本机或只读历史工作区。
 - 新发布任务附件即时获取（2026-12-05）：`parseHomeworkDetail` 兼容未提交/作答中页面结构且不丢弃已明确提取的附件，`parseTaskAttachments` 扩展支持 UEditor JSON `data`、嵌套容器与学习通文档直链；课程作业详情拉取优先未交/未知/待批阅任务（上限 50 条）；新增单任务按需刷新 `tasks:refresh-detail` 与 `TaskDetail`「刷新题目与附件」入口（打开无附件进行中任务时静默补刷，绕过 5 分钟全量同步缓存）。
 - 应用图标与 Windows 安装包资产统一（2026-12-05）：从 `resources/icon.png` 统一派生 `build/icon.png` 与 7 档尺寸 `build/icon.ico`，删除冗余 `build/studynext-shortcut.ico` 与旧学士帽生成代码，`electron-builder.yml` 固定 `win.icon` 与 NSIS 图标配置，`build/installer.nsh` 安装/卸载阶段调用 `SHChangeNotify` 刷新 Windows 壳层图标缓存。
-- 系统级 DDL 提醒：进程内调度、Task Scheduler `--check-reminders` 无头检查、失败持久化退避、`studynext://task/<id>` 激活、Windows 系统通知设置快捷入口（`ms-settings:notifications`）。
+- 系统级 DDL 提醒：进程内调度、Task Scheduler 无头检查（Go 提醒伴侣优先，缺失时回退 `StudyNext.exe --check-reminders`）、失败持久化退避、`studynext://task/<id>` 激活、Windows 系统通知设置快捷入口（`ms-settings:notifications`）。
 - 工程化、安全诊断与架构健康：GitHub Actions Windows CI、ESLint 9 flat config、打包版 Portal 关闭 `devTools`、设置页一键导出零自由文本固定错误码脱敏诊断包（`diagnostics:export`）、IPC 错误日志脱敏错误码、Playwright `global-teardown.ts` 与 `npm run clean:tmp`；`store.ts`（3,564→432 行）、`CourseWorkspace.tsx`（3,197→864 行）与 `App.tsx`（2,321→1,510 行，拆出 4 个 Hook 与 `TopbarMenus`）完成模块化；移除未使用的 Tailwind 并整合原生 CSS。
 - 2026-12-03 架构与卫生：`cookie-api.ts` 2,938→360 行（9 个无环子模块）、`homework-staging.ts` 2,308→967 行、`portal/service.ts` 3,185→1,915 行、`HomeworkSubmissionModal.tsx` 1,893→543 行；`src/` 与 `tests/` 的 23 条 ESLint 警告全部清零，`npm run lint` 固化为 `eslint src tests --max-warnings=0`；删除可证明为死代码/空规则/被完全覆盖的 CSS 块（`styles.css` −74 行、`settings.css` −28 行、`redesign.css` −9 行）；CI 增加后台静默 Playwright E2E 冒烟job（`STUDYNEXT_TEST_BACKGROUND=1`）。
 - Studio UI：三顶层标签、1440px 宽屏“今天”页（待交作业置顶、5 条通知、课表下方全宽双列课堂活动）、单屏精简 `TaskDetail`、命令面板、浅/深主题、自由缩放、单双周与防重叠时间轴/调休课表视图。
@@ -39,12 +39,17 @@ U校园 AI 版 5.0 的官方 SSO 登录、刷新凭证续期、教材目录、�
 
 按优先级记录：
 
-1. 真实 Windows 安装体验验收：双击已通过校验的 `StudyNext-Setup-0.5.0.exe` 完成真实覆盖安装/卸载、系统通知（含 `ms-settings:notifications` 跳转）与 Task Scheduler 定时触发验收。
+1. 真实 Windows 安装体验验收：双击已通过校验的 `StudyNext-Setup-0.6.0.exe` 完成真实覆盖安装/卸载、系统通知（含 `ms-settings:notifications` 跳转）与 Task Scheduler 定时触发验收。
 2. 真实学习通账号写操作与异常流验收：对一项处于开放期的真实作业执行一次人工最终提交与成绩/批语回读、真实大分页资料页、会话过期/安全验证恢复。
 3. 安装包代码签名，以及真实 Windows 打包版从旧版本静默升级并自动启动的验收。
 4. 学习通页面解析随平台改版维护；多教师合班课表展示与大分页资料持续完善。
 
 ## 4. 最近验证记录
+
+### 2026-12-09（工程加固与 CI 冒烟）
+
+- IPC 保留结构化错误码，U校园忙碌态不再匹配提示文案；本机 Agent Bridge 在校验令牌前验证 `Host`，打包配置启用四项 Electron fuse 加固。
+- 格式、lint、类型、单测、构建、MCP CLI 及指定的 4 个 Electron 冒烟文件通过。未运行打包版安装或升级验收。[测试记录](TESTING.md#2026-12-09工程加固与-ci-冒烟)
 
 ### 2026-12-09（U校园官方刷新凭证）
 

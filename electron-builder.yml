@@ -19,7 +19,10 @@ extraResources:
     to: companion/studynext-reminder.exe
 asar: true
 electronFuses:
+  runAsNode: false
   enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  onlyLoadAppFromAsar: true
 win:
   executableName: StudyNext
   icon: build/icon.ico

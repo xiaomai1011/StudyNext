@@ -267,10 +267,12 @@ export class AgentBridgeService {
     if (this.run) return this.run.started
     const token = randomBytes(32).toString('hex')
     const controller = new AbortController()
+    let expectedHost: string | null = null
     const server = createServer(
-      { requestTimeout: 15_000, headersTimeout: 10_000 },
+      // Handle missing Host in the same guard as invalid Host, including on HTTP/1.1.
+      { requestTimeout: 15_000, headersTimeout: 10_000, requireHostHeader: false },
       (request, response) => {
-        void this.handleRequest(request, response, token, controller.signal)
+        void this.handleRequest(request, response, expectedHost, token, controller.signal)
       }
     )
     const started = new Promise<void>((resolve, reject) => {
@@ -278,7 +280,14 @@ export class AgentBridgeService {
       server.once('close', resolve)
       server.listen({ host: LOOPBACK, port: 0 }, () => {
         try {
-          if (!controller.signal.aborted) this.publishDiscovery(server, token)
+          if (!controller.signal.aborted) {
+            const address = server.address()
+            if (!address || typeof address === 'string') {
+              throw new Error('Agent bridge address unavailable')
+            }
+            expectedHost = `${LOOPBACK}:${address.port}`
+            this.publishDiscovery(address.port, token)
+          }
           resolve()
         } catch (error) {
           reject(error)
@@ -308,13 +317,11 @@ export class AgentBridgeService {
     return this.stopping
   }
 
-  private publishDiscovery(server: Server, token: string): void {
-    const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('Agent bridge address unavailable')
+  private publishDiscovery(port: number, token: string): void {
     const descriptor: AgentBridgeDiscovery = {
       version: 1,
       pid: process.pid,
-      port: address.port,
+      port,
       token,
       workspaceId: this.options.workspaceId,
       startedAt: new Date().toISOString()
@@ -360,6 +367,7 @@ export class AgentBridgeService {
   private async handleRequest(
     request: IncomingMessage,
     response: ServerResponse,
+    expectedHost: string | null,
     token: string,
     lifetime: AbortSignal
   ): Promise<void> {
@@ -369,6 +377,8 @@ export class AgentBridgeService {
     try {
       if (request.headers.origin !== undefined)
         throw new BridgeRequestError(403, 'ORIGIN_FORBIDDEN')
+      if (request.headers.host?.trim().toLowerCase() !== expectedHost)
+        throw new BridgeRequestError(403, 'HOST_FORBIDDEN')
       if (!hasValidToken(request.headers.authorization, token))
         throw new BridgeRequestError(401, 'UNAUTHORIZED')
       this.requireAvailable(signal)

@@ -5,6 +5,7 @@ import { app, dialog, ipcMain, Notification, shell } from 'electron'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { IPC } from '@shared/ipc'
+import { encodeIpcErrorMessage } from '@shared/ipc-error'
 import { MAX_PERSONAL_BACKUP_BYTES } from '@shared/backup'
 import { serializeRedactedDiagnostics } from '@shared/diagnostics'
 import { MAX_HOMEWORK_ATTACHMENT_BYTES } from '@shared/homework-submission'
@@ -391,32 +392,39 @@ export function registerIpc(options: RegisterIpcOptions): void {
         throw new Error('请求来源无效')
       }
       if (isInstallingUpdate()) {
-        throw new UserFacingError('UPDATE_INSTALLING', '更新正在安装，应用即将重启，请稍候。')
+        throw new UserFacingError(
+          'UPDATE_INSTALLING',
+          encodeIpcErrorMessage('UPDATE_INSTALLING', '更新正在安装，应用即将重启，请稍候。')
+        )
       }
       if (isSwitchingAccount()) {
-        throw new UserFacingError('ACCOUNT_SWITCHING', '正在切换学习通账号，应用即将重启，请稍候')
+        throw new UserFacingError(
+          'ACCOUNT_SWITCHING',
+          encodeIpcErrorMessage('ACCOUNT_SWITCHING', '正在切换学习通账号，应用即将重启，请稍候')
+        )
       }
       if (store.readOnly && READ_ONLY_BLOCKED_CHANNELS.has(channel)) {
         throw new UserFacingError(
           'WORKSPACE_READ_ONLY',
-          '当前打开的是只读历史工作区，不能修改任务、设置、下载或提醒；请登录账号进入独立工作区。'
+          encodeIpcErrorMessage(
+            'WORKSPACE_READ_ONLY',
+            '当前打开的是只读历史工作区，不能修改任务、设置、下载或提醒；请登录账号进入独立工作区。'
+          )
         )
       }
       try {
         return await handler(event, ...args)
       } catch (error) {
-        if (!(error instanceof UserFacingError)) {
-          const code =
-            error &&
-            typeof error === 'object' &&
-            'code' in error &&
-            typeof (error as { code?: unknown }).code === 'string'
-              ? (error as { code: string }).code
-              : error instanceof Error
-                ? error.name
-                : 'UNKNOWN_ERROR'
-          console.error(`[ipc:${channel}] failed (${code})`)
+        if (error instanceof UserFacingError) {
+          throw new UserFacingError(error.code, encodeIpcErrorMessage(error.code, error.message))
         }
+        const code =
+          error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+            ? error.code
+            : error instanceof Error
+              ? error.name
+              : 'UNKNOWN_ERROR'
+        console.error(`[ipc:${channel}] failed (${code})`)
         throw new Error(errorMessage(error))
       }
     })

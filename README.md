@@ -25,7 +25,7 @@
 
 ## 关于 StudyNext
 
-**StudyNext `v0.5.0` 发布版**面向需要在 Windows 上高频使用学习通（Chaoxing）的学生。它把分散在课程页、作业页、资料页和通知页里的信息整理进一个本地优先的桌面工作台，让你不用在多个浏览器标签之间来回切换。
+**StudyNext `v0.6.0` 发布版**面向需要在 Windows 上高频使用学习通（Chaoxing）的学生。它把分散在课程页、作业页、资料页和通知页里的信息整理进一个本地优先的桌面工作台，让你不用在多个浏览器标签之间来回切换。
 
 StudyNext 是**非官方的第三方客户端**，不是学习通官方应用，也不是学习通网页的简单包装器。课程与作业数据通过**你本人已登录的学习通 Web Session** 只读同步；作业编辑、附件上传、草稿保存和最终提交仍然在隔离的官方页面内由你本人完成。
 
@@ -63,7 +63,7 @@ StudyNext 是**非官方的第三方客户端**，不是学习通官方应用，
 ### 账号工作区与 Windows DDL 提醒
 
 - **独立工作区**。每个学习通 UID 对应独立 SQLite 数据库。选择「退出登录 / 切换账号」会清除当前会话并返回本机工作区。再次登录同一账号即可访问该账号的课程、任务与设置。
-- **双重提醒调度**：应用内调度 + Windows 任务计划程序无头检查（`--check-reminders`），即使主窗口没有打开也能检查到期 DDL。
+- **双重提醒调度**：应用内调度 + Windows 任务计划程序无头检查。打包版优先运行 [Go 提醒伴侣](companion/reminder-go/)，伴侣缺失时回退至 `StudyNext.exe --check-reminders`；主窗口关闭后仍可检查到期 DDL。
 - **通知直达**：点击通知通过 `studynext://task/<id>` 打开对应任务，进程退出后也可冷启动激活。
 - **诚实说明**：后台提醒依赖安装时成功注册计划任务并允许系统通知，并非无条件常驻服务；设置页会显示任务注册、下一次检查与错误状态。
 
@@ -103,9 +103,9 @@ StudyNext 是**非官方的第三方客户端**，不是学习通官方应用，
 
 ## 下载与安装
 
-**Windows 10 / 11 x64** · [下载 StudyNext v0.5.0 安装包](https://github.com/xiaomai1011/StudyNext/releases/download/v0.5.0/StudyNext-Setup-0.5.0.exe)
+**Windows 10 / 11 x64** · [下载 StudyNext v0.6.0 安装包](https://github.com/xiaomai1011/StudyNext/releases/download/v0.6.0/StudyNext-Setup-0.6.0.exe)
 
-下载后双击 `StudyNext-Setup-0.5.0.exe`，按向导安装。安装程序会创建桌面和开始菜单快捷方式。
+下载后双击 `StudyNext-Setup-0.6.0.exe`，按向导安装。安装程序会创建桌面和开始菜单快捷方式。
 
 [GitHub Releases](https://github.com/xiaomai1011/StudyNext/releases/latest) 提供最新版本、发布说明、SHA256 校验和与 `release-manifest.json`。
 
@@ -118,7 +118,7 @@ StudyNext 是开源项目自建安装包，暂未购买商业代码签名证书�
 
 ### 首次使用 3 步
 
-1. **安装**：运行 `StudyNext-Setup-0.5.0.exe`，默认用户级安装，无需管理员权限。
+1. **安装**：运行 `StudyNext-Setup-0.6.0.exe`，默认用户级安装，无需管理员权限。
 2. **连接学习通**：打开应用，可按 5 步动画《快速开始》了解核心功能；点击「连接学习通」，在隔离的官方页面内登录你本人的账号。
 3. **开始使用**：应用自动同步课程、课表与作业；可在「设置 → DDL 提醒」确认通知权限与系统提醒状态。
 
@@ -243,6 +243,7 @@ src/mcp/         独立只读 stdio MCP / CLI
 src/preload/     contextBridge 暴露的最小类型化 IPC API
 src/renderer/    React 渲染器：今天 / 课程 / 作业三个顶层工作区
 src/shared/      领域类型、IPC 合约、纯函数与共享常量
+companion/reminder-go/  Windows 系统级 DDL 提醒引擎
 tests/unit/      Vitest 单元测试
 tests/e2e/       Playwright Electron E2E
 docs/            架构、集成、测试、状态与设计文档

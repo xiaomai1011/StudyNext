@@ -28,6 +28,7 @@ import type {
   UnipusSessionStatus
 } from '@shared/types'
 import { UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_STEP } from '@shared/constants'
+import { hasIpcErrorCode } from '@shared/ipc-error'
 import type { NoticeTaskDraft } from '@shared/notes'
 import { resolveLastCompleteSyncAt, resolveTopbarSyncIndicator } from '@shared/sync-feedback'
 import {
@@ -68,9 +69,6 @@ const ROUTE_TITLE: Record<NavigateTarget, string> = {
   settings: '设置'
 }
 
-// 主进程在自动识别/同步进行中返回 UNIPUS_BUSY，并在 IPC 边界抹掉错误码（见 src/main/ipc.ts），
-// 渲染器只能按文案识别忙碌态，避免把「正在自动识别」当成失败提示给用户。
-const UNIPUS_BUSY_MESSAGE_RE = /请稍后|稍后再试/
 const UNIPUS_BUSY_WAIT_MESSAGE = '正在自动识别 U校园 登录，请稍候，无需重复点击。'
 
 interface FocusableActivityLike {
@@ -470,13 +468,12 @@ export default function App(): JSX.Element {
       }
       finishUnipusLogin(result.status)
     } catch (error) {
-      const message = errorMessage(error)
       // 自动识别进行中（或刚完成）时主进程返回忙碌态：给出等待提示，由登录识别事件收尾。
-      if (UNIPUS_BUSY_MESSAGE_RE.test(message)) {
+      if (hasIpcErrorCode(error, 'UNIPUS_BUSY')) {
         notify('info', UNIPUS_BUSY_WAIT_MESSAGE)
         return
       }
-      setUnipusLoginError(message)
+      setUnipusLoginError(errorMessage(error))
     } finally {
       setUnipusLoginBusy(false)
     }

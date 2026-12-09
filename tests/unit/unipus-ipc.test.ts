@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
+import { hasIpcErrorCode } from '@shared/ipc-error'
 import type {
   BootstrapData,
   HomeworkStageRequest,
@@ -10,6 +11,8 @@ import { registerIpc, sendUnipusLoginDetected } from '../../src/main/ipc'
 import { readUnipusSessionStatus } from '../../src/main/integrations/unipus/service'
 import { SyncService } from '../../src/main/integrations/sync'
 import { StudyNextStore } from '../../src/main/storage/store'
+import { UserFacingError } from '../../src/main/lib/errors'
+import { errorMessage } from '../../src/renderer/src/lib/format'
 
 const { handlers, stage, probe } = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
@@ -125,6 +128,27 @@ describe('Unipus IPC contract', () => {
     expect(unipus[name]).not.toHaveBeenCalled()
     await invoke(channel)
     expect(unipus[name]).toHaveBeenCalledExactlyOnceWith()
+  })
+
+  it('preserves the busy error code for direct calls and over the Electron wire', async () => {
+    const { unipus } = install()
+    const message = '正在自动识别 U校园 登录，请稍后再试'
+    unipus.completeWebLogin.mockImplementationOnce(() => {
+      throw new UserFacingError('UNIPUS_BUSY', message)
+    })
+
+    const result = invoke(IPC.unipusCompleteWebLogin)
+    const wireMessage = `[SN_ERR:UNIPUS_BUSY] ${message}`
+    await expect(result).rejects.toMatchObject({ code: 'UNIPUS_BUSY', message: wireMessage })
+    const error: unknown = await result.catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(UserFacingError)
+    const wrapped = new Error(
+      `Error invoking remote method 'unipus:complete-web-login': ${String(error)}`
+    )
+    for (const input of [error, wrapped]) {
+      expect(hasIpcErrorCode(input, 'UNIPUS_BUSY')).toBe(true)
+      expect(errorMessage(input)).toBe(message)
+    }
   })
 
   it('validates sync, logout and course score inputs strictly', async () => {

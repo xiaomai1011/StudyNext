@@ -341,6 +341,43 @@ describe('local read-only agent bridge', () => {
     )
   })
 
+  it.each(['evil.example:12345', 'localhost', undefined])(
+    'rejects an invalid or missing Host (%s) even with a valid token',
+    async (host) => {
+      const result = await new Promise<{ status: number | undefined; body: string }>(
+        (resolve, reject) => {
+          const req = httpRequest(
+            {
+              hostname: '127.0.0.1',
+              port: discovery.port,
+              path: '/v1/health',
+              setHost: false,
+              headers: {
+                Authorization: `Bearer ${discovery.token}`,
+                ...(host === undefined
+                  ? {}
+                  : { Host: host === 'localhost' ? `localhost:${discovery.port}` : host })
+              }
+            },
+            (response) => {
+              let body = ''
+              response.setEncoding('utf8')
+              response.on('data', (chunk: string) => {
+                body += chunk
+              })
+              response.on('end', () => resolve({ status: response.statusCode, body }))
+              response.on('error', reject)
+            }
+          )
+          req.on('error', reject)
+          req.end()
+        }
+      )
+      expect(result.status).toBe(403)
+      expect(JSON.parse(result.body)).toEqual({ error: 'HOST_FORBIDDEN' })
+    }
+  )
+
   it('pauses requests while switching account or installing an update', async () => {
     fixture.options.isSwitchingAccount.mockReturnValueOnce(true)
     await expectError(await request('/v1/health'), 503, 'APP_BUSY')

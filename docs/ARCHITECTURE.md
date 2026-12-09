@@ -105,6 +105,7 @@ src/renderer/src/
   components/                 CommandPalette、TopbarMenus、TaskDetail、TaskEditor、DownloadQueue、CourseNotebook、CourseActivitiesPanel、TodayActivitiesCard、CourseScorePanel、LoginDialog、Modal、Toast、PdfPreviewModal（隔离只读 PDF 预览）、QuickStartGuide（5 步动画快速开始）、homework-submission/（9 个作业暂存工作台子模块）
   styles.css + ui/            13 份原生 CSS（styles + tokens/primitives/pages/redesign/settings/studio/notebook/activities/score-panel/calendar/homework-submission/quick-start），已移除未使用的 Tailwind，由 lightningcss 压缩
 src/mcp/                      独立只读 stdio MCP / CLI
+companion/reminder-go/        Go 无头 DDL 提醒引擎：读取工作区、去重投递 Windows 通知
 tests/unit/                   Vitest 单元测试
 tests/e2e/                    Playwright Electron E2E（含 global-teardown.ts 自动清理 .tmp-*）
 ```
@@ -182,9 +183,11 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 
 新增 IPC 必须同时更新合约、preload、main handler 与 Zod 校验，并为输入校验补单测。
 
+`src/shared/ipc-error.ts` 定义结构化错误协议。主进程保留 `UserFacingError.code`，并在消息前加 `[SN_ERR:<CODE>] `（末尾为空格），使错误码在 Electron IPC 和 contextBridge 只传递消息时仍可恢复。U校园手动登录确认按 `UNIPUS_BUSY` 分支，不匹配用户可见文案；渲染器展示错误前去掉 Electron 包装与错误码前缀。
+
 ### 本机只读 Agent Bridge
 
-主进程在 `127.0.0.1` 的临时端口启动 HTTP 服务，并原子写入数据目录的 `agent-bridge.json`。该文件记录协议版本、进程 ID、端口、随机 Bearer 凭据、工作区 ID 与启动时间。退出、切换账号或安装更新前移除属于本次监听的文件。请求必须携带凭据且无 `Origin`，JSON 请求体上限为 64 KiB。响应中的链接移除查询串与片段。
+主进程在 `127.0.0.1` 的临时端口启动 HTTP 服务，并原子写入数据目录的 `agent-bridge.json`。该文件记录协议版本、进程 ID、端口、随机 Bearer 凭据、工作区 ID 与启动时间。退出、切换账号或安装更新前移除属于本次监听的文件。校验 Bearer 凭据前拒绝任何 `Origin`，并要求 `Host` 与实际绑定地址 `127.0.0.1:<port>` 精确一致（忽略大小写与首尾空白）；`Host` 缺失或不匹配返回 403 `HOST_FORBIDDEN`。JSON 请求体上限为 64 KiB。响应中的链接移除查询串与片段。
 
 - `GET /v1/health` 查询应用版本、工作区、登录态和最近同步结果。
 - `POST /v1/refresh/sync` 同步全量数据或重试单课，`POST /v1/refresh/activities` 刷新单课或未忽略课程的活动。
@@ -257,6 +260,7 @@ Renderer 触发
 - 禁止 `javascript:`、`file:`、`data:` 与未知 host。
 - `will-navigate` 与 `setWindowOpenHandler` 双重校验；新窗口一律拒绝或转由系统浏览器打开。
 - 远程页面不注入 preload，不开启 Node.js，不暴露通用 IPC。
+- `electron-builder.yml` 的 `electronFuses` 关闭 `runAsNode` 和 `enableNodeOptionsEnvironmentVariable`，启用 `enableCookieEncryption`，并以 `onlyLoadAppFromAsar` 限制应用代码来源。保留 Playwright 打包版验证所需的 Node 检查器参数和渲染器所需的 `file://` 支持。
 - 所有 URL 在日志与 UI 中使用脱敏显示，不记录查询参数中的敏感 token。
 - 下载在 Portal Session 内发起；跨源 Referer 由 `webRequest.onBeforeSendHeaders` 注入，避免 `net.request` 直接设置跨源 Referer 触发 `ERR_BLOCKED_BY_CLIENT`。
 
@@ -271,8 +275,8 @@ Renderer 触发
 
 ### 9.2 Windows 系统提醒
 
-- `--check-reminders` 无头模式：不创建窗口/Renderer/Portal/同步，只读取当前工作区 SQLite、检查到期提醒、发送通知并更新投递记录。
-- 注册当前用户级一次性 Task Scheduler 任务：任务名 `StudyNext-DDL-<host>-<SID 摘要>`，动作 `StudyNext.exe --check-reminders`，`StartWhenAvailable`，不启用 WakeToRun，不要求管理员。
+- 打包版优先由 [Go 提醒伴侣](../companion/reminder-go/)（`resources/companion/studynext-reminder.exe`）处理到期 DDL；伴侣缺失时改用 `StudyNext.exe --check-reminders`。两者均不创建窗口、不运行 Renderer、Portal 或同步，直接检查当前工作区 SQLite、发送通知并更新投递记录。
+- 注册当前用户级一次性 Task Scheduler 任务：任务名 `StudyNext-DDL-<host>-<SID 摘要>`，动作指向上述可用引擎，`StartWhenAvailable`，不启用 WakeToRun，不要求管理员。
 - 通知点击通过 `studynext://task/<id>` 激活，支持冷启动、单实例转发与 Renderer 就绪握手。
 - NSIS 安装/卸载调用 `--install-reminders` / `--uninstall-reminders`，只操作当前用户任务，不删除用户数据。
 - 真实限制：系统任务未注册、系统通知被关闭、睡眠、SQLite 锁、多用户无 SID 等场景仍可能失败，必须在 UI 中如实显示。

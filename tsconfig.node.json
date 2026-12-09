@@ -25,6 +25,7 @@
     "src/main/**/*.ts",
     "src/mcp/**/*.ts",
     "src/preload/**/*.ts",
+    "src/renderer/src/lib/format.ts",
     "src/shared/**/*.ts",
     "tests/**/*.ts"
   ]

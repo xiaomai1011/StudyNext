@@ -1,4 +1,5 @@
 import { isDueAtUnknown, type DueBucket } from '@shared/domain'
+import { parseIpcError } from '@shared/ipc-error'
 import type { CourseSession, Task, TaskKind, TaskPriority } from '@shared/types'
 import { TASK_KIND_LABEL, TASK_PRIORITY_LABEL } from '@shared/constants'
 import { parseTimeToMinutes } from '@shared/today-schedule'
@@ -111,25 +112,8 @@ export function formatBytes(value: number): string {
   return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
-const IPC_INVOKE_PREFIX_RE =
-  /^(?:(?:[A-Za-z_$][\w$]*)?Error:\s*)*Error invoking remote method ['"][^'"]+['"]:\s*/i
-const ERROR_NAME_PREFIX_RE = /^(?:[A-Za-z_$][\w$]*)?Error:\s*/
-
-function cleanIpcErrorMessage(raw: string): string {
-  let text = raw.trim()
-  while (IPC_INVOKE_PREFIX_RE.test(text)) {
-    text = text.replace(IPC_INVOKE_PREFIX_RE, '').trimStart()
-    while (ERROR_NAME_PREFIX_RE.test(text)) {
-      text = text.replace(ERROR_NAME_PREFIX_RE, '').trimStart()
-    }
-  }
-  return text.trim()
-}
-
 export function errorMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
-  const cleaned = cleanIpcErrorMessage(raw)
-  return cleaned || '操作失败，请稍后重试'
+  return parseIpcError(error).message || '操作失败，请稍后重试'
 }
 
 export function clamp(value: number, min: number, max: number): number {

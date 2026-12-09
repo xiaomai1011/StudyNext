@@ -80,6 +80,12 @@ E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-tear
 
 ## 5. 带日期的基线
 
+### 2026-12-09（工程加固与 CI 冒烟）
+
+- `npm run format:check`、`npm run lint`、`npm run typecheck` 和 `npm run build` 通过；`npm test`：95 个测试文件、1296 项通过，包含 IPC 错误码、Agent Bridge `Host` 和打包 fuse 配置回归。
+- `node out/mcp/studynext-mcp.cjs --list-tools`：退出码 0，列出 12 个工具；已加入构建后 CI 冒烟。
+- 清除 `ELECTRON_RUN_AS_NODE` 后，以 `STUDYNEXT_TEST_BACKGROUND=1` 运行 `app`、`unipus-portal`、`account-workspace`、`legacy-readonly` 四个 Playwright 文件：8/8 通过。后三个文件已加入原有 CI 冒烟集；本次未运行打包版验证。
+
 ### 2026-12-09（U校园内嵌教材）
 
 - 类型检查、ESLint（零告警）、Prettier、桌面及 MCP 构建通过；94 个单测文件共 1,273 项通过，Electron E2E 134 项通过。
