@@ -24,6 +24,7 @@ export interface QuestionSectionProps {
   onDismissCarryover: () => void
   onLoadTemplate: () => void
   onWriteModeChange: (mode: HomeworkDraftWriteMode) => void
+  platformName?: string
 }
 
 export function QuestionSection({
@@ -40,7 +41,8 @@ export function QuestionSection({
   onMoveCarryover,
   onDismissCarryover,
   onLoadTemplate,
-  onWriteModeChange
+  onWriteModeChange,
+  platformName = '学习通'
 }: QuestionSectionProps): JSX.Element {
   const showProbedTabs = Boolean(probe && probe.questions.length > 1)
   const showSavedMultiTabs = !probe && visibleSavedAnswers.length > 1
@@ -196,7 +198,7 @@ export function QuestionSection({
               ))
             ) : (
               <p className="hw-prompt-empty">
-                学习通页面未提供可解析的纯文本题干，可对照原页面或模板进行作答。
+                {platformName}页面未提供可解析的纯文本题干，可对照原页面或模板进行作答。
               </p>
             )}
           </div>
@@ -205,10 +207,10 @@ export function QuestionSection({
 
       {/* Existing Template / Cloud Draft Card */}
       {showTemplateCard && activeProbedQuestion ? (
-        <section className="hw-template-card" aria-label="学习通已有模板与云端草稿">
+        <section className="hw-template-card" aria-label={`${platformName}已有模板与云端草稿`}>
           <div className="hw-card-head">
             <div className="hw-card-head-left">
-              <span className="hw-card-title">学习通答题框已有内容 / 模板</span>
+              <span className="hw-card-title">{platformName}答题框已有内容 / 模板</span>
             </div>
             <Button
               variant="secondary"
@@ -225,7 +227,7 @@ export function QuestionSection({
               <pre className="hw-template-pre">{activeProbedQuestion.existingContentText}</pre>
             ) : (
               <p className="hw-template-empty">
-                学习通原答题框包含富文本/图片或附件内容，建议核对后再选择写入方式。
+                {platformName}原答题框包含富文本/图片或附件内容，建议核对后再选择写入方式。
               </p>
             )}
 

@@ -35,7 +35,8 @@ export type TaskField =
   | 'status'
   | 'dueAt'
   | 'reminders'
-export type DataSource = 'demo' | 'manual' | 'import' | 'chaoxing'
+export type DataSource = 'demo' | 'manual' | 'import' | 'chaoxing' | 'unipus'
+export type PlatformId = 'chaoxing' | 'unipus'
 export type SyncState = 'not_configured' | 'syncing' | 'success' | 'partial' | 'failure'
 
 export type SyncOperationKind =
@@ -139,6 +140,60 @@ export interface ChaoxingSessionStatus {
   detail: string | null
 }
 
+export type UnipusAuthState = 'unknown' | 'logged_out' | 'authenticated' | 'expired'
+
+export interface UnipusSessionStatus {
+  authState: UnipusAuthState
+  connection: 'web_session'
+  syncState: SyncState
+  message: string
+  displayName: string | null
+  school: string | null
+  accountBound: boolean
+  userDisconnected: boolean
+  checkedAt: string | null
+  lastAttemptAt: string | null
+  lastSyncAt: string | null
+  lastCompleteSyncAt: string | null
+  lastOutcome: 'success' | 'partial' | 'failure' | 'cancelled' | null
+  consecutiveFailures: number
+  nextRetryAt: string | null
+  syncedCourses: number
+  syncedTasks: number
+  syncedChapters: number
+  syncedExams: number
+  syncedNotices: number
+  syncedMaterials: number
+  failedSections: number
+  warnings: string[]
+}
+
+export interface UnipusWebLoginResult {
+  status: UnipusSessionStatus
+  accountBound: boolean
+}
+
+export interface UnipusLoginDetectedEvent {
+  outcome: 'authenticated' | 'error'
+  status: UnipusSessionStatus
+  accountBound: boolean
+  error?: string | null
+}
+
+export interface UnipusLogoutResult {
+  status: UnipusSessionStatus
+  clearedLocalData: boolean
+}
+
+export interface UnipusSyncRequest {
+  force?: boolean
+  reason?: 'manual' | 'auto'
+}
+
+export interface UnipusLogoutRequest {
+  clearLocalData?: boolean
+}
+
 export interface CourseSession {
   id: string
   weekday: 1 | 2 | 3 | 4 | 5 | 6 | 7
@@ -146,6 +201,16 @@ export interface CourseSession {
   endTime: string
   location: string
   weeks: string
+}
+
+export interface CourseLearningProgress {
+  finishedPoints: number | null
+  totalPoints: number | null
+  continueStudyUrl: string | null
+  /** Non-secret textbook instance for the primary resource-detail URL. */
+  courseInstanceId?: string | null
+  /** Resource-detail ID to textbook instance ID, including additional textbooks. */
+  courseResourceInstances?: Readonly<Record<string, string>>
 }
 
 export interface Course {
@@ -163,6 +228,7 @@ export interface Course {
   schedule: CourseSession[]
   semesterStart?: string | null
   maxWeek?: number
+  learningProgress?: CourseLearningProgress
   source: DataSource
   sourceUrl: string | null
   createdAt: string
@@ -185,9 +251,18 @@ export interface ChapterSection {
   completed: boolean
   pendingCount: number
   locked: boolean
+  kind?: StudyPointKind
   chapterId?: string | null
   sourceUrl?: string | null
   resources: ChapterResource[]
+}
+
+export interface ChapterLearningStrategy {
+  caption: string | null
+  requirement: 'required' | 'elective' | null
+  studyEndAt: string | null
+  requiredTaskCount?: number | null
+  electiveTaskCount?: number | null
 }
 
 export interface Chapter {
@@ -200,6 +275,7 @@ export interface Chapter {
   lastStudiedAt: string | null
   sourceUrl: string | null
   sections: ChapterSection[]
+  learningStrategy?: ChapterLearningStrategy
   source: DataSource
   createdAt: string
   updatedAt: string
@@ -387,6 +463,7 @@ export interface Task {
   score: string | null
   fullScore: string | null
   teacherFeedback: string | null
+  promptSummary?: string | null | undefined
   attachments: TaskAttachment[]
   manualFields: TaskField[]
   fieldSources: Partial<Record<TaskField, DataSource>>
@@ -421,6 +498,7 @@ export interface AppSettings {
   downloadDirectory: string
   /** 自动刷新间隔（分钟）；0 表示关闭。 */
   autoRefreshMinutes: number
+  unipusAutoSyncEnabled: boolean
   /** 界面缩放比例（0.75–1.35，默认 1）。 */
   uiZoom: number
   /** 节假日停课或调休补课规则。 */
@@ -454,6 +532,7 @@ export interface Exam {
   score: string | null
   mode: string | null
   sourceUrl: string | null
+  listUrl?: string | null
   source: DataSource
   updatedAt: string
 }
@@ -613,6 +692,8 @@ export interface CourseScoreWeightDto {
   weightPercent: number | null
   earnedScore: number | null
   fullScore: number | null
+  originScore?: number | null
+  progressPercent?: number | null
   detail: string | null
 }
 
@@ -787,6 +868,7 @@ export interface BootstrapData {
   courses: Course[]
   chapters: Chapter[]
   studyPoints: StudyPoint[]
+  scoreOverviews: Record<string, CourseScoreOverviewDto>
   tasks: Task[]
   exams: Exam[]
   materials: Material[]
@@ -795,6 +877,7 @@ export interface BootstrapData {
   notices: AppNotice[]
   syncStatus: SyncStatus
   chaoxing: ChaoxingSessionStatus
+  unipus: UnipusSessionStatus
   officialEntries: OfficialEntry[]
   appInfo: AppInfo
   reminderRuntime: {
@@ -1053,6 +1136,19 @@ export interface StudyNextApi {
     logout: () => Promise<ChaoxingLogoutResult>
     courseScoreOverview: (courseId: string) => Promise<CourseScoreOverviewDto>
     pdfPreview: (objectId: string) => Promise<AnanasPdfPreviewDto | null>
+  }
+  unipus: {
+    status: () => Promise<UnipusSessionStatus>
+    check: () => Promise<UnipusSessionStatus>
+    openLogin: () => Promise<void>
+    completeWebLogin: () => Promise<UnipusWebLoginResult>
+    onLoginDetected: (callback: (event: UnipusLoginDetectedEvent) => void) => () => void
+    sync: (request?: UnipusSyncRequest) => Promise<UnipusSessionStatus>
+    cancel: () => Promise<UnipusSessionStatus>
+    logout: (request?: UnipusLogoutRequest) => Promise<UnipusLogoutResult>
+    courseScoreOverview: (courseId: string) => Promise<CourseScoreOverviewDto>
+    onSyncProgress: (callback: (event: SyncProgressEvent) => void) => () => void
+    onSyncDataUpdated: (callback: (event: SyncDataUpdatedEvent) => void) => () => void
   }
   portal: {
     open: (entryId: string) => Promise<void>

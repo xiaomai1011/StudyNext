@@ -128,6 +128,7 @@ export interface ChaoxingTaskRecord {
   score: string | null
   fullScore: string | null
   teacherFeedback: string | null
+  promptSummary?: string | null
   attachments: TaskAttachment[]
   /** 详情页是否真实读取成功；缺失详情时不能覆盖本地已有的截止/成绩/附件等字段。 */
   detailRead?: boolean
@@ -139,6 +140,7 @@ export interface ChaoxingTaskRecord {
     score: FieldReadState
     fullScore: FieldReadState
     teacherFeedback: FieldReadState
+    promptSummary?: FieldReadState
     submittedAt: FieldReadState
     deadline: FieldReadState
     attachments: FieldReadState

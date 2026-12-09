@@ -192,7 +192,7 @@ export function decodeEntities(value: string): string {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/&apos;|&#39;/g, "'")
     .replace(/&#(\d+);/g, (entity, code: string) => decodeCodePoint(entity, Number(code)))
     .replace(/&#x([0-9a-f]+);/gi, (entity, code: string) =>
       decodeCodePoint(entity, Number.parseInt(code, 16))

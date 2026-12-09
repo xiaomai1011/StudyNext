@@ -4,7 +4,19 @@ import type { PortalService, PortalUrlAnchor } from './service'
 
 export const UPLOAD_TOKEN_ATTRIBUTE = 'data-studynext-upload-token'
 
-export interface HomeworkStagingDeps {
+export interface HomeworkProbeDeps {
+  store: Pick<
+    StudyNextStore,
+    | 'getTask'
+    | 'readOnly'
+    | 'markHomeworkDraftTimestamps'
+    | 'setTaskSubmissionClosed'
+    | 'updateTaskPromptSummary'
+  >
+  portal: Pick<PortalService, 'loadHomeworkPageForStaging' | 'isCurrentPageLogin'>
+}
+
+export interface HomeworkStagingDeps extends HomeworkProbeDeps {
   store: StudyNextStore
   portal: PortalService
 }

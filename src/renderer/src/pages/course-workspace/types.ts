@@ -125,8 +125,9 @@ export interface CourseWorkspaceProps {
 
 export interface CourseRailStats {
   progress: number | null
+  progressDone: number
+  progressTotal: number
   pendingTasks: number
-  chapterCount: number
   materialCount: number
 }
 
@@ -169,6 +170,8 @@ export interface CourseTabsProps {
   activeTab: CourseWorkspaceTab
   counts: CourseTabCounts
   onSelect: (tab: CourseWorkspaceTab) => void
+  /** U校园 课程不提供学习通课堂活动扫描。 */
+  showActivities?: boolean | undefined
 }
 
 export interface CourseResumeBannerProps {

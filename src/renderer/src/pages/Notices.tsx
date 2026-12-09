@@ -3,6 +3,13 @@ import { BellRing, ExternalLink, LogIn, NotebookPen, Plus, RefreshCw, Search } f
 import type { AppNotice, Course } from '@shared/types'
 import { findUniqueCourseByName } from '@shared/course-context'
 import { Button, EmptyState } from '../ui/primitives'
+import { SourceFilterPills, SourcePill } from '../components/SourceBadges'
+import {
+  DEFAULT_SOURCE_FILTER,
+  filterBySource,
+  shouldShowSourceFilter,
+  type SourceFilter
+} from '../lib/platform-filter'
 
 interface NoticesProps {
   notices: AppNotice[]
@@ -55,6 +62,7 @@ export function Notices({
 }: NoticesProps) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'unread'>('all')
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>(DEFAULT_SOURCE_FILTER)
   const [highlightedNoticeId, setHighlightedNoticeId] = useState<string | null>(null)
   const highlightTimerRef = useRef<number | null>(null)
   const lastFocusedNoticeRef = useRef<string | null>(null)
@@ -66,13 +74,15 @@ export function Notices({
     onFocusHandled?.()
   }, [focusCourseName, onFocusHandled])
 
+  const showSourceFilter = useMemo(() => shouldShowSourceFilter(allNotices), [allNotices])
+
   const notices = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return allNotices.filter((notice) => {
+    return filterBySource(allNotices, sourceFilter).filter((notice) => {
       if (filter === 'unread' && notice.read !== false) return false
       return noticeMatchesKeyword(notice, needle)
     })
-  }, [allNotices, filter, query])
+  }, [allNotices, filter, query, sourceFilter])
 
   // One-shot deep-link focus (4A-01): consume the request, reveal the row behind any
   // active filter/search, then clear the highlight after a short pulse.
@@ -89,6 +99,7 @@ export function Notices({
     if (!target) return
 
     if (filter === 'unread' && target.read !== false) setFilter('all')
+    if (sourceFilter !== 'all' && target.source !== sourceFilter) setSourceFilter('all')
     const pendingQuery = focusCourseName ?? query
     if (!noticeMatchesKeyword(target, pendingQuery.trim().toLowerCase())) setQuery('')
 
@@ -107,7 +118,15 @@ export function Notices({
       )
       row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     })
-  }, [allNotices, filter, focusCourseName, focusedNoticeId, onConsumeFocusedNotice, query])
+  }, [
+    allNotices,
+    filter,
+    focusCourseName,
+    focusedNoticeId,
+    onConsumeFocusedNotice,
+    query,
+    sourceFilter
+  ])
 
   useEffect(() => {
     return () => {
@@ -125,7 +144,7 @@ export function Notices({
       <header className="page-header ds-page-header">
         <div className="page-header-copy ds-page-header-copy">
           <div className="eyebrow ds-eyebrow">
-            <BellRing size={12} /> 学习通消息
+            <BellRing size={12} /> 平台消息
           </div>
           <h1 className="page-title ds-page-title">通知中心</h1>
           <p className="page-subtitle ds-page-subtitle">
@@ -168,6 +187,9 @@ export function Notices({
             未读 {unread}
           </button>
         </div>
+        {showSourceFilter ? (
+          <SourceFilterPills value={sourceFilter} onChange={setSourceFilter} />
+        ) : null}
       </div>
 
       <div className="notices-list panel">
@@ -227,6 +249,7 @@ export function Notices({
                 <div className="notice-main">
                   <div className="notice-title">
                     <strong>{notice.title}</strong>
+                    <SourcePill source={notice.source} />
                     {notice.read === false ? <span className="badge info">未读</span> : null}
                   </div>
                   <p className="notice-body">{notice.body}</p>

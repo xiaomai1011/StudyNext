@@ -36,7 +36,8 @@ import type {
   SnapshotImportResult,
   SyncProgressEvent,
   SyncStatus,
-  ThemeMode
+  ThemeMode,
+  UnipusSessionStatus
 } from '@shared/types'
 import {
   REMINDER_MAX_MINUTES,
@@ -60,12 +61,20 @@ import { PageHeader } from '../ui/primitives'
 import { SETTINGS_SECTION_IDS, type SettingsSectionId } from '@shared/settings-scroll-spy'
 import type { ManualSyncResult, SyncRunResult } from '@shared/sync-controller'
 import { ensureActiveNavVisible } from './settings/active-nav-visibility'
+import {
+  ThirdPartyConnectorsSection,
+  type SettingsUnipusActions
+} from './settings/ThirdPartyConnectorsSection'
 import { useSettingsScrollSpy } from './settings/use-settings-scroll-spy'
+
+export type { SettingsUnipusActions }
 
 interface SettingsProps {
   settings: AppSettings
   syncStatus: SyncStatus
   chaoxing: ChaoxingSessionStatus
+  unipus: UnipusSessionStatus
+  unipusActions: SettingsUnipusActions
   appInfo: AppInfo
   reminderRuntime: BootstrapData['reminderRuntime']
   updateState: AppUpdateState | null
@@ -203,6 +212,8 @@ export function Settings({
   settings,
   syncStatus,
   chaoxing,
+  unipus,
+  unipusActions,
   appInfo,
   reminderRuntime,
   updateState,
@@ -1274,6 +1285,13 @@ export function Settings({
                   </div>
                 </div>
               </div>
+
+              <ThirdPartyConnectorsSection
+                settings={settings}
+                unipus={unipus}
+                unipusActions={unipusActions}
+                onUpdateSettings={onUpdateSettings}
+              />
 
               {!(
                 chaoxing.authState === 'authenticated' && syncStatus.state === 'not_configured'

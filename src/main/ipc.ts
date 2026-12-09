@@ -10,6 +10,7 @@ import { serializeRedactedDiagnostics } from '@shared/diagnostics'
 import { MAX_HOMEWORK_ATTACHMENT_BYTES } from '@shared/homework-submission'
 import { exportCoursesScheduleToIcs, sanitizeIcsFilename } from '@shared/ics-export'
 import { sanitizeExportFilename } from '@shared/notes'
+import { isPlatformTask } from '@shared/task-state'
 import type {
   AppNotice,
   AppSettings,
@@ -21,6 +22,7 @@ import type {
   CourseActivitiesSnapshot,
   DiagnosticExportResult,
   HomeworkDraftLocalFile,
+  HomeworkStageProgressEvent,
   HomeworkStageRequest,
   HomeworkSubmissionDraftUpsertInput,
   MaterialPdfBytesResult,
@@ -32,7 +34,8 @@ import type {
   StudyNoteUpsertInput,
   SyncStatus,
   Task,
-  TaskUpsertInput
+  TaskUpsertInput,
+  UnipusLoginDetectedEvent
 } from '@shared/types'
 import {
   activityCourseKeySchema,
@@ -51,6 +54,9 @@ import {
   studyNoteUpsertSchema,
   studyPointStatusSchema,
   taskUpsertSchema,
+  unipusLoginDetectedEventSchema,
+  unipusLogoutSchema,
+  unipusSyncIpcSchema,
   type ParsedStudyNoteUpsert,
   type ParsedTaskUpsert
 } from '@shared/validation'
@@ -65,14 +71,17 @@ import { earliestIso } from './notifications/retry-policy'
 import type { SyncService } from './integrations/sync'
 import type { PortalService } from './portal/service'
 import { probeHomeworkPage, stageHomeworkToPortal } from './portal/homework-staging'
+import { probeUnipusHomeworkPage, stageUnipusHomework } from './portal/unipus-staging'
+import type { UnipusSessionService } from './integrations/unipus/service'
 import type { ChaoxingSessionService } from './integrations/chaoxing/service'
+import { createChaoxingAccountAccess } from './integrations/chaoxing/account-access'
 import {
   activityCoursesFromCourses,
   type ChaoxingActivityService
 } from './integrations/chaoxing/activities'
 import { importTasksFromFile } from './integrations/import'
 import { importStudySnapshot } from './integrations/snapshot'
-import { isAllowedPortalUrl } from './portal/security'
+import { detectPortalPlatform } from './portal/security'
 import { planBatchMaterialDownload, runBatchMaterialDownloads } from './materials/batch-download'
 import { resolveMaterialDownloadSource } from './materials/download-source'
 import { fetchVerifiedPdfBytes, readLocalVerifiedPdfBytes } from './materials/pdf-preview'
@@ -81,7 +90,6 @@ import { resolveEffectiveSyncStatus } from './integrations/sync-status'
 import { errorMessage, UserFacingError } from './lib/errors'
 import {
   sessionAccountIdForPlatformUid,
-  workspaceIdForPlatformUid,
   type WorkspaceAccount,
   type WorkspaceManager
 } from './storage/workspaces'
@@ -110,6 +118,9 @@ const READ_ONLY_BLOCKED_CHANNELS = new Set<string>([
   IPC.syncRun,
   IPC.chaoxingSync,
   IPC.chaoxingRetryCourse,
+  IPC.unipusOpenLogin,
+  IPC.unipusCompleteWebLogin,
+  IPC.unipusSync,
   IPC.portalClearNavigationLog,
   IPC.portalDownload,
   IPC.portalCancelDownload,
@@ -138,6 +149,7 @@ interface RegisterIpcOptions {
   systemReminder: SystemReminderService | null
   sync: SyncService
   chaoxing: ChaoxingSessionService
+  unipus: UnipusSessionService
   activities?: ChaoxingActivityService
   workspaces: WorkspaceManager
   portal: PortalService
@@ -295,10 +307,10 @@ function requireTask(store: StudyNextStore, id: string): Task {
 }
 
 function rejectPlatformTaskMutation(task: Task, action: string): void {
-  if (task.source !== 'chaoxing') return
+  if (!isPlatformTask(task)) return
   throw new UserFacingError(
     'TASK_PLATFORM_READ_ONLY',
-    `学习通任务的${action}由平台同步，不能在本地修改。`
+    `${task.source === 'unipus' ? 'U校园' : '学习通'}任务的${action}由平台同步，不能在本地修改。`
   )
 }
 
@@ -319,6 +331,8 @@ function toSettingsPatch(parsed: z.infer<typeof settingsPatchSchema>): Partial<A
   if (parsed.trustedSsoDomains !== undefined) patch.trustedSsoDomains = parsed.trustedSsoDomains
   if (parsed.downloadDirectory !== undefined) patch.downloadDirectory = parsed.downloadDirectory
   if (parsed.autoRefreshMinutes !== undefined) patch.autoRefreshMinutes = parsed.autoRefreshMinutes
+  if (parsed.unipusAutoSyncEnabled !== undefined)
+    patch.unipusAutoSyncEnabled = parsed.unipusAutoSyncEnabled
   if (parsed.uiZoom !== undefined) patch.uiZoom = Math.round(parsed.uiZoom * 100) / 100
   if (parsed.scheduleAdjustments !== undefined) {
     patch.scheduleAdjustments = parsed.scheduleAdjustments.map((item) => ({
@@ -333,6 +347,15 @@ function toSettingsPatch(parsed: z.infer<typeof settingsPatchSchema>): Partial<A
   return patch
 }
 
+export function sendUnipusLoginDetected(
+  window: BrowserWindow | null,
+  event: UnipusLoginDetectedEvent
+): void {
+  if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return
+  const payload = unipusLoginDetectedEventSchema.safeParse(event)
+  if (payload.success) window.webContents.send(IPC.unipusLoginDetected, payload.data)
+}
+
 export function registerIpc(options: RegisterIpcOptions): void {
   const {
     store,
@@ -340,6 +363,7 @@ export function registerIpc(options: RegisterIpcOptions): void {
     systemReminder,
     sync,
     chaoxing,
+    unipus,
     activities,
     workspaces,
     portal,
@@ -398,35 +422,14 @@ export function registerIpc(options: RegisterIpcOptions): void {
     })
   }
 
-  const requireVerifiedActiveAccount = async (signal?: AbortSignal): Promise<void> => {
-    const account = workspaces.getActiveVerifiedAccount()
-    if (!account) {
-      throw new UserFacingError(
-        'CHAOXING_IDENTITY_UNVERIFIED',
-        '当前尚未绑定学习通账号工作区，请先登录学习通。'
-      )
-    }
-    if (
-      store.readOnly ||
-      store.accountId !== account.id ||
-      store.workspaceId !== workspaceIdForPlatformUid(account.platformUid)
-    ) {
-      throw new UserFacingError(
-        'CHAOXING_WORKSPACE_MISMATCH',
-        '当前数据库不属于该学习通账号，已停止操作。请重启应用以载入账号工作区。'
-      )
-    }
-    const { status, liveUid } = await chaoxing.checkLiveIdentity(signal)
-    if (status.authState !== 'authenticated') {
-      throw new UserFacingError('CHAOXING_NOT_AUTHENTICATED', status.message)
-    }
-    if (liveUid !== account.platformUid) {
-      throw new UserFacingError(
-        'CHAOXING_IDENTITY_MISMATCH',
-        '当前学习通登录身份与目标账号不一致，已停止操作。'
-      )
-    }
-  }
+  const { requireVerifiedActiveAccount, persistAuthenticatedSessionCookies } =
+    createChaoxingAccountAccess({
+      store,
+      workspaces,
+      chaoxing,
+      isSwitchingAccount,
+      persistSessionCookies
+    })
 
   const verifyLiveHomeworkAccount = async (): Promise<void> => {
     // Local homework staging has no account workspace to match against.
@@ -439,25 +442,6 @@ export function registerIpc(options: RegisterIpcOptions): void {
       return
     }
     await requireVerifiedActiveAccount()
-  }
-
-  const persistAuthenticatedSessionCookies = async (
-    status: ChaoxingSessionStatus
-  ): Promise<void> => {
-    if (
-      !persistSessionCookies ||
-      status.authState !== 'authenticated' ||
-      status.userDisconnected ||
-      isSwitchingAccount() ||
-      chaoxing.getStatus().userDisconnected
-    ) {
-      return
-    }
-    try {
-      await persistSessionCookies()
-    } catch {
-      // A storage failure does not invalidate the current live session.
-    }
   }
 
   /** 重启后由持久化的学习通会话状态补齐内存中的同步状态。 */
@@ -540,6 +524,9 @@ export function registerIpc(options: RegisterIpcOptions): void {
       courses: store.listCourses(),
       chapters: store.listChapters(),
       studyPoints: store.listStudyPoints(),
+      scoreOverviews: Object.fromEntries(
+        store.listCourseScoreOverviews().map(({ courseId, overview }) => [courseId, overview])
+      ),
       tasks: store.listTasks(),
       exams: store.listExams(),
       materials: store.listMaterials(),
@@ -552,6 +539,7 @@ export function registerIpc(options: RegisterIpcOptions): void {
       })(),
       syncStatus: effectiveSyncStatus(),
       chaoxing: chaoxing.getStatus(),
+      unipus: unipus.getStatus(),
       officialEntries: store.listOfficialEntries(),
       appInfo,
       reminderRuntime: {
@@ -734,13 +722,13 @@ export function registerIpc(options: RegisterIpcOptions): void {
     const parsed = parseInput(taskUpsertSchema, input)
     const current = requireTask(store, taskId)
     if (
-      current.source === 'chaoxing' &&
+      isPlatformTask(current) &&
       parsed.status !== undefined &&
       parsed.status !== current.status
     ) {
       throw new UserFacingError(
         'TASK_PLATFORM_STATUS_LOCKED',
-        '学习通任务的完成状态由平台同步，不能通过本地编辑修改。'
+        `${current.source === 'unipus' ? 'U校园' : '学习通'}任务的完成状态由平台同步，不能通过本地编辑修改。`
       )
     }
     const task = store.updateTask(taskId, toTaskUpsertInput(parsed))
@@ -936,9 +924,13 @@ export function registerIpc(options: RegisterIpcOptions): void {
   handle(IPC.chaoxingCancel, (_event, operationId?: unknown) =>
     chaoxing.cancel(parseOperationId(operationId))
   )
-  handle(IPC.chaoxingCourseScoreOverview, (_event, courseId) =>
-    chaoxing.fetchCourseScoreOverview(parseInput(z.string().trim().min(1).max(120), courseId))
-  )
+  const courseScoreId = z.string().trim().min(1).max(120)
+  handle(IPC.chaoxingCourseScoreOverview, (_event, courseId) => {
+    const id = parseInput(courseScoreId, courseId)
+    return store.getCourse(id)?.source === 'unipus'
+      ? unipus.courseScoreOverview(id)
+      : chaoxing.fetchCourseScoreOverview(id)
+  })
   handle(IPC.chaoxingPdfPreview, (_event, objectId) =>
     chaoxing.fetchPdfPreview(parseInput(ananasObjectIdSchema, objectId))
   )
@@ -946,6 +938,39 @@ export function registerIpc(options: RegisterIpcOptions): void {
   handle(IPC.chaoxingLogout, (_event, ...args) => {
     parseInput(z.tuple([]), args)
     return requestLogoutToSafeWorkspace()
+  })
+
+  const handleNoArguments = (channel: string, action: () => unknown): void => {
+    handle(channel, (_event, ...args) => {
+      parseInput(z.tuple([]), args)
+      return action()
+    })
+  }
+  handleNoArguments(IPC.unipusStatus, () => unipus.getStatus())
+  handleNoArguments(IPC.unipusCheck, () => unipus.checkAuth())
+  handleNoArguments(IPC.unipusOpenLogin, () => unipus.openLoginWindow())
+  handleNoArguments(IPC.unipusCompleteWebLogin, () => unipus.completeWebLogin())
+  handleNoArguments(IPC.unipusCancel, () => unipus.cancel())
+  handle(IPC.unipusSync, (_event, ...args) => {
+    const [request] = parseInput(
+      z.tuple([unipusSyncIpcSchema]),
+      args.length === 0 ? [undefined] : args
+    )
+    return unipus.syncWithAuthCheck({
+      force: request?.force === true,
+      ...(request?.reason ? { reason: request.reason } : {})
+    })
+  })
+  handle(IPC.unipusLogout, (_event, ...args) => {
+    const [request] = parseInput(
+      z.tuple([unipusLogoutSchema]),
+      args.length === 0 ? [undefined] : args
+    )
+    return unipus.logout({ clearLocalData: request?.clearLocalData === true })
+  })
+  handle(IPC.unipusCourseScoreOverview, (_event, ...args) => {
+    const [id] = parseInput(z.tuple([courseScoreId]), args)
+    return unipus.courseScoreOverview(id)
   })
 
   handle(IPC.portalOpen, (_event, entryId) => {
@@ -1100,11 +1125,20 @@ export function registerIpc(options: RegisterIpcOptions): void {
       return files
     }
   )
+  const unipusHomework = { store, portal, verifyAccount: () => unipus.assertHomeworkAccount() }
+  const sendHomeworkProgress = (progress: HomeworkStageProgressEvent): void => {
+    const win = getWindow()
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.homeworkStageProgress, progress)
+  }
   handle(IPC.homeworkProbePage, (_event, taskId) => {
-    return probeHomeworkPage({ store, portal }, parseInput(homeworkTaskIdSchema, taskId))
+    const task = requireTask(store, parseInput(homeworkTaskIdSchema, taskId))
+    return task.source === 'unipus'
+      ? probeUnipusHomeworkPage(unipusHomework, task)
+      : probeHomeworkPage({ store, portal }, task.id)
   })
   handle(IPC.homeworkStageToPortal, (_event, rawRequest) => {
     const parsed = parseInput(homeworkStageRequestSchema, rawRequest)
+    const task = requireTask(store, parsed.taskId)
     const stageRequest: HomeworkStageRequest = {
       taskId: parsed.taskId,
       ...(parsed.confirmedReview !== undefined ? { confirmedReview: parsed.confirmedReview } : {}),
@@ -1112,17 +1146,17 @@ export function registerIpc(options: RegisterIpcOptions): void {
         ? { reviewedFingerprint: parsed.reviewedFingerprint }
         : {}),
       autoSaveCloudDraft: parsed.autoSaveCloudDraft,
-      answers: resolveAuthorizedStageAnswers(store, parsed.answers)
+      answers:
+        task.source === 'unipus'
+          ? parsed.answers
+          : resolveAuthorizedStageAnswers(store, parsed.answers)
     }
+    if (task.source === 'unipus')
+      return stageUnipusHomework(unipusHomework, task, stageRequest, sendHomeworkProgress)
     return stageHomeworkToPortal(
       { store, portal },
       stageRequest,
-      (progress) => {
-        const win = getWindow()
-        if (win && !win.isDestroyed()) {
-          win.webContents.send(IPC.homeworkStageProgress, progress)
-        }
-      },
+      sendHomeworkProgress,
       verifyLiveHomeworkAccount
     )
   })
@@ -1259,19 +1293,12 @@ export function registerIpc(options: RegisterIpcOptions): void {
     return importResult
   })
 
-  const noArguments = z.tuple([])
-  const handleUpdate = (channel: string, action: () => unknown): void => {
-    handle(channel, (_event, ...args) => {
-      parseInput(noArguments, args)
-      return action()
-    })
-  }
-  handleUpdate(IPC.appCheckUpdate, () => appUpdater.checkForRelease())
-  handleUpdate(IPC.appUpdateState, () => appUpdater.getState())
-  handleUpdate(IPC.appUpdateCheck, () => appUpdater.checkForUpdates())
-  handleUpdate(IPC.appUpdateDownload, () => appUpdater.downloadUpdate())
-  handleUpdate(IPC.appUpdateCancel, () => appUpdater.cancelDownload())
-  handleUpdate(IPC.appUpdateInstall, () => appUpdater.installUpdateAndRestart())
+  handleNoArguments(IPC.appCheckUpdate, () => appUpdater.checkForRelease())
+  handleNoArguments(IPC.appUpdateState, () => appUpdater.getState())
+  handleNoArguments(IPC.appUpdateCheck, () => appUpdater.checkForUpdates())
+  handleNoArguments(IPC.appUpdateDownload, () => appUpdater.downloadUpdate())
+  handleNoArguments(IPC.appUpdateCancel, () => appUpdater.cancelDownload())
+  handleNoArguments(IPC.appUpdateInstall, () => appUpdater.installUpdateAndRestart())
 
   handle(IPC.diagnosticsExport, async (): Promise<DiagnosticExportResult> => {
     const settings = store.getSettings()
@@ -1327,6 +1354,7 @@ export function registerIpc(options: RegisterIpcOptions): void {
         lastOutcomeDetail: cxStatus.lastOutcomeDetail ?? null,
         lastError: cxStatus.detail ?? null
       },
+      unipus: { ...unipus.getStatus(), autoSyncEnabled: settings.unipusAutoSyncEnabled },
       activitiesHealth: activitiesSnap
         ? {
             totalScannedCourses: activitiesSnap.health.totalScannedCourses,
@@ -1419,8 +1447,8 @@ export function registerIpc(options: RegisterIpcOptions): void {
 
   handle(IPC.entriesCreate, (_event, input) => {
     const parsed = parseInput(entryInputSchema, input) as OfficialEntryInput
-    if (!isAllowedPortalUrl(parsed.url)) {
-      throw new UserFacingError('ENTRY_URL_BLOCKED', '仅支持学习通官方 HTTPS 域名')
+    if (!detectPortalPlatform(parsed.url)) {
+      throw new UserFacingError('ENTRY_URL_BLOCKED', '仅支持学习通或 U校园官方 HTTPS 域名')
     }
     return store.createOfficialEntry(parsed)
   })

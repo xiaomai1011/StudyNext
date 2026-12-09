@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { ShieldCheck } from 'lucide-react'
 import {
   formatAttachmentBytes,
   MAX_HOMEWORK_ATTACHMENT_BYTES,
@@ -48,6 +49,9 @@ export interface HomeworkSubmissionModalProps {
 const MODAL_SUBTITLE =
   '在本地整理作答正文与待交附件，一键填入学习通提交区并暂存，最终提交始终由你本人确认'
 
+const UNIPUS_MODAL_SUBTITLE =
+  '在本地撰写作文/翻译等主观题草稿，一键回填到 U校园 官方作答框并回读校验，最终提交始终由你本人确认'
+
 export function HomeworkSubmissionModal({
   task,
   course,
@@ -64,6 +68,8 @@ export function HomeworkSubmissionModal({
   const [closing, setClosing] = useState(false)
   const [noteMenuOpen, setNoteMenuOpen] = useState(false)
   const closeLockRef = useRef(false)
+  const isUnipusTask = task.source === 'unipus'
+  const platformName = isUnipusTask ? 'U校园' : '学习通'
 
   const portal = usePortalStaging({
     task,
@@ -160,7 +166,7 @@ export function HomeworkSubmissionModal({
     if (!activeProbedQuestion || readOnly || busy || !hydrated) return
     const templateText = activeProbedQuestion.existingContentText.trim()
     if (!templateText) {
-      notify('info', '学习通原答题框中没有可载入的纯文本模板内容')
+      notify('info', `${platformName}原答题框中没有可载入的纯文本模板内容`)
       return
     }
     updateActiveAnswer((current) => ({
@@ -169,7 +175,7 @@ export function HomeworkSubmissionModal({
       writeMode: 'replace'
     }))
     setEditorView('edit')
-    notify('info', '已将学习通模板载入编辑区，已切换为“覆盖原内容”模式')
+    notify('info', `已将${platformName}模板载入编辑区，已切换为“覆盖原内容”模式`)
   }
 
   const applyNoteToActiveQuestion = (note: StudyNote, mode: 'replace' | 'append') => {
@@ -312,7 +318,7 @@ export function HomeworkSubmissionModal({
     markDirty()
     setAnswers((prev) => prev.filter((item) => item.questionKey !== entry.questionKey))
     setUnmatchedAnswers((prev) => prev.filter((item) => item.questionKey !== entry.questionKey))
-    notify('info', `已忽略保留的第 ${entry.questionIndex} 题草稿，不会写入学习通`)
+    notify('info', `已忽略保留的第 ${entry.questionIndex} 题草稿，不会写入${platformName}`)
   }
 
   const handlePickFiles = async () => {
@@ -412,7 +418,9 @@ export function HomeworkSubmissionModal({
     if (stagingLockRef.current || probingLockRef.current) {
       notify(
         'info',
-        stagingLockRef.current ? '正在上传到学习通提交区，请等待完成' : '正在读取作业题目，请稍候'
+        stagingLockRef.current
+          ? `正在上传到${platformName}提交区，请等待完成`
+          : '正在读取作业题目，请稍候'
       )
       return
     }
@@ -434,7 +442,7 @@ export function HomeworkSubmissionModal({
     <Modal
       wide
       title="作业准备与一键上传"
-      subtitle={MODAL_SUBTITLE}
+      subtitle={isUnipusTask ? UNIPUS_MODAL_SUBTITLE : MODAL_SUBTITLE}
       closeOnEscape={!busy && !noteMenuOpen}
       onClose={() => void handleRequestClose()}
       footer={
@@ -458,6 +466,7 @@ export function HomeworkSubmissionModal({
           onSaveDraft={() => void persistDraftNow(false)}
           onStageToPortal={() => void portal.stageToPortal(draft)}
           onRequestClose={() => void handleRequestClose()}
+          platformName={platformName}
         />
       }
     >
@@ -465,6 +474,20 @@ export function HomeworkSubmissionModal({
         className="hw-workbench"
         {...(course?.color ? { style: { '--hw-accent': course.color } as CSSProperties } : {})}
       >
+        {isUnipusTask ? (
+          <div className="hw-unipus-notice" role="note">
+            <ShieldCheck size={14} aria-hidden="true" />
+            <div>
+              <strong>U校园 主观题草稿暂存</strong>
+              <span>
+                草稿会被回填到官方作答框（<code>textarea.question-textarea-content</code>
+                ）并回读校验文本是否一致；StudyNext 仅回填草稿，不会自动点击提交。
+                请在官方页面核对无误后亲手点击「提交」。
+              </span>
+            </div>
+          </div>
+        ) : null}
+
         <WorkbenchTopBar
           taskTitle={task.title}
           dueAt={task.dueAt}
@@ -497,6 +520,7 @@ export function HomeworkSubmissionModal({
           onDismissStageError={() => setStageError(null)}
           onMergeUnmatchedAnswer={handleMergeUnmatchedAnswer}
           onIgnoreUnmatchedAnswer={handleIgnoreUnmatchedAnswer}
+          platformName={platformName}
         />
 
         <QuestionSection
@@ -514,6 +538,7 @@ export function HomeworkSubmissionModal({
           onDismissCarryover={() => setCarryoverDraft(null)}
           onLoadTemplate={handleLoadTemplateToEditor}
           onWriteModeChange={handleWriteModeChange}
+          platformName={platformName}
         />
 
         <EditorSection
@@ -530,16 +555,18 @@ export function HomeworkSubmissionModal({
           onContentChange={handleContentChange}
         />
 
-        <AttachmentsPane
-          files={activeAnswer.files}
-          showNoFileUploaderNotice={Boolean(
-            activeProbedQuestion && !activeProbedQuestion.hasFileUploader
-          )}
-          disabled={actionsDisabled}
-          onPickFiles={() => void handlePickFiles()}
-          onDropFiles={(dropped) => void handleDropFiles(dropped)}
-          onRemoveFile={handleRemoveFile}
-        />
+        {isUnipusTask ? null : (
+          <AttachmentsPane
+            files={activeAnswer.files}
+            showNoFileUploaderNotice={Boolean(
+              activeProbedQuestion && !activeProbedQuestion.hasFileUploader
+            )}
+            disabled={actionsDisabled}
+            onPickFiles={() => void handlePickFiles()}
+            onDropFiles={(dropped) => void handleDropFiles(dropped)}
+            onRemoveFile={handleRemoveFile}
+          />
+        )}
       </div>
     </Modal>
   )

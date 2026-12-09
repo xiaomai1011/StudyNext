@@ -15,14 +15,17 @@ import type {
   BootstrapData,
   ChaoxingSessionStatus,
   Course,
+  CourseScoreOverviewDto,
   Exam,
   HomeworkStageResult,
   Material,
   NavigateTarget,
   StudyPoint,
+  SyncProgressEvent,
   SyncStatus,
   Task,
-  TaskUpsertInput
+  TaskUpsertInput,
+  UnipusSessionStatus
 } from '@shared/types'
 import { UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_STEP } from '@shared/constants'
 import type { NoticeTaskDraft } from '@shared/notes'
@@ -64,6 +67,11 @@ const ROUTE_TITLE: Record<NavigateTarget, string> = {
   calendar: '今天',
   settings: '设置'
 }
+
+// 主进程在自动识别/同步进行中返回 UNIPUS_BUSY，并在 IPC 边界抹掉错误码（见 src/main/ipc.ts），
+// 渲染器只能按文案识别忙碌态，避免把「正在自动识别」当成失败提示给用户。
+const UNIPUS_BUSY_MESSAGE_RE = /请稍后|稍后再试/
+const UNIPUS_BUSY_WAIT_MESSAGE = '正在自动识别 U校园 登录，请稍候，无需重复点击。'
 
 interface FocusableActivityLike {
   id?: string | undefined
@@ -129,6 +137,21 @@ export default function App(): JSX.Element {
   const [studyFocusChapterId, setStudyFocusChapterId] = useState<string | null>(null)
   const [noticeFocusCourseName, setNoticeFocusCourseName] = useState<string | null>(null)
   const [canGoBack, setCanGoBack] = useState(false)
+  const [unipusProgress, setUnipusProgress] = useState<SyncProgressEvent | null>(null)
+  const [unipusSyncing, setUnipusSyncing] = useState(false)
+  const [unipusCancelling, setUnipusCancelling] = useState(false)
+  const [unipusLoginOpen, setUnipusLoginOpen] = useState(false)
+  const [unipusLoginOpening, setUnipusLoginOpening] = useState(false)
+  const [unipusLoginBusy, setUnipusLoginBusy] = useState(false)
+  const [unipusLoginError, setUnipusLoginError] = useState<string | null>(null)
+  const [unipusLogoutOpen, setUnipusLogoutOpen] = useState(false)
+  const [unipusLogoutBusy, setUnipusLogoutBusy] = useState(false)
+  // 低噪：U校园 过期提示只在「今天」页出现一次，用户可本次会话内忽略。
+  const [unipusExpiredDismissed, setUnipusExpiredDismissed] = useState(false)
+  const unipusBusyRef = useRef(false)
+  const unipusLoginOpenRef = useRef(unipusLoginOpen)
+  const unipusRefreshInFlightRef = useRef(false)
+  const unipusRefreshQueuedRef = useRef(false)
 
   const routeHistoryRef = useRef<NavigateTarget[]>([])
   const mainScrollRef = useRef<HTMLDivElement | null>(null)
@@ -150,6 +173,17 @@ export default function App(): JSX.Element {
   useEffect(() => {
     dataRef.current = data
   }, [data])
+
+  useEffect(() => {
+    unipusLoginOpenRef.current = unipusLoginOpen
+  }, [unipusLoginOpen])
+
+  // 会话恢复有效后重置忽略状态：下一次过期仍会提醒一次。
+  const unipusAuthState = data?.unipus.authState
+  useEffect(() => {
+    if (unipusAuthState !== 'authenticated') return
+    setUnipusExpiredDismissed(false)
+  }, [unipusAuthState])
 
   const dismissToast = useCallback((id: number): void => {
     setToasts((current) => current.filter((toast) => toast.id !== id))
@@ -305,7 +339,233 @@ export default function App(): JSX.Element {
     handleStartLogin
   } = account
 
-  const activities = useActivitiesAndScores({ api, notify })
+  const applyCourseScore = useCallback(
+    (courseId: string, overview: CourseScoreOverviewDto): void => {
+      setData((current) => {
+        if (!current?.courses.some((course) => course.id === courseId)) return current
+        const cached = current.scoreOverviews[courseId]
+        if (
+          cached &&
+          (cached.checkedAt > overview.checkedAt ||
+            (cached.availability !== 'unavailable' && overview.availability === 'unavailable'))
+        ) {
+          return current
+        }
+        return { ...current, scoreOverviews: { ...current.scoreOverviews, [courseId]: overview } }
+      })
+    },
+    [setData]
+  )
+  const activities = useActivitiesAndScores({
+    api,
+    notify,
+    onCourseScoreUpdated: applyCourseScore,
+    initialScoreOverviews: data?.scoreOverviews
+  })
+
+  const applyUnipusStatus = useCallback(
+    (status: UnipusSessionStatus): void => {
+      setData((previous) => (previous ? { ...previous, unipus: status } : previous))
+    },
+    [setData]
+  )
+
+  const handleUnipusSync = useCallback(
+    async (force = true): Promise<void> => {
+      if (unipusBusyRef.current) return
+      unipusBusyRef.current = true
+      setUnipusSyncing(true)
+      try {
+        const status = await api.unipus.sync({ force })
+        applyUnipusStatus(status)
+        await refreshBootstrap()
+        if (status.authState !== 'authenticated') {
+          notify('info', status.message || 'U校园 登录已失效，请重新登录')
+        } else if (status.lastOutcome === 'failure') {
+          notify('error', status.warnings[0] ?? status.message)
+        } else if (status.lastOutcome === 'partial') {
+          notify('info', status.warnings[0] ?? status.message)
+        } else {
+          notify('success', status.message)
+        }
+      } catch (error) {
+        notify('error', errorMessage(error))
+      } finally {
+        unipusBusyRef.current = false
+        setUnipusSyncing(false)
+        setUnipusProgress(null)
+      }
+    },
+    [api, applyUnipusStatus, notify, refreshBootstrap]
+  )
+
+  const handleUnipusCancel = useCallback((): void => {
+    setUnipusCancelling(true)
+    void api.unipus
+      .cancel()
+      .then((status) => {
+        applyUnipusStatus(status)
+      })
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+      .finally(() => setUnipusCancelling(false))
+  }, [api, applyUnipusStatus, notify])
+
+  const handleUnipusCheck = useCallback(async (): Promise<void> => {
+    try {
+      const status = await api.unipus.check()
+      applyUnipusStatus(status)
+      notify(
+        status.authState === 'authenticated' ? 'success' : 'info',
+        status.authState === 'authenticated'
+          ? `已确认 U校园 登录态${status.displayName ? `：${status.displayName}` : ''}`
+          : status.message
+      )
+    } catch (error) {
+      notify('error', errorMessage(error))
+    }
+  }, [api, applyUnipusStatus, notify])
+
+  const openUnipusLoginWindow = useCallback((): void => {
+    setUnipusLoginOpening(true)
+    setUnipusLoginError(null)
+    void api.unipus
+      .openLogin()
+      .catch((error: unknown) => setUnipusLoginError(errorMessage(error)))
+      .finally(() => setUnipusLoginOpening(false))
+  }, [api])
+
+  const handleStartUnipusLogin = useCallback((): void => {
+    setAccountMenuOpen(false)
+    setUnipusLoginError(null)
+    setUnipusLoginOpen(true)
+    openUnipusLoginWindow()
+  }, [openUnipusLoginWindow, setAccountMenuOpen])
+
+  const finishUnipusLogin = useCallback(
+    (status: UnipusSessionStatus): void => {
+      setUnipusLoginOpen(false)
+      setUnipusLoginError(null)
+      void refreshBootstrap().catch((error: unknown) => notify('error', errorMessage(error)))
+      if (status.syncState === 'success') {
+        notify('success', 'U校园 登录成功，已完成首次同步')
+      } else {
+        const kind =
+          status.syncState === 'failure' && status.lastOutcome !== 'cancelled' ? 'error' : 'info'
+        notify(kind, `U校园 登录成功。${status.message}`)
+      }
+    },
+    [notify, refreshBootstrap]
+  )
+
+  const handleUnipusCompleteLogin = useCallback(async (): Promise<void> => {
+    if (unipusLoginBusy) return
+    setUnipusLoginBusy(true)
+    setUnipusLoginError(null)
+    try {
+      const result = await api.unipus.completeWebLogin()
+      applyUnipusStatus(result.status)
+      if (!result.accountBound || result.status.authState !== 'authenticated') {
+        setUnipusLoginError(result.status.message || '未能确认 U校园 账号身份，请重试。')
+        return
+      }
+      finishUnipusLogin(result.status)
+    } catch (error) {
+      const message = errorMessage(error)
+      // 自动识别进行中（或刚完成）时主进程返回忙碌态：给出等待提示，由登录识别事件收尾。
+      if (UNIPUS_BUSY_MESSAGE_RE.test(message)) {
+        notify('info', UNIPUS_BUSY_WAIT_MESSAGE)
+        return
+      }
+      setUnipusLoginError(message)
+    } finally {
+      setUnipusLoginBusy(false)
+    }
+  }, [api, applyUnipusStatus, finishUnipusLogin, notify, unipusLoginBusy])
+
+  useEffect(() => {
+    return api.unipus?.onLoginDetected?.((event) => {
+      applyUnipusStatus(event.status)
+      if (event.outcome === 'authenticated') {
+        setUnipusLoginOpen(false)
+        setUnipusLoginError(null)
+        setUnipusExpiredDismissed(false)
+        void refreshBootstrap().catch(() => undefined)
+        notify(
+          'success',
+          event.status.lastOutcome === 'success'
+            ? '已自动识别 U校园 登录并完成同步'
+            : '已自动识别 U校园 登录'
+        )
+        return
+      }
+      const message = event.error || event.status.message || 'U校园 登录识别失败'
+      if (unipusLoginOpenRef.current) setUnipusLoginError(message)
+      notify('error', message)
+    })
+  }, [api, applyUnipusStatus, notify, refreshBootstrap])
+
+  const handleUnipusLogoutConfirm = useCallback(
+    async (options: { clearLocalData: boolean }): Promise<void> => {
+      setUnipusLogoutBusy(true)
+      try {
+        const result = await api.unipus.logout({ clearLocalData: options.clearLocalData })
+        applyUnipusStatus(result.status)
+        setUnipusLogoutOpen(false)
+        await refreshBootstrap()
+        notify(
+          'success',
+          result.clearedLocalData ? '已退出 U校园 登录并清理本地缓存' : '已退出 U校园 登录'
+        )
+      } catch (error) {
+        notify('error', errorMessage(error))
+      } finally {
+        setUnipusLogoutBusy(false)
+      }
+    },
+    [api, applyUnipusStatus, notify, refreshBootstrap]
+  )
+
+  const handleOpenUnipusLogout = useCallback((): void => {
+    setAccountMenuOpen(false)
+    setUnipusLogoutOpen(true)
+  }, [setAccountMenuOpen])
+
+  const handleOpenUnipusPortal = useCallback((): void => {
+    setAccountMenuOpen(false)
+    openPortal('entry-unipus-home')
+  }, [openPortal, setAccountMenuOpen])
+
+  useEffect(() => {
+    return api.unipus.onSyncProgress((event) => {
+      setUnipusProgress(event.phase === 'done' || event.phase === 'failed' ? null : event)
+    })
+  }, [api])
+
+  useEffect(() => {
+    let mounted = true
+    const runCoalescedRefresh = (): void => {
+      if (unipusRefreshInFlightRef.current) {
+        unipusRefreshQueuedRef.current = true
+        return
+      }
+      unipusRefreshInFlightRef.current = true
+      void refreshBootstrapIncremental()
+        .catch(() => undefined)
+        .finally(() => {
+          unipusRefreshInFlightRef.current = false
+          if (!mounted || !unipusRefreshQueuedRef.current) return
+          unipusRefreshQueuedRef.current = false
+          runCoalescedRefresh()
+        })
+    }
+    const unsubscribe = api.unipus.onSyncDataUpdated(() => {
+      runCoalescedRefresh()
+    })
+    return () => {
+      mounted = false
+      unsubscribe()
+    }
+  }, [api, refreshBootstrapIncremental])
 
   useEffect(() => {
     routeRef.current = route
@@ -564,6 +824,52 @@ export default function App(): JSX.Element {
     run: runAutoSync
   })
 
+  // U校园 后台自动刷新：与学习通完全独立，不受当前平台视图影响；
+  // 会话过期或被踢下线后立即停止，直到用户重新登录。
+  useSyncScheduler({
+    enabled:
+      Boolean(data) &&
+      (data?.settings.unipusAutoSyncEnabled ?? false) &&
+      (data?.settings.autoRefreshMinutes ?? 0) > 0 &&
+      data?.appInfo.workspace.mode !== 'readonly' &&
+      data?.unipus.authState === 'authenticated' &&
+      !(data?.unipus.userDisconnected ?? true),
+    intervalMinutes: data?.settings.autoRefreshMinutes ?? 0,
+    getLastSyncAt: () => dataRef.current?.unipus.lastSyncAt ?? null,
+    canRun: () => {
+      const snapshot = dataRef.current
+      return (
+        snapshot?.settings.unipusAutoSyncEnabled === true &&
+        !unipusBusyRef.current &&
+        !unipusLoginOpenRef.current &&
+        snapshot?.unipus.authState === 'authenticated' &&
+        !snapshot?.unipus.userDisconnected &&
+        document.visibilityState === 'visible'
+      )
+    },
+    run: async (): Promise<boolean> => {
+      const snapshot = dataRef.current
+      if (
+        !snapshot ||
+        snapshot.unipus.authState !== 'authenticated' ||
+        snapshot.unipus.userDisconnected
+      ) {
+        return false
+      }
+      unipusBusyRef.current = true
+      try {
+        const status = await api.unipus.sync({ reason: 'auto' })
+        applyUnipusStatus(status)
+        void refreshBootstrapIncremental().catch(() => undefined)
+        return status.authState === 'authenticated'
+      } catch {
+        return false
+      } finally {
+        unipusBusyRef.current = false
+      }
+    }
+  })
+
   useEffect(() => {
     let alive = true
     void api
@@ -572,6 +878,24 @@ export default function App(): JSX.Element {
         if (!alive) return
         setData(next)
         setLoading(false)
+        // 启动竞态：主进程在窗口就绪后异步恢复 U校园 持久会话（unipus.checkAuth()），
+        // bootstrap() 可能先返回待检查状态。复用主进程的会话检查，
+        // 以便顶栏、设置页和自动同步调度及时收到验证结果。
+        if (
+          next.unipus.accountBound &&
+          !next.unipus.userDisconnected &&
+          next.unipus.authState !== 'authenticated'
+        ) {
+          const pending = api.unipus?.check?.()
+          if (pending) {
+            void pending
+              .then((status) => {
+                if (!alive) return
+                applyUnipusStatus(status)
+              })
+              .catch(() => undefined)
+          }
+        }
       })
       .catch((error: unknown) => {
         if (!alive) return
@@ -581,7 +905,7 @@ export default function App(): JSX.Element {
     return () => {
       alive = false
     }
-  }, [api, setData])
+  }, [api, applyUnipusStatus, setData])
 
   useEffect(() => {
     let useInitialState = true
@@ -696,8 +1020,8 @@ export default function App(): JSX.Element {
   })
 
   const handleToggleTask = async (task: Task): Promise<void> => {
-    if (task.source === 'chaoxing') {
-      notify('info', '学习通任务的完成状态由平台同步，本地不能直接勾选。')
+    if (task.source === 'chaoxing' || task.source === 'unipus') {
+      notify('info', '平台任务的完成状态由官方同步，本地不能直接勾选。')
       return
     }
     try {
@@ -816,7 +1140,7 @@ export default function App(): JSX.Element {
   }
 
   const requestDelete = (task: Task): void => {
-    if (task.source === 'chaoxing') {
+    if (task.source === 'chaoxing' || task.source === 'unipus') {
       notify('info', '平台任务不能本地删除；请在平台处理，或保留记录等待平台更新。')
       return
     }
@@ -826,7 +1150,7 @@ export default function App(): JSX.Element {
 
   const confirmDelete = async (): Promise<void> => {
     if (!confirmTask) return
-    if (confirmTask.source === 'chaoxing') {
+    if (confirmTask.source === 'chaoxing' || confirmTask.source === 'unipus') {
       setConfirmTask(null)
       notify('info', '平台任务不能本地删除。')
       return
@@ -1014,11 +1338,18 @@ export default function App(): JSX.Element {
     )
   }
 
+  // 统一工作区：所有平台的数据（学习通 + U校园 + 本地 + 导入）合并展示，不再按平台切页。
+  const viewData: BootstrapData = data
   const selectedTask = selectedTaskId
-    ? (data.tasks.find((task) => task.id === selectedTaskId) ?? null)
+    ? (viewData.tasks.find((task) => task.id === selectedTaskId) ?? null)
     : null
   const accountAuthenticated = data.chaoxing.authState === 'authenticated'
   const chaoxingConnected = accountAuthenticated
+  const unipusAuthenticated = data.unipus.authState === 'authenticated'
+  const unipusConnected =
+    unipusAuthenticated || data.unipus.authState === 'expired' || Boolean(data.unipus.accountBound)
+  // 顶栏「立即同步」同时驱动学习通与已接入的 U校园（仅在会话有效且未在同步时）。
+  const unipusSyncEligible = unipusAuthenticated && !data.unipus.userDisconnected && !unipusSyncing
   const syncProgress = syncSnapshot.progress
   const isSyncingNow = syncSnapshot.isSyncing || data.syncStatus.state === 'syncing'
   const effectiveSyncStatus: SyncStatus = isSyncingNow
@@ -1051,12 +1382,35 @@ export default function App(): JSX.Element {
     Boolean(selectedTask) ||
     Boolean(submissionModal) ||
     Boolean(confirmTask) ||
-    loginDialogOpen
+    loginDialogOpen ||
+    unipusLoginOpen ||
+    unipusLogoutOpen
   const handleTopSync = (): void => {
     if (chaoxingConnected) {
       void handleChaoxingSync(true).catch(() => undefined)
     } else {
       void handleStartLogin()
+    }
+    // 低噪：U校园 未登录/已过期时顶栏刷新只同步学习通，不触发 U校园 同步，也不弹任何 U校园 错误提示。
+    if (unipusSyncEligible) {
+      void handleUnipusSync(true)
+    }
+  }
+  const handleTopCancelSync = (): void => {
+    if (syncSnapshot.isSyncing) void handleCancelSync()
+    if (unipusSyncing) handleUnipusCancel()
+  }
+  const unipusTopbar = {
+    status: data.unipus,
+    syncing: unipusSyncing,
+    cancelling: unipusCancelling,
+    progress: unipusProgress,
+    handleCancelSync: handleUnipusCancel,
+    handleStartLogin: handleStartUnipusLogin,
+    handleOpenPortal: handleOpenUnipusPortal,
+    handleOpenSettings: () => {
+      setAccountMenuOpen(false)
+      navigate('settings')
     }
   }
 
@@ -1099,7 +1453,8 @@ export default function App(): JSX.Element {
     handleSyncRun,
     handleChaoxingCheck,
     handleChaoxingSync,
-    handleCancelSync
+    handleCancelSync,
+    handleTopCancelSync
   }
   const panels = {
     commandOpen,
@@ -1124,7 +1479,7 @@ export default function App(): JSX.Element {
   return (
     <div className="app-shell c3-shell studio-shell" data-route={route}>
       <AppTopbar
-        data={data}
+        data={viewData}
         api={api}
         navigation={navigation}
         portalOverlayOpen={portalOverlayOpen}
@@ -1135,6 +1490,7 @@ export default function App(): JSX.Element {
         maximized={maximized}
         zoomMenu={{ zoomMenuOpen, zoomMenuRef, setZoomMenuOpen, handleSetUiZoom }}
         sync={sync}
+        unipus={unipusTopbar}
         isWorkspaceReadOnly={isWorkspaceReadOnly}
         updateActions={updateActions}
         updateState={updateState}
@@ -1144,10 +1500,23 @@ export default function App(): JSX.Element {
 
       <main className="main-scroll studio-main" ref={mainScrollRef} aria-label={ROUTE_TITLE[route]}>
         <AppMainView
-          data={data}
+          data={viewData}
           navigation={navigation}
           isWorkspaceReadOnly={isWorkspaceReadOnly}
-          chaoxingConnected={chaoxingConnected}
+          unipus={data.unipus}
+          unipusExpiredDismissed={unipusExpiredDismissed}
+          onDismissUnipusExpired={() => setUnipusExpiredDismissed(true)}
+          unipusActions={{
+            handleStartLogin: handleStartUnipusLogin,
+            handleOpenPortal: handleOpenUnipusPortal,
+            handleSync: handleUnipusSync,
+            handleCancel: handleUnipusCancel,
+            handleCheck: handleUnipusCheck,
+            handleOpenLogout: handleOpenUnipusLogout,
+            handleLogout: handleUnipusLogoutConfirm,
+            syncing: unipusSyncing,
+            cancelling: unipusCancelling
+          }}
           sync={sync}
           activities={activities}
           notes={notes}
@@ -1182,7 +1551,7 @@ export default function App(): JSX.Element {
       </main>
 
       <AppModals
-        data={data}
+        data={viewData}
         activities={activities}
         account={account}
         notes={notes}
@@ -1192,6 +1561,7 @@ export default function App(): JSX.Element {
         setPortalStagedBanner={setPortalStagedBanner}
         panels={panels}
         chaoxingConnected={chaoxingConnected}
+        unipusConnected={unipusConnected}
         isWorkspaceReadOnly={isWorkspaceReadOnly}
         toasts={toasts}
         dismissToast={dismissToast}
@@ -1219,6 +1589,21 @@ export default function App(): JSX.Element {
         handleSubmissionStaged={handleSubmissionStaged}
         refreshBootstrap={refreshBootstrap}
         confirmDelete={confirmDelete}
+        unipusLogin={{
+          open: unipusLoginOpen,
+          opening: unipusLoginOpening,
+          busy: unipusLoginBusy,
+          error: unipusLoginError,
+          onClose: () => setUnipusLoginOpen(false),
+          onReopenLoginWindow: openUnipusLoginWindow,
+          onComplete: () => void handleUnipusCompleteLogin()
+        }}
+        unipusLogout={{
+          open: unipusLogoutOpen,
+          busy: unipusLogoutBusy,
+          onClose: () => setUnipusLogoutOpen(false),
+          onConfirm: (options) => void handleUnipusLogoutConfirm(options)
+        }}
         notify={notify}
       />
     </div>

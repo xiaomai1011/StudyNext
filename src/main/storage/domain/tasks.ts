@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { REMINDER_MAX_MINUTES } from '@shared/constants'
 import { isDueAtUnknown, isPlatformTaskSubmitted, normalizeReminderOffsets } from '@shared/domain'
+import { normalizeHomeworkPromptSummary } from '@shared/homework-submission'
+import { isPlatformTask } from '@shared/task-state'
 import type {
   DataSource,
   PlatformStatusKind,
@@ -45,6 +47,7 @@ export interface CreateTaskOptions {
   score?: string | null
   fullScore?: string | null
   teacherFeedback?: string | null
+  promptSummary?: string | null
   attachments?: TaskAttachment[]
   fieldSources?: Partial<Record<TaskField, DataSource>>
   manualFields?: TaskField[]
@@ -61,6 +64,7 @@ export interface UpsertImportedTaskOptions {
   score?: string | null
   fullScore?: string | null
   teacherFeedback?: string | null
+  promptSummary?: string | null
   attachments?: TaskAttachment[]
 }
 
@@ -131,9 +135,9 @@ export function createTask(
             (id, title, description, course_id, priority, kind, status, due_at, completed_at,
              completion_source, source, external_id, source_updated_at, source_url, platform_status,
              platform_status_kind, submission_closed, archived_at, submitted_at, score, full_score,
-             teacher_feedback, attachments_json, manual_fields_json, field_sources_json,
-             created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             teacher_feedback, prompt_summary, attachments_json, manual_fields_json,
+             field_sources_json, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `
     ).run(
       id,
@@ -158,6 +162,7 @@ export function createTask(
       options.score ?? null,
       options.fullScore ?? null,
       options.teacherFeedback ?? null,
+      normalizeHomeworkPromptSummary(options.promptSummary),
       JSON.stringify(options.attachments ?? []),
       JSON.stringify(manualFields),
       JSON.stringify(fieldSources),
@@ -183,14 +188,10 @@ export function updateTask(
 ): Task {
   const previous = getTask(db, id)
   if (!previous) throw new UserFacingError('TASK_NOT_FOUND', '任务不存在')
-  if (
-    previous.source === 'chaoxing' &&
-    input.status !== undefined &&
-    input.status !== previous.status
-  ) {
+  if (isPlatformTask(previous) && input.status !== undefined && input.status !== previous.status) {
     throw new UserFacingError(
       'TASK_PLATFORM_STATUS_LOCKED',
-      '学习通任务的完成状态由平台同步，不能通过本地编辑修改。'
+      `${previous.source === 'unipus' ? 'U校园' : '学习通'}任务的完成状态由平台同步，不能通过本地编辑修改。`
     )
   }
   const now = new Date().toISOString()
@@ -291,6 +292,20 @@ export function updateTask(
   return task
 }
 
+export function updateTaskPromptSummary(
+  db: DatabaseSync,
+  readOnly: boolean,
+  taskId: string,
+  promptSummary: string
+): void {
+  if (readOnly) return
+  const summary = normalizeHomeworkPromptSummary(promptSummary)
+  if (!summary) return
+  db.prepare(
+    'UPDATE tasks SET prompt_summary = ?, updated_at = ? WHERE id = ? AND prompt_summary IS NOT ?'
+  ).run(summary, new Date().toISOString(), taskId, summary)
+}
+
 export function upsertImportedTask(
   db: DatabaseSync,
   tx: TransactionRunner,
@@ -299,6 +314,7 @@ export function upsertImportedTask(
 ): ImportedTaskUpsertResult {
   const source = options.source ?? 'import'
   const existing = findTaskByExternalId(db, source, options.externalId)
+  const promptSummary = normalizeHomeworkPromptSummary(options.promptSummary)
   if (!existing) {
     return {
       task: createTask(db, tx, input, {
@@ -320,6 +336,7 @@ export function upsertImportedTask(
         ...(options.teacherFeedback !== undefined
           ? { teacherFeedback: options.teacherFeedback }
           : {}),
+        promptSummary,
         ...(options.attachments !== undefined ? { attachments: options.attachments } : {}),
         fieldSources: fieldSourcesFor(source),
         completionSource: (input.status ?? 'todo') === 'done' ? 'platform' : null
@@ -347,11 +364,11 @@ export function upsertImportedTask(
   // Platform-synced tasks own their completion status. Older builds could
   // mark `status` as a manual field after a local toggle; drop that stale
   // protection so the next platform result can repair the local state.
-  const manualFields =
-    source === 'chaoxing'
-      ? existing.manualFields.filter((field) => field !== 'status')
-      : existing.manualFields
-  const manualFieldsDirty = source === 'chaoxing' && existing.manualFields.includes('status')
+  const platformTask = isPlatformTask(existing)
+  const manualFields = platformTask
+    ? existing.manualFields.filter((field) => field !== 'status')
+    : existing.manualFields
+  const manualFieldsDirty = platformTask && existing.manualFields.includes('status')
   const protectedFields = new Set(manualFields)
   const changes: Array<{ field: TaskField; from: string | null; to: string | null }> = []
   const conflicts: TaskField[] = []
@@ -367,7 +384,7 @@ export function upsertImportedTask(
     changes.push({ field, from: current[field] || null, to: incoming[field] || null })
     fieldSources[field] = source
   }
-  if (source === 'chaoxing') fieldSources.status = 'chaoxing'
+  if (platformTask) fieldSources.status = source
   const effectiveStatus = nextValues.status as Task['status']
   const effectiveDueAt = new Date(nextValues.dueAt).toISOString()
   const deadlineChanged = changes.some((change) => change.field === 'dueAt')
@@ -392,8 +409,9 @@ export function upsertImportedTask(
     db.prepare(
       `UPDATE tasks SET source_updated_at = ?, source_url = ?, platform_status = ?,
              platform_status_kind = ?, submission_closed = ?, archived_at = ?, submitted_at = ?,
-             score = ?, full_score = ?, teacher_feedback = ?, attachments_json = ?
-           WHERE id = ?`
+             score = ?, full_score = ?, teacher_feedback = ?,
+             prompt_summary = COALESCE(?, prompt_summary), attachments_json = ?
+           WHERE id = ? AND source = ?`
     ).run(
       options.sourceUpdatedAt ?? new Date().toISOString(),
       input.sourceUrl !== undefined ? input.sourceUrl : existing.sourceUrl,
@@ -405,8 +423,10 @@ export function upsertImportedTask(
       options.score !== undefined ? options.score : existing.score,
       options.fullScore !== undefined ? options.fullScore : existing.fullScore,
       options.teacherFeedback !== undefined ? options.teacherFeedback : existing.teacherFeedback,
+      promptSummary,
       JSON.stringify(options.attachments ?? existing.attachments),
-      existing.id
+      existing.id,
+      source
     )
     if (nextSubmissionClosed) {
       deleteTaskDeliveryFailures(db, existing.id)
@@ -427,7 +447,7 @@ export function upsertImportedTask(
   }
   const completionSource =
     effectiveStatus === 'done'
-      ? source === 'chaoxing'
+      ? platformTask
         ? 'platform'
         : existing.completionSource === 'local'
           ? 'local'
@@ -444,8 +464,9 @@ export function upsertImportedTask(
             due_at = ?, completed_at = ?, completion_source = ?, source_updated_at = ?,
             source_url = ?, platform_status = ?, platform_status_kind = ?, submission_closed = ?,
             archived_at = ?, field_sources_json = ?, manual_fields_json = ?, submitted_at = ?,
-            score = ?, full_score = ?, teacher_feedback = ?, attachments_json = ?, updated_at = ?
-          WHERE id = ?
+            score = ?, full_score = ?, teacher_feedback = ?,
+            prompt_summary = COALESCE(?, prompt_summary), attachments_json = ?, updated_at = ?
+          WHERE id = ? AND source = ?
         `
     ).run(
       nextValues.title,
@@ -469,9 +490,11 @@ export function upsertImportedTask(
       options.score !== undefined ? options.score : existing.score,
       options.fullScore !== undefined ? options.fullScore : existing.fullScore,
       options.teacherFeedback !== undefined ? options.teacherFeedback : existing.teacherFeedback,
+      promptSummary,
       JSON.stringify(options.attachments ?? existing.attachments),
       now,
-      existing.id
+      existing.id,
+      source
     )
     if (deadlineChanged) {
       db.prepare('DELETE FROM notification_deliveries WHERE task_id = ?').run(existing.id)
@@ -508,10 +531,10 @@ export function setTaskCompleted(
 ): Task {
   const previous = getTask(db, id)
   if (!previous) throw new UserFacingError('TASK_NOT_FOUND', '任务不存在')
-  if (previous.source === 'chaoxing') {
+  if (isPlatformTask(previous)) {
     throw new UserFacingError(
       'TASK_PLATFORM_STATUS_LOCKED',
-      '学习通任务的完成状态由平台同步，不能在本地勾选或取消。'
+      `${previous.source === 'unipus' ? 'U校园' : '学习通'}任务的完成状态由平台同步，不能在本地勾选或取消。`
     )
   }
   if ((previous.status === 'done') === completed) return previous
@@ -648,10 +671,10 @@ export function setTaskSubmissionClosed(
 export function deleteTask(db: DatabaseSync, tx: TransactionRunner, id: string): void {
   const previous = getTask(db, id)
   if (!previous) throw new UserFacingError('TASK_NOT_FOUND', '任务不存在')
-  if (previous.source === 'chaoxing') {
+  if (isPlatformTask(previous)) {
     throw new UserFacingError(
       'TASK_PLATFORM_DELETE_LOCKED',
-      '学习通任务由平台同步生成，不能通过本地删除。'
+      `${previous.source === 'unipus' ? 'U校园' : '学习通'}任务由平台同步生成，不能通过本地删除。`
     )
   }
   // Explicit cleanup keeps the failure queue correct even before the

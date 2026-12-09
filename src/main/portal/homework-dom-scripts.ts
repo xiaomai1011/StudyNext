@@ -354,9 +354,11 @@ export function buildInspectHomeworkFrameScript(): string {
           )
           const sourceEl = promptEl || container
           const clone = sourceEl.cloneNode(true)
-          const stripSelectors = promptEl
-            ? '.edui-editor, textarea, script, style, .webuploader-container, input'
-            : '.edui-editor, textarea, script, style, .webuploader-container, input, .stem_answer, .answerBg, .sub_answer, .attach-list, .fileList'
+          const stripSelectors = [
+            '.edui-editor', 'textarea', 'script', 'style', 'input', 'button', '.webuploader-container',
+            '.mark_answer', '.Py_answer', '.answerBg', '.stuAnswer', '.stem_answer', '.sub_answer',
+            '.mark_key', '.mark_judge', '.mark_score', '.attach-list', '.fileList'
+          ].join(', ')
           for (const node of clone.querySelectorAll(stripSelectors)) {
             node.remove()
           }

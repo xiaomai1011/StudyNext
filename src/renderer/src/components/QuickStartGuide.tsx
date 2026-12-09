@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState, type JSX, type KeyboardEvent } from 'react'
 import {
-  Atom,
   BarChart3,
   BellRing,
   BookOpen,
@@ -43,6 +42,7 @@ import {
   type QuickStartStepId
 } from '@shared/quick-start'
 import { Button } from '../ui/primitives'
+import { BrandMark } from './BrandMark'
 
 export interface QuickStartGuideProps {
   mode: 'embedded' | 'modal'
@@ -188,9 +188,7 @@ function AnimatedConnectFilm({
           }
         >
           <div className="qs-ws-head">
-            <span className="qs-ws-mark">
-              <Atom size={12} />
-            </span>
+            <BrandMark size={24} className="qs-ws-mark" />
             <strong>本机独立工作区</strong>
             <span className={secured ? 'qs-ws-shield is-shimmer' : 'qs-ws-shield'}>
               <ShieldCheck size={12} /> UID 隔离
@@ -245,9 +243,7 @@ function AnimatedTodayFilm({ phase }: { phase: number }): JSX.Element {
       <div className="qs-artifact qs-mini-window">
         <div className="qs-mini-chrome">
           <div className="qs-mini-brand">
-            <span className="qs-ws-mark is-sm">
-              <Atom size={10} />
-            </span>
+            <BrandMark size={19} className="qs-ws-mark is-sm" />
             <span>StudyNext</span>
           </div>
           <div className="qs-mini-nav">
@@ -560,7 +556,7 @@ function AnimatedHomeworkFilm({ phase }: { phase: number }): JSX.Element {
           }
         >
           <div className="qs-win-toast-head">
-            <span className={toastVisible ? 'qs-ws-mark is-sm is-ringing' : 'qs-ws-mark is-sm'}>
+            <span className={toastVisible ? 'qs-ws-bell is-ringing' : 'qs-ws-bell'}>
               <BellRing size={10} />
             </span>
             <strong>StudyNext · 离屏 DDL 提醒</strong>
@@ -652,9 +648,7 @@ function AnimatedShortcutsFilm({
         >
           <div className="qs-theme-wave" />
           <div className="qs-lp-chrome">
-            <span className="qs-ws-mark is-sm">
-              <Atom size={10} />
-            </span>
+            <BrandMark size={19} className="qs-ws-mark is-sm" />
             <span className="qs-lp-title">StudyNext Studio</span>
             <span className={phase === 1 ? 'qs-lp-zoom is-popping' : 'qs-lp-zoom'}>
               <ZoomIn size={10} /> {zoomed ? '125%' : '100%'}

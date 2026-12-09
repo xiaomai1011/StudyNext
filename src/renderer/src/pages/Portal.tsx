@@ -18,11 +18,14 @@ import {
 } from 'lucide-react'
 import type {
   OfficialEntry,
+  PlatformId,
   PortalDownload,
   PortalSecurityState,
   PortalState,
   PortalUploadEvent
 } from '@shared/types'
+import { UNIPUS_BUILTIN_ENTRIES, UNIPUS_PORTAL_PARTITION } from '@shared/constants'
+import { detectPortalPlatform } from '@shared/portal-url'
 import type { ToastKind } from '../components/ToastStack'
 import { hasOpenModal } from '../components/modal-focus'
 import { errorMessage, formatBytes } from '../lib/format'
@@ -32,6 +35,8 @@ interface PortalProps {
   launchEntryId: string | null
   uiZoom?: number
   suspended?: boolean
+  /** U校园 已接入（已绑定或会话有效）时，在工具栏展示学习通 / U校园 快速切换。 */
+  unipusConnected?: boolean | undefined
   stagedBanner?:
     | {
         taskTitle: string
@@ -78,6 +83,7 @@ export function Portal({
   launchEntryId,
   uiZoom = 1,
   suspended = false,
+  unipusConnected = false,
   stagedBanner = null,
   onDismissStagedBanner,
   onLaunchHandled,
@@ -228,7 +234,16 @@ export function Portal({
   }, [launchEntryId, boundsReady, suspended, api.portal, notify, onLaunchHandled])
 
   const active = state.url.length > 0 && state.state !== 'idle'
-  const activeEntry = entries.find((entry) => entry.id === state.entryId)
+  // 实际平台始终以当前 URL 为准：*.unipus.cn 自动展示 U校园 内置入口，否则展示学习通入口。
+  const activePlatform: PlatformId = state.url
+    ? (detectPortalPlatform(state.url) ?? 'chaoxing')
+    : 'chaoxing'
+  const isUnipus = activePlatform === 'unipus'
+  const visibleEntries: readonly OfficialEntry[] = isUnipus
+    ? UNIPUS_BUILTIN_ENTRIES
+    : entries.filter((entry) => detectPortalPlatform(entry.url) !== 'unipus')
+  const activeEntry = visibleEntries.find((entry) => entry.id === state.entryId)
+  const platformLabel = isUnipus ? 'U校园' : '学习通'
   const isLoading = state.state === 'loading'
   const activeDownloadCount = downloads.filter((item) => item.state === 'progressing').length
   // Warnings / failed attachments must always be visible, even if a caller marked
@@ -324,7 +339,34 @@ export function Portal({
           </button>
         </div>
 
-        <div className="studio-portal-omnibox" title={state.url || '学习通隔离会话'}>
+        {unipusConnected ? (
+          <div className="studio-portal-platform-switch" role="group" aria-label="平台快速切换">
+            <button
+              type="button"
+              className={
+                isUnipus ? 'studio-portal-platform-item' : 'studio-portal-platform-item active'
+              }
+              onClick={() => void runAction(() => api.portal.open('entry-home'))}
+              disabled={busy}
+              title="切换到学习通官方页面"
+            >
+              学习通
+            </button>
+            <button
+              type="button"
+              className={
+                isUnipus ? 'studio-portal-platform-item active' : 'studio-portal-platform-item'
+              }
+              onClick={() => void runAction(() => api.portal.open('entry-unipus-home'))}
+              disabled={busy}
+              title="切换到 U校园官方页面"
+            >
+              U校园
+            </button>
+          </div>
+        ) : null}
+
+        <div className="studio-portal-omnibox" title={state.url || `${platformLabel}隔离会话`}>
           <ShieldCheck
             size={13}
             className={
@@ -335,7 +377,7 @@ export function Portal({
           />
           {state.title ? <span className="omnibox-title">{state.title}</span> : null}
           {state.title && cleanUrl ? <span className="omnibox-sep">·</span> : null}
-          <span className="omnibox-url">{cleanUrl || '正在准备学习通官方页面…'}</span>
+          <span className="omnibox-url">{cleanUrl || `正在准备${platformLabel}官方页面…`}</span>
           {isLoading ? (
             <span className="omnibox-pill loading">加载中</span>
           ) : state.state === 'blocked' ? (
@@ -347,6 +389,9 @@ export function Portal({
               {loginLabel}
             </span>
           ) : null}
+          <span className="omnibox-pill platform" title="当前内嵌视图运行的隔离分区">
+            {isUnipus ? UNIPUS_PORTAL_PARTITION : (security?.partition ?? '隔离会话')}
+          </span>
         </div>
 
         <div className="studio-portal-actions">
@@ -417,7 +462,7 @@ export function Portal({
               {stagedBanner.failedCount > 0
                 ? ` — 其中 ${stagedBanner.failedCount} 个附件未能上传。`
                 : ' —'}{' '}
-              请核对下方正文与附件无误后，手动点击学习通页面的「提交」按钮。
+              请核对下方正文与附件无误后，手动点击{platformLabel}页面的「提交」按钮。
             </span>
           </div>
 
@@ -641,12 +686,19 @@ export function Portal({
             <div>
               <strong>快捷入口与会话安全</strong>
               <span>
-                隔离分区：{security?.partition ?? 'persist:studynext-portal'} ·
-                仅允许学习通官方及可信校园域名
+                隔离分区：
+                {isUnipus
+                  ? UNIPUS_PORTAL_PARTITION
+                  : (security?.partition ?? 'persist:studynext-portal')}{' '}
+                · 仅允许{platformLabel}官方及可信校园域名
               </span>
             </div>
             <div className="studio-portal-drawer-actions">
-              {confirmClear ? (
+              {isUnipus ? (
+                <span className="studio-portal-drawer-note">
+                  U校园 会话请在「设置 → U校园 AI 版」中退出或清理。
+                </span>
+              ) : confirmClear ? (
                 <>
                   <button
                     type="button"
@@ -681,7 +733,7 @@ export function Portal({
           </div>
 
           <div className="studio-portal-quick-entries">
-            {entries
+            {visibleEntries
               .filter((entry) => entry.enabled)
               .map((entry) => (
                 <button
@@ -738,10 +790,10 @@ export function Portal({
         <div className="portal-placeholder">
           <Globe2 size={24} />
           <div className="portal-placeholder-title">
-            {activeEntry?.label ?? state.title ?? '学习通官方页面'}
+            {activeEntry?.label ?? state.title ?? `${platformLabel}官方页面`}
           </div>
           <div className="portal-placeholder-sub">
-            {isLoading ? '正在加载学习通官方页面…' : '页面视图准备就绪'}
+            {isLoading ? `正在加载${platformLabel}官方页面…` : '页面视图准备就绪'}
           </div>
         </div>
       </div>

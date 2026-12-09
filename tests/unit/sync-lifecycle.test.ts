@@ -8,6 +8,7 @@ import type {
 } from '@shared/types'
 import { StudyNextStore } from '../../src/main/storage/store'
 import { SyncService } from '../../src/main/integrations/sync'
+import { readUnipusSessionStatus } from '../../src/main/integrations/unipus/service'
 import {
   ChaoxingAccessError,
   ChaoxingSessionAdapter,
@@ -99,6 +100,7 @@ function makeBootstrap(
     courses: store.listCourses(),
     chapters: store.listChapters(),
     studyPoints: store.listStudyPoints(),
+    scoreOverviews: {},
     tasks: store.listTasks(),
     exams: store.listExams(),
     materials: store.listMaterials(),
@@ -107,6 +109,7 @@ function makeBootstrap(
     notices: store.listNotices(),
     syncStatus: sync.getStatus(),
     chaoxing,
+    unipus: readUnipusSessionStatus(null),
     officialEntries: store.listOfficialEntries(),
     appInfo: {
       version: '0.5.0',

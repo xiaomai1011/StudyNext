@@ -6,8 +6,11 @@ directories:
   output: release
 files:
   - out/**/*
+  - '!out/mcp/**'
   - package.json
 extraResources:
+  - from: out/mcp/studynext-mcp.cjs
+    to: mcp/studynext-mcp.cjs
   - from: resources/tray.png
     to: tray.png
   - from: resources/icon.png

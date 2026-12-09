@@ -34,6 +34,8 @@ StudyNext 是**非官方的第三方客户端**，不是学习通官方应用，
 - **使用学习通官方登录**。在内嵌官方页面输入账号密码或扫码，StudyNext 通过该 Web Session 只读同步课程与作业。
 - **作业最终提交在哪里**：始终在隔离的官方作答页内由你本人点击「提交」；StudyNext 只做本地草稿准备与一键暂存填报。
 
+开发版以学习通为主平台，可在设置的「第三方学习平台接入（可选）」连接 U校园 AI 版 5.0。课程、作业、成绩与通知在当前工作区按来源汇总。「登录 U校园」直达官方登录页。完成官方登录后，StudyNext 自动核验会话并开始首次同步，无需手动确认。后续默认手动同步，可在设置开启后台自动同步。应用优先复验隔离分区内的登录凭证；官方刷新凭证仍有效时，可在不保存密码的情况下续期，包括重启后的会话恢复。若平台要求登录或安全验证，需回到官方页面手动完成。课程页预载已同步的成绩。在内嵌 U校园打开教材时，StudyNext 可从官方页面已加载的只读响应中更新小节、直达链接和学习进度，不会代发请求；后续同步缺少教材明细时会保留已读取的内容。[当前开发状态](docs/STATUS.md)
+
 ## 核心亮点
 
 ### 今天工作台与课表
@@ -132,10 +134,50 @@ StudyNext 是开源项目自建安装包，暂未购买商业代码签名证书�
 - **隔离的官方页面**：学习通页面只运行在独立的 `WebContentsView` 中，所有 URL 进入 Portal 前后都经过官方域白名单校验；不向远程页面注入 preload，也不开启 `nodeIntegration`。
 - **沙箱化渲染器**：React 渲染器不接触 Node.js、SQLite、文件系统或通用 IPC，只通过 preload 暴露的最小类型化 API 工作。
 - **隔离登录会话**。账号密码仅在学习通官方页面输入。打包版通过 Chromium 的加密 Cookie 存储保留 Web Session，StudyNext 不在本地保存登录密码。
+- **本机只读 Agent 接入**。应用运行时在数据目录发布 `agent-bridge.json`，供受信任的本机客户端查询状态、刷新课程数据或下载已知资料与附件。文件中的临时凭据仅用于该次 Bridge 监听。接口与字段约束见 [架构说明](docs/ARCHITECTURE.md#本机只读-agent-bridge)。
 - **零敏感日志与导出**：账号、密码、Cookie、Token、完整敏感 URL 不写入日志、源码、测试快照或导出文件；个人备份与诊断包均排除这些字段。
 - **严格只读同步**：课程、作业、考试、章节、通知、资料、课表与课堂活动均只读读取；不自动刷课、不伪造学习记录、不自动签到、不自动考试，也不绕过验证码、MFA 或监考。
 - **最终提交留在官方页**：作业编辑、附件上传、草稿保存与最终提交都在隔离官方页由用户本人完成；暂存工作台只负责本地准备与一键填报。
 - **AI 解题已移除**：产品不再提供 AI 解题入口；旧数据库中的 `questions` / `ai_config` 仅做只读迁移兼容。
+
+## AI Agent 只读接入（MCP / CLI）
+
+使用 Node.js 22.13+。开发目录运行 `npm run build:mcp` 会生成 `out/mcp/studynext-mcp.cjs`。安装版的同一文件位于 `resources/mcp/studynext-mcp.cjs`，可以单独运行。
+
+开发目录的 MCP 客户端配置示例。将路径改为本机仓库的绝对路径。
+
+```json
+{
+  "mcpServers": {
+    "studynext": {
+      "command": "node",
+      "args": ["D:/git-space/StudyNext/out/mcp/studynext-mcp.cjs", "--stdio"]
+    }
+  }
+}
+```
+
+Windows 安装版的配置示例。将路径改为本机安装目录的绝对路径。
+
+```json
+{
+  "mcpServers": {
+    "studynext": {
+      "command": "node",
+      "args": ["C:/Program Files/StudyNext/resources/mcp/studynext-mcp.cjs", "--stdio"]
+    }
+  }
+}
+```
+
+```powershell
+node out/mcp/studynext-mcp.cjs --list-tools
+node out/mcp/studynext-mcp.cjs query studynext_get_briefing '{}'
+```
+
+12 个工具支持离线查询本地课表、任务、课程、成绩、考试、通知、笔记、资料与课堂活动。默认查询合并学习通、U校园、手动与导入数据，支持 `source: "chaoxing"` 或 `source: "unipus"` 的工具可按平台筛选。`freshness` 包含两平台的登录态和同步时间，可用 `studynext_refresh_data` 的 `scope: "status"` 读取详细状态。可用 `--data-dir <path>` 或 `STUDYNEXT_DATA_DIR` 指定数据目录。
+
+MCP 进程对 SQLite 和工作区注册表只读。实时刷新和新下载由同工作区的桌面端执行，可能更新本地缓存或写入下载目录。返回内容包含个人学习数据、笔记及已下载文件的路径，适合交给你信任的 Agent 客户端。响应移除链接中的查询串、片段和凭据，接口只开放学习数据查询、刷新及已知文件下载。现有账号会话由桌面端持有。[架构与工具列表](docs/ARCHITECTURE.md#独立-stdio-mcp-与-cli)
 
 ## 已知限制与透明说明
 
@@ -170,7 +212,8 @@ npm run dev
 | `npm run lint`           | ESLint 9 flat config，`--max-warnings=0` |
 | `npm test`               | Vitest 单元测试                          |
 | `npm run test:e2e`       | 构建后运行 Playwright Electron E2E       |
-| `npm run build`          | 类型检查 + 生产构建                      |
+| `npm run build`          | 类型检查 + 桌面端和 MCP 生产构建         |
+| `npm run build:mcp`      | 构建独立 MCP / CLI                       |
 | `npm run build:win`      | 构建 Windows NSIS 安装包到 `release/`    |
 | `npm run verify:release` | 校验安装包、blockmap 与 release manifest |
 | `npm run format:check`   | 全仓 Prettier 检查                       |
@@ -196,6 +239,7 @@ npm run dev
 
 ```text
 src/main/        主进程：窗口、托盘、SQLite、Portal、同步、下载、通知与计划任务
+src/mcp/         独立只读 stdio MCP / CLI
 src/preload/     contextBridge 暴露的最小类型化 IPC API
 src/renderer/    React 渲染器：今天 / 课程 / 作业三个顶层工作区
 src/shared/      领域类型、IPC 合约、纯函数与共享常量

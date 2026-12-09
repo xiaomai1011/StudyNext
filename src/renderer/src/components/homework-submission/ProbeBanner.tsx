@@ -139,6 +139,7 @@ export interface ProbeBannerProps {
   onDismissStageError: () => void
   onMergeUnmatchedAnswer: (entry: HomeworkDraftQuestionAnswer) => void
   onIgnoreUnmatchedAnswer: (entry: HomeworkDraftQuestionAnswer) => void
+  platformName?: string
 }
 
 export function ProbeBanner({
@@ -149,7 +150,8 @@ export function ProbeBanner({
   actionsDisabled,
   onDismissStageError,
   onMergeUnmatchedAnswer,
-  onIgnoreUnmatchedAnswer
+  onIgnoreUnmatchedAnswer,
+  platformName = '学习通'
 }: ProbeBannerProps): JSX.Element {
   return (
     <>
@@ -160,7 +162,7 @@ export function ProbeBanner({
             <AlertTriangle size={16} />
           </div>
           <div className="hw-review-banner-body">
-            <div className="hw-review-banner-title">上传前请先核对学习通题目与模板</div>
+            <div className="hw-review-banner-title">上传前请先核对{platformName}题目与模板</div>
             <ul className="hw-review-banner-list">
               {reviewReasons.includes('multiple_questions') ? (
                 <li>
@@ -236,7 +238,7 @@ export function ProbeBanner({
             <div className="hw-unmatched-head-copy">
               <strong>检测到 {unmatchedAnswers.length} 条未匹配到当前题号的本地草稿</strong>
               <span>
-                已完整保留正文与附件，不会自动删除或写入学习通；请合并到当前题或手动忽略。
+                已完整保留正文与附件，不会自动删除或写入{platformName}；请合并到当前题或手动忽略。
               </span>
             </div>
           </div>

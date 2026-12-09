@@ -23,6 +23,7 @@
     "vitest.config.ts",
     "playwright.config.ts",
     "src/main/**/*.ts",
+    "src/mcp/**/*.ts",
     "src/preload/**/*.ts",
     "src/shared/**/*.ts",
     "tests/**/*.ts"

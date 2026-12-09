@@ -17,25 +17,37 @@ export interface GlobalProgress {
   percent: number | null
 }
 
-/**
- * 课程进度以真实任务点为唯一分母；章节数量和资料数量不能代替任务点。
- * 没有任务点时不伪造百分比，由界面显示“无任务点”。
- */
+/** 课程进度使用真实任务点。任务点明细缺失时可以使用平台汇总。 */
 export function getCourseProgress(
-  courseId: string,
-  chapters: Chapter[],
-  points: StudyPoint[]
+  course: string | Pick<Course, 'id' | 'learningProgress'>,
+  chapters: readonly Chapter[],
+  points: readonly StudyPoint[]
 ): CourseProgress {
+  const courseId = typeof course === 'string' ? course : course.id
   const chapterCount = chapters.filter((chapter) => chapter.courseId === courseId).length
   const coursePoints = points.filter((point) => point.courseId === courseId)
-  const total = coursePoints.length
-  const done = coursePoints.filter((point) => point.status === 'done').length
+  let total = coursePoints.length
+  let done = coursePoints.filter((point) => point.status === 'done').length
+  const textbook = typeof course === 'string' ? undefined : course.learningProgress
+  if (
+    textbook &&
+    typeof textbook.totalPoints === 'number' &&
+    Number.isSafeInteger(textbook.totalPoints) &&
+    textbook.totalPoints > 0 &&
+    typeof textbook.finishedPoints === 'number' &&
+    Number.isSafeInteger(textbook.finishedPoints) &&
+    textbook.finishedPoints >= 0 &&
+    (total === 0 || (done === 0 && textbook.finishedPoints > 0))
+  ) {
+    done = textbook.finishedPoints
+    total = textbook.totalPoints
+  }
   return {
     courseId,
     chapterCount,
     total,
     done,
-    percent: total > 0 ? Math.round((done / total) * 100) : null,
+    percent: total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null,
     state: total > 0 ? 'ready' : chapterCount > 0 ? 'no_tasks' : 'empty'
   }
 }

@@ -64,6 +64,13 @@ import { Records } from './Records'
 import { Exams } from './Exams'
 import { Badge, Button, DdlBurnLine, EmptyState, TaskCheckMark } from '../ui/primitives'
 import { platformStatusTone } from '../ui/status'
+import { SourceFilterPills, SourcePill } from '../components/SourceBadges'
+import {
+  DEFAULT_SOURCE_FILTER,
+  filterBySource,
+  shouldShowSourceFilter,
+  type SourceFilter
+} from '../lib/platform-filter'
 
 type SortMode = TaskSortMode
 type TaskFilter = TaskStatusFilter
@@ -137,6 +144,7 @@ export function Tasks({
   const [courseId, setCourseId] = useState('all')
   const [priority, setPriority] = useState<TaskPriority | 'all'>('all')
   const [sortMode, setSortMode] = useState<SortMode>('due')
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>(DEFAULT_SOURCE_FILTER)
   const now = useMinuteClock()
 
   useEffect(() => {
@@ -171,6 +179,11 @@ export function Tasks({
       : course.name
 
   const workflowSummary = useMemo(() => summarizeTaskWorkflow(tasks, now), [tasks, now])
+  const showSourceFilter = useMemo(() => shouldShowSourceFilter(tasks), [tasks])
+  const sourceScopedTasks = useMemo(
+    () => filterBySource(tasks, sourceFilter),
+    [tasks, sourceFilter]
+  )
   const counts = useMemo(
     () => ({
       all: workflowSummary.total,
@@ -211,7 +224,8 @@ export function Tasks({
     status !== 'all' ||
     deadlineFilter !== 'all' ||
     courseId !== 'all' ||
-    priority !== 'all'
+    priority !== 'all' ||
+    sourceFilter !== 'all'
 
   const resetAllFilters = (): void => {
     setQuery('')
@@ -219,12 +233,13 @@ export function Tasks({
     setDeadlineFilter('all')
     setCourseId('all')
     setPriority('all')
+    setSourceFilter(DEFAULT_SOURCE_FILTER)
   }
 
   const filtered = useMemo(
     () =>
       filterAndSortWorkflowTasks(
-        tasks,
+        sourceScopedTasks,
         {
           query,
           status,
@@ -235,7 +250,7 @@ export function Tasks({
         },
         now
       ),
-    [tasks, query, status, deadlineFilter, courseId, priority, sortMode, now]
+    [sourceScopedTasks, query, status, deadlineFilter, courseId, priority, sortMode, now]
   )
 
   const groups = useMemo(() => {
@@ -328,6 +343,7 @@ export function Tasks({
             )}
             <span className="dot-separator" />
             <span>{TASK_KIND_LABEL[task.kind]}</span>
+            <SourcePill source={task.source} />
             {scoreView.state === 'graded' ? (
               <span
                 className="n7-row-score"
@@ -638,7 +654,7 @@ export function Tasks({
 
       {hubView === 'records' ? (
         <Records
-          tasks={tasks}
+          tasks={sourceScopedTasks}
           courses={courses}
           dataUpdatedAt={lastCompleteSyncAt}
           onOpenTask={onOpen}
@@ -895,6 +911,9 @@ export function Tasks({
                   <option value="priority">按优先级排序</option>
                   <option value="created">按创建时间排序</option>
                 </select>
+                {showSourceFilter ? (
+                  <SourceFilterPills value={sourceFilter} onChange={setSourceFilter} />
+                ) : null}
                 {hasActiveFilters ? (
                   <button type="button" className="n7-reset-filters" onClick={resetAllFilters}>
                     <RotateCcw size={12} /> 重置筛选

@@ -1,17 +1,33 @@
-import { ALLOWED_PORTAL_HOSTS } from './constants'
+import { ALLOWED_PORTAL_HOSTS, UNIPUS_ALLOWED_PORTAL_HOSTS } from './constants'
+import type { PlatformId } from './types'
 
-export function isAllowedPortalUrl(rawUrl: string): boolean {
+export function isAllowedPortalUrl(rawUrl: string, platform: PlatformId = 'chaoxing'): boolean {
   try {
     const url = new URL(rawUrl)
     if (url.protocol !== 'https:') return false
     if (url.username || url.password) return false
     const hostname = url.hostname.toLocaleLowerCase()
+    if (platform === 'unipus') {
+      const validHostname = hostname
+        .split('.')
+        .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+      return (
+        !url.port &&
+        validHostname &&
+        UNIPUS_ALLOWED_PORTAL_HOSTS.some((domain) => hostname.endsWith(`.${domain}`))
+      )
+    }
     return ALLOWED_PORTAL_HOSTS.some(
       (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
     )
   } catch {
     return false
   }
+}
+
+export function detectPortalPlatform(rawUrl: string): PlatformId | null {
+  if (isAllowedPortalUrl(rawUrl)) return 'chaoxing'
+  return isAllowedPortalUrl(rawUrl, 'unipus') ? 'unipus' : null
 }
 
 /**
@@ -47,7 +63,47 @@ export function normalizePortalTargetUrl(rawUrl: string | null | undefined): str
   const trimmed = rawUrl.trim()
   if (!trimmed) return null
   const candidate = upgradePortalHttpUrl(trimmed) ?? trimmed
-  return isAllowedPortalUrl(candidate) ? candidate : null
+  return detectPortalPlatform(candidate) ? candidate : null
+}
+
+export function isUnipusAuthInterruptionUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl)
+    const path = `${url.pathname}${url.hash}`
+    return (
+      url.searchParams.get('logout')?.toLowerCase() === 'true' ||
+      url.hostname === 'sso.unipus.cn' ||
+      /(?:^|\.)geetest(?:\.|$)/i.test(url.hostname) ||
+      /(?:^|[?&])logout=true(?:[&#]|$)/i.test(url.hash) ||
+      /(?:^|[/#])(?:login|signin|sso|geetest|captcha|kickout|kick-v2|security[-_]?(?:check|challenge))(?:\.html?)?(?=[/#?]|$)/i.test(
+        path
+      )
+    )
+  } catch {
+    return false
+  }
+}
+
+/** The path identifies the homework. Query parameters select its version and type. */
+export function unipusHomeworkPath(rawUrl: string): string | null {
+  if (!isAllowedPortalUrl(rawUrl, 'unipus') || isUnipusAuthInterruptionUrl(rawUrl)) return null
+  const url = new URL(rawUrl)
+  if (url.origin !== 'https://uai.unipus.cn') return null
+  const path = url.pathname.replace(/\/$/, '')
+  return /^\/app\/homework\/my-homework\/do\/[A-Za-z0-9_-]{1,100}$/.test(path) ? path : null
+}
+
+/** Compare the official route and the assignment parameters supplied in the task link. */
+export function matchesUnipusHomeworkUrl(actual: string, target: string): boolean {
+  const path = unipusHomeworkPath(actual)
+  if (!path || path !== unipusHomeworkPath(target)) return false
+  const expected = new URL(target)
+  const current = new URL(actual)
+  return ['workType', 'versionId'].every(
+    (key) =>
+      !expected.searchParams.has(key) ||
+      expected.searchParams.get(key) === current.searchParams.get(key)
+  )
 }
 
 /**

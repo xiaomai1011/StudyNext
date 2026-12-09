@@ -1,10 +1,11 @@
-import { BrowserWindow, WebContentsView, session, shell } from 'electron'
+import { type BrowserWindow, WebContentsView, session, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
   BatchRetryResult,
   MaterialLocalFile,
+  PlatformId,
   PortalDownload,
   PortalNavigationEvent,
   PortalState,
@@ -12,15 +13,28 @@ import type {
 } from '@shared/types'
 import { PORTAL_PARTITION } from '@shared/constants'
 import { IPC } from '@shared/ipc'
-import { isPortalLoginUrl } from '@shared/portal-url'
+import {
+  isPortalLoginUrl,
+  isUnipusAuthInterruptionUrl,
+  matchesUnipusHomeworkUrl,
+  unipusHomeworkPath
+} from '@shared/portal-url'
+import { redactDiagnosticText } from '@shared/diagnostics'
+import type {
+  UnipusAuthContext,
+  UnipusCourseContentObservation
+} from '../integrations/unipus/types'
 import type { StudyNextStore } from '../storage/store'
 import { errorMessage, UserFacingError } from '../lib/errors'
 import {
   buildPortalSecurityState,
   buildPortalWebPreferences,
+  denyPortalPermissions,
+  detectPortalPlatform,
   isAllowedPortalUrl,
   isPortalNavigationAllowed,
   isTrustedSsoUrl,
+  portalPartition,
   safeDisplayUrl,
   upgradePortalHttpUrl
 } from './security'
@@ -74,6 +88,7 @@ import {
 } from './download-helpers'
 import { isHomeworkOperationActive } from './homework-staging'
 import { waitForPortalSessionCookiePersistence } from './session-cookies'
+import { UnipusPortalController } from './unipus-portal'
 
 export {
   collectAssignmentIdentityParams,
@@ -143,12 +158,14 @@ interface ActiveCloudDraftCapture {
 
 export class PortalService {
   private view: WebContentsView | null = null
+  private viewPlatform: PlatformId = 'chaoxing'
+  private readonly unipusPortal: UnipusPortalController
   private state: PortalState = { ...IDLE_STATE }
   private userNavigationVersion = 0
   private lastUserNavigationAt = 0
 
   private userNavigationRecent(): boolean {
-    return Date.now() - this.lastUserNavigationAt < 8000
+    return this.viewPlatform === 'unipus' || Date.now() - this.lastUserNavigationAt < 8000
   }
 
   /**
@@ -167,6 +184,7 @@ export class PortalService {
   private sessionConfigured = false
   private currentUrl = ''
   private readonly downloads = new Map<string, PortalDownload>()
+  private readonly downloadListeners = new Set<(item: PortalDownload) => void>()
   private readonly downloadItems = new Map<string, Electron.DownloadItem>()
   private readonly downloadRequests = new Map<string, { abort: () => void }>()
   private readonly cancelledDownloads = new Set<string>()
@@ -225,6 +243,7 @@ export class PortalService {
     private readonly store: StudyNextStore,
     private readonly getWindow: () => BrowserWindow | null
   ) {
+    this.unipusPortal = new UnipusPortalController(getWindow)
     this.hydrateDownloads()
   }
 
@@ -459,7 +478,7 @@ export class PortalService {
   }
 
   getSecurityState() {
-    return buildPortalSecurityState()
+    return buildPortalSecurityState(portalPartition(this.viewPlatform))
   }
 
   setBounds(bounds: Rect): void {
@@ -475,38 +494,51 @@ export class PortalService {
     this.portalSurfaceActive = true
     if (this.view) {
       this.view.setBounds(this.bounds)
-      this.view.setVisible(true)
+      this.showPortalView(this.view)
     }
   }
 
   async readAvatarDataUrl(uid: string): Promise<string | null> {
-    return scrapeAvatarDataUrl(uid, () => this.view?.webContents)
+    return scrapeAvatarDataUrl(uid, () =>
+      this.viewPlatform === 'chaoxing' ? this.view?.webContents : undefined
+    )
   }
 
   async openUrl(url: string): Promise<void> {
     const target = upgradePortalHttpUrl(url) ?? url
-    if (!isAllowedPortalUrl(target)) {
-      throw new UserFacingError('PORTAL_URL_BLOCKED', '仅支持在学习通官方页面中打开')
+    const platform = detectPortalPlatform(target)
+    if (!platform) {
+      throw new UserFacingError('PORTAL_URL_BLOCKED', '仅支持打开学习通或 U校园官方页面')
     }
-    if (!this.view || isChaoxingLoginUrl(target)) return this.openPage(target, null)
+    if (platform === 'unipus') this.unipusPortal.assertAvailable()
+    const view = this.view
+    if (!view || this.viewPlatform !== platform || isChaoxingLoginUrl(target)) {
+      return this.openPage(target, null, {}, platform)
+    }
     this.noteUserNavigation()
-    const contents = this.view?.webContents
-    if (!contents || contents.isDestroyed()) {
+    const contents = view.webContents
+    if (contents.isDestroyed()) {
       throw new UserFacingError('PORTAL_NOT_OPEN', '官方页面尚未打开')
     }
     this.appendNavigation('navigate', target, true, null)
     // openUrl 也常用于从学习中心/课程详情进入官方页面；若此前的 hide()
     // 让视图保持隐藏，这里必须恢复显示，否则会出现“页面标题正确但内容空白”。
     this.portalSurfaceActive = true
-    if (this.bounds.width > 0 && this.bounds.height > 0) this.view?.setBounds(this.bounds)
-    this.view?.setVisible(true)
-    await contents.loadURL(target)
-    const landedUrl = !contents.isDestroyed() ? contents.getURL() : ''
+    if (this.bounds.width > 0 && this.bounds.height > 0) view.setBounds(this.bounds)
+    this.showPortalView(view)
+    try {
+      await contents.loadURL(target)
+    } catch (error) {
+      if (platform === 'chaoxing') throw error
+      throw new UserFacingError('PORTAL_LOAD_FAILED', '无法加载 U校园官方页面。')
+    }
+    if (this.view !== view || contents.isDestroyed()) return
+    const landedUrl = contents.getURL()
     if (landedUrl && landedUrl !== this.currentUrl) {
       this.applyNavigatedUrl(landedUrl, 'navigate')
     }
-    if (this.bounds.width > 0 && this.bounds.height > 0) this.view?.setBounds(this.bounds)
-    this.view?.setVisible(true)
+    if (this.portalSurfaceActive && this.bounds.width > 0 && this.bounds.height > 0)
+      view.setBounds(this.bounds)
   }
 
   /**
@@ -630,6 +662,84 @@ export class PortalService {
     }
   }
 
+  setUnipusAuthInterruptedHandler(handler: () => void): void {
+    this.unipusPortal.setAuthInterruptedHandler(handler)
+  }
+
+  setUnipusCourseContentObservedHandler(
+    handler: (observation: UnipusCourseContentObservation) => void
+  ): void {
+    this.unipusPortal.setCourseContentObservedHandler(handler)
+    if (this.viewPlatform === 'unipus' && this.portalSurfaceActive && this.view)
+      this.showPortalView(this.view)
+  }
+
+  setUnipusLoginDetectedHandler(handler: () => void, canHandle?: () => boolean): void {
+    this.unipusPortal.setLoginDetectedHandler(handler, canHandle)
+  }
+
+  openUnipusLoginWindow(cachedSchoolId?: string | null): Promise<void> {
+    return this.unipusPortal.openLoginWindow(cachedSchoolId)
+  }
+
+  readUnipusAuthContext(
+    target: 'login' | 'view' = 'login',
+    cachedSchoolId?: string | null
+  ): Promise<UnipusAuthContext | null> {
+    const view = this.viewPlatform === 'unipus' ? this.view?.webContents : undefined
+    return this.unipusPortal.readAuthContext(target, view, cachedSchoolId)
+  }
+
+  readUnipusCookieAuth(cachedSchoolId: string | null): Promise<UnipusAuthContext | null> {
+    return this.unipusPortal.readCookieAuth(cachedSchoolId)
+  }
+
+  restoreUnipusSessionViaPortal(
+    cachedSchoolId: string | null,
+    signal?: AbortSignal
+  ): Promise<UnipusAuthContext | null> {
+    return this.unipusPortal.restoreUnipusSessionViaPortal(cachedSchoolId, signal)
+  }
+
+  syncUnipusJwtCookie(jwt: string, jwtExpire: number | null): Promise<void> {
+    return this.unipusPortal.syncUnipusJwtCookie(jwt, jwtExpire)
+  }
+
+  hideUnipusLoginWindow(): void {
+    this.unipusPortal.hideLoginWindow()
+  }
+
+  closeUnipusLoginWindow(): void {
+    this.unipusPortal.closeLoginWindow()
+  }
+
+  canClearUnipusSession(): { ok: boolean; reason: string | null } {
+    return this.viewPlatform === 'unipus' ? this.canSwitchAccount() : { ok: true, reason: null }
+  }
+
+  clearUnipusSession(): Promise<void> {
+    return this.unipusPortal.clearSession(() => {
+      if (this.viewPlatform === 'unipus') this.close()
+    })
+  }
+
+  async loadUnipusHomeworkPage(url: string): Promise<Electron.WebContents> {
+    const expected = unipusHomeworkPath(url)
+    if (!expected)
+      throw new UserFacingError('HOMEWORK_URL_MISSING', '该作业没有可用的 U校园主观题作答链接。')
+    const current = this.viewPlatform === 'unipus' ? this.view?.webContents : undefined
+    if (current && !current.isDestroyed() && matchesUnipusHomeworkUrl(current.getURL(), url)) {
+      this.revealCurrentView()
+      return current
+    }
+    await this.openUrl(url)
+    const contents = this.viewPlatform === 'unipus' ? this.view?.webContents : undefined
+    if (!contents || contents.isDestroyed()) {
+      throw new UserFacingError('PORTAL_NOT_OPEN', '官方页面尚未打开')
+    }
+    return contents
+  }
+
   async loadHomeworkPageForStaging(
     url: string,
     options: { visible?: boolean } = {}
@@ -638,6 +748,7 @@ export class PortalService {
     if (!isAllowedPortalUrl(target)) {
       throw new UserFacingError('PORTAL_URL_BLOCKED', '仅支持在学习通官方页面中打开作业')
     }
+    if (this.viewPlatform === 'unipus') this.close()
     this.configureSession()
     if (!this.view || this.view.webContents.isDestroyed()) {
       const window = this.getWindow()
@@ -778,7 +889,7 @@ export class PortalService {
       if (this.bounds.width > 0 && this.bounds.height > 0) {
         this.view.setBounds(this.bounds)
       }
-      this.view.setVisible(true)
+      this.showPortalView(this.view)
     }
     this.emit()
   }
@@ -792,17 +903,26 @@ export class PortalService {
     if (!entry || !entry.enabled) {
       throw new UserFacingError('ENTRY_NOT_FOUND', '官方入口不存在或已停用')
     }
-    if (!isAllowedPortalUrl(entry.url)) {
-      throw new UserFacingError('PORTAL_URL_BLOCKED', '该入口不属于学习通官方域名，已拦截')
+    const platform = detectPortalPlatform(entry.url)
+    if (!platform) {
+      throw new UserFacingError('PORTAL_URL_BLOCKED', '该入口不属于学习通或 U校园官方域名')
     }
-    return this.openPage(entry.url, entryId, options)
+    return this.openPage(entry.url, entryId, options, platform)
   }
 
   private async openPage(
     url: string,
     entryId: string | null,
-    options: { visible?: boolean; signal?: AbortSignal } = {}
+    options: { visible?: boolean; signal?: AbortSignal } = {},
+    platform: PlatformId = 'chaoxing'
   ): Promise<void> {
+    if (platform === 'unipus') {
+      this.unipusPortal.assertAvailable()
+      if (options.visible === false)
+        throw new UserFacingError('PORTAL_URL_BLOCKED', 'U校园官方页面仅支持主动打开。')
+    } else if (options.visible === false && this.viewPlatform === 'unipus') {
+      return
+    }
     // 用户主动打开快捷入口或切换视图时推进导航版本；后台读取保留当前版本。
     if (options.visible !== false) this.noteUserNavigation()
     const navigationVersion = this.userNavigationVersion
@@ -811,8 +931,12 @@ export class PortalService {
       throw new UserFacingError('WINDOW_NOT_READY', '主窗口尚未就绪')
     }
     this.destroyView()
-    this.configureSession()
-    const view = new WebContentsView({ webPreferences: buildPortalWebPreferences() })
+    if (platform === 'unipus') this.unipusPortal.configureSession()
+    else this.configureSession()
+    const view = new WebContentsView({
+      webPreferences: buildPortalWebPreferences({ partition: portalPartition(platform) })
+    })
+    this.viewPlatform = platform
     this.view = view
     const showView = options.visible !== false || this.portalSurfaceActive
     if (options.visible !== false) this.portalSurfaceActive = true
@@ -824,9 +948,13 @@ export class PortalService {
     })
     this.attachSecurityHandlers(view)
     window.contentView.addChildView(view)
-    view.setVisible(showView)
+    if (showView) this.showPortalView(view)
+    else view.setVisible(false)
     if (showView && this.bounds.width > 0 && this.bounds.height > 0) {
       view.setBounds(this.bounds)
+    } else if (showView && platform === 'unipus') {
+      const { width, height } = window.getContentBounds()
+      view.setBounds({ x: 0, y: 52, width, height: Math.max(0, height - 52) })
     }
     if (navigationVersion !== this.userNavigationVersion) {
       this.destroyView()
@@ -835,8 +963,8 @@ export class PortalService {
     this.state = {
       ...IDLE_STATE,
       entryId,
-      url: safeDisplayUrl(url),
-      displayUrl: safeDisplayUrl(url),
+      url: this.portalDisplayUrl(url),
+      displayUrl: this.portalDisplayUrl(url),
       state: 'loading',
       navigationLog: this.state.navigationLog
     }
@@ -878,14 +1006,22 @@ export class PortalService {
     } catch (error) {
       if (signal?.aborted) throwIfAborted(signal)
       const message = error instanceof Error ? error.message : '官方页面加载失败'
-      if (!message.includes('ERR_ABORTED')) {
+      if (this.view === view && !message.includes('ERR_ABORTED')) {
         this.updateState({ state: 'error', error: '官方页面加载失败，可尝试在系统浏览器中打开' })
       }
     }
   }
 
+  private showPortalView(view: WebContentsView): void {
+    view.setVisible(true)
+    // Only the user-visible embedded view, never the partition or login/restore windows.
+    if (this.viewPlatform === 'unipus' && !this.store.readOnly)
+      this.unipusPortal.observeVisibleCourseContent(view.webContents)
+  }
+
   hide(): void {
     this.noteUserNavigation()
+    this.unipusPortal.stopObservingCourseContent()
     this.portalSurfaceActive = false
     if (this.view && !this.view.webContents.isDestroyed()) {
       this.view.setVisible(false)
@@ -1170,7 +1306,7 @@ export class PortalService {
   }
 
   async clearSession(): Promise<void> {
-    this.close()
+    if (this.viewPlatform === 'chaoxing') this.close()
     // Stop the old page and its requests before removing the persisted cookies.
     const portalSession = session.fromPartition(PORTAL_PARTITION)
     await portalSession.closeAllConnections()
@@ -1186,11 +1322,19 @@ export class PortalService {
 
   destroy(): void {
     this.destroyView()
+    this.unipusPortal.destroy()
   }
 
   listDownloads(): PortalDownload[] {
     this.hydrateDownloads()
     return [...this.downloads.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+  }
+
+  onDownloadUpdate(listener: (item: PortalDownload) => void): () => void {
+    this.downloadListeners.add(listener)
+    return () => {
+      this.downloadListeners.delete(listener)
+    }
   }
 
   getDownloadDirectoryPath(): string {
@@ -1204,7 +1348,7 @@ export class PortalService {
   async download(url: string): Promise<void> {
     const target = normalizeDownloadUrl(url)
     const contents = this.view?.webContents
-    if (contents && !contents.isDestroyed()) {
+    if (this.viewPlatform === 'chaoxing' && contents && !contents.isDestroyed()) {
       contents.downloadURL(target)
       return
     }
@@ -1320,7 +1464,10 @@ export class PortalService {
   }
 
   listMaterialLocalFiles(): MaterialLocalFile[] {
-    return resolveVerifiedMaterialLocalFiles(this.store, this.resolveDownloadDirectory())
+    return resolveVerifiedMaterialLocalFiles(
+      this.store,
+      resolveDownloadDirectory(this.store, { create: false })
+    )
   }
 
   async openMaterialLocalFile(materialId: string): Promise<void> {
@@ -1463,6 +1610,13 @@ export class PortalService {
     if (window && !window.isDestroyed()) {
       window.webContents.send(IPC.portalDownloadEvent, item)
     }
+    for (const listener of this.downloadListeners) {
+      try {
+        listener(item)
+      } catch {
+        // A subscriber cannot interrupt download processing or other listeners.
+      }
+    }
   }
 
   private emitMaterialLocalFiles(): void {
@@ -1548,10 +1702,7 @@ export class PortalService {
     if (this.sessionConfigured) return
     this.sessionConfigured = true
     const portalSession = session.fromPartition(PORTAL_PARTITION)
-    portalSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
-      callback(false)
-    })
-    portalSession.setPermissionCheckHandler(() => false)
+    denyPortalPermissions(portalSession)
     // Electron 的 webRequest.onCompleted / onErrorOccurred 只允许一个监听器：
     // 作业保存、云端草稿与附件上传必须共用同一个派发器，否则后注册的监听器
     // 会静默覆盖前一个，导致提交检测或上传结果全部失效。
@@ -1645,6 +1796,7 @@ export class PortalService {
 
   private attachSecurityHandlers(view: WebContentsView): void {
     const contents = view.webContents
+    const platform = this.viewPlatform
     const upgradeHttpNavigation = (url: string): boolean => {
       const upgraded = upgradePortalHttpUrl(url)
       if (!upgraded) return false
@@ -1662,40 +1814,46 @@ export class PortalService {
       return true
     }
 
-    contents.on('will-navigate', (event, url) => {
-      if (upgradeHttpNavigation(url)) {
+    if (platform === 'unipus') {
+      this.unipusPortal.guardNavigation(contents, 'view', () => {
+        this.updateState({ state: 'blocked', error: '已拦截非 U校园官方域名的跳转。' })
+      })
+    } else {
+      contents.on('will-navigate', (event, url) => {
+        if (upgradeHttpNavigation(url)) {
+          event.preventDefault()
+          return
+        }
+        if (blockNavigation(url)) event.preventDefault()
+      })
+      contents.on('will-redirect', (event, url) => {
+        if (upgradeHttpNavigation(url)) {
+          event.preventDefault()
+          return
+        }
+        if (blockNavigation(url)) event.preventDefault()
+      })
+      contents.on('will-attach-webview', (event) => {
         event.preventDefault()
-        return
-      }
-      if (blockNavigation(url)) event.preventDefault()
-    })
-    contents.on('will-redirect', (event, url) => {
-      if (upgradeHttpNavigation(url)) {
-        event.preventDefault()
-        return
-      }
-      if (blockNavigation(url)) event.preventDefault()
-    })
-    contents.on('will-attach-webview', (event) => {
-      event.preventDefault()
-    })
-    contents.setWindowOpenHandler(({ url }) => {
-      const upgraded = upgradePortalHttpUrl(url)
-      if (upgraded) {
-        this.appendNavigation('open', upgraded, true, '学习通入口要求使用 HTTPS，已自动升级')
-        void contents.loadURL(upgraded)
-      } else if (this.isNavigationAllowed(url)) {
-        this.appendNavigation('open', url, true, null)
-        void contents.loadURL(url)
-      } else {
-        this.appendNavigation('blocked', url, false, '弹窗目标域名未授权')
-        this.updateState({
-          state: 'blocked',
-          error: '已拦截未授权弹窗；可使用系统浏览器打开官方入口'
-        })
-      }
-      return { action: 'deny' }
-    })
+      })
+      contents.setWindowOpenHandler(({ url }) => {
+        const upgraded = upgradePortalHttpUrl(url)
+        if (upgraded) {
+          this.appendNavigation('open', upgraded, true, '学习通入口要求使用 HTTPS，已自动升级')
+          void contents.loadURL(upgraded)
+        } else if (this.isNavigationAllowed(url)) {
+          this.appendNavigation('open', url, true, null)
+          void contents.loadURL(url)
+        } else {
+          this.appendNavigation('blocked', url, false, '弹窗目标域名未授权')
+          this.updateState({
+            state: 'blocked',
+            error: '已拦截未授权弹窗；可使用系统浏览器打开官方入口'
+          })
+        }
+        return { action: 'deny' }
+      })
+    }
     contents.on('did-start-loading', () => {
       this.updateState({ state: 'loading', error: null })
     })
@@ -1709,23 +1867,23 @@ export class PortalService {
         this.currentUrl = validatedUrl
         this.updateState({
           state: 'error',
-          url: safeDisplayUrl(validatedUrl),
-          displayUrl: safeDisplayUrl(validatedUrl),
+          url: this.portalDisplayUrl(validatedUrl),
+          displayUrl: this.portalDisplayUrl(validatedUrl),
           error: `页面加载失败（${errorDescription || errorCode}），可尝试系统浏览器`
         })
       }
     )
     contents.on('did-navigate', (_event, url) => {
       this.applyNavigatedUrl(url, 'navigate')
-      this.maybeEmitSubmitDetected(url)
+      if (platform === 'chaoxing') this.maybeEmitSubmitDetected(url)
     })
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (!isMainFrame) return
       this.applyNavigatedUrl(url, 'navigate')
-      this.maybeEmitSubmitDetected(url)
+      if (platform === 'chaoxing') this.maybeEmitSubmitDetected(url)
     })
     contents.on('page-title-updated', (_event, title) => {
-      this.updateState({ title })
+      this.updateState({ title: platform === 'unipus' ? redactDiagnosticText(title) : title })
     })
     contents.on('render-process-gone', (_event, details) => {
       this.updateState({
@@ -1736,12 +1894,17 @@ export class PortalService {
     contents.on('destroyed', () => {
       if (this.view?.webContents === contents) {
         this.view = null
+        this.viewPlatform = 'chaoxing'
       }
     })
   }
 
   private isNavigationAllowed(url: string): boolean {
-    return isPortalNavigationAllowed(url, this.store.getSettings().trustedSsoDomains)
+    return isPortalNavigationAllowed(
+      url,
+      this.store.getSettings().trustedSsoDomains,
+      this.viewPlatform
+    )
   }
 
   private maybeEmitSubmitDetected(url: string, isSubmitPost = false): void {
@@ -1793,6 +1956,20 @@ export class PortalService {
       })
       return
     }
+    if (this.viewPlatform === 'unipus') {
+      if (!isMainFrame) return
+      const login = isUnipusAuthInterruptionUrl(url)
+      this.appendNavigation(action, url, true, null)
+      this.currentUrl = url
+      this.updateState({
+        url: this.portalDisplayUrl(url),
+        displayUrl: this.portalDisplayUrl(url),
+        loggedIn: login ? false : null,
+        loginState: login ? 'logged_out' : 'unknown',
+        error: login ? '请在 U校园官方页面登录。' : null
+      })
+      return
+    }
     const resolution = resolvePortalNavigation(this.state.loginState, url, isMainFrame)
     if (!resolution) return
     this.appendNavigation(action, resolution.url, true, null)
@@ -1822,7 +1999,7 @@ export class PortalService {
     allowed: boolean,
     reason: string | null
   ): void {
-    const displayUrl = safeDisplayUrl(url)
+    const displayUrl = this.portalDisplayUrl(url)
     const event: PortalNavigationEvent = {
       id: randomUUID(),
       at: new Date().toISOString(),
@@ -1836,6 +2013,11 @@ export class PortalService {
       ...this.state,
       navigationLog: [event, ...this.state.navigationLog].slice(0, 30)
     }
+  }
+
+  private portalDisplayUrl(url: string): string {
+    const value = safeDisplayUrl(url)
+    return this.viewPlatform === 'unipus' ? redactDiagnosticText(value) : value
   }
 
   private updateState(patch: Partial<PortalState>): void {
@@ -1856,10 +2038,12 @@ export class PortalService {
   }
 
   private destroyView(): void {
+    this.unipusPortal.stopObservingCourseContent()
     if (!this.view) return
     const window = this.getWindow()
     const view = this.view
     this.view = null
+    this.viewPlatform = 'chaoxing'
     try {
       if (window && !window.isDestroyed()) {
         window.contentView.removeChildView(view)

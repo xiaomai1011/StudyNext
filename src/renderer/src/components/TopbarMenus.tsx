@@ -9,6 +9,7 @@ import {
   Moon,
   Plus,
   RotateCcw,
+  Settings as SettingsIcon,
   Sun,
   ZoomIn
 } from 'lucide-react'
@@ -127,6 +128,15 @@ export function TopbarZoomMenu({
   )
 }
 
+export interface TopbarSecondaryAccount {
+  label: string
+  status: 'connected' | 'expired'
+  detail: string | null
+  onOpenPortal: () => void
+  onRelogin: () => void
+  onOpenSettings: () => void
+}
+
 export interface TopbarAccountMenuProps {
   open: boolean
   menuRef: React.MutableRefObject<HTMLDivElement | null>
@@ -145,6 +155,8 @@ export interface TopbarAccountMenuProps {
   onOpenQuickStart?: (() => void) | undefined
   onToggleTheme: () => void
   onOpenExternalHome: () => void
+  /** 已接入的第三方平台（仅在已接入时传入），渲染在账号菜单底部。 */
+  secondary?: TopbarSecondaryAccount | undefined
 }
 
 export function TopbarAccountMenu({
@@ -164,7 +176,8 @@ export function TopbarAccountMenu({
   onOpenDownloads,
   onOpenQuickStart,
   onToggleTheme,
-  onOpenExternalHome
+  onOpenExternalHome,
+  secondary
 }: TopbarAccountMenuProps): JSX.Element {
   return (
     <div className="studio-account-wrap" ref={menuRef}>
@@ -232,6 +245,56 @@ export function TopbarAccountMenu({
               <span>在浏览器打开学习通</span>
             </button>
           </div>
+
+          {secondary ? (
+            <div className="studio-popover-secondary">
+              <div className="studio-popover-divider" />
+              <div className="studio-popover-secondary-head">
+                <span className="studio-popover-secondary-name">{secondary.label}</span>
+                <span
+                  className={
+                    secondary.status === 'connected'
+                      ? 'studio-popover-status ok'
+                      : 'studio-popover-status warn'
+                  }
+                >
+                  {secondary.status === 'connected' ? '已连接' : '已过期'}
+                </span>
+              </div>
+              {secondary.detail ? (
+                <div className="studio-popover-secondary-detail">{secondary.detail}</div>
+              ) : null}
+              <div className="studio-popover-secondary-actions">
+                {secondary.status === 'connected' ? (
+                  <button
+                    type="button"
+                    className="studio-popover-item"
+                    onClick={secondary.onOpenPortal}
+                  >
+                    <ExternalLink size={13} />
+                    <span>打开 U校园</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="studio-popover-item"
+                    onClick={secondary.onRelogin}
+                  >
+                    <LogIn size={13} />
+                    <span>重新登录</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="studio-popover-item"
+                  onClick={secondary.onOpenSettings}
+                >
+                  <SettingsIcon size={13} />
+                  <span>平台设置</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

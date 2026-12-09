@@ -9,11 +9,15 @@ playwright-report/
 test-results/
 *.log
 *.tsbuildinfo
+__pycache__/
+*.pyc
 .DS_Store
 .env
 .env.*
 *.db
 *.db-shm
 *.db-wal
+agent-bridge.json
+agent-bridge.json.tmp-*
 .tmp-*
 /screenshots/

@@ -1,5 +1,6 @@
 import { useId, type JSX } from 'react'
 import { AlertTriangle, BarChart3, ExternalLink, Megaphone, RefreshCw } from 'lucide-react'
+import type { PlatformId } from '@shared/types'
 
 /** 与主进程 `CourseScoreWeight` 结构一致（避免渲染进程依赖主进程模块）。 */
 export interface ScorePanelWeight {
@@ -72,6 +73,7 @@ export interface CourseScorePanelProps {
   onRefresh?: () => void
   onOpenOfficial?: () => void
   className?: string
+  platform?: PlatformId
 }
 
 const STAMP_FORMAT = new Intl.DateTimeFormat('zh-CN', {
@@ -215,9 +217,17 @@ export function CourseScorePanel({
   loading = false,
   onRefresh,
   onOpenOfficial,
-  className
+  className,
+  platform = 'chaoxing'
 }: CourseScorePanelProps): JSX.Element {
   const headingId = useId()
+  const platformName = platform === 'unipus' ? 'U校园' : '学习通'
+  const sourceNote =
+    platform === 'unipus' ? '来自 U校园 综合成绩（只读接口）' : '来自学习通课程分析（Cookie 只读）'
+  const emptyNote =
+    platform === 'unipus'
+      ? '成绩与权重来自 U校园 综合成绩接口，需登录 U校园 后按课拉取，部分课程可能未对学生开放权重配置。'
+      : '成绩与平时分权重来自学习通课程分析页，需登录学习通后按课拉取，部分课程可能未对学生开放权重配置。'
   const warnings = overview?.warnings ?? []
   const weights = overview?.weights ?? []
   const noticeItems = notices ?? []
@@ -256,7 +266,7 @@ export function CourseScorePanel({
             成绩与平时分
           </h3>
           <p className="score-panel-sub">
-            {courseName || '当前课程'} · 来自学习通课程分析（Cookie 只读）
+            {courseName || '当前课程'} · {sourceNote}
           </p>
         </div>
         <div className="score-panel-actions">
@@ -301,9 +311,7 @@ export function CourseScorePanel({
           <p className="score-empty-title">
             {overview ? '本次未读取到成绩与权重' : '尚未同步成绩构成'}
           </p>
-          <p className="score-empty-body">
-            成绩与平时分权重来自学习通课程分析页，需登录学习通后按课拉取，部分课程可能未对学生开放权重配置。
-          </p>
+          <p className="score-empty-body">{emptyNote}</p>
           {onRefresh ? <div className="score-empty-actions">{refreshButton}</div> : null}
         </div>
       ) : null}
@@ -352,7 +360,7 @@ export function CourseScorePanel({
             <div className="score-study-block">
               <div className="score-section-head">
                 <h4>学习数据统计</h4>
-                <span className="score-muted">来自学习通 PC 学习数据（只读）</span>
+                <span className="score-muted">来自{platformName} PC 学习数据（只读）</span>
               </div>
               <div className="score-study-grid">
                 {studyCells.map((cell) => (

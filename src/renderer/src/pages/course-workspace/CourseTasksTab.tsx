@@ -24,6 +24,7 @@ import { useMinuteClock } from '../../hooks/useMinuteClock'
 import { ddlBurnDown } from '../../lib/format'
 import { Badge, Button, DdlBurnLine, EmptyState, TaskCheckMark } from '../../ui/primitives'
 import { platformStatusTone } from '../../ui/status'
+import { SourcePill } from '../../components/SourceBadges'
 import type { CourseTasksTabProps } from './types'
 
 export function CourseTasksTab({
@@ -194,7 +195,10 @@ export function CourseTasksTab({
                   </span>
                 )}
                 <button type="button" className="studio-work-main" onClick={() => onOpenTask(task)}>
-                  <span className="studio-work-title">{task.title}</span>
+                  <span className="studio-work-title">
+                    {task.title}
+                    <SourcePill source={task.source} />
+                  </span>
                   <span className="studio-work-sub">
                     {TASK_KIND_LABEL[task.kind]}
                     {task.attachments.length > 0 ? ` · ${task.attachments.length} 个附件` : ''}

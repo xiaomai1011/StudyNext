@@ -1,9 +1,16 @@
-import { useMemo, type CSSProperties, type JSX } from 'react'
+import { useMemo, useState, type CSSProperties, type JSX } from 'react'
 import { Download, History, Search, Star, X } from 'lucide-react'
 import { getCourseClassLabel } from '@shared/course-identity'
 import { resolveGlobalLastStudiedCourse } from '@shared/course-workflow'
 import { listSemesterOptions } from '@shared/semesters'
 import { getCourseProgress } from '@shared/study-progress'
+import { SourceFilterPills, SourcePill } from '../../components/SourceBadges'
+import {
+  DEFAULT_SOURCE_FILTER,
+  filterBySource,
+  shouldShowSourceFilter,
+  type SourceFilter
+} from '../../lib/platform-filter'
 import type { CourseRailProps, CourseRailStats } from './types'
 
 export function CourseRail({
@@ -31,6 +38,7 @@ export function CourseRail({
   activeDownloads,
   failedDownloads
 }: CourseRailProps): JSX.Element {
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>(DEFAULT_SOURCE_FILTER)
   const semesterOptions = useMemo(() => listSemesterOptions(courses), [courses])
 
   const lastStudiedCourse = useMemo(
@@ -38,10 +46,17 @@ export function CourseRail({
     [chapters, courses, resumeMap]
   )
 
+  const showSourceFilter = useMemo(() => shouldShowSourceFilter(filteredCourses), [filteredCourses])
+  const visibleCourses = useMemo(
+    () => filterBySource(filteredCourses, sourceFilter),
+    [filteredCourses, sourceFilter]
+  )
+
   const courseStatsMap = useMemo(() => {
     const map = new Map<string, CourseRailStats>()
     for (const course of courses) {
-      const prog = getCourseProgress(course.id, chapters, points)
+      // 传入完整 course：U校园 课程在没有任务点明细时使用教材汇总进度。
+      const prog = getCourseProgress(course, chapters, points)
       const pendingTasks = tasks.filter(
         (task) =>
           task.courseId === course.id &&
@@ -51,8 +66,9 @@ export function CourseRail({
       const materialCount = materials.filter((item) => item.courseId === course.id).length
       map.set(course.id, {
         progress: prog.percent,
+        progressDone: prog.done,
+        progressTotal: prog.total,
         pendingTasks,
-        chapterCount: prog.chapterCount,
         materialCount
       })
     }
@@ -97,7 +113,7 @@ export function CourseRail({
               ))}
             </select>
           ) : (
-            <span className="course-rail-count">{filteredCourses.length} 门课程</span>
+            <span className="course-rail-count">{visibleCourses.length} 门课程</span>
           )}
           <button
             type="button"
@@ -118,6 +134,13 @@ export function CourseRail({
             待处理
           </button>
         </div>
+        {showSourceFilter ? (
+          <SourceFilterPills
+            className="course-rail-source-filter"
+            value={sourceFilter}
+            onChange={setSourceFilter}
+          />
+        ) : null}
         {lastStudiedCourse && lastStudiedCourse.course.id !== activeCourseId ? (
           <button
             type="button"
@@ -136,10 +159,10 @@ export function CourseRail({
       </div>
 
       <div className="course-rail-list">
-        {filteredCourses.length === 0 ? (
+        {visibleCourses.length === 0 ? (
           <div className="course-rail-empty">没有匹配的课程</div>
         ) : (
-          filteredCourses.map((course) => {
+          visibleCourses.map((course) => {
             const stats = courseStatsMap.get(course.id)
             const isSelected = activeCourseId === course.id
             const isLastStudied = lastStudiedCourse?.course.id === course.id
@@ -156,6 +179,7 @@ export function CourseRail({
                 <span className="course-rail-info">
                   <span className="course-rail-name">
                     {course.name}
+                    <SourcePill source={course.source} />
                     {course.favorite ? (
                       <Star size={10} className="course-rail-star" fill="currentColor" />
                     ) : null}
@@ -164,14 +188,18 @@ export function CourseRail({
                     {course.className
                       ? getCourseClassLabel(course)
                       : course.teacher || '未标注教师'}
-                    {stats && stats.chapterCount > 0 && stats.progress !== null
-                      ? ` · ${stats.progress}%`
+                    {stats && stats.progress !== null
+                      ? ` · ${stats.progress}%${
+                          stats.progressTotal > 0
+                            ? ` · ${stats.progressDone}/${stats.progressTotal}`
+                            : ''
+                        }`
                       : ''}
                     {isLastStudied ? (
                       <span className="course-rail-recent-tag"> · 上次学习</span>
                     ) : null}
                   </span>
-                  {stats && stats.chapterCount > 0 && stats.progress !== null ? (
+                  {stats && stats.progress !== null ? (
                     <span className="course-rail-progress" aria-hidden="true">
                       <span
                         className="course-rail-progress-fill"

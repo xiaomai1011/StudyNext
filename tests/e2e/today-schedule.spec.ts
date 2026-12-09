@@ -566,19 +566,22 @@ function localDateKey(date: Date): string {
   return `${y}-${m}-${d}`
 }
 
-function todayAtLocal(hour: number, minute: number, dayOffset = 0): string {
-  const d = new Date()
-  d.setDate(d.getDate() + dayOffset)
+// The dashboard test needs today's afternoon deadlines and evening exams to be upcoming.
+const scheduleFixtureNow = new Date()
+scheduleFixtureNow.setHours(8, 0, 0, 0)
+
+function todayAtLocal(hour: number, minute: number): string {
+  const d = new Date(scheduleFixtureNow)
   d.setHours(hour, minute, 0, 0)
   return d.toISOString()
 }
 
 function offsetHours(hours: number): string {
-  return new Date(Date.now() + hours * 3_600_000).toISOString()
+  return new Date(scheduleFixtureNow.getTime() + hours * 3_600_000).toISOString()
 }
 
 function mondayWeeksAgo(weeksAgo: number): string {
-  const d = new Date()
+  const d = new Date(scheduleFixtureNow)
   const wd = d.getDay() === 0 ? 7 : d.getDay()
   d.setDate(d.getDate() - (wd - 1) - weeksAgo * 7)
   return localDateKey(d)
@@ -587,8 +590,8 @@ function mondayWeeksAgo(weeksAgo: number): string {
 function seedTodaySchedule(dbPath: string, courses: Array<{ id: string; name: string }>): void {
   const db = new DatabaseSync(dbPath)
   try {
-    const nowIso = new Date().toISOString()
-    const todayWd = new Date().getDay() === 0 ? 7 : new Date().getDay()
+    const nowIso = scheduleFixtureNow.toISOString()
+    const todayWd = scheduleFixtureNow.getDay() || 7
     const curStart = mondayWeeksAgo(5) // currently week 6
     const futureStart = mondayWeeksAgo(-12) // pre-enrolled future semester starting 12 weeks ahead
 
@@ -809,6 +812,10 @@ test.describe('今日页与多视图日程', () => {
     const session = await launchElectron(dataDir)
     app = session.app
     page = session.page
+    await installControllableClock(page, scheduleFixtureNow.toISOString())
+    await page.reload()
+    await page.waitForLoadState('domcontentloaded')
+    await expect(page.locator('.loading-screen')).toHaveCount(0, { timeout: 20_000 })
   })
 
   test.afterAll(async () => {
@@ -876,7 +883,7 @@ test.describe('今日页与多视图日程', () => {
   })
 
   test('时间轴在 1440px 与 1024px 下保持 8 列严格对齐，晚间截止芯片落在对应日期列内且页面无横向溢出', async () => {
-    const todayKey = localDateKey(new Date())
+    const todayKey = localDateKey(scheduleFixtureNow)
 
     for (const width of [1440, 1024]) {
       await page.setViewportSize({ width, height: 900 })
@@ -948,7 +955,7 @@ test.describe('今日页与多视图日程', () => {
 
   test('月视图隐藏计数准确计入未展示考试，且日/周/月/时间轴切换保持所选日期与教学周一致', async () => {
     await page.setViewportSize({ width: 1280, height: 900 })
-    const today = new Date()
+    const today = scheduleFixtureNow
     const todayKey = localDateKey(today)
 
     // 月视图：今日有 2 场考试 + 2 项任务 = 4 项事件 -> 渲染 1 场考试 + 2 项任务，准确提示“还有 1 项”

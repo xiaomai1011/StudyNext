@@ -240,7 +240,8 @@ describe('学习通页面解析', () => {
       teacherFeedback: 'unread',
       submittedAt: 'unread',
       deadline: 'unread',
-      attachments: 'present'
+      attachments: 'present',
+      promptSummary: 'unread'
     })
     expect(detail.attachments).toEqual([{ name: '练习.docx', size: '3MB', objectId: 'new-file' }])
   })
@@ -406,7 +407,8 @@ describe('学习通页面解析', () => {
       teacherFeedback: 'unread',
       submittedAt: 'unread',
       deadline: 'unread',
-      attachments: 'unread'
+      attachments: 'unread',
+      promptSummary: 'unread'
     })
   })
 

@@ -1,0 +1,102 @@
+import type { JSX } from 'react'
+import { AlertTriangle, LogIn, X } from 'lucide-react'
+import type { DataSource } from '@shared/types'
+import { SOURCE_FILTER_OPTIONS, isUnipusSource, type SourceFilter } from '../lib/platform-filter'
+
+/** 第三方平台来源标签：仅在 U校园 数据上渲染，样式走 `--ds-*` token（明暗一致）。 */
+export function SourcePill({
+  source,
+  className
+}: {
+  source: DataSource | null | undefined
+  className?: string | undefined
+}): JSX.Element | null {
+  if (!isUnipusSource(source)) return null
+  return (
+    <span
+      className={className ? `source-pill unipus ${className}` : 'source-pill unipus'}
+      title="来自 U校园 AI 版"
+    >
+      U校园
+    </span>
+  )
+}
+
+export interface SourceFilterPillsProps {
+  value: SourceFilter
+  onChange: (next: SourceFilter) => void
+  className?: string | undefined
+}
+
+/** 行内来源筛选（全部 / 学习通 / U校园）。仅在两类数据同时存在时由调用方渲染。 */
+export function SourceFilterPills({
+  value,
+  onChange,
+  className
+}: SourceFilterPillsProps): JSX.Element {
+  return (
+    <div
+      className={className ? `source-filter ${className}` : 'source-filter'}
+      role="group"
+      aria-label="按来源筛选"
+    >
+      {SOURCE_FILTER_OPTIONS.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          className={value === option.value ? 'source-filter-item active' : 'source-filter-item'}
+          aria-pressed={value === option.value}
+          onClick={() => onChange(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export interface UnipusExpiredBannerProps {
+  readOnly?: boolean | undefined
+  onRelogin: () => void
+  /** 传入后渲染一个低调的「×」：本次会话内不再重复提醒。 */
+  onDismiss?: (() => void) | undefined
+}
+
+/** U校园 会话过期提示：非阻塞琥珀色条，缓存数据仍可浏览。 */
+export function UnipusExpiredBanner({
+  readOnly = false,
+  onRelogin,
+  onDismiss
+}: UnipusExpiredBannerProps): JSX.Element {
+  return (
+    <div className="unipus-expired-banner" role="status" aria-live="polite">
+      <div className="unipus-expired-banner-main">
+        <AlertTriangle size={14} aria-hidden="true" />
+        <strong>U校园 登录已过期</strong>
+        <span>缓存数据仍可查看</span>
+      </div>
+      <div className="unipus-expired-banner-actions">
+        <button
+          type="button"
+          className="studio-strip-cta"
+          onClick={onRelogin}
+          disabled={readOnly}
+          title={readOnly ? '只读历史工作区无法重新登录' : undefined}
+        >
+          <LogIn size={12} /> 重新登录 U校园
+        </button>
+        {onDismiss ? (
+          <button
+            type="button"
+            className="unipus-expired-banner-dismiss"
+            onClick={onDismiss}
+            aria-label="暂时忽略"
+            title="暂时忽略（本次会话不再提醒）"
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}

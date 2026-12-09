@@ -1347,7 +1347,8 @@ describe('学习通同步纯 HTTP 快路径', () => {
         teacherFeedback: 'unread',
         submittedAt: 'unread',
         deadline: 'unread',
-        attachments: 'unread'
+        attachments: 'unread',
+        promptSummary: 'unread'
       })
       const detailedTask = result.tasks.find((task) => task.title === '需要详情')
       expect(detailedTask?.detailRead).toBe(true)

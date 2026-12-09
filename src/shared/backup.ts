@@ -56,7 +56,8 @@ export type PortableBackupSettings = Pick<
   | 'autoRefreshMinutes'
   | 'uiZoom'
   | 'scheduleAdjustments'
->
+> &
+  Partial<Pick<AppSettings, 'unipusAutoSyncEnabled'>>
 
 export interface PersonalBackupPayload {
   format: typeof PERSONAL_BACKUP_FORMAT
@@ -65,6 +66,7 @@ export interface PersonalBackupPayload {
   notes: PersonalBackupNote[]
   manualTasks: PersonalBackupManualTask[]
   archivedPlatformTaskExternalIds: string[]
+  archivedUnipusTaskExternalIds?: string[]
   settings: PortableBackupSettings
 }
 
@@ -169,6 +171,7 @@ const portableSettingsSchema = z
     catchUpMissedReminders: z.boolean(),
     autoCheckUpdates: z.boolean().optional().default(DEFAULT_SETTINGS.autoCheckUpdates),
     autoRefreshMinutes: z.number().int().min(0).max(180),
+    unipusAutoSyncEnabled: z.boolean().optional(),
     uiZoom: z.number().min(UI_ZOOM_MIN).max(UI_ZOOM_MAX),
     scheduleAdjustments: z.array(scheduleAdjustmentBackupSchema).max(200).optional()
   })
@@ -182,6 +185,7 @@ export const personalBackupSchema = z
     notes: z.array(personalBackupNoteSchema).max(2000),
     manualTasks: z.array(personalBackupManualTaskSchema).max(2000),
     archivedPlatformTaskExternalIds: z.array(z.string().trim().min(1).max(200)).max(2000),
+    archivedUnipusTaskExternalIds: z.array(z.string().trim().min(1).max(200)).max(2000).optional(),
     settings: portableSettingsSchema
   })
   .strict()
@@ -214,6 +218,9 @@ export function parsePersonalBackupJson(rawText: string): PersonalBackupPayload 
       archivedAt: t.archivedAt ?? null
     })),
     archivedPlatformTaskExternalIds: data.archivedPlatformTaskExternalIds,
+    ...(data.archivedUnipusTaskExternalIds
+      ? { archivedUnipusTaskExternalIds: data.archivedUnipusTaskExternalIds }
+      : {}),
     settings: {
       theme: data.settings.theme,
       closeToTray: data.settings.closeToTray,
@@ -223,6 +230,9 @@ export function parsePersonalBackupJson(rawText: string): PersonalBackupPayload 
       catchUpMissedReminders: data.settings.catchUpMissedReminders,
       autoCheckUpdates: data.settings.autoCheckUpdates,
       autoRefreshMinutes: data.settings.autoRefreshMinutes,
+      ...(data.settings.unipusAutoSyncEnabled !== undefined
+        ? { unipusAutoSyncEnabled: data.settings.unipusAutoSyncEnabled }
+        : {}),
       uiZoom: data.settings.uiZoom,
       ...(data.settings.scheduleAdjustments !== undefined
         ? { scheduleAdjustments: data.settings.scheduleAdjustments }

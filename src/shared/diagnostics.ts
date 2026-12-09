@@ -6,7 +6,7 @@
  * 均映射为固定枚举错误码和聚合计数，避免自由文本正则漏网。
  */
 
-import type { ChaoxingAuthState, ChaoxingTransport, ThemeMode } from './types'
+import type { ChaoxingAuthState, ChaoxingTransport, ThemeMode, UnipusSessionStatus } from './types'
 
 export type DiagnosticWorkspaceMode = 'account' | 'local' | 'readonly'
 
@@ -141,12 +141,21 @@ export interface DiagnosticSettingsSection {
   scheduleAdjustmentCount: number
 }
 
+interface DiagnosticUnipusSection {
+  authState: UnipusSessionStatus['authState']
+  lastOutcome: DiagnosticOutcomeCode | null
+  lastCompleteSyncAt: string | null
+  failedSections: number
+  autoSyncEnabled: boolean
+}
+
 export interface DiagnosticBundle {
   schemaVersion: 1
   generatedAt: string
   app: DiagnosticAppSection
   counts: DiagnosticCountsSection
   sync: DiagnosticSyncSection
+  unipus?: DiagnosticUnipusSection
   activitiesHealth: DiagnosticActivitiesHealthSection | null
   downloads: DiagnosticDownloadsSection
   reminders: DiagnosticRemindersSection
@@ -158,6 +167,10 @@ export interface DiagnosticBundleInput {
   app: DiagnosticAppSection
   counts: DiagnosticCountsSection
   sync: DiagnosticSyncInput
+  unipus?: Pick<
+    UnipusSessionStatus,
+    'authState' | 'lastOutcome' | 'lastCompleteSyncAt' | 'failedSections'
+  > & { autoSyncEnabled: boolean }
   activitiesHealth: DiagnosticActivitiesHealthInput | null
   downloads: DiagnosticDownloadsSection
   reminders: DiagnosticRemindersInput
@@ -172,6 +185,13 @@ const URL_QUERY_RE = /\b([a-z][a-z0-9+.-]*:\/\/[^\s?#"'<>]+)[?#][^\s"'<>]*/gi
 
 /** Cookie / Authorization 头通常是整行敏感，直接吞掉剩余行内容。 */
 const HEADER_SECRET_RE = /(?<![A-Za-z0-9])(cookie|set-cookie|authorization)(\s*[:=]\s*)([^\r\n]*)/gi
+const JWT_RE = /\beyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){1,2}/g
+const UNIPUS_PORTAL_STATE_RE = /\bPORTAL_STATE_PERSISTENT\b[^\r\n]*(?:\r?\n[\t ]+[^\r\n]*)*/gi
+const UNIPUS_CREDENTIAL_RE =
+  /(?<![\w-])((?:u-openid|x-annotator-auth-token|ssoId|openId|__token|jwt|rt|refresh_jwt|refresh[_-]?token)["']?[\t ]*[:=][\t ]*)(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|(?:Bearer|Basic|Digest|Token)[\t ]+[^\s,;&"'<>]+|[^\s,;&"'<>]+)/gi
+
+const ACCOUNT_CREDENTIAL_RE =
+  /((?:临时账号|登录账号|临时密码|初始密码|登录密码|密码|手机号)\s*[:：=]\s*)[^\s，。；,;]+/g
 
 /**
  * 敏感键值：学习通 Cookie 使用 `_uid` / `fid` / `pEnc` / `workEnc` / `stuEnc` / `openc` /
@@ -179,6 +199,24 @@ const HEADER_SECRET_RE = /(?<![A-Za-z0-9])(cookie|set-cookie|authorization)(\s*[
  */
 const SENSITIVE_KEY_RE =
   /(?<![A-Za-z0-9])(workenc|stuenc|penc|openc|access_token|refresh_token|set-cookie|cookie|authorization|sessionid|jsessionid|displayname|studentid|avatarurl|username|userid|password|passwd|token|session|school|avatar|realname|nickname|puid|mobile|phone|email|pwd|enc|cpi|uid|fid|auth)(["']?\s*[:=]\s*["']?)((?:Bearer|Basic|Digest|Token)\s+[^\s,;&"']+|[^\s,;&"']+)/gi
+const PORTAL_CREDENTIAL_KEY_RE =
+  /(?<![\w-])(authorization|set-cookie|cookie|access_token|refresh_token|jwtExpire|rtExpire|u-school|schId|schName|schoolId|schoolName|password|passwd|pwd|ticket)(["']?[\t ]*[:=][\t ]*)(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|(?:Bearer|Basic|Digest|Token)[\t ]+[^\s,;&"']+|[^\s,;&"'<>]+)/gi
+
+export function redactUnipusCredentialText(text: string): string {
+  return text
+    .replace(UNIPUS_PORTAL_STATE_RE, '[REDACTED]')
+    .replace(UNIPUS_CREDENTIAL_RE, '$1[REDACTED]')
+    .replace(JWT_RE, '[REDACTED]')
+}
+
+/** Scrub credentials in otherwise portable text while retaining ordinary URLs and paths. */
+export function redactCredentialText(raw: string): string {
+  return redactUnipusCredentialText(raw)
+    .replace(URL_CREDENTIALS_RE, '$1[REDACTED]@')
+    .replace(HEADER_SECRET_RE, '$1$2[REDACTED]')
+    .replace(PORTAL_CREDENTIAL_KEY_RE, '$1$2[REDACTED]')
+    .replace(ACCOUNT_CREDENTIAL_RE, '$1[REDACTED]')
+}
 
 const WINDOWS_HOME_RE = /(?<![A-Za-z0-9])[A-Za-z]:[\\/]Users[\\/][^\\/\s"'<>]+/g
 const MAC_HOME_RE = /(?<![A-Za-z0-9._-])\/Users\/[^/\s"'<>]+/g
@@ -205,13 +243,7 @@ const KNOWN_PLATFORMS = new Set([
 export function redactDiagnosticText(raw: string | null | undefined): string {
   if (typeof raw !== 'string' || raw.length === 0) return ''
 
-  let text = raw
-  text = text.replace(URL_CREDENTIALS_RE, '$1[REDACTED]@')
-  text = text.replace(URL_QUERY_RE, '$1?[REDACTED]')
-  text = text.replace(
-    HEADER_SECRET_RE,
-    (_match: string, key: string, separator: string) => `${key}${separator}[REDACTED]`
-  )
+  let text = redactCredentialText(raw.replace(URL_QUERY_RE, '$1?[REDACTED]'))
   text = text.replace(
     SENSITIVE_KEY_RE,
     (_match: string, key: string, separator: string) => `${key}${separator}[REDACTED]`
@@ -426,6 +458,17 @@ export function buildRedactedDiagnostics(input: DiagnosticBundleInput): Diagnost
       lastErrorCode: classifyDiagnosticCode(input.sync.lastError),
       hasOutcomeDetail: Boolean(input.sync.lastOutcomeDetail?.trim())
     },
+    ...(input.unipus
+      ? {
+          unipus: {
+            authState: normalizeAuthState(input.unipus.authState),
+            lastOutcome: normalizeOutcome(input.unipus.lastOutcome),
+            lastCompleteSyncAt: normalizeTimestamp(input.unipus.lastCompleteSyncAt),
+            failedSections: toCount(input.unipus.failedSections),
+            autoSyncEnabled: input.unipus.autoSyncEnabled === true
+          }
+        }
+      : {}),
     activitiesHealth: buildActivitiesHealth(input.activitiesHealth),
     downloads: {
       total: toCount(input.downloads.total),

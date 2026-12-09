@@ -95,6 +95,7 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 - 本地完成状态不被平台返回值覆盖；数据来源严格区分 `manual / import / chaoxing / demo`。
 - 同步状态五态：`not_configured / syncing / success / partial / failure`；`partial` 表示部分课程或部分作业详情失败，已成功部分照常落库。
 - `lastCompleteSyncAt` 只在完整成功时更新。
+- 作业详情按题干节点或元数据后的编号文本提取 `promptSummary`，跳过已标记的答案区和输入控件。后台探测可补充题干，摘要最长 2,000 字符，未读到题干时保留缓存。成绩概览的成功和部分可用结果按课程写入本地 SQLite。
 
 ## 4. 认证状态机
 
@@ -128,7 +129,7 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 | 课堂活动（只读）   | `activities/` 只读拉取签到/测验/问卷/选人/讨论；支持按课程忽略、`Ctrl+K` 定位与扫描不完整警告                                                                                                                                                                              | Web Session 只读               | 2026-11-27 实测 14/14 课拉取 197 条活动通过；严格禁止提交签到                      |
 | 课程成绩权重与学情 | 优先 PC `stat2-ans.chaoxing.com`（`study-data/index` 取 `pEnc` → `/stat2/study-data/{score,job,work,sign}`），回退移动端只读接口；保留 `showScore:false` 隐藏决定与 0 任务点诚实语义                                                                                       | Web Session 只读               | 2026-11-27 实测 3 门真实课程全部拿到 100% 权重、总评、出勤率、作业均分与任务点排名 |
 | 作业编辑与提交     | 隔离官方作业页；UEditor 编辑、WebUploader 上传、`addStudentWorkNewWeb` 保存/提交                                                                                                                                                                                           | Web Session 可操作（用户本人） | 非原生编辑器/上传组件；应用不代填、不代提交                                        |
-| 提交结果/成绩/批语 | 作业详情解析成绩、满分、教师批语、附件；支持待互评/已互评归类                                                                                                                                                                                                              | Web Session 只读               | 提交时间常为 null；批语可能截断；附件归属不明确                                    |
+| 提交结果/成绩/批语 | 作业详情解析成绩、满分、教师批语、附件和题干摘要；支持待互评/已互评归类                                                                                                                                                                                                    | Web Session 只读               | 提交时间常为 null；批语可能截断；附件归属不明确                                    |
 | 课程公告           | cookie-only `courseapi/msg-list` 解析器已就绪，同时保留官方页面入口                                                                                                                                                                                                        | Web Session 只读 / 官方页面    | 2026-11-27 实测返回 HTTP 200；后续按需纳入全量通知聚合                             |
 | 课程详情           | 部分字段手动导入                                                                                                                                                                                                                                                           | 用户手动导入                   | 不冒充实时同步                                                                     |
 

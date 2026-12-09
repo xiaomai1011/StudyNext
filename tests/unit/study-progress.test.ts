@@ -106,6 +106,41 @@ describe('study progress', () => {
     expect(result.state).toBe('empty')
   })
 
+  it('uses textbook totals with missing detail or zero local completions', () => {
+    const course: Course = {
+      ...makeCourse('a'),
+      source: 'unipus',
+      learningProgress: { finishedPoints: 95, totalPoints: 257, continueStudyUrl: null }
+    }
+    const chapters = [makeChapter('a1', 'a')]
+    const expected = { total: 257, done: 95, percent: 37, state: 'ready', chapterCount: 1 }
+    expect(getCourseProgress(course, chapters, [])).toMatchObject(expected)
+    expect(getCourseProgress(course, chapters, [makePoint('p1', 'a', 'a1')])).toMatchObject(
+      expected
+    )
+    expect(getCourseProgress(course, [], [])).toMatchObject({ ...expected, chapterCount: 0 })
+    expect(
+      getCourseProgress(course, chapters, [
+        makePoint('p1', 'a', 'a1', true),
+        makePoint('p2', 'a', 'a1')
+      ])
+    ).toMatchObject({ total: 2, done: 1, percent: 50 })
+  })
+
+  it.each([
+    [0, 257, 0],
+    [100, 99, 100],
+    [null, 257, null],
+    [95, null, null],
+    [95, 0, null]
+  ])('handles textbook progress %s / %s', (finishedPoints, totalPoints, expectedPercent) => {
+    const course: Course = {
+      ...makeCourse('a'),
+      learningProgress: { finishedPoints, totalPoints, continueStudyUrl: null }
+    }
+    expect(getCourseProgress(course, [makeChapter('a1', 'a')], []).percent).toBe(expectedPercent)
+  })
+
   it('任务点部分完成时课程和全局使用同一分子分母口径', () => {
     const courses = [makeCourse('a'), makeCourse('b')]
     const chapters = [makeChapter('a1', 'a'), makeChapter('b1', 'b')]

@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   trustedSsoDomains: [],
   downloadDirectory: '',
   autoRefreshMinutes: 5,
+  unipusAutoSyncEnabled: false,
   uiZoom: 1,
   scheduleAdjustments: []
 }
@@ -145,6 +146,66 @@ export const BUILTIN_ENTRIES = [
     isBuiltin: true
   }
 ]
+
+export const UNIPUS_PORTAL_URL = 'https://ucloud.unipus.cn/portal'
+export const UNIPUS_LOGIN_URL = 'https://ucloud.unipus.cn/portal/sso/login'
+export const UNIPUS_EXAM_LIST_URL = 'https://itestcloud.unipus.cn/utest/itest/s/exam'
+
+export const UNIPUS_BUILTIN_ENTRIES = [
+  {
+    id: 'entry-unipus-home',
+    label: 'U校园首页',
+    description: '进入 U校园 AI 版门户',
+    url: UNIPUS_PORTAL_URL,
+    kind: 'home' as const,
+    enabled: true,
+    sortOrder: 80,
+    isBuiltin: true
+  },
+  {
+    id: 'entry-unipus-courses',
+    label: 'U校园课程',
+    description: '查看课程和数字教材',
+    url: 'https://uai.unipus.cn/app/cmgt/course-management',
+    kind: 'course' as const,
+    enabled: true,
+    sortOrder: 81,
+    isBuiltin: true
+  },
+  {
+    id: 'entry-unipus-homework',
+    label: 'U校园作业',
+    description: '查看作业和批阅结果',
+    url: 'https://uai.unipus.cn/app/homework/my-homework',
+    kind: 'task' as const,
+    enabled: true,
+    sortOrder: 82,
+    isBuiltin: true
+  },
+  {
+    id: 'entry-unipus-notices',
+    label: 'U校园消息',
+    description: '查看官方消息与通知',
+    url: 'https://uai.unipus.cn/app/notification/myMessage',
+    kind: 'notice' as const,
+    enabled: true,
+    sortOrder: 83,
+    isBuiltin: true
+  },
+  {
+    id: 'entry-unipus-exams',
+    label: 'U校园考试中心',
+    description: '在 iTest 查看考试安排',
+    url: UNIPUS_EXAM_LIST_URL,
+    kind: 'exam' as const,
+    enabled: true,
+    sortOrder: 84,
+    isBuiltin: true
+  }
+]
+
+export const UNIPUS_ALLOWED_PORTAL_HOSTS = ['unipus.cn'] as const
+export const UNIPUS_PORTAL_PARTITION = 'persist:studynext-unipus'
 
 export const ALLOWED_PORTAL_HOSTS = ['chaoxing.com', 'xuexitong.com'] as const
 

@@ -39,6 +39,7 @@ export interface ProviderExamInput {
   score?: string | null
   mode?: string | null
   sourceUrl?: string | null
+  listUrl?: string | null
 }
 
 export function listExams(db: DatabaseSync): Exam[] {
@@ -223,7 +224,7 @@ export function upsertProviderNotice(
   if (existing) {
     db.prepare(
       `UPDATE app_notices SET title = ?, body = ?, category = ?, sender = ?, course_name = ?,
-             published_at = ?, is_read = ?, url = ?, updated_at = ? WHERE id = ?`
+             published_at = ?, is_read = ?, url = ?, updated_at = ? WHERE id = ? AND source = ?`
     ).run(
       input.title,
       input.body,
@@ -234,7 +235,8 @@ export function upsertProviderNotice(
       input.read === undefined || input.read === null ? null : input.read ? 1 : 0,
       input.url ?? null,
       now,
-      existing.id
+      existing.id,
+      source
     )
     return { created: false }
   }
@@ -272,8 +274,8 @@ export function upsertProviderExam(
     db.prepare(
       `UPDATE exams SET title = ?, course_name = ?, start_at = ?, end_at = ?,
              duration_minutes = ?, exam_status = ?, answer_status = ?, score = ?, mode = ?,
-             source_url = ?, updated_at = ?
-           WHERE id = ?`
+             source_url = ?, list_url = ?, updated_at = ?
+           WHERE id = ? AND source = ?`
     ).run(
       input.title,
       input.courseName ?? existing.course_name,
@@ -285,8 +287,10 @@ export function upsertProviderExam(
       input.score !== undefined ? input.score : existing.score,
       input.mode !== undefined ? input.mode : existing.mode,
       input.sourceUrl !== undefined ? input.sourceUrl : existing.source_url,
+      input.listUrl !== undefined ? input.listUrl : (existing.list_url ?? null),
       now,
-      existing.id
+      existing.id,
+      source
     )
     const exam = db
       .prepare('SELECT * FROM exams WHERE id = ?')
@@ -297,8 +301,8 @@ export function upsertProviderExam(
   db.prepare(
     `INSERT INTO exams
           (id, external_id, title, course_name, start_at, end_at, duration_minutes,
-           exam_status, answer_status, score, mode, source_url, source, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           exam_status, answer_status, score, mode, source_url, list_url, source, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     input.externalId,
@@ -312,6 +316,7 @@ export function upsertProviderExam(
     input.score ?? null,
     input.mode ?? null,
     input.sourceUrl ?? null,
+    input.listUrl ?? null,
     source,
     now
   )

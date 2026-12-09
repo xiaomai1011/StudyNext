@@ -9,6 +9,16 @@ export const DEFAULT_HOMEWORK_QUESTION_KEY = '__default__'
 export const MAX_HOMEWORK_ATTACHMENT_BYTES = 500 * 1024 * 1024
 export const MAX_HOMEWORK_FILES_PER_QUESTION = 20
 
+const MAX_HOMEWORK_PROMPT_SUMMARY_LENGTH = 2000
+
+export function normalizeHomeworkPromptSummary(value: string | null | undefined): string | null {
+  const text = value?.trim()
+  if (!text) return null
+  if (text.length <= MAX_HOMEWORK_PROMPT_SUMMARY_LENGTH) return text
+  const prefix = text.slice(0, MAX_HOMEWORK_PROMPT_SUMMARY_LENGTH - 1)
+  return `${prefix.replace(/[\uD800-\uDBFF]$/u, '').trimEnd()}…`
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')

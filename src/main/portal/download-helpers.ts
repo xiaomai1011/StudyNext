@@ -49,11 +49,14 @@ export function uniqueFilename(
   return candidate
 }
 
-export function resolveDownloadDirectory(store: StudyNextStore): string {
+export function resolveDownloadDirectory(
+  store: StudyNextStore,
+  { create = true }: { create?: boolean } = {}
+): string {
   const configured = store.getSettings().downloadDirectory.trim()
   const directory =
     configured && isAbsolute(configured) ? configured : join(app.getPath('downloads'), 'StudyNext')
-  mkdirSync(directory, { recursive: true })
+  if (create) mkdirSync(directory, { recursive: true })
   return directory
 }
 

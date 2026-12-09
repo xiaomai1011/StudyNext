@@ -4,6 +4,7 @@ import { basename } from 'node:path'
 import {
   markdownToSubmissionHtml,
   MAX_HOMEWORK_ATTACHMENT_BYTES,
+  normalizeHomeworkPromptSummary,
   resolveAutoStageDecision
 } from '@shared/homework-submission'
 import type {
@@ -13,7 +14,7 @@ import type {
   HomeworkStageResult
 } from '@shared/types'
 import { errorMessage, UserFacingError } from '../lib/errors'
-import type { PortalService, PortalUrlAnchor } from './service'
+import type { PortalUrlAnchor } from './service'
 import {
   UPLOAD_TOKEN_ATTRIBUTE,
   type AttachmentSnapshot,
@@ -25,6 +26,7 @@ import {
   type FillOutcome,
   type FrameAnchor,
   type FrameReadinessProbe,
+  type HomeworkProbeDeps,
   type HomeworkStagingDeps,
   type LoadedHomeworkContext,
   type NeedsLoginProbeOutcome,
@@ -77,7 +79,7 @@ import {
   verifyEditorFillReadback
 } from './homework-verification'
 
-export type { AttachmentSnapshot, FrameAnchor, HomeworkStagingDeps }
+export type { AttachmentSnapshot, FrameAnchor, HomeworkProbeDeps, HomeworkStagingDeps }
 export {
   buildVerifiedHomeworkAnchor,
   hasNewAttachment,
@@ -93,6 +95,19 @@ let activeOperationLock: { taskId: string; kind: 'probe' | 'stage' } | null = nu
 
 export function isHomeworkOperationActive(): boolean {
   return activeOperationLock !== null
+}
+
+export async function withHomeworkOperation<T>(
+  taskId: string,
+  kind: 'probe' | 'stage',
+  work: () => Promise<T>
+): Promise<T> {
+  acquireOperationLock(taskId, kind)
+  try {
+    return await work()
+  } finally {
+    releaseOperationLock(taskId, kind)
+  }
 }
 
 function acquireOperationLock(taskId: string, kind: 'probe' | 'stage'): void {
@@ -181,7 +196,7 @@ function listCandidateFrames(
 
 async function waitForHomeworkFrame(
   contents: Electron.WebContents,
-  portal: PortalService,
+  portal: HomeworkProbeDeps['portal'],
   expectedMain: PortalUrlAnchor
 ): Promise<{ frame: Electron.WebFrameMain; redirectedToLogin: boolean }> {
   const startedAt = Date.now()
@@ -252,7 +267,7 @@ async function inspectHomeworkFrame(
 }
 
 async function loadAndProbeHomework(
-  deps: HomeworkStagingDeps,
+  deps: HomeworkProbeDeps,
   taskId: string,
   onPhase?: (phase: 'opening' | 'probing', message: string) => void
 ): Promise<LoadedHomeworkContext | NeedsLoginProbeOutcome> {
@@ -301,6 +316,17 @@ async function loadAndProbeHomework(
   const pageTitle =
     raw.pageTitle || (!contents.isDestroyed() ? contents.getTitle() : '') || task.title
   const probe = buildHomeworkProbeResult({ task, pageUrl, pageTitle, raw })
+  if (!deps.store.readOnly && probe.questions.length > 0) {
+    const summary = normalizeHomeworkPromptSummary(
+      probe.questions
+        .filter((question) => question.promptText.trim() && question.promptText !== '主观题作答区')
+        .map(
+          (question) => `[${question.questionIndex}. ${question.typeLabel}] ${question.promptText}`
+        )
+        .join('\n')
+    )
+    if (summary) deps.store.updateTaskPromptSummary(taskId, summary)
+  }
   deps.store.markHomeworkDraftTimestamps(taskId, { lastProbedAt: probe.probedAt })
   if (probe.submissionClosed && !deps.store.readOnly) {
     deps.store.setTaskSubmissionClosed(taskId, true)
@@ -315,19 +341,14 @@ async function loadAndProbeHomework(
 }
 
 export async function probeHomeworkPage(
-  deps: HomeworkStagingDeps,
+  deps: HomeworkProbeDeps,
   taskId: string
 ): Promise<HomeworkPageProbeResult> {
-  acquireOperationLock(taskId, 'probe')
-  try {
+  return withHomeworkOperation(taskId, 'probe', async () => {
     const loaded = await loadAndProbeHomework(deps, taskId)
-    if ('needsLogin' in loaded) {
-      return buildNeedsLoginProbe(loaded, taskId)
-    }
+    if ('needsLogin' in loaded) return buildNeedsLoginProbe(loaded, taskId)
     return loaded.probe
-  } finally {
-    releaseOperationLock(taskId, 'probe')
-  }
+  })
 }
 
 /**
@@ -559,12 +580,9 @@ export async function stageHomeworkToPortal(
   onProgress?: (event: HomeworkStageProgressEvent) => void,
   verifyLiveAccount?: () => Promise<void>
 ): Promise<HomeworkStageResult> {
-  acquireOperationLock(request.taskId, 'stage')
-  try {
-    return await runStageHomeworkToPortal(deps, request, onProgress, verifyLiveAccount)
-  } finally {
-    releaseOperationLock(request.taskId, 'stage')
-  }
+  return withHomeworkOperation(request.taskId, 'stage', () =>
+    runStageHomeworkToPortal(deps, request, onProgress, verifyLiveAccount)
+  )
 }
 
 async function runStageHomeworkToPortal(

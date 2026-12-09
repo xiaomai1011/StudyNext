@@ -1,0 +1,746 @@
+/* ---------------------------------------------------------------------------
+   U校园 AI 版 — optional connector: source pills, inline source filters,
+   expired banner, settings card and Portal quick switch.
+   Uses the existing Studio design tokens (--ds-*) so light/dark stay in sync.
+   --------------------------------------------------------------------------- */
+
+/* Subtle source pill ------------------------------------------------------- */
+
+.source-pill {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 16px;
+  padding: 0 6px;
+  margin-left: 6px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-size: 10px;
+  font-weight: var(--ds-weight-semibold);
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* Inline source filter ---------------------------------------------------- */
+
+.source-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-muted);
+  flex-shrink: 0;
+}
+
+.source-filter-item {
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--ds-radius-xs);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-family: var(--ds-font-ui);
+  font-size: 11.5px;
+  font-weight: var(--ds-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-ease-standard),
+    color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.source-filter-item:hover:not(.active) {
+  color: var(--ds-text);
+  background: var(--ds-surface-hover);
+}
+
+.source-filter-item.active {
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-semibold);
+  box-shadow: var(--ds-shadow-xs);
+}
+
+.source-filter-item:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.course-rail-source-filter {
+  margin-top: 6px;
+  align-self: flex-start;
+}
+
+/* Expired session banner --------------------------------------------------- */
+
+.unipus-expired-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 7px 12px;
+  border: 1px solid var(--ds-warning-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-warning-soft);
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+}
+
+.unipus-expired-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ds-warning);
+}
+
+.unipus-expired-banner-main strong {
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.unipus-expired-banner-main span {
+  color: var(--ds-text-secondary);
+}
+
+.unipus-expired-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.unipus-expired-banner-dismiss {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ds-radius-sm, 6px);
+  background: transparent;
+  color: var(--ds-text-faint);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    color var(--ds-duration-fast) var(--ds-ease-standard),
+    background var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.unipus-expired-banner-dismiss:hover {
+  color: var(--ds-text);
+  background: color-mix(in srgb, var(--ds-warning) 14%, transparent);
+}
+
+.unipus-expired-banner-dismiss:focus-visible {
+  outline: 2px solid var(--ds-warning);
+  outline-offset: 1px;
+}
+
+/* Topbar account menu: optional secondary platform ----------------------- */
+
+.studio-popover-secondary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.studio-popover-secondary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 9px 0;
+}
+
+.studio-popover-secondary-name {
+  color: var(--ds-text);
+  font-size: 12px;
+  font-weight: var(--ds-weight-semibold);
+}
+
+.studio-popover-secondary-detail {
+  padding: 0 9px 2px;
+  color: var(--ds-text-faint);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-popover-status {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: var(--ds-radius-pill);
+  font-size: 10.5px;
+  font-weight: var(--ds-weight-semibold);
+  line-height: 1.4;
+}
+
+.studio-popover-status.ok {
+  background: var(--ds-success-soft);
+  border: 1px solid var(--ds-success-border);
+  color: var(--ds-success);
+}
+
+.studio-popover-status.warn {
+  background: var(--ds-warning-soft);
+  border: 1px solid var(--ds-warning-border);
+  color: var(--ds-warning);
+}
+
+.studio-popover-secondary-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Course hero source pill + score summary strip --------------------------- */
+
+.course-hero-title-row .source-pill {
+  height: 18px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.course-score-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0 0 12px;
+  padding: 9px 13px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--course-color, var(--ds-accent)) 5%, var(--ds-surface));
+}
+
+.course-score-strip-main {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.course-score-strip-label {
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+}
+
+.course-score-strip-total {
+  color: var(--ds-text);
+  font-size: var(--ds-text-lg);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.course-score-strip-max {
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-medium);
+}
+
+.course-score-strip-highlight {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.course-score-strip-highlight-label {
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  white-space: nowrap;
+}
+
+.course-score-strip-highlight-value {
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-sm);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.course-score-strip-link {
+  margin-left: auto;
+}
+
+/* Course rail + chapter learning strategy chips --------------------------- */
+
+.course-rail-name .source-pill {
+  margin-left: 5px;
+}
+
+.studio-chapter-caption {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-muted);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+  white-space: nowrap;
+}
+
+.studio-chapter-req {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+  white-space: nowrap;
+}
+
+.studio-chapter-req.required {
+  background: var(--ds-accent-soft);
+  border: 1px solid var(--ds-accent-border);
+  color: var(--ds-accent);
+}
+
+.studio-chapter-req.elective {
+  background: var(--ds-surface-muted);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-text-muted);
+}
+
+.studio-chapter-deadline {
+  flex: 0 0 auto;
+  color: var(--ds-warning);
+  font-size: var(--ds-text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.studio-chapter-task-pill {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+  white-space: nowrap;
+}
+
+.studio-chapter-task-pill.required {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.course-hero-textbook {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--ds-accent-border);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Homework workbench U校园 notice ---------------------------------------- */
+
+.hw-unipus-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-accent-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-accent-soft);
+  color: var(--ds-text);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+.hw-unipus-notice > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--ds-accent);
+}
+
+.hw-unipus-notice strong {
+  display: block;
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.hw-unipus-notice span {
+  display: block;
+  margin-top: 2px;
+  color: var(--ds-text-secondary);
+}
+
+.hw-unipus-notice code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  font-family: var(--ds-font-mono);
+  font-size: 11px;
+}
+
+/* Login / logout dialogs -------------------------------------------------- */
+
+.unipus-login-dialog,
+.unipus-logout-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.unipus-login-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.unipus-login-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--ds-text);
+  font-size: var(--ds-text-base);
+  font-weight: var(--ds-weight-medium);
+  line-height: var(--ds-leading-normal);
+}
+
+.unipus-login-step > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--ds-accent);
+}
+
+.unipus-login-note {
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+.unipus-login-hint,
+.unipus-login-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--ds-radius-md);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+.unipus-login-hint {
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+}
+
+.unipus-login-error {
+  border: 1px solid var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.unipus-login-hint > svg,
+.unipus-login-error > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+/* 自动识别等待态：低调的呼吸指示，不抢主文案。 */
+
+.unipus-login-waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+.unipus-login-waiting-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ds-accent);
+  animation: unipus-login-pulse 1.8s var(--ds-ease-standard) infinite;
+}
+
+@keyframes unipus-login-pulse {
+  0%,
+  100% {
+    opacity: 0.32;
+    transform: scale(0.84);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unipus-login-waiting-dot {
+    animation: none;
+  }
+}
+
+.unipus-logout-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+  cursor: pointer;
+}
+
+.unipus-logout-hint {
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+/* Settings: third-party platform connectors ------------------------------- */
+
+.ds-settings-page .settings-section .third-party-connectors {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.third-party-connectors-head {
+  margin-bottom: 10px;
+}
+
+.third-party-connectors-head h3 {
+  margin: 0;
+  color: var(--ds-text);
+  font-size: var(--ds-text-md);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.third-party-connectors-head p {
+  margin: 4px 0 0;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+.ds-settings-page .settings-section .unipus-card {
+  margin-top: 0;
+}
+
+.unipus-settings-warnings {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-warning-border);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-warning-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.unipus-settings-warnings > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+.unipus-settings-warnings > li > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--ds-warning);
+}
+
+.unipus-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  cursor: pointer;
+  user-select: none;
+}
+
+.unipus-switch > input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+.unipus-switch-track {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border-strong);
+  background: var(--ds-surface-active);
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-ease-standard),
+    border-color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.unipus-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-xs);
+  transition: transform var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.unipus-switch > input:checked + .unipus-switch-track {
+  background: var(--ds-accent-solid);
+  border-color: var(--ds-accent-solid);
+}
+
+.unipus-switch > input:checked + .unipus-switch-track .unipus-switch-thumb {
+  transform: translateX(14px);
+}
+
+.unipus-switch > input:focus-visible + .unipus-switch-track {
+  box-shadow: var(--ds-focus-ring);
+}
+
+.unipus-switch-label {
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  min-width: 36px;
+}
+
+/* Portal platform badge + quick switch ------------------------------------ */
+
+.omnibox-pill.platform {
+  margin-left: auto;
+  font-family: var(--ds-font-mono);
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.studio-portal-platform-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-muted);
+  flex-shrink: 0;
+}
+
+.studio-portal-platform-item {
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--ds-radius-xs);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-family: var(--ds-font-ui);
+  font-size: 11.5px;
+  font-weight: var(--ds-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-ease-standard),
+    color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.studio-portal-platform-item:hover:not(.active) {
+  color: var(--ds-text);
+  background: var(--ds-surface-hover);
+}
+
+.studio-portal-platform-item.active {
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-semibold);
+  box-shadow: var(--ds-shadow-xs);
+}
+
+.studio-portal-platform-item:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.studio-portal-drawer-note {
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+}
+
+/* Chapter expansion hint: U校园 单元尚未被动采集到小节目录 -----------------
+   只使用 --ds-* token，light / dark 由 tokens.css 的 html[data-theme] 自动切换。 */
+
+.studio-chapter-body.unipus-chapter-hint-body {
+  gap: 8px;
+  padding: 10px 12px 12px 34px;
+}
+
+.unipus-chapter-hint-text {
+  margin: 0;
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+.unipus-chapter-hint-action {
+  align-self: flex-start;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--ds-accent-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-family: var(--ds-font-ui);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-ease-standard),
+    border-color var(--ds-duration-fast) var(--ds-ease-standard),
+    color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.unipus-chapter-hint-action:hover {
+  border-color: var(--ds-accent);
+  background: color-mix(in srgb, var(--ds-accent) 16%, transparent);
+}
+
+.unipus-chapter-hint-action:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}

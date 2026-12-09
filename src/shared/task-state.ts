@@ -1,6 +1,11 @@
 import type { PlatformStatusKind, PortalState, Task } from './types'
 import { dueBucket } from './domain'
-import { isAllowedPortalUrl, isPortalLoginUrl, normalizePortalTargetUrl } from './portal-url'
+import {
+  detectPortalPlatform,
+  isPortalLoginUrl,
+  isUnipusAuthInterruptionUrl,
+  normalizePortalTargetUrl
+} from './portal-url'
 
 export const PLATFORM_STATUS_LABEL: Record<PlatformStatusKind, string> = {
   not_submitted: '未提交',
@@ -16,7 +21,7 @@ export function platformStatusLabel(kind: PlatformStatusKind): string {
 }
 
 export function isPlatformTask(task: Pick<Task, 'source'>): boolean {
-  return task.source === 'chaoxing'
+  return task.source === 'chaoxing' || task.source === 'unipus'
 }
 
 export function isHttpUrl(value: string | null | undefined): value is string {
@@ -193,11 +198,14 @@ export function resolveTaskPortalOpenFeedback(
     }
   }
   const landedUrl = (portalState.url || portalState.displayUrl || '').trim()
-  const redirectedOffPortal = landedUrl.length > 0 && !isAllowedPortalUrl(landedUrl)
+  const platform = detectPortalPlatform(landedUrl)
+  const redirectedOffPortal = landedUrl.length > 0 && platform === null
   const needsLogin =
     portalState.loginState === 'logged_out' ||
     portalState.loggedIn === false ||
-    isPortalLoginUrl(landedUrl) ||
+    (platform === 'unipus'
+      ? isUnipusAuthInterruptionUrl(landedUrl)
+      : isPortalLoginUrl(landedUrl)) ||
     redirectedOffPortal
   if (needsLogin) {
     return {

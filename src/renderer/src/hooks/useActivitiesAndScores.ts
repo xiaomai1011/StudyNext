@@ -6,31 +6,69 @@ import { errorMessage } from '../lib/format'
 export interface UseActivitiesAndScoresOptions {
   api: Window['studynext']
   notify: (kind: ToastKind, message: string) => void
+  onCourseScoreUpdated: (courseId: string, overview: CourseScoreOverviewDto) => void
+  /** bootstrap 预载的全部课程成绩（学习通 + U校园）；刷新 bootstrap 后自动合并。 */
+  initialScoreOverviews?: Record<string, CourseScoreOverviewDto> | undefined
 }
 
 export interface UseActivitiesAndScoresResult {
   activitiesSnapshot: CourseActivitiesSnapshot | null
   activitiesLoading: boolean
-  scoreOverviewByCourse: Record<string, CourseScoreOverviewDto>
   scoreLoadingCourseId: string | null
+  /** 合并了 bootstrap 预载与手动刷新结果的课程成绩表。 */
+  scoreOverviewByCourse: Readonly<Record<string, CourseScoreOverviewDto>>
   handleRefreshActivities: (courseKey?: string) => Promise<void>
   handleToggleCourseActivityIgnored: (courseKey: string, ignored: boolean) => Promise<void>
   handleRefreshCourseScore: (course: Course) => Promise<void>
   handleExportScheduleIcs: (courseId?: string | null) => Promise<void>
 }
 
+function isNewerOverview(
+  candidate: CourseScoreOverviewDto,
+  existing: CourseScoreOverviewDto | undefined
+): boolean {
+  if (!existing) return true
+  if (existing.availability !== 'unavailable' && candidate.availability === 'unavailable') {
+    return false
+  }
+  return candidate.checkedAt >= existing.checkedAt
+}
+
+function mergeScoreOverviews(
+  current: Readonly<Record<string, CourseScoreOverviewDto>>,
+  incoming: Readonly<Record<string, CourseScoreOverviewDto>> | undefined
+): Record<string, CourseScoreOverviewDto> {
+  if (!incoming) return { ...current }
+  let changed = false
+  const next: Record<string, CourseScoreOverviewDto> = { ...current }
+  for (const [courseId, overview] of Object.entries(incoming)) {
+    if (!isNewerOverview(overview, next[courseId])) continue
+    if (next[courseId] === overview) continue
+    next[courseId] = overview
+    changed = true
+  }
+  return changed ? next : { ...current }
+}
+
 export function useActivitiesAndScores({
   api,
-  notify
+  notify,
+  onCourseScoreUpdated,
+  initialScoreOverviews
 }: UseActivitiesAndScoresOptions): UseActivitiesAndScoresResult {
   const [activitiesSnapshot, setActivitiesSnapshot] = useState<CourseActivitiesSnapshot | null>(
     null
   )
   const [activitiesLoading, setActivitiesLoading] = useState(false)
+  const [scoreLoadingCourseId, setScoreLoadingCourseId] = useState<string | null>(null)
   const [scoreOverviewByCourse, setScoreOverviewByCourse] = useState<
     Record<string, CourseScoreOverviewDto>
-  >({})
-  const [scoreLoadingCourseId, setScoreLoadingCourseId] = useState<string | null>(null)
+  >(() => ({ ...(initialScoreOverviews ?? {}) }))
+
+  // bootstrap 刷新后立即合并预载成绩：学习通与 U校园 的缓存成绩无需点击刷新即可展示。
+  useEffect(() => {
+    setScoreOverviewByCourse((current) => mergeScoreOverviews(current, initialScoreOverviews))
+  }, [initialScoreOverviews])
 
   useEffect(() => {
     let alive = true
@@ -83,11 +121,14 @@ export function useActivitiesAndScores({
 
   const handleRefreshCourseScore = useCallback(
     async (course: Course): Promise<void> => {
-      if (!api.chaoxing?.courseScoreOverview) return
+      const isUnipus = course.source === 'unipus'
+      const fetcher = isUnipus ? api.unipus?.courseScoreOverview : api.chaoxing?.courseScoreOverview
+      if (!fetcher) return
       setScoreLoadingCourseId(course.id)
       try {
-        const overview = await api.chaoxing.courseScoreOverview(course.id)
-        setScoreOverviewByCourse((previous) => ({ ...previous, [course.id]: overview }))
+        const overview = await fetcher(course.id)
+        setScoreOverviewByCourse((current) => ({ ...current, [course.id]: overview }))
+        onCourseScoreUpdated(course.id, overview)
         if (overview.availability === 'ok') {
           notify('success', `已刷新「${course.name}」平时分权重与成绩构成`)
         } else if (overview.availability === 'partial') {
@@ -95,7 +136,8 @@ export function useActivitiesAndScores({
         } else {
           notify(
             'info',
-            overview.warnings[0] ?? `暂未从学习通读取到「${course.name}」的成绩权重配置`
+            overview.warnings[0] ??
+              `暂未从${isUnipus ? ' U校园 ' : '学习通'}读取到「${course.name}」的成绩权重配置`
           )
         }
       } catch (error) {
@@ -104,7 +146,7 @@ export function useActivitiesAndScores({
         setScoreLoadingCourseId((current) => (current === course.id ? null : current))
       }
     },
-    [api.chaoxing, notify]
+    [api.chaoxing, api.unipus, notify, onCourseScoreUpdated]
   )
 
   const handleExportScheduleIcs = useCallback(
@@ -135,8 +177,8 @@ export function useActivitiesAndScores({
   return {
     activitiesSnapshot,
     activitiesLoading,
-    scoreOverviewByCourse,
     scoreLoadingCourseId,
+    scoreOverviewByCourse,
     handleRefreshActivities,
     handleToggleCourseActivityIgnored,
     handleRefreshCourseScore,

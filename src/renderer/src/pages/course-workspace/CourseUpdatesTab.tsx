@@ -25,12 +25,13 @@ export function CourseUpdatesTab({
 }: CourseUpdatesTabProps): JSX.Element {
   return (
     <div className="course-updates-pane">
-      {course.source === 'chaoxing' ? (
+      {course.source === 'chaoxing' || course.source === 'unipus' ? (
         <div style={{ marginBottom: 14 }}>
           <CourseScorePanel
             courseName={course.name}
             overview={scoreOverview}
             loading={scoreLoading}
+            platform={course.source === 'unipus' ? 'unipus' : 'chaoxing'}
             {...(onRefreshScore ? { onRefresh: () => onRefreshScore(course) } : {})}
             onOpenOfficial={() => onOpenOfficial(course)}
           />

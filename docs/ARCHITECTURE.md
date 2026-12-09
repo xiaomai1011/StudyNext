@@ -1,10 +1,10 @@
 # StudyNext 架构设计
 
-本文描述 v0.5.0 的实际实现，不是理想化规划。历史阶段的架构结论以本文和当前源码为准。
+本文描述 v0.6.0 开发版的实现。
 
 ## 1. 设计目标
 
-StudyNext 是学习通桌面客户端，目标是把课程、章节、学习点、任务、考试与 DDL 收进一个本地优先的 Windows 应用，同时保持以下边界：
+StudyNext 是以学习通为主平台的本地优先 Windows 学习工作区，汇总课程、章节、学习点、任务、考试与 DDL。设置的「第三方学习平台接入（可选）」目前提供 U校园，已同步的数据按来源汇总到当前工作区。
 
 1. **本地优先**：课程、任务、资料、下载记录与提醒保存在本机 SQLite；断网时仍能查看已同步数据。
 2. **官方页面优先**：作业编辑、附件上传、草稿保存与提交在隔离的官方页面完成，应用只负责导航、检测与回读。
@@ -40,6 +40,22 @@ StudyNext 是学习通桌面客户端，目标是把课程、章节、学习点�
 - Portal 使用独立持久分区 `persist:studynext-portal`，`WebContentsView` 的 `webPreferences` 为 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`、`nodeIntegrationInWorker: false`、`nodeIntegrationInSubFrames: false`、`webviewTag: false`、无 preload，打包版默认关闭 `devTools`（`!app.isPackaged`）。
 - 主进程可直接复用 Portal Session 发起 `net.request` 下载，但不会把 Cookie 复制到默认 Session，也不向 Renderer 暴露 Cookie/Token。
 
+### U校园 AI 版 5.0
+
+`src/main/portal/unipus-portal.ts` 管理官方登录窗口、导航白名单、权限拒绝、凭证读取与会话清理。登录窗口与官方页面共用 Chromium 持久分区 `persist:studynext-unipus`。主进程核验官方页面的登录会话后绑定工作区。重启时优先用隔离分区内的 JWT Cookie 通过 HTTPS 复验。已绑定且未主动退出的账号在 Cookie 不可用时，至多用一个隐藏窗口打开官方 `https://ucloud.unipus.cn/portal`，给页面最多 8 秒完成自身的续期。禁止加载 UAI 与作业页面；跳转登录、安全验证或取消时销毁窗口，不继续恢复。
+
+内存中的 JWT 临近过期或被拒绝时，主进程可将尚有效的官方刷新凭证发送到固定 SSO 刷新接口，不附带 Cookie 或跟随重定向。续期结果必须匹配工作区账号且通过 HTTPS 核验，才更新隔离分区的 JWT Cookie。直接续期返回的刷新凭证只更新内存；跨进程的刷新凭证由官方页面保存在隔离分区中。密码、JWT、刷新凭证与 Cookie 均不写入 SQLite、诊断或个人备份。
+
+U校园后台自动同步默认关闭（`unipusAutoSyncEnabled: false`）。用户可手动同步或在设置开启「后台自动同步 U校园」。自动触发按全局刷新间隔运行，并要求当前进程已验证会话为 `authenticated`。鉴权失败、安全验证或踢下线时停止同步。
+
+`src/main/integrations/unipus/` 通过 HTTPS 读取列表与课程信息。教材目录与进度可由可选教材请求补充；教材请求失败不影响主会话的鉴权状态。在可见的 U校园 Portal 中，顶层仍只允许官方 HTTPS 子域，子框架额外允许 `about:blank`、`about:srcdoc` 和官方 HTTPS 来源的 `blob:`。教材先开空白弹窗再跳转时，由内嵌视图接管经白名单校验的目标，空白弹窗最迟 3 秒销毁。
+
+`portal/unipus-course-observer.ts` 仅在可见的 U校园浏览视图中观察 `ucontent.unipus.cn` 的目录、课程进度和单元进度三种 GET 响应。主进程不拦截或重发请求，不读取请求凭证；响应体必须成功返回且不超过 4 MiB。视图隐藏、销毁或会话清理时停止观察。同步服务校验进度响应的账号归属，用教材资源及实例 ID 匹配课程，只保存解析得到的小节、直达链接和学习点。常规同步缺少教材明细时只更新学习策略元数据，不清空已保存的教材内容或进度。
+
+主观题页面仅在用户主动打开、探测或暂存时加载。`portal/unipus-staging.ts` 验证作业身份、编辑器可见性与草稿回读，提交由用户在官方页面确认。
+
+工作区在 `app_meta` 存储账号标识的 SHA-256 摘要、脱敏状态和用于复验的数字学校代码。退出登录清除学校代码和浏览会话。JWT、Cookie 和个人身份明文由 Chromium 会话和主进程内存处理。`BootstrapData.scoreOverviews` 在桌面启动和刷新时按本地课程 ID 预载已缓存的成绩。资料与任务按来源和外部 ID 消除冲突。同步结果一并提交至 SQLite，主动清理数据时仅删除当前来源的缓存和账号绑定。
+
 ## 3. 目录与模块
 
 ```text
@@ -66,9 +82,12 @@ src/main/
   integrations/chaoxing/      Web Session 适配器、受控并发与全局请求限流（concurrency.ts）、逐跳重定向白名单客户端（session-client.ts）、DOM 解析器、只读课堂活动引擎（activities/）、下载
     cookie-api.ts             cookie-only 协议门面（360 行，路由到 cookie-api/ 无环子模块）
     cookie-api/               http、chapters、mobile-lists、notices-probes、stat2-score、score-weights、ananas-pdf、parse-utils、types
+  integrations/unipus/        U校园会话验证、只读同步与平台数据解析
   materials/                  资料下载来源、批量下载并发编排（batch-download.ts）、本地文件核验与只读 PDF 预览（pdf-preview.ts：官方域白名单 + 逐跳重定向 + 40 MB 上限 + %PDF- 魔数校验）
   portal/                     URL 白名单、WebContentsView、安全、下载、上传事件
-    service.ts                Portal 门面
+    service.ts                Portal 门面与共享视图生命周期
+    unipus-portal.ts          U校园登录窗口、会话分区、导航守卫与凭证读取
+    unipus-auth.ts            U校园 Cookie 和页面快照解析
     url-anchor.ts             登录页识别、导航目标与同作业锚点判定
     download-helpers.ts       下载发起/重试/核验辅助
     page-scrapers.ts          Portal 页面数据抓取
@@ -85,6 +104,7 @@ src/renderer/src/
   pages/                      Dashboard、CourseWorkspace（+ course-workspace/ 子模块）、Tasks、Calendar、Records、Exams、Notices、Settings
   components/                 CommandPalette、TopbarMenus、TaskDetail、TaskEditor、DownloadQueue、CourseNotebook、CourseActivitiesPanel、TodayActivitiesCard、CourseScorePanel、LoginDialog、Modal、Toast、PdfPreviewModal（隔离只读 PDF 预览）、QuickStartGuide（5 步动画快速开始）、homework-submission/（9 个作业暂存工作台子模块）
   styles.css + ui/            13 份原生 CSS（styles + tokens/primitives/pages/redesign/settings/studio/notebook/activities/score-panel/calendar/homework-submission/quick-start），已移除未使用的 Tailwind，由 lightningcss 压缩
+src/mcp/                      独立只读 stdio MCP / CLI
 tests/unit/                   Vitest 单元测试
 tests/e2e/                    Playwright Electron E2E（含 global-teardown.ts 自动清理 .tmp-*）
 ```
@@ -96,9 +116,10 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 | 表                               | 用途                                                                        |
 | -------------------------------- | --------------------------------------------------------------------------- |
 | `courses`                        | 课程、学期、教学班、教师、颜色、收藏                                        |
+| `course_score_overviews`         | 按课程持久化成绩权重、总评及学情摘要，暂不可用结果保留可用缓存              |
 | `course_chapters`                | 章节与小节、平台 chapter id、任务点统计                                     |
 | `study_points`                   | 学习点/任务点、完成状态、来源                                               |
-| `tasks`                          | 作业/本地任务、平台六态、截止、成绩、批语、附件                             |
+| `tasks`                          | 作业/本地任务、平台六态、截止、成绩、批语、附件及题干摘要                   |
 | `exams`                          | 考试安排                                                                    |
 | `materials`                      | 课程资料、类型、大小、来源 URL、`object_id`、文件夹层级（`folder_path` 等） |
 | `study_notes`                    | 课程 Markdown 学习笔记、复习状态、标签与上下文关联                          |
@@ -133,6 +154,7 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 - 每个账号按平台数字 UID 派生稳定工作区 ID。数据库位于数据目录 `workspaces/`，启动身份由 `account-workspaces.json` 中匹配的待切换记录或当前已验证工作区恢复。旧 UUID 绑定继续沿用原 UID 对应的数据库。
 - `chaoxing:logout` 检查作业暂存、编辑和上传状态，取消当前学习通操作，暂停提醒调度并清空 Portal 会话。工作区发生变化时受控重启至 `local-default` 或只读历史库。在原安全工作区退出时可立即重新登录。
 - 归属不明的历史数据库单独保留为只读副本。后台同步发现会话失效时等待用户通过官方页面重新登录。
+- U校园登录窗口使用独立持久分区，直达官方 `/portal/sso/login`。主进程监听登录窗口导航，只在返回可读取会话的官方页面后轮询；读取到会话后复用手动登录校验、账号绑定和首次只读同步。SSO 页面可在可见登录窗口中正常使用，但会中断嵌入浏览视图的会话或隐藏恢复。
 - 备份使用 `VACUUM INTO` 生成事务一致的 SQLite 副本，并验证表数量与完整性。
 
 ## 6. IPC 边界
@@ -150,6 +172,7 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 - imports：CSV、ICS、JSON 快照；
 - sync：状态、全量/手动同步、取消；
 - chaoxing 支持登录检查、官方登录确认、退出登录、同步、重试、进度、头像、cookie-only 课程成绩构成与 PDF 预览解析。
+- unipus 支持会话查询、官方登录、手动确认、同步和退出。主进程通过 `event:unipus-login-detected` 向主窗口发送核验结果，不传递凭证。
 - portal 支持打开、隐藏、关闭、前进后退、刷新、安全状态与下载、上传、提交事件。
 - materials：单文件下载、可见/目录批量下载（`materials:download-batch`，限流并发 2、只读拦截）、本地文件核验、应用内只读 PDF 预览（`materials:fetch-pdf-preview` / `materials:read-local-pdf`，主进程匿名拉取 + 官方域白名单 + 40 MB 上限）；
 - backup：个人数据备份导出与非破坏合并导入（`backup:export` / `backup:import`，`studynext-backup-v1`，只读工作区在 `READ_ONLY_BLOCKED_CHANNELS` 中禁止导入）；
@@ -158,6 +181,40 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 - events：导航、提醒、聚焦任务、窗口最大化、Portal 状态。
 
 新增 IPC 必须同时更新合约、preload、main handler 与 Zod 校验，并为输入校验补单测。
+
+### 本机只读 Agent Bridge
+
+主进程在 `127.0.0.1` 的临时端口启动 HTTP 服务，并原子写入数据目录的 `agent-bridge.json`。该文件记录协议版本、进程 ID、端口、随机 Bearer 凭据、工作区 ID 与启动时间。退出、切换账号或安装更新前移除属于本次监听的文件。请求必须携带凭据且无 `Origin`，JSON 请求体上限为 64 KiB。响应中的链接移除查询串与片段。
+
+- `GET /v1/health` 查询应用版本、工作区、登录态和最近同步结果。
+- `POST /v1/refresh/sync` 同步全量数据或重试单课，`POST /v1/refresh/activities` 刷新单课或未忽略课程的活动。
+- `POST /v1/courses/:courseId/score-overview` 读取实时成绩概览。
+- `POST /v1/tasks/:taskId/refresh-detail` 刷新作业详情，可选后台补读题干。
+- `POST /v1/materials/:materialId/download` 和 `POST /v1/tasks/:taskId/attachments/:attachmentIndex/download` 复用 Portal 下载队列并返回本地文件状态。
+
+同步和作业操作遵循 IPC 共用的实时账号校验。下载只接受当前工作区已知的资料或附件标识。只读历史工作区可查询状态、读取实时成绩和复用已存在的下载。
+
+### 独立 stdio MCP 与 CLI
+
+`src/mcp/` 在 Node.js 22.13+ 中运行。Vite 将它与 Zod、共享领域函数、存储查询和行映射打包成 `out/mcp/studynext-mcp.cjs`。安装版从 `resources/mcp/studynext-mcp.cjs` 运行，运行时只依赖 Node 内置模块。
+
+- `--data-dir` 优先于 `STUDYNEXT_DATA_DIR`，其后使用平台默认目录。每次工具调用只读注册表，先选择已验证的待切换工作区，再查活动账号或只读历史工作区。无匹配工作区时按本机提醒伴侣的顺序回退。待切换账号身份冲突时返回错误。
+- 每次读取新建 `DatabaseSync` 只读连接，使用 `busy_timeout=5000`、`query_only=ON` 和 `trusted_schema=OFF`，并在短读事务结束后关闭。在线读取可见已提交的 WAL 更新，已正常关闭的 WAL 缓存无需重新生成日志文件。只有 WAL 且缺少共享内存文件的异常缓存由桌面端恢复。
+- 实时工具从发现文件取得临时凭据，通过回环 Bridge 交给桌面端执行，只在工作区匹配时发送刷新或下载请求。CLI 和 MCP 共用同一个工具注册表及 Zod 入参校验，stdio 使用 JSON-RPC 2.0 换行分帧。
+- 查询默认合并学习通、U校园、手动和导入的数据。支持 `source` 的工具可精确筛选 `chaoxing` 或 `unipus`；演示数据只在 `source: "all"` 且 `includeDemo: true` 时返回。`freshness` 包含工作区、Bridge 状态和两平台的同步时间、登录态与警告。未确认截止时间返回 `dueAt: null`，隐藏成绩沿用平台设置，草稿只返回数量和时间。返回前移除 URL 查询串、片段和凭据，校验本地下载路径。
+- `studynext_refresh_data` 默认刷新学习通和已登录或已绑定的 U校园。桌面端通过 `/v1/unipus/sync` 执行只读同步。U校园作业详情读取本地摘要，成绩从 SQLite 缓存读取。
+
+工具清单
+
+- 概览与课表 `studynext_get_briefing`、`studynext_get_schedule`
+- 作业 `studynext_list_tasks`、`studynext_get_task_detail`
+- 课程与成绩 `studynext_list_courses`、`studynext_get_course_scores`
+- 考试与通知 `studynext_list_exams_and_notices`
+- 本地搜索与笔记 `studynext_search`、`studynext_list_notes`
+- 课堂活动 `studynext_get_activities`
+- 桌面端刷新和已知文件下载 `studynext_refresh_data`、`studynext_download_file`
+
+`studynext_list_courses` 的 `type: "overview"` 和 `type: "materials"` 可读取课程概览和资料列表，`studynext_refresh_data` 的 `scope: "status"` 可读取两平台状态。调用也接受 `studynext_get_today_brief`、`studynext_get_course_overview`、`studynext_list_exams`、`studynext_list_notices`、`studynext_list_materials` 和 `studynext_get_sync_status`。
 
 ### 应用内版本更新
 
@@ -196,7 +253,7 @@ Renderer 触发
 
 ## 8. Portal 安全
 
-- 仅允许 `chaoxing.com` 与 `xuexitong.com` 及其子域；SSO 跳转需在可信域名列表内。
+- 学习通分区仅允许 `chaoxing.com`、`xuexitong.com` 及其子域和已信任的校园 SSO 域名。U校园分区使用独立的 HTTPS 官方子域白名单。
 - 禁止 `javascript:`、`file:`、`data:` 与未知 host。
 - `will-navigate` 与 `setWindowOpenHandler` 双重校验；新窗口一律拒绝或转由系统浏览器打开。
 - 远程页面不注入 preload，不开启 Node.js，不暴露通用 IPC。

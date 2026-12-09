@@ -22,9 +22,25 @@ export interface CourseRow {
   schedule_json: string
   semester_start: string | null
   max_week: number
+  learning_progress_json?: string | null
   source: string
   source_url: string | null
   created_at: string
+  updated_at: string
+}
+
+export interface CourseScoreOverviewRow {
+  course_id: string
+  course_key: string
+  availability: 'ok' | 'partial' | 'unavailable'
+  checked_at: string
+  overall_score: number | null
+  max_score: number | null
+  progress_percent: number | null
+  score_hidden: number
+  weights_json: string
+  study_summary_json: string | null
+  warnings_json: string
   updated_at: string
 }
 
@@ -38,6 +54,7 @@ export interface ChapterRow {
   last_studied_at: string | null
   source_url: string | null
   sections_json: string
+  learning_strategy_json?: string | null
   source: string
   created_at: string
   updated_at: string
@@ -81,6 +98,7 @@ export interface TaskRow {
   score: string | null
   full_score: string | null
   teacher_feedback: string | null
+  prompt_summary?: string | null
   attachments_json: string
   manual_fields_json: string
   field_sources_json: string
@@ -118,6 +136,7 @@ export interface ExamRow {
   score: string | null
   mode: string | null
   source_url: string | null
+  list_url?: string | null
   source: string
   updated_at: string
 }

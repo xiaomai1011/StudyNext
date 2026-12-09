@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { COURSE_SCORE_OVERVIEWS_SCHEMA } from './schema'
 
 /**
  * Brings an existing database up to the current column set. Every step is
@@ -21,6 +22,7 @@ export function migrateSchema(db: DatabaseSync): void {
   addCourseColumn('max_week', 'INTEGER NOT NULL DEFAULT 0')
   addCourseColumn('clazz_id', 'TEXT')
   addCourseColumn('class_name', 'TEXT')
+  addCourseColumn('learning_progress_json', 'TEXT')
   const chapterColumns = db
     .prepare('PRAGMA table_info(course_chapters)')
     .all() as unknown as Array<{
@@ -33,6 +35,17 @@ export function migrateSchema(db: DatabaseSync): void {
   }
   addChapterColumn('source_url', 'TEXT')
   addChapterColumn('sections_json', "TEXT NOT NULL DEFAULT '[]'")
+  addChapterColumn('learning_strategy_json', 'TEXT')
+  // Older U校园 syncs generated unnamed task rows from raw strategy IDs.
+  db.exec(`
+    DELETE FROM study_points
+    WHERE source = 'unipus' AND title = '学习任务' AND kind = 'other'
+      AND duration_minutes IS NULL AND external_id GLOB 'unipus:unit:*:point:*';
+  `)
+  const examColumns = db.prepare('PRAGMA table_info(exams)').all()
+  if (!examColumns.some((column) => column.name === 'list_url')) {
+    db.exec('ALTER TABLE exams ADD COLUMN list_url TEXT')
+  }
   const taskColumns = db.prepare('PRAGMA table_info(tasks)').all() as unknown as Array<{
     name: string
   }>
@@ -52,6 +65,7 @@ export function migrateSchema(db: DatabaseSync): void {
   addTaskColumn('score', 'TEXT')
   addTaskColumn('full_score', 'TEXT')
   addTaskColumn('teacher_feedback', 'TEXT')
+  addTaskColumn('prompt_summary', 'TEXT')
   addTaskColumn('attachments_json', "TEXT NOT NULL DEFAULT '[]'")
   // 旧版本把平台状态简化为 pending/done，升级到细粒度状态。
   db.prepare(
@@ -98,12 +112,16 @@ export function migrateSchema(db: DatabaseSync): void {
   db.exec(`
       DROP INDEX IF EXISTS idx_chapters_external;
       DROP INDEX IF EXISTS idx_points_external;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_materials_source_external
+        ON materials(course_id, source, external_id);
+      DROP INDEX IF EXISTS idx_materials_external;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_courses_external
         ON courses(source, external_id) WHERE external_id IS NOT NULL;
       CREATE UNIQUE INDEX idx_chapters_external
         ON course_chapters(course_id, source, external_id) WHERE external_id IS NOT NULL;
       CREATE UNIQUE INDEX idx_points_external
         ON study_points(course_id, source, external_id) WHERE external_id IS NOT NULL;
+      ${COURSE_SCORE_OVERVIEWS_SCHEMA}
       CREATE TABLE IF NOT EXISTS task_change_log (
         id TEXT PRIMARY KEY,
         task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,

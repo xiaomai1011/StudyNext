@@ -22,11 +22,25 @@ interface CourseTabDefinition {
   count: number
 }
 
-export function CourseTabs({ activeTab, counts, onSelect }: CourseTabsProps): JSX.Element {
+export function CourseTabs({
+  activeTab,
+  counts,
+  onSelect,
+  showActivities = true
+}: CourseTabsProps): JSX.Element {
   const tabs: CourseTabDefinition[] = [
     { id: 'chapters', label: '章节学习', icon: <BookMarked size={13} />, count: counts.chapters },
     { id: 'tasks', label: '课程作业', icon: <FileText size={13} />, count: counts.tasks },
-    { id: 'activities', label: '课堂活动', icon: <Radio size={13} />, count: counts.activities },
+    ...(showActivities
+      ? ([
+          {
+            id: 'activities',
+            label: '课堂活动',
+            icon: <Radio size={13} />,
+            count: counts.activities
+          }
+        ] as CourseTabDefinition[])
+      : []),
     { id: 'materials', label: '课件资料', icon: <Folder size={13} />, count: counts.materials },
     { id: 'notes', label: '学习笔记', icon: <NotebookPen size={13} />, count: counts.notes },
     {
@@ -82,6 +96,7 @@ export function CourseResumeBanner({
   if (resumeTarget.chapter === null && nextUrgentTask === null) return null
 
   const taskOnlyBanner = resumeTarget.chapter === null && nextUrgentTask !== null
+  const platformName = course.source === 'unipus' ? 'U校园' : '学习通'
 
   return (
     <div className="course-resume-banner" role="region" aria-label="继续学习与下一步">
@@ -203,12 +218,12 @@ export function CourseResumeBanner({
             disabled={!resumeTarget.officialUrl}
             title={
               resumeTarget.destination.kind === 'section'
-                ? '在学习通官方页面继续该小节'
+                ? `在${platformName}官方页面继续该小节`
                 : resumeTarget.destination.kind === 'chapter'
-                  ? '在学习通官方页面打开该章节'
+                  ? `在${platformName}官方页面打开该章节`
                   : resumeTarget.destination.kind === 'course'
-                    ? '当前章节缺少直达地址，将在学习通打开所属课程页'
-                    : '该章节及所属课程均缺少可用的学习通官方入口'
+                    ? `当前章节缺少直达地址，将在${platformName}打开所属课程页`
+                    : `该章节及所属课程均缺少可用的${platformName}官方入口`
             }
             onClick={onOpenOfficialResume}
           >
@@ -216,10 +231,10 @@ export function CourseResumeBanner({
             {resumeTarget.kind === 'locked_only'
               ? resumeTarget.destination.kind === 'course'
                 ? '进入课程页查看'
-                : '去学习通查看'
+                : `去${platformName}查看`
               : resumeTarget.destination.kind === 'course'
                 ? '打开课程页继续'
-                : '去学习通继续'}
+                : `去${platformName}继续`}
           </Button>
         ) : nextUrgentTask ? (
           <>

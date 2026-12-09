@@ -51,6 +51,9 @@ import type {
   TaskChange,
   TaskUpsertInput,
   ToggleStudyPointResult,
+  UnipusLogoutResult,
+  UnipusSessionStatus,
+  UnipusWebLoginResult,
   WindowStateEvent
 } from '@shared/types'
 
@@ -219,6 +222,25 @@ const api: StudyNextApi = {
       ) as Promise<CourseScoreOverviewDto>,
     pdfPreview: (objectId: string) =>
       ipcRenderer.invoke(IPC.chaoxingPdfPreview, objectId) as Promise<AnanasPdfPreviewDto | null>
+  },
+  unipus: {
+    status: () => ipcRenderer.invoke(IPC.unipusStatus) as Promise<UnipusSessionStatus>,
+    check: () => ipcRenderer.invoke(IPC.unipusCheck) as Promise<UnipusSessionStatus>,
+    openLogin: () => ipcRenderer.invoke(IPC.unipusOpenLogin) as Promise<void>,
+    completeWebLogin: () =>
+      ipcRenderer.invoke(IPC.unipusCompleteWebLogin) as Promise<UnipusWebLoginResult>,
+    onLoginDetected: (callback) => subscribe(IPC.unipusLoginDetected, callback),
+    sync: (request) => ipcRenderer.invoke(IPC.unipusSync, request) as Promise<UnipusSessionStatus>,
+    cancel: () => ipcRenderer.invoke(IPC.unipusCancel) as Promise<UnipusSessionStatus>,
+    logout: (request) =>
+      ipcRenderer.invoke(IPC.unipusLogout, request) as Promise<UnipusLogoutResult>,
+    courseScoreOverview: (courseId) =>
+      ipcRenderer.invoke(
+        IPC.unipusCourseScoreOverview,
+        courseId
+      ) as Promise<CourseScoreOverviewDto>,
+    onSyncProgress: (callback) => subscribe(IPC.unipusSyncProgress, callback),
+    onSyncDataUpdated: (callback) => subscribe(IPC.unipusSyncDataUpdated, callback)
   },
   portal: {
     open: (entryId: string) => ipcRenderer.invoke(IPC.portalOpen, entryId) as Promise<void>,

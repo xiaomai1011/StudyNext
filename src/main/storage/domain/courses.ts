@@ -3,8 +3,10 @@ import type { DatabaseSync } from 'node:sqlite'
 import { COURSE_COLORS } from '@shared/constants'
 import type {
   Chapter,
+  ChapterLearningStrategy,
   ChapterSection,
   Course,
+  CourseLearningProgress,
   CourseSession,
   DataSource,
   StudyPoint,
@@ -42,6 +44,9 @@ export interface ProviderCourseInput {
   schedule?: CourseSession[]
   semesterStart?: string | null
   maxWeek?: number
+  code?: string
+  category?: string
+  learningProgress?: CourseLearningProgress
 }
 
 export interface SnapshotChapterInput {
@@ -52,6 +57,7 @@ export interface SnapshotChapterInput {
   progress: number
   sourceUrl?: string | null
   sections?: ChapterSection[]
+  learningStrategy?: ChapterLearningStrategy
 }
 
 export interface SnapshotPointInput {
@@ -63,6 +69,12 @@ export interface SnapshotPointInput {
   completed: boolean
   durationMinutes: number | null
   sortOrder: number
+}
+
+export interface UnipusChapterInput extends SnapshotChapterInput {
+  points: Array<Omit<SnapshotPointInput, 'chapterId' | 'courseId'>>
+  /** A textbook progress response supplied completion evidence, not just the outline. */
+  hasContentProgress?: boolean
 }
 
 export function listCourses(db: DatabaseSync): Course[] {
@@ -137,16 +149,17 @@ export function createImportedCourse(db: DatabaseSync, name: string): Course {
   return created
 }
 
-export function listChapters(db: DatabaseSync): Chapter[] {
+export function listChapters(db: DatabaseSync, courseId?: string): Chapter[] {
   const rows = db
     .prepare(
       `
         SELECT chapter.* FROM course_chapters chapter
         JOIN courses course ON course.id = chapter.course_id
+        ${courseId === undefined ? '' : 'WHERE chapter.course_id = ?'}
         ORDER BY course.name COLLATE NOCASE ASC, chapter.sort_order ASC, chapter.title ASC
       `
     )
-    .all() as unknown as ChapterRow[]
+    .all(...(courseId === undefined ? [] : [courseId])) as unknown as ChapterRow[]
   return rows.map(mapChapterRow)
 }
 
@@ -261,21 +274,26 @@ export function upsertProviderCourse(
         ? incomingName
         : existing.name.trim() || '未命名课程'
     db.prepare(
-      `UPDATE courses SET name = ?, teacher = ?, semester = ?, source_url = ?,
-             clazz_id = ?, class_name = ?, schedule_json = ?, semester_start = ?, max_week = ?, updated_at = ?
-           WHERE id = ?`
+      `UPDATE courses SET name = ?, teacher = ?, semester = ?, source_url = ?, code = ?, category = ?,
+             clazz_id = ?, class_name = ?, schedule_json = ?, semester_start = ?, max_week = ?,
+             learning_progress_json = COALESCE(?, learning_progress_json), updated_at = ?
+           WHERE id = ? AND source = ?`
     ).run(
       nextName,
       input.teacher.trim() || existing.teacher,
       input.semester?.trim() || existing.semester,
       input.sourceUrl,
+      input.code?.trim() ?? existing.code,
+      input.category?.trim() || existing.category,
       input.clazzId !== undefined ? input.clazzId : (existing.clazzId ?? null),
       input.className !== undefined ? input.className : (existing.className ?? null),
       scheduleValue,
       input.semesterStart !== undefined ? input.semesterStart : (existing.semesterStart ?? null),
       input.maxWeek !== undefined ? input.maxWeek : (existing.maxWeek ?? 0),
+      input.learningProgress ? JSON.stringify(input.learningProgress) : null,
       now,
-      existing.id
+      existing.id,
+      source
     )
     const course = getCourse(db, existing.id)
     if (!course) throw new UserFacingError('COURSE_UPDATE_FAILED', '课程更新失败')
@@ -286,21 +304,23 @@ export function upsertProviderCourse(
   db.prepare(
     `INSERT INTO courses
           (id, external_id, name, code, teacher, semester, category, color, favorite,
-           clazz_id, class_name, schedule_json, semester_start, max_week, source, source_url, created_at, updated_at)
-         VALUES (?, ?, ?, '', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           clazz_id, class_name, schedule_json, semester_start, max_week, learning_progress_json, source, source_url, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     input.externalId,
     input.name.trim() || '未命名课程',
+    input.code?.trim() ?? '',
     input.teacher.trim(),
     input.semester?.trim() || currentSemesterLabel(),
-    '学习通',
+    input.category?.trim() || (source === 'unipus' ? 'U校园' : '学习通'),
     color,
     input.clazzId ?? null,
     input.className ?? null,
     JSON.stringify(input.schedule ?? []),
     input.semesterStart ?? null,
     input.maxWeek ?? 0,
+    input.learningProgress ? JSON.stringify(input.learningProgress) : null,
     source,
     input.sourceUrl,
     now,
@@ -311,22 +331,47 @@ export function upsertProviderCourse(
   return { course, created: true }
 }
 
+export function updateUnipusCourseLearningProgress(
+  db: DatabaseSync,
+  courseId: string,
+  progress: CourseLearningProgress
+): void {
+  db.prepare(
+    `UPDATE courses SET learning_progress_json = ?, updated_at = ? WHERE id = ? AND source = 'unipus'`
+  ).run(JSON.stringify(progress), new Date().toISOString(), courseId)
+}
+
+function findSnapshotChapter(db: DatabaseSync, input: SnapshotChapterInput, source: DataSource) {
+  return db
+    .prepare(
+      'SELECT * FROM course_chapters WHERE course_id = ? AND source = ? AND external_id = ? LIMIT 1'
+    )
+    .get(input.courseId, source, input.externalId) as ChapterRow | undefined
+}
+
 export function upsertSnapshotChapter(
   db: DatabaseSync,
   input: SnapshotChapterInput,
   source: DataSource = 'import'
 ): { chapter: Chapter; created: boolean } {
+  return writeSnapshotChapter(db, input, source, findSnapshotChapter(db, input, source))
+}
+
+function writeSnapshotChapter(
+  db: DatabaseSync,
+  input: SnapshotChapterInput,
+  source: DataSource,
+  existing: ChapterRow | undefined
+): { chapter: Chapter; created: boolean } {
+  assertUnipusLearningSource(db, 'courses', input.courseId, source)
   const now = new Date().toISOString()
-  const existing = db
-    .prepare(
-      'SELECT * FROM course_chapters WHERE course_id = ? AND source = ? AND external_id = ? LIMIT 1'
-    )
-    .get(input.courseId, source, input.externalId) as ChapterRow | undefined
+  const strategy = input.learningStrategy ? JSON.stringify(input.learningStrategy) : null
   if (existing) {
     db.prepare(
       `
           UPDATE course_chapters SET course_id = ?, title = ?, sort_order = ?, progress = ?,
-            source_url = ?, sections_json = ?, updated_at = ? WHERE id = ?
+            source_url = ?, sections_json = ?, learning_strategy_json = COALESCE(?, learning_strategy_json),
+            updated_at = ? WHERE id = ? AND source = ?
         `
     ).run(
       input.courseId,
@@ -335,8 +380,10 @@ export function upsertSnapshotChapter(
       clampProgress(input.progress),
       input.sourceUrl ?? existing.source_url ?? null,
       JSON.stringify(input.sections ?? parseChapterSections(existing.sections_json)),
+      strategy,
       now,
-      existing.id
+      existing.id,
+      source
     )
     const chapter = getChapter(db, existing.id)
     if (!chapter) throw new UserFacingError('CHAPTER_UPDATE_FAILED', '章节更新失败')
@@ -347,8 +394,8 @@ export function upsertSnapshotChapter(
     `
         INSERT INTO course_chapters
           (id, course_id, external_id, title, sort_order, progress, last_studied_at,
-           source_url, sections_json, source, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+           source_url, sections_json, learning_strategy_json, source, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
       `
   ).run(
     id,
@@ -359,6 +406,7 @@ export function upsertSnapshotChapter(
     clampProgress(input.progress),
     input.sourceUrl ?? null,
     JSON.stringify(input.sections ?? []),
+    strategy,
     source,
     now,
     now
@@ -373,6 +421,8 @@ export function upsertSnapshotPoint(
   input: SnapshotPointInput,
   source: DataSource = 'import'
 ): { point: StudyPoint; created: boolean } {
+  assertUnipusLearningSource(db, 'courses', input.courseId, source)
+  assertUnipusLearningSource(db, 'course_chapters', input.chapterId, source)
   const now = new Date().toISOString()
   const status = input.completed ? 'done' : 'todo'
   const existing = db
@@ -385,7 +435,7 @@ export function upsertSnapshotPoint(
       `
           UPDATE study_points SET chapter_id = ?, course_id = ?, title = ?, kind = ?,
             status = ?, duration_minutes = ?, sort_order = ?, updated_at = ?
-          WHERE id = ?
+          WHERE id = ? AND source = ?
         `
     ).run(
       input.chapterId,
@@ -396,7 +446,8 @@ export function upsertSnapshotPoint(
       input.durationMinutes,
       input.sortOrder,
       now,
-      existing.id
+      existing.id,
+      source
     )
     const point = getStudyPoint(db, existing.id)
     if (!point) throw new UserFacingError('POINT_UPDATE_FAILED', '学习点更新失败')
@@ -427,6 +478,76 @@ export function upsertSnapshotPoint(
   const point = getStudyPoint(db, id)
   if (!point) throw new UserFacingError('POINT_CREATE_FAILED', '学习点创建失败')
   return { point, created: true }
+}
+
+function assertUnipusLearningSource(
+  db: DatabaseSync,
+  table: 'courses' | 'course_chapters',
+  id: string,
+  source: DataSource
+): void {
+  const parent = db.prepare(`SELECT source FROM ${table} WHERE id = ?`).get(id)
+  if (parent?.source !== source && (source === 'unipus' || parent?.source === 'unipus')) {
+    throw new UserFacingError(
+      'LEARNING_SOURCE_MISMATCH',
+      'U校园课程、章节与学习点必须属于同一来源。'
+    )
+  }
+}
+
+/** Apply either a textbook observation or a regular sync, in the caller's transaction. */
+export function upsertUnipusChapter(db: DatabaseSync, input: UnipusChapterInput): Chapter {
+  const existing = findSnapshotChapter(db, input, 'unipus')
+  const previous = parseChapterSections(existing?.sections_json)
+  const incoming = input.sections ?? []
+  // Strategy-only sync is a metadata update once textbook sections exist.
+  // An outline without progress is also not evidence of newly unfinished work.
+  const preserveLearning =
+    existing !== undefined &&
+    !input.hasContentProgress &&
+    (incoming.length > 0 || previous.length > 0)
+  const priorById = new Map(previous.map((section) => [section.chapterId, section]))
+  const sections = incoming.map((section): ChapterSection => {
+    const prior = priorById.get(section.chapterId)
+    priorById.delete(section.chapterId)
+    if (!prior) return section
+    return {
+      ...section,
+      sourceUrl: section.sourceUrl ?? prior.sourceUrl ?? null,
+      ...(preserveLearning ? { completed: prior.completed, pendingCount: prior.pendingCount } : {})
+    }
+  })
+  if (preserveLearning) sections.push(...(incoming.length === 0 ? previous : priorById.values()))
+
+  const { chapter } = writeSnapshotChapter(
+    db,
+    {
+      ...input,
+      progress: preserveLearning ? existing.progress : input.progress,
+      sourceUrl:
+        previous.length > 0 && !incoming.some((section) => section.sourceUrl)
+          ? (existing?.source_url ?? input.sourceUrl ?? null)
+          : (input.sourceUrl ?? null),
+      sections
+    },
+    'unipus',
+    existing
+  )
+  if (!preserveLearning) {
+    const externalIds = input.points.map((point) => point.externalId)
+    db.prepare(
+      `DELETE FROM study_points
+        WHERE chapter_id = ? AND course_id = ? AND source = 'unipus'
+          AND external_id NOT IN (SELECT value FROM json_each(?))`
+    ).run(chapter.id, chapter.courseId, JSON.stringify(externalIds))
+    for (const point of input.points)
+      upsertSnapshotPoint(
+        db,
+        { ...point, courseId: chapter.courseId, chapterId: chapter.id },
+        'unipus'
+      )
+  }
+  return chapter
 }
 
 export function deleteProviderStudyPoints(

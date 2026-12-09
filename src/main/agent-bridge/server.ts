@@ -1,0 +1,623 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { join } from 'node:path'
+import { z } from 'zod'
+import type { ChaoxingSessionStatus, CourseActivitiesSnapshot, Task } from '@shared/types'
+import { activityCourseKeySchema, unipusSyncSchema } from '@shared/validation'
+import { activityCoursesFromCourses } from '../integrations/chaoxing/activities/course'
+import type { ChaoxingActivityService } from '../integrations/chaoxing/activities/service'
+import type { ChaoxingSessionService } from '../integrations/chaoxing/service'
+import type { UnipusSessionService } from '../integrations/unipus/service'
+import { UserFacingError } from '../lib/errors'
+import type { NotificationScheduler } from '../notifications/scheduler'
+import {
+  isHomeworkOperationActive,
+  probeHomeworkPage,
+  type HomeworkProbeDeps
+} from '../portal/homework-staging'
+import type { StudyNextStore } from '../storage/store'
+import {
+  downloadMaterial,
+  downloadTaskAttachment,
+  requireWritableWorkspace,
+  type BridgeDownloadServices
+} from './downloads'
+import { sanitizeBridgeText, stripUrlQuery } from './redaction'
+import type {
+  AgentBridgeActivitiesRequest,
+  AgentBridgeDiscovery,
+  AgentBridgeHealth,
+  AgentBridgeSyncRequest,
+  AgentBridgeSyncResult,
+  AgentBridgeTaskDetailRequest,
+  AgentBridgeTaskSummary,
+  AgentBridgeUnipusSyncRequest,
+  AgentBridgeUnipusSyncResult
+} from './types'
+
+const LOOPBACK = '127.0.0.1'
+const MAX_BODY_BYTES = 64 * 1024
+const entityIdSchema = z.string().trim().min(1).max(120)
+const syncSchema = z.strictObject({
+  force: z.boolean().optional(),
+  courseId: z.string().trim().min(1).max(200).optional()
+})
+const activitiesSchema = z.strictObject({ courseKey: activityCourseKeySchema.optional() })
+const taskDetailSchema = z.strictObject({ probeIfEmpty: z.boolean().optional() })
+const downloadSchema = z.strictObject({ waitTimeoutMs: z.number().optional() })
+const attachmentIndexSchema = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(0))
+
+interface AgentBridgeOptions extends BridgeDownloadServices {
+  dataPath: string
+  version: string
+  workspaceId: string
+  workspaceMode: AgentBridgeHealth['workspaceMode']
+  store: BridgeDownloadServices['store'] &
+    HomeworkProbeDeps['store'] &
+    Pick<StudyNextStore, 'listCourses'>
+  portal: BridgeDownloadServices['portal'] & HomeworkProbeDeps['portal']
+  chaoxing: Pick<
+    ChaoxingSessionService,
+    | 'getStatus'
+    | 'isSyncInProgress'
+    | 'syncWithAuthCheck'
+    | 'retryCourse'
+    | 'fetchCourseScoreOverview'
+    | 'refreshTaskDetail'
+  >
+  unipus?: Pick<
+    UnipusSessionService,
+    'getStatus' | 'isSyncInProgress' | 'syncWithAuthCheck' | 'courseScoreOverview'
+  >
+  activities: Pick<
+    ChaoxingActivityService,
+    | 'refreshCourse'
+    | 'refreshAll'
+    | 'getActivities'
+    | 'listScans'
+    | 'getScanHealth'
+    | 'getIgnoredCourseKeys'
+  >
+  scheduler: Pick<NotificationScheduler, 'refresh'>
+  isSwitchingAccount: () => boolean
+  isInstallingUpdate: () => boolean
+  persistAuthenticatedSessionCookies: (status: ChaoxingSessionStatus) => Promise<void>
+}
+
+interface BridgeRun {
+  server: Server
+  token: string
+  controller: AbortController
+  started: Promise<void>
+}
+
+class BridgeRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string
+  ) {
+    super(code)
+  }
+}
+
+function bridgeError(error: unknown): BridgeRequestError {
+  if (error instanceof BridgeRequestError) return error
+  if (!(error instanceof UserFacingError)) return new BridgeRequestError(500, 'INTERNAL_ERROR')
+  const { code } = error
+  if (code.endsWith('_NOT_FOUND')) return new BridgeRequestError(404, code)
+  if (code.endsWith('_BUSY') || code === 'WORKSPACE_READ_ONLY' || code === 'TASK_DETAIL_CHANGED') {
+    return new BridgeRequestError(409, code)
+  }
+  if (code === 'ACCOUNT_SWITCHING' || code === 'UPDATE_INSTALLING') {
+    return new BridgeRequestError(503, 'APP_BUSY')
+  }
+  if (
+    code === 'CHAOXING_NOT_AUTHENTICATED' ||
+    code.startsWith('CHAOXING_IDENTITY_') ||
+    code === 'CHAOXING_WORKSPACE_MISMATCH' ||
+    code === 'UNIPUS_WORKSPACE_MISMATCH'
+  ) {
+    return new BridgeRequestError(403, code)
+  }
+  return new BridgeRequestError(422, code)
+}
+
+function sendJson(response: ServerResponse, status: number, data: unknown): void {
+  if (response.destroyed) return
+  const body = JSON.stringify(data)
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    Connection: 'close'
+  })
+  response.end(body)
+}
+
+function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value)
+  if (!result.success) throw new BridgeRequestError(400, 'INVALID_REQUEST')
+  return result.data
+}
+
+function parsePathParameter(schema: z.ZodType<string>, value: string | undefined): string {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(value ?? '')
+  } catch {
+    throw new BridgeRequestError(400, 'INVALID_REQUEST')
+  }
+  return parseInput(schema, decoded)
+}
+
+function readJsonBody(request: IncomingMessage): Promise<unknown> {
+  const declaredLength = Number(request.headers['content-length'] ?? 0)
+  if (declaredLength > MAX_BODY_BYTES)
+    return Promise.reject(new BridgeRequestError(413, 'BODY_TOO_LARGE'))
+  return new Promise((resolve, reject) => {
+    let bytes = 0
+    const chunks: Buffer[] = []
+    const onData = (chunk: Buffer): void => {
+      bytes += chunk.length
+      if (bytes > MAX_BODY_BYTES) {
+        request.off('data', onData)
+        chunks.length = 0
+        reject(new BridgeRequestError(413, 'BODY_TOO_LARGE'))
+      } else {
+        chunks.push(chunk)
+      }
+    }
+    request.on('data', onData)
+    request.once('error', reject)
+    request.once('end', () => {
+      if (bytes > MAX_BODY_BYTES) return
+      if (bytes === 0) {
+        resolve(undefined)
+        return
+      }
+      try {
+        const body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+          Buffer.concat(chunks, bytes)
+        )
+        resolve(JSON.parse(body) as unknown)
+      } catch {
+        reject(new BridgeRequestError(400, 'INVALID_JSON'))
+      }
+    })
+  })
+}
+
+function hasValidToken(authorization: string | undefined, token: string): boolean {
+  const match = /^Bearer ([a-f0-9]{64})$/i.exec(authorization ?? '')
+  const value = match?.[1]
+  if (!value) return false
+  const actual = Buffer.from(value, 'ascii')
+  const expected = Buffer.from(token, 'ascii')
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+
+function syncResult(status: ChaoxingSessionStatus, isCourseRetry: boolean): AgentBridgeSyncResult {
+  const needsLogin = status.authState !== 'authenticated' || status.userDisconnected === true
+  const outcome = isCourseRetry ? status.lastCourseRetryOutcome : status.lastOutcome
+  const state =
+    status.lastOperationState ?? (needsLogin ? 'not_configured' : (outcome ?? 'failure'))
+  return {
+    ok:
+      !needsLogin &&
+      (state === 'success' || state === 'partial' || state === 'cached' || state === 'too_late'),
+    state,
+    authState: status.authState,
+    needsLogin,
+    message: sanitizeBridgeText(status.message),
+    lastSyncAt: status.lastSyncAt,
+    lastCompleteSyncAt: status.lastCompleteSyncAt ?? null,
+    syncedCourses: status.syncedCourses,
+    syncedTasks: status.syncedTasks,
+    syncedChapters: status.syncedChapters,
+    syncedExams: status.syncedExams,
+    syncedNotices: status.syncedNotices,
+    syncedMaterials: status.syncedMaterials
+  }
+}
+
+function taskSummary(task: Task): AgentBridgeTaskSummary {
+  const {
+    id,
+    title,
+    dueAt,
+    platformStatus,
+    platformStatusKind,
+    score,
+    fullScore,
+    teacherFeedback,
+    promptSummary,
+    submissionClosed
+  } = task
+  return {
+    id,
+    title: sanitizeBridgeText(title),
+    dueAt,
+    platformStatus: platformStatus === null ? null : sanitizeBridgeText(platformStatus),
+    platformStatusKind,
+    score: score === null ? null : sanitizeBridgeText(score),
+    fullScore: fullScore === null ? null : sanitizeBridgeText(fullScore),
+    teacherFeedback: teacherFeedback === null ? null : sanitizeBridgeText(teacherFeedback),
+    promptSummary: promptSummary ? sanitizeBridgeText(promptSummary) : null,
+    attachments: task.attachments.map(({ name, size, objectId }) => ({
+      name: sanitizeBridgeText(name),
+      size: size === null ? null : sanitizeBridgeText(size),
+      objectId: objectId === null ? null : sanitizeBridgeText(objectId)
+    })),
+    submissionClosed: submissionClosed === true
+  }
+}
+
+export class AgentBridgeService {
+  private readonly discoveryPath: string
+  private run: BridgeRun | null = null
+  private stopping: Promise<void> | null = null
+
+  constructor(private readonly options: AgentBridgeOptions) {
+    this.discoveryPath = join(options.dataPath, 'agent-bridge.json')
+  }
+
+  start(): Promise<void> {
+    if (this.run) return this.run.started
+    const token = randomBytes(32).toString('hex')
+    const controller = new AbortController()
+    const server = createServer(
+      { requestTimeout: 15_000, headersTimeout: 10_000 },
+      (request, response) => {
+        void this.handleRequest(request, response, token, controller.signal)
+      }
+    )
+    const started = new Promise<void>((resolve, reject) => {
+      server.on('error', reject)
+      server.once('close', resolve)
+      server.listen({ host: LOOPBACK, port: 0 }, () => {
+        try {
+          if (!controller.signal.aborted) this.publishDiscovery(server, token)
+          resolve()
+        } catch (error) {
+          reject(error)
+        }
+      })
+    }).catch(async (error: unknown) => {
+      if (this.run?.server === server) await this.stop()
+      throw error
+    })
+    this.run = { server, token, controller, started }
+    return started
+  }
+
+  stop(): Promise<void> {
+    const run = this.run
+    if (!run) return this.stopping ?? Promise.resolve()
+    this.run = null
+    run.controller.abort(new BridgeRequestError(503, 'APP_BUSY'))
+    const closed = new Promise<void>((resolve) => run.server.close(() => resolve()))
+    run.server.closeAllConnections()
+    const stopping = closed.finally(() => {
+      if (this.stopping === stopping) this.stopping = null
+    })
+    this.stopping = stopping
+    // Electron's before-quit handler cannot wait for the HTTP server to close.
+    this.removeDiscovery(run.token)
+    return this.stopping
+  }
+
+  private publishDiscovery(server: Server, token: string): void {
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Agent bridge address unavailable')
+    const descriptor: AgentBridgeDiscovery = {
+      version: 1,
+      pid: process.pid,
+      port: address.port,
+      token,
+      workspaceId: this.options.workspaceId,
+      startedAt: new Date().toISOString()
+    }
+    const temporary = `${this.discoveryPath}.tmp-${randomBytes(8).toString('hex')}`
+    let written = false
+    try {
+      writeFileSync(temporary, JSON.stringify(descriptor, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+        flag: 'wx'
+      })
+      written = true
+      renameSync(temporary, this.discoveryPath)
+    } catch (error) {
+      if (written || (error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        rmSync(temporary, { force: true })
+      }
+      throw error
+    }
+  }
+
+  private removeDiscovery(token: string): void {
+    try {
+      const descriptor = JSON.parse(
+        readFileSync(this.discoveryPath, 'utf8')
+      ) as Partial<AgentBridgeDiscovery> | null
+      if (descriptor?.pid === process.pid && descriptor.token === token)
+        unlinkSync(this.discoveryPath)
+    } catch (error) {
+      if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return
+      console.warn('[agent-bridge] Could not remove the discovery file')
+    }
+  }
+
+  private requireAvailable(signal: AbortSignal): void {
+    signal.throwIfAborted()
+    if (this.options.isSwitchingAccount() || this.options.isInstallingUpdate()) {
+      throw new BridgeRequestError(503, 'APP_BUSY')
+    }
+  }
+
+  private async handleRequest(
+    request: IncomingMessage,
+    response: ServerResponse,
+    token: string,
+    lifetime: AbortSignal
+  ): Promise<void> {
+    const disconnected = new AbortController()
+    response.once('close', () => disconnected.abort())
+    const signal = AbortSignal.any([lifetime, disconnected.signal])
+    try {
+      if (request.headers.origin !== undefined)
+        throw new BridgeRequestError(403, 'ORIGIN_FORBIDDEN')
+      if (!hasValidToken(request.headers.authorization, token))
+        throw new BridgeRequestError(401, 'UNAUTHORIZED')
+      this.requireAvailable(signal)
+      const body = await readJsonBody(request)
+      this.requireAvailable(signal)
+      const path = (request.url ?? '').split('?')[0] ?? ''
+      const data = await this.dispatch(request.method, path, body, signal)
+      this.requireAvailable(signal)
+      sendJson(response, 200, data)
+    } catch (error) {
+      const { status, code } = bridgeError(error)
+      sendJson(response, status, { error: code })
+    }
+  }
+
+  private async dispatch(
+    method: string | undefined,
+    path: string,
+    body: unknown,
+    signal: AbortSignal
+  ): Promise<unknown> {
+    if (method === 'GET' && path === '/v1/health') return this.health()
+    if (method !== 'POST') throw new BridgeRequestError(404, 'NOT_FOUND')
+    const input = body === undefined ? {} : body
+    if (path === '/v1/refresh/sync') return this.refreshSync(parseInput(syncSchema, input), signal)
+    if (path === '/v1/unipus/sync')
+      return this.refreshUnipus(parseInput(unipusSyncSchema, input) ?? {}, signal)
+    if (path === '/v1/refresh/activities')
+      return this.refreshActivities(parseInput(activitiesSchema, input), signal)
+    const score = /^\/v1\/courses\/([^/]+)\/score-overview$/.exec(path)
+    if (score) return this.scoreOverview(parsePathParameter(entityIdSchema, score[1]))
+    const detail = /^\/v1\/tasks\/([^/]+)\/(?:detail|refresh-detail)$/.exec(path)
+    if (detail)
+      return this.refreshTaskDetail(
+        parsePathParameter(entityIdSchema, detail[1]),
+        parseInput(taskDetailSchema, input),
+        signal
+      )
+    const material = /^\/v1\/materials\/([^/]+)\/download$/.exec(path)
+    if (material)
+      return downloadMaterial(
+        this.options,
+        parsePathParameter(entityIdSchema, material[1]),
+        parseInput(downloadSchema, input),
+        signal
+      )
+    const attachment = /^\/v1\/tasks\/([^/]+)\/attachments\/([^/]+)\/download$/.exec(path)
+    if (attachment) {
+      return downloadTaskAttachment(
+        this.options,
+        parsePathParameter(entityIdSchema, attachment[1]),
+        parseInput(attachmentIndexSchema, attachment[2]),
+        parseInput(downloadSchema, input),
+        signal
+      )
+    }
+    throw new BridgeRequestError(404, 'NOT_FOUND')
+  }
+
+  private health(): AgentBridgeHealth {
+    const { version, workspaceId, workspaceMode, store, chaoxing, unipus } = this.options
+    const status = chaoxing.getStatus()
+    const unipusStatus = unipus?.getStatus()
+    return {
+      ok: true,
+      version,
+      workspaceId,
+      workspaceMode,
+      readOnly: store.readOnly,
+      authState: status.authState,
+      lastSyncAt: status.lastSyncAt,
+      lastCompleteSyncAt: status.lastCompleteSyncAt ?? null,
+      lastOutcome: status.lastOutcome ?? null,
+      syncInProgress: chaoxing.isSyncInProgress(),
+      ...(unipusStatus && unipus
+        ? {
+            unipus: {
+              authState: unipusStatus.authState,
+              lastSyncAt: unipusStatus.lastSyncAt,
+              lastCompleteSyncAt: unipusStatus.lastCompleteSyncAt,
+              lastOutcome: unipusStatus.lastOutcome,
+              syncInProgress: unipus.isSyncInProgress(),
+              accountBound: unipusStatus.accountBound
+            }
+          }
+        : {})
+    }
+  }
+
+  private async refreshUnipus(
+    { force }: AgentBridgeUnipusSyncRequest,
+    signal: AbortSignal
+  ): Promise<AgentBridgeUnipusSyncResult> {
+    const { store, unipus } = this.options
+    requireWritableWorkspace(store)
+    if (!unipus) throw new BridgeRequestError(404, 'NOT_FOUND')
+    const status = await unipus.syncWithAuthCheck({ force: force === true })
+    this.requireAvailable(signal)
+    const needsLogin = status.authState !== 'authenticated' || status.userDisconnected
+    return {
+      ok: !needsLogin && (status.syncState === 'success' || status.syncState === 'partial'),
+      authState: status.authState,
+      syncState: status.syncState,
+      needsLogin,
+      message: sanitizeBridgeText(status.message),
+      lastSyncAt: status.lastSyncAt,
+      lastCompleteSyncAt: status.lastCompleteSyncAt,
+      syncedCourses: status.syncedCourses,
+      syncedTasks: status.syncedTasks,
+      syncedChapters: status.syncedChapters,
+      syncedExams: status.syncedExams,
+      syncedNotices: status.syncedNotices,
+      syncedMaterials: status.syncedMaterials
+    }
+  }
+
+  private async refreshSync(
+    { force, courseId }: AgentBridgeSyncRequest,
+    signal: AbortSignal
+  ): Promise<AgentBridgeSyncResult> {
+    const {
+      store,
+      chaoxing,
+      requireVerifiedActiveAccount,
+      scheduler,
+      persistAuthenticatedSessionCookies
+    } = this.options
+    requireWritableWorkspace(store)
+    const options = { beforePull: requireVerifiedActiveAccount }
+    let status: ChaoxingSessionStatus
+    try {
+      status = courseId
+        ? await chaoxing.retryCourse(courseId, options)
+        : await chaoxing.syncWithAuthCheck(force === true, options)
+    } catch (error) {
+      if (!(error instanceof UserFacingError) || error.code !== 'CHAOXING_NOT_AUTHENTICATED') {
+        throw error
+      }
+      const current = chaoxing.getStatus()
+      status = {
+        ...current,
+        authState: current.authState === 'authenticated' ? 'unknown' : current.authState,
+        message: error.message,
+        lastOperationState: 'not_configured'
+      }
+    }
+    this.requireAvailable(signal)
+    if (
+      status.authState === 'authenticated' &&
+      status.lastOperationState !== 'not_configured' &&
+      status.lastOperationState !== 'cancelled' &&
+      !status.userDisconnected
+    ) {
+      scheduler.refresh()
+      await persistAuthenticatedSessionCookies(status)
+    }
+    return syncResult(status, courseId !== undefined)
+  }
+
+  private async refreshActivities(
+    { courseKey }: AgentBridgeActivitiesRequest,
+    signal: AbortSignal
+  ): Promise<CourseActivitiesSnapshot> {
+    const { store, activities } = this.options
+    requireWritableWorkspace(store)
+    const courses = activityCoursesFromCourses(store.listCourses())
+    if (courseKey) {
+      const course = courses.find((item) => item.courseKey === courseKey)
+      if (!course) throw new BridgeRequestError(404, 'ACTIVITY_COURSE_NOT_FOUND')
+      await activities.refreshCourse(course, { signal })
+    } else if (courses.length > 0) {
+      await activities.refreshAll(courses, { skipIgnored: true, signal })
+    }
+    this.requireAvailable(signal)
+    const health = activities.getScanHealth(
+      courseKey ? [courseKey] : courses.map((item) => item.courseKey)
+    )
+    return {
+      activities: activities.getActivities(courseKey ? { courseKey } : {}).map((activity) => ({
+        ...activity,
+        title: sanitizeBridgeText(activity.title),
+        courseName: activity.courseName === null ? null : sanitizeBridgeText(activity.courseName),
+        participationLabel:
+          activity.participationLabel === null
+            ? null
+            : sanitizeBridgeText(activity.participationLabel),
+        sourceUrl: stripUrlQuery(activity.sourceUrl)
+      })),
+      scans: activities
+        .listScans()
+        .filter((scan) => !courseKey || scan.courseKey === courseKey)
+        .map((scan) => ({
+          ...scan,
+          courseName: scan.courseName === null ? null : sanitizeBridgeText(scan.courseName),
+          message: scan.message === null ? null : sanitizeBridgeText(scan.message)
+        })),
+      health: { ...health, warnings: health.warnings.map(sanitizeBridgeText) },
+      ignoredCourseKeys: activities.getIgnoredCourseKeys(),
+      checkedAt: health.latestCheckedAt
+    }
+  }
+
+  private async scoreOverview(courseId: string) {
+    const { store, chaoxing, unipus } = this.options
+    const course = store.getCourse(courseId)
+    if (course?.source === 'unipus' && !unipus) throw new BridgeRequestError(404, 'NOT_FOUND')
+    const overview =
+      course?.source === 'unipus' && unipus
+        ? unipus.courseScoreOverview(courseId)
+        : await chaoxing.fetchCourseScoreOverview(courseId)
+    return {
+      ...overview,
+      courseKey: sanitizeBridgeText(overview.courseKey),
+      warnings: overview.warnings.map(sanitizeBridgeText),
+      weights: overview.weights.map((weight) => ({
+        ...weight,
+        key: sanitizeBridgeText(weight.key),
+        label: sanitizeBridgeText(weight.label),
+        detail: weight.detail === null ? null : sanitizeBridgeText(weight.detail)
+      }))
+    }
+  }
+
+  private async refreshTaskDetail(
+    taskId: string,
+    { probeIfEmpty }: AgentBridgeTaskDetailRequest,
+    signal: AbortSignal
+  ): Promise<AgentBridgeTaskSummary> {
+    const { store, portal, chaoxing, requireVerifiedActiveAccount, scheduler } = this.options
+    const cached = store.getTask(taskId)
+    if (cached?.source === 'unipus') {
+      return {
+        ...taskSummary(cached),
+        ...(probeIfEmpty && !cached.promptSummary?.trim()
+          ? { warnings: ['打开 U校园作答页可能开始计时，已返回本地任务摘要。'] }
+          : {})
+      }
+    }
+    requireWritableWorkspace(store)
+    let task = await chaoxing.refreshTaskDetail(taskId, {
+      beforePull: requireVerifiedActiveAccount
+    })
+    this.requireAvailable(signal)
+    scheduler.refresh()
+    if (probeIfEmpty && !task.promptSummary?.trim() && !isHomeworkOperationActive()) {
+      await probeHomeworkPage({ store, portal }, taskId)
+      this.requireAvailable(signal)
+      task = store.getTask(taskId) ?? task
+    }
+    return taskSummary(task)
+  }
+}

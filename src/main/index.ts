@@ -7,7 +7,9 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  net,
   Notification,
+  powerMonitor,
   shell,
   Tray
 } from 'electron'
@@ -19,6 +21,7 @@ import {
   TASK_ACTIVATION_PROTOCOL
 } from '@shared/task-activation'
 import type {
+  AppInfo,
   AppNotice,
   AppSettings,
   ChaoxingLogoutResult,
@@ -40,7 +43,11 @@ import { runHeadlessReminderCheck } from './notifications/headless'
 import { readCurrentUserSid, SystemReminderService } from './notifications/system-reminder'
 import { openStartupWorkspace } from './startup-workspace'
 import { SyncService } from './integrations/sync'
+import { UnipusClient } from './integrations/unipus/client'
+import { UnipusSessionService } from './integrations/unipus/service'
 import { ChaoxingSessionService } from './integrations/chaoxing/service'
+import { createChaoxingAccountAccess } from './integrations/chaoxing/account-access'
+import { AgentBridgeService } from './agent-bridge/server'
 import { ChaoxingSessionAdapter } from './integrations/chaoxing/adapter'
 import { PortalSessionHttpClient } from './integrations/chaoxing/session-client'
 import {
@@ -50,7 +57,7 @@ import {
 } from './integrations/chaoxing/activities'
 import { PortalService } from './portal/service'
 import { persistPortalPartitionSessionCookies } from './portal/session-cookies'
-import { registerIpc } from './ipc'
+import { registerIpc, sendUnipusLoginDetected } from './ipc'
 import { AppUpdaterService } from './lib/app-updater'
 import { errorMessage, UserFacingError } from './lib/errors'
 import { ensureUserDataDirectory, userDataPathCandidates } from './lib/user-data'
@@ -64,6 +71,9 @@ let systemReminderService: SystemReminderService | null = null
 let portal: PortalService | null = null
 let workspaceManager: WorkspaceManager | null = null
 let chaoxingService: ChaoxingSessionService | null = null
+let unipusService: UnipusSessionService | null = null
+let unipusAutoSyncTimer: ReturnType<typeof setInterval> | null = null
+let agentBridge: AgentBridgeService | null = null
 let isQuitting = false
 let switchingAccount = false
 let installingUpdate = false
@@ -83,6 +93,8 @@ app.setName(APP_NAME)
 app.setAppUserModelId(APP_ID)
 
 function registerProtocolClient(): boolean {
+  // Background tests use isolated workspaces and should leave the OS handler alone.
+  if (backgroundTestMode) return false
   if (app.isPackaged) {
     return app.setAsDefaultProtocolClient(TASK_ACTIVATION_PROTOCOL)
   }
@@ -330,6 +342,9 @@ if (headlessReminderCheck || installSystemReminders || uninstallSystemReminders)
 
 async function initialize(): Promise<void> {
   const dataPath = app.getPath('userData')
+  if (backgroundTestMode && process.env.STUDYNEXT_DATA_DIR) {
+    app.setPath('downloads', dataPath)
+  }
   const startup = openStartupWorkspace(dataPath)
   const { workspaces, workspace: startupWorkspace } = startup
   workspaceManager = workspaces
@@ -408,6 +423,42 @@ async function initialize(): Promise<void> {
   }
   scheduler = notificationScheduler
 
+  const unipus = new UnipusSessionService({
+    store,
+    client: new UnipusClient((url, init) => net.fetch(url, init)),
+    portal,
+    onLoginDetected: (event) => {
+      // Reveal the app's error without discarding an otherwise retryable session.
+      if (event.outcome === 'error') portal?.hideUnipusLoginWindow()
+      sendUnipusLoginDetected(mainWindow, event)
+    },
+    onProgress: (event) => {
+      if (mainWindow && !mainWindow.isDestroyed())
+        mainWindow.webContents.send(IPC.unipusSyncProgress, event)
+    },
+    onDataUpdated: (event) => {
+      if (event.phase === 'tasks' || (event.phase === 'courses' && !event.opId))
+        scheduler?.refresh()
+      if (mainWindow && !mainWindow.isDestroyed())
+        mainWindow.webContents.send(IPC.unipusSyncDataUpdated, event)
+    }
+  })
+  unipusService = unipus
+  portal.setUnipusCourseContentObservedHandler((observation) =>
+    unipus.ingestObservedCourseContent(observation)
+  )
+  portal.setUnipusAuthInterruptedHandler(() => unipus.expireSession())
+  portal.setUnipusLoginDetectedHandler(
+    () => {
+      void unipus.handleAutoLoginDetected().catch(() => undefined)
+    },
+    () => unipus.canHandleAutoLogin()
+  )
+  if (!store.readOnly) {
+    unipusAutoSyncTimer = setInterval(runUnipusAutoSync, 30_000).unref()
+    powerMonitor.on('resume', runUnipusAutoSync)
+  }
+
   const appUpdater = new AppUpdaterService({
     userDataDir: dataPath,
     currentVersion: app.getVersion(),
@@ -444,42 +495,50 @@ async function initialize(): Promise<void> {
     activityRepository
   )
 
+  const appInfo: AppInfo = {
+    version: app.getVersion(),
+    platform: process.platform,
+    dataPath,
+    isPackaged: app.isPackaged,
+    workspace: {
+      id: startupWorkspace.id,
+      mode:
+        startupWorkspace.status === 'readonly'
+          ? 'readonly'
+          : startupWorkspace.accountId === 'local'
+            ? 'local'
+            : 'account',
+      accountId: startupWorkspace.accountId === 'local' ? null : startupWorkspace.accountId
+    }
+  }
+  const isSwitchingAccount = (): boolean => switchingAccount
+  const isInstallingUpdate = (): boolean => installingUpdate
+  const persistSessionCookies = (): Promise<void> =>
+    persistPortalPartitionSessionCookies().then(() => undefined)
+
   registerIpc({
     store,
     scheduler: notificationScheduler,
     systemReminder: systemReminderService,
     sync,
     chaoxing,
+    unipus,
     activities,
     workspaces,
     portal,
     getWindow: () => mainWindow,
     appUpdater,
-    isInstallingUpdate: () => installingUpdate,
-    appInfo: {
-      version: app.getVersion(),
-      platform: process.platform,
-      dataPath,
-      isPackaged: app.isPackaged,
-      workspace: {
-        id: startupWorkspace.id,
-        mode:
-          startupWorkspace.status === 'readonly'
-            ? 'readonly'
-            : startupWorkspace.accountId === 'local'
-              ? 'local'
-              : 'account',
-        accountId: startupWorkspace.accountId === 'local' ? null : startupWorkspace.accountId
-      }
-    },
+    isInstallingUpdate,
+    appInfo,
     notices,
-    isSwitchingAccount: () => switchingAccount,
+    isSwitchingAccount,
     requestLogoutToSafeWorkspace,
     requestRestartForVerifiedAccount,
-    persistSessionCookies: () => persistPortalPartitionSessionCookies().then(() => undefined),
+    persistSessionCookies,
     onSettingsChanged: (next) => {
       applySettings(next)
       syncSystemReminderTrigger()
+      runUnipusAutoSync()
     },
     onTestNotification: () => {
       showTestNotification()
@@ -508,6 +567,30 @@ async function initialize(): Promise<void> {
     }
   })
 
+  agentBridge = new AgentBridgeService({
+    dataPath,
+    version: appInfo.version,
+    workspaceId: appInfo.workspace.id,
+    workspaceMode: appInfo.workspace.mode,
+    store,
+    portal,
+    chaoxing,
+    unipus,
+    activities,
+    scheduler: notificationScheduler,
+    isSwitchingAccount,
+    isInstallingUpdate,
+    ...createChaoxingAccountAccess({
+      store,
+      workspaces,
+      chaoxing,
+      isSwitchingAccount,
+      persistSessionCookies
+    })
+  })
+  startAgentBridge()
+  void unipus.checkAuth().catch(() => undefined)
+
   if (!store.readOnly) notificationScheduler.start()
   if (!Notification.isSupported()) {
     console.warn('[notifications] 系统通知不可用，DDL 提醒仍会在应用内触发')
@@ -517,6 +600,18 @@ async function initialize(): Promise<void> {
     if (mainWindow) showMainWindow()
     else createMainWindow()
   })
+}
+
+function runUnipusAutoSync(): void {
+  if (isQuitting || switchingAccount || installingUpdate) return
+  void unipusService?.syncWithAuthCheck({ reason: 'auto' }).catch(() => undefined)
+}
+
+function startAgentBridge(): void {
+  if (isQuitting || switchingAccount || installingUpdate) return
+  void agentBridge
+    ?.start()
+    .catch(() => console.warn('[agent-bridge] Could not start the local bridge'))
 }
 
 async function prepareUpdateInstall(): Promise<() => void> {
@@ -539,9 +634,12 @@ async function prepareUpdateInstall(): Promise<() => void> {
     currentStore.reopen()
     currentPortal.resumeWritesAfterAccountSwitch()
     installingUpdate = false
+    unipusService?.resume()
+    startAgentBridge()
     if (!currentStore.readOnly) scheduler?.start()
   }
   try {
+    await agentBridge?.stop()
     await persistPortalPartitionSessionCookies()
     const safety = currentPortal.canSwitchAccount()
     if (!safety.ok || switchingAccount || isQuitting) {
@@ -552,11 +650,13 @@ async function prepareUpdateInstall(): Promise<() => void> {
     }
   } catch (error) {
     installingUpdate = false
+    startAgentBridge()
     throw error
   }
 
   try {
     chaoxingService?.beginAccountSwitch()
+    unipusService?.suspend()
     currentPortal.suspendWritesForAccountSwitch()
     scheduler?.stop()
     currentStore.close()
@@ -574,15 +674,18 @@ function requestRestartForVerifiedAccount(account: WorkspaceAccount): void {
     throw new UserFacingError('UPDATE_INSTALLING', '更新正在安装，应用即将重启。')
   if (switchingAccount) throw new UserFacingError('ACCOUNT_SWITCHING', '账号切换正在进行，请稍候')
   switchingAccount = true
+  void agentBridge?.stop()
   try {
     const workspace = workspaces.beginAccountSwitch(account)
     workspaces.setActive(workspace.id)
     chaoxingService?.beginAccountSwitch()
+    unipusService?.suspend()
     scheduler?.stop()
     portal?.suspendWritesForAccountSwitch()
     scheduleRelaunch()
   } catch (error) {
     switchingAccount = false
+    startAgentBridge()
     throw error
   }
 }
@@ -601,6 +704,13 @@ async function requestLogoutToSafeWorkspace(): Promise<ChaoxingLogoutResult> {
     legacyPath: join(app.getPath('userData'), 'studynext.sqlite'),
     setSwitchingAccount: (switching) => {
       switchingAccount = switching
+      if (switching) {
+        unipusService?.suspend()
+        void agentBridge?.stop()
+      } else {
+        unipusService?.resume()
+        startAgentBridge()
+      }
     },
     scheduleRelaunch
   })
@@ -976,6 +1086,14 @@ function resourcePath(fileName: string): string {
 
 app.on('before-quit', () => {
   isQuitting = true
+  void agentBridge?.stop()
+  chaoxingService?.beginAccountSwitch()
+  unipusService?.suspend()
+  if (unipusAutoSyncTimer) {
+    clearInterval(unipusAutoSyncTimer)
+    unipusAutoSyncTimer = null
+    powerMonitor.removeListener('resume', runUnipusAutoSync)
+  }
   scheduler?.stop()
   portal?.destroy()
   tray?.destroy()

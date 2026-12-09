@@ -21,6 +21,7 @@ export function getSettings(db: DatabaseSync): AppSettings {
     }
   }
   const autoCheckUpdates = read('autoCheckUpdates')
+  const unipusAutoSyncEnabled = read('unipusAutoSyncEnabled')
   const rawZoom = read('uiZoom')
   const uiZoom =
     typeof rawZoom === 'number' && Number.isFinite(rawZoom)
@@ -45,6 +46,10 @@ export function getSettings(db: DatabaseSync): AppSettings {
     trustedSsoDomains: read('trustedSsoDomains'),
     downloadDirectory: read('downloadDirectory'),
     autoRefreshMinutes: read('autoRefreshMinutes'),
+    unipusAutoSyncEnabled:
+      typeof unipusAutoSyncEnabled === 'boolean'
+        ? unipusAutoSyncEnabled
+        : DEFAULT_SETTINGS.unipusAutoSyncEnabled,
     uiZoom,
     scheduleAdjustments
   }

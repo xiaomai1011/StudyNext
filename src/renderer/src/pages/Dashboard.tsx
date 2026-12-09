@@ -57,7 +57,11 @@ import {
   dashboardPreviewTasks,
   dashboardReviewTasks
 } from '@shared/dashboard-tasks'
-import { getDashboardEmptyCopy, type DashboardDataCondition } from '@shared/dashboard-empty'
+import {
+  getDashboardEmptyCopy,
+  type DashboardDataCondition,
+  type DashboardEmptyCopy
+} from '@shared/dashboard-empty'
 import {
   isDataFreshnessStale,
   isSecurityBlockedMessage,
@@ -86,6 +90,11 @@ import { Badge, Button, DdlBurnLine, EmptyState, TaskCheckMark } from '../ui/pri
 import { Calendar } from './Calendar'
 import { TodayActivitiesCard, type CourseActivityItem } from '../components/TodayActivitiesCard'
 import { QuickStartGuide } from '../components/QuickStartGuide'
+import {
+  SourcePill,
+  UnipusExpiredBanner,
+  type UnipusExpiredBannerProps
+} from '../components/SourceBadges'
 
 interface DashboardProps {
   courses: Course[]
@@ -103,6 +112,7 @@ interface DashboardProps {
   weekStartsOn: 0 | 1
   theme?: ThemeMode | undefined
   scheduleAdjustments?: readonly ScheduleAdjustment[] | undefined
+  unipusExpiredBanner?: UnipusExpiredBannerProps | null | undefined
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal: (task: Task) => void
   onOpenCourse: (course: Course) => void
@@ -172,6 +182,7 @@ export function Dashboard({
   weekStartsOn,
   theme = 'light',
   scheduleAdjustments,
+  unipusExpiredBanner = null,
   onOpenTask,
   onOpenTaskInPortal,
   onOpenCourse,
@@ -277,6 +288,7 @@ export function Dashboard({
   const dateHeading = `${now.getMonth() + 1}月${now.getDate()}日 · ${WEEKDAY_SHORT[todayWeekday]}`
   const isSyncing = syncStatus.state === 'syncing'
   const authenticated = chaoxing.authState === 'authenticated'
+  const platformName = '学习通'
   const isCleanLoginOnboarding =
     !authenticated &&
     !readOnly &&
@@ -291,9 +303,19 @@ export function Dashboard({
     () => ({ syncStatus, chaoxing, autoSyncError }),
     [syncStatus, chaoxing, autoSyncError]
   )
-  const todoEmpty = useMemo(() => getDashboardEmptyCopy('todo', emptyContext), [emptyContext])
-  const reviewEmpty = useMemo(() => getDashboardEmptyCopy('review', emptyContext), [emptyContext])
-  const noticesEmpty = useMemo(() => getDashboardEmptyCopy('notices', emptyContext), [emptyContext])
+  const platformAuthenticated = authenticated
+  const todoEmpty: DashboardEmptyCopy = useMemo(
+    () => getDashboardEmptyCopy('todo', emptyContext),
+    [emptyContext]
+  )
+  const reviewEmpty: DashboardEmptyCopy = useMemo(
+    () => getDashboardEmptyCopy('review', emptyContext),
+    [emptyContext]
+  )
+  const noticesEmpty: DashboardEmptyCopy = useMemo(
+    () => getDashboardEmptyCopy('notices', emptyContext),
+    [emptyContext]
+  )
   const dataCondition = todoEmpty.condition
   const lastCompleteSyncAt = resolveLastCompleteSyncAt(syncStatus, chaoxing)
   const syncIssueDetail = summarizeSyncIssueDetail(
@@ -452,6 +474,8 @@ export function Dashboard({
           : 'studio-page studio-today'
       }
     >
+      {unipusExpiredBanner ? <UnipusExpiredBanner {...unipusExpiredBanner} /> : null}
+
       {!isCleanLoginOnboarding ? (
         <header className="today-hero">
           <div className="today-hero-copy">
@@ -554,14 +578,14 @@ export function Dashboard({
           </div>
 
           <div className="today-hero-actions">
-            {authenticated ? (
+            {platformAuthenticated ? (
               <>
                 <Button variant="secondary" size="sm" onClick={onQuickSync} disabled={isSyncing}>
                   <RefreshCw size={13} className={isSyncing ? 'spin' : undefined} />
                   {isSyncing ? '同步中…' : '立即同步'}
                 </Button>
-                <Button variant="secondary" size="sm" onClick={onOpenChaoxingHome}>
-                  <ExternalLink size={13} /> 学习通
+                <Button variant="secondary" size="sm" onClick={() => onOpenChaoxingHome()}>
+                  <ExternalLink size={13} /> {platformName}
                 </Button>
               </>
             ) : null}
@@ -708,6 +732,7 @@ export function Dashboard({
                           aria-hidden="true"
                         />
                         <span>{identity.title}</span>
+                        <SourcePill source={course.source} />
                       </span>
                       {identity.classTag ? (
                         <span className="today-class-tag">{identity.classTag}</span>
@@ -839,6 +864,7 @@ export function Dashboard({
                               {course ? courseLabel(course) : '本地任务'} ·{' '}
                               {TASK_KIND_LABEL[task.kind]}
                             </span>
+                            <SourcePill source={task.source} />
                           </span>
                         </button>
 
@@ -928,6 +954,7 @@ export function Dashboard({
                             <span className="today-review-title">{task.title}</span>
                             <span className="today-review-course">
                               {course ? courseLabel(course) : '未关联课程'}
+                              <SourcePill source={task.source} />
                             </span>
                           </span>
                           <Badge
@@ -1045,13 +1072,14 @@ export function Dashboard({
                           <span className="today-notice-title">
                             {notice.read === false ? <span className="today-unread-dot" /> : null}
                             {notice.title}
+                            <SourcePill source={notice.source} />
                           </span>
                           <span className="today-notice-meta">
                             <Clock3 size={10} />
                             {relativeTime(notice.publishedAt)} ·{' '}
                             {notice.isDemo
                               ? '演示通知'
-                              : notice.courseName || notice.sender || '学习通'}
+                              : notice.courseName || notice.sender || platformName}
                           </span>
                         </span>
                       </button>

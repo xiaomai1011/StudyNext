@@ -340,6 +340,7 @@ export async function fetchCourseTasks(
       score: detail?.score ?? null,
       fullScore: detail?.fullScore != null ? String(detail.fullScore) : null,
       teacherFeedback: detail?.teacherFeedback ?? null,
+      promptSummary: detail?.promptSummary ?? null,
       attachments: detail?.attachments ?? [],
       detailRead,
       fieldStates: {
@@ -347,6 +348,7 @@ export async function fetchCourseTasks(
         fullScore: detail?.fields.fullScore ?? (detail?.fullScore != null ? 'present' : 'unread'),
         teacherFeedback:
           detail?.fields.teacherFeedback ?? (detail?.teacherFeedback ? 'present' : 'unread'),
+        promptSummary: detail?.fields.promptSummary ?? 'unread',
         submittedAt: detail?.fields.submittedAt ?? (detail?.submittedAtText ? 'present' : 'unread'),
         deadline: detail?.fields.deadline ?? (detail?.deadlineText ? 'present' : 'unread'),
         attachments:

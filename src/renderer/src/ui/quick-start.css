@@ -839,19 +839,25 @@ html[data-theme='dark'] .qs-artifact {
 .qs-ws-mark {
   width: 24px;
   height: 24px;
-  border-radius: 7px;
-  background: var(--ds-accent);
-  color: #ffffff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   flex-shrink: 0;
 }
 
 .qs-ws-mark.is-sm {
   width: 19px;
   height: 19px;
-  border-radius: 5px;
+}
+
+.qs-ws-bell {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--ds-accent);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .qs-ws-shield {
@@ -1850,7 +1856,7 @@ html[data-theme='dark'] .qs-slot.is-amber {
   font-weight: 600;
 }
 
-.qs-ws-mark.is-ringing svg {
+.qs-ws-bell.is-ringing svg {
   animation: qs-bell-swing 620ms ease 180ms 1;
 }
 
@@ -2349,7 +2355,7 @@ html[data-theme='dark'] .qs-slot.is-amber {
   .qs-spin-slow,
   .qs-radar-ping,
   .qs-ws-shield::after,
-  .qs-ws-mark.is-ringing svg,
+  .qs-ws-bell.is-ringing svg,
   .qs-beat-pill.is-current .qs-beat-bar i {
     animation: none;
   }

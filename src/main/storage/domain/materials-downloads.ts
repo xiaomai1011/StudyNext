@@ -47,7 +47,7 @@ export function replaceProviderMaterials(
     `INSERT INTO materials
         (id, course_id, external_id, name, kind, file_type, size, url, source_url, folder_path, parent_external_id, folder_data_id, object_id, source, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(course_id, external_id) DO UPDATE SET
+       ON CONFLICT(course_id, source, external_id) DO UPDATE SET
          name = excluded.name,
          kind = excluded.kind,
          file_type = excluded.file_type,
@@ -58,7 +58,6 @@ export function replaceProviderMaterials(
          parent_external_id = COALESCE(excluded.parent_external_id, materials.parent_external_id),
          folder_data_id = COALESCE(excluded.folder_data_id, materials.folder_data_id),
          object_id = COALESCE(excluded.object_id, materials.object_id),
-         source = excluded.source,
          updated_at = excluded.updated_at`
   )
   for (const item of items) {

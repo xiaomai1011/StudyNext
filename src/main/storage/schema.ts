@@ -1,3 +1,20 @@
+export const COURSE_SCORE_OVERVIEWS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS course_score_overviews (
+  course_id TEXT PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
+  course_key TEXT NOT NULL,
+  availability TEXT NOT NULL,
+  checked_at TEXT NOT NULL,
+  overall_score REAL,
+  max_score REAL,
+  progress_percent REAL,
+  score_hidden INTEGER NOT NULL DEFAULT 0 CHECK (score_hidden IN (0, 1)),
+  weights_json TEXT NOT NULL DEFAULT '[]',
+  study_summary_json TEXT,
+  warnings_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL
+);
+`
+
 /**
  * Base schema for a fresh StudyNext workspace. Legacy columns that are added
  * later by `migrations.ts` are also declared here so new databases are created
@@ -19,11 +36,14 @@ CREATE TABLE IF NOT EXISTS courses (
   schedule_json TEXT NOT NULL DEFAULT '[]',
   semester_start TEXT,
   max_week INTEGER NOT NULL DEFAULT 0,
+  learning_progress_json TEXT,
   source TEXT NOT NULL DEFAULT 'manual',
   source_url TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+${COURSE_SCORE_OVERVIEWS_SCHEMA}
 
 CREATE TABLE IF NOT EXISTS course_chapters (
   id TEXT PRIMARY KEY,
@@ -35,6 +55,7 @@ CREATE TABLE IF NOT EXISTS course_chapters (
   last_studied_at TEXT,
   source_url TEXT,
   sections_json TEXT NOT NULL DEFAULT '[]',
+  learning_strategy_json TEXT, -- ChapterLearningStrategy JSON, including optional task counts
   source TEXT NOT NULL DEFAULT 'manual',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -87,6 +108,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   score TEXT,
   full_score TEXT,
   teacher_feedback TEXT,
+  prompt_summary TEXT,
   attachments_json TEXT NOT NULL DEFAULT '[]',
   manual_fields_json TEXT NOT NULL DEFAULT '[]',
   field_sources_json TEXT NOT NULL DEFAULT '{}',
@@ -111,6 +133,7 @@ CREATE TABLE IF NOT EXISTS exams (
   score TEXT,
   mode TEXT,
   source_url TEXT,
+  list_url TEXT,
   source TEXT NOT NULL DEFAULT 'chaoxing',
   updated_at TEXT NOT NULL
 );
@@ -134,7 +157,7 @@ CREATE TABLE IF NOT EXISTS materials (
   source TEXT NOT NULL DEFAULT 'chaoxing',
   updated_at TEXT NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_materials_external ON materials(course_id, external_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_materials_source_external ON materials(course_id, source, external_id);
 CREATE INDEX IF NOT EXISTS idx_materials_course ON materials(course_id, kind, name);
 
 CREATE TABLE IF NOT EXISTS downloads (

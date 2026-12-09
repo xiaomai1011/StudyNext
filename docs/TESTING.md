@@ -21,6 +21,7 @@ npm run typecheck
 npm test
 npm run test:e2e
 npm run build
+npm run build:mcp
 npm run build:win
 npm run verify:release
 npm run format:check
@@ -46,8 +47,11 @@ npm run clean:tmp
 - 本地数据与发布：`personal-backup` 覆盖 `studynext-backup-v1` 合并和旧备份的自动检查默认值。`update-check` 覆盖版本比较、发布资产解析、逐跳 URL 白名单和 SHA-256 来源优先级。`app-updater` 使用临时目录及模拟下载和安装进程验证进度、取消、损坏文件拒绝、缓存复用、安装前复验与启动清理。
 - 同步与快照：`sync`、`sync-service`、`sync-status`、`sync-feedback`、`sync-lifecycle`、`d005-sync-regression`、`d006-sync-operation`、`d006-transaction`、`d006-portal-guard`、`snapshot`、`import`。
 - 学习通：`chaoxing`、`chaoxing-sync-perf`、`chaoxing-service-perf`、`chaoxing-cookie-api`、`chaoxing-stat2-score`、`chaoxing-activities`、`chaoxing-activity-client`、`chaoxing-activity-repository`、`chaoxing-activity-service`、`chaoxing-identity`、`chaoxing-transport-abort`、`homework-submission`、`portal-guards`、`portal-navigation`、`session-cookies`、`security`。
+- U校园 AI 版 5.0。`unipus-*.test.ts` 覆盖登录页白名单、登录检测去重、不匹配账号的数据保护、HTTPS 与官方刷新凭证会话恢复、SSO/安全验证中断、有界隐藏窗口清理、会话取消、来源隔离、凭据脱敏、Portal 权限、IPC 校验和文本暂存。`unipus-portal.spec.ts` 使用模拟官方页面和接口验证直达 SSO、自动登录与首次同步、教材弹窗接管与被动读取、持久分区重启恢复（有效 Cookie 和 Cookie 缺失时的官方页面续期）及会话清理。
 - 提醒：`scheduler`、`notification-retry`、`stale-delivery-retry`、`headless-reminders`、`system-reminder`。
-- 存储与工作区：`storage`、`storage-migration-v05`、`workspaces`、`user-data`。
+- 存储与工作区：`storage`、`storage-migration-v05`、`workspaces`、`user-data`。`score-overviews-store` 和 `homework-prompt-summary` 覆盖迁移、只读历史库及不完整刷新保留缓存。
+- 本机 Agent Bridge。`agent-bridge` 使用回环 HTTP 验证鉴权、生命周期、请求限制、U校园同步、成绩缓存、作业详情不触发计时、凭据脱敏和下载事件。`legacy-readonly.spec.ts` 验证真实 Electron 主进程的只读工作区健康查询。
+- 独立 MCP / CLI。`mcp-workspace-reader` 覆盖工作区选择、旧库缺表缺列、WAL 更新、双平台会话状态和读取前后文件一致性。`mcp-tools` 覆盖 12 个工具，使用真实 SQLite 和基于模拟平台服务的回环 Bridge 验证跨平台查询、来源筛选、同步、下载及离线降级。`mcp-stdio` 覆盖 JSON-RPC 握手、通知与取消、工具列表、调用和错误分帧。
 - UI/其他：`settings-scroll-spy`、`command-search`、`modal-focus`（如存在对应单测）、`release-integrity`、`icon-assets`、`upload-events`、`ipc-sync-run`、`ipc-web-login`。
 
 新增领域函数必须配单测；修复提醒/导入/安全/快照/同步逻辑必须加回归测试；新增 IPC 必须覆盖输入校验。
@@ -75,6 +79,50 @@ npm run clean:tmp
 E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-teardown.ts` 自动清理 `.tmp-*`；涉及真实学习通账号的流程必须手动执行并记录在 [STATUS.md](STATUS.md)。
 
 ## 5. 带日期的基线
+
+### 2026-12-09（U校园内嵌教材）
+
+- 类型检查、ESLint（零告警）、Prettier、桌面及 MCP 构建通过；94 个单测文件共 1,273 项通过，Electron E2E 134 项通过。
+- 教材夹具验证仅有学习策略的单元可展开提示，点击提示打开课程页后，课程界面自动显示被动采集的小节、完成图标和直达按钮。另覆盖子框架目录响应、空白弹窗跳转留在内嵌视图且不残留窗口，以及外站跳转拦截。
+- 单测覆盖观察范围、大小限制、账号隔离，以及后续 HTTP 同步缺少明细时保留教材数据。未使用真实账号。
+
+### 2026-12-09（U校园官方刷新凭证）
+
+- 类型、ESLint（零警告）、Prettier 和桌面/MCP 构建通过。94 个文件中的 1,247 项单测与 133 项 Electron E2E 全部通过。
+- 使用模拟官方 SSO 验证 JWT 续期、刷新凭证轮换、Cookie 缺失后的重启恢复，以及遇到登录跳转或安全验证时停止。未使用真实账号。
+
+### 2026-12-09（U校园直达 SSO 与自动确认）
+
+- 类型、ESLint（零警告）、Prettier、桌面与 MCP 构建通过。单测 1,205 项、Electron E2E 133 项全部通过。
+- U校园端到端用模拟官方页面验证直达 SSO、延迟写入会话后的自动检测、首次同步和重启恢复；未使用真实账号。
+
+### 2026-12-09（U校园手动同步与会话恢复）
+
+- `npm run typecheck`、`npm run lint`（0 警告）、`npm run format:check` 和 `npm run build:mcp` 通过。`npm test` 通过 94 个文件中的 1,196 项用例。
+- `npm run test:e2e` 完成桌面构建并通过 133 项用例。U校园的模拟平台测试覆盖默认关闭自动同步、使用 JWT `sub` 字段跨重启恢复会话及退出清理。单测覆盖已绑定账号缺少凭证或凭证过期时的会话状态，以及自动同步门控。
+
+### 2026-12-08（U校园教材进度与成绩预载）
+
+- `npm run typecheck`、`npm run lint`（0 警告）、`npm run format:check` 和 `npm run build:mcp` 通过。`npm test` 通过 94 个文件中的 1,186 项用例。
+- `npm run test:e2e` 完成桌面构建并通过 133 项用例。U校园模拟会话覆盖重启后的课程进度、教师名称、章节入口和本地成绩显示。单测覆盖真实小节解析、教材服务鉴权失败与超时降级、历史占位数据清理。
+
+### 2026-12-08（U校园会话恢复与双平台 Agent）
+
+- `npm run typecheck`、`npm run lint`（0 警告）、`npm run format:check`、`npm run build` 和 `npm run build:mcp` 通过。`npm test` 通过 93 个文件中的 1,156 项用例。
+- `npm run test:e2e` 通过 132 项，覆盖持久分区在重启后的 Cookie 恢复、HTTPS 验证及退出清理。平台交互使用模拟服务。
+- 从空数据目录测试独立 MCP 构建。工具清单返回 12 项，stdio 可返回两平台状态，查询后目录为空。运行时仅加载 Node 内置模块。
+
+### 2026-12-08（U校园 AI 版 5.0 后端）
+
+- `npm run typecheck`、`npm run lint`（0 警告）、`npm run format:check` 和 `npm run build` 通过。`npm test` 通过 93 个文件中的 1,137 项用例。
+- Playwright Electron 全量通过 132 项。新增夹具覆盖 U校园官方窗口登录、HTTPS 同步、浏览分区隔离及退出清理。真实 U校园账号尚待联调。
+
+### 2026-12-07（只读 MCP / CLI）
+
+- `npm run typecheck`、`npm run lint`（0 警告）、`npm run build` 和 `npm run format:check` 均通过。`npm test` 通过 86 个文件中的 1,075 项用例，包含 27 项新增 MCP 用例。
+- `npm run test:e2e -- tests/e2e/legacy-readonly.spec.ts tests/e2e/account-restart.spec.ts` 通过 2 项，验证历史库与账号退出后重启。
+- 从其他工作目录执行 `node <bundle> --list-tools` 返回 12 项。空数据目录的一次查询返回 `freshness.dbExists: false`，目录查询后仍为空。stdio 握手与工具调用返回独立的 JSON-RPC 行。
+- Windows 解包构建验证 `resources/mcp/studynext-mcp.cjs` 与独立 Bundle 内容一致，并可从其他目录运行。该验证覆盖解包产物。
 
 ### 2026-12-05（应用内更新与作业重新登录）
 

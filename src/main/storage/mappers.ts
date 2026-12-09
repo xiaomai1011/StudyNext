@@ -1,8 +1,10 @@
 import { normalizeStudyNoteTags } from '@shared/notes'
 import type {
   Chapter,
+  ChapterLearningStrategy,
   ChapterSection,
   Course,
+  CourseLearningProgress,
   CourseSession,
   DataSource,
   Exam,
@@ -90,6 +92,7 @@ export function mapCourseRow(row: CourseRow): Course {
     schedule,
     semesterStart: row.semester_start,
     maxWeek: row.max_week,
+    ...optionalStoredObject('learningProgress', row.learning_progress_json),
     source: row.source as DataSource,
     sourceUrl: row.source_url,
     createdAt: row.created_at,
@@ -111,6 +114,7 @@ export function mapExamRow(row: ExamRow): Exam {
     score: row.score,
     mode: row.mode,
     sourceUrl: row.source_url,
+    ...(row.list_url ? { listUrl: row.list_url } : {}),
     source: row.source as DataSource,
     updatedAt: row.updated_at
   }
@@ -188,7 +192,7 @@ export const ALL_TASK_FIELDS: TaskField[] = [
   'reminders'
 ]
 
-const DATA_SOURCES: DataSource[] = ['demo', 'manual', 'import', 'chaoxing']
+const DATA_SOURCES: DataSource[] = ['demo', 'manual', 'import', 'chaoxing', 'unipus']
 
 export function fieldSourcesFor(source: DataSource): Partial<Record<TaskField, DataSource>> {
   return Object.fromEntries(ALL_TASK_FIELDS.map((field) => [field, source])) as Partial<
@@ -287,6 +291,7 @@ export function mapTaskRow(row: TaskRow, reminders: ReminderRule[]): Task {
     score: row.score ?? null,
     fullScore: row.full_score ?? null,
     teacherFeedback: row.teacher_feedback ?? null,
+    promptSummary: row.prompt_summary ?? null,
     attachments: parseTaskAttachments(row.attachments_json),
     manualFields: parseTaskFields(row.manual_fields_json),
     fieldSources: parseTaskFieldSources(row.field_sources_json),
@@ -355,9 +360,30 @@ export function mapChapterRow(row: ChapterRow): Chapter {
     lastStudiedAt: row.last_studied_at,
     sourceUrl: row.source_url ?? null,
     sections: parseChapterSections(row.sections_json),
+    ...optionalStoredObject('learningStrategy', row.learning_strategy_json),
     source: row.source as DataSource,
     createdAt: row.created_at,
     updatedAt: row.updated_at
+  }
+}
+
+interface StoredLearningObjects {
+  learningProgress: CourseLearningProgress
+  learningStrategy: ChapterLearningStrategy
+}
+
+function optionalStoredObject<K extends keyof StoredLearningObjects>(
+  key: K,
+  value: string | null | undefined
+): Partial<Pick<StoredLearningObjects, K>> {
+  if (!value) return {}
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? ({ [key]: parsed } as Pick<StoredLearningObjects, K>)
+      : {}
+  } catch {
+    return {}
   }
 }
 
@@ -374,6 +400,7 @@ export function parseChapterSections(value: string | null | undefined): ChapterS
         completed: item.completed === true,
         pendingCount: typeof item.pendingCount === 'number' ? item.pendingCount : 0,
         locked: item.locked === true,
+        ...(isStudyPointKind(item.kind) ? { kind: item.kind } : {}),
         chapterId: typeof item.chapterId === 'string' ? item.chapterId : null,
         sourceUrl: typeof item.sourceUrl === 'string' ? item.sourceUrl : null,
         resources: Array.isArray(item.resources)
@@ -396,6 +423,17 @@ export function parseChapterSections(value: string | null | undefined): ChapterS
   } catch {
     return []
   }
+}
+
+function isStudyPointKind(value: unknown): value is StudyPointKind {
+  return (
+    value === 'video' ||
+    value === 'reading' ||
+    value === 'quiz' ||
+    value === 'discussion' ||
+    value === 'assignment' ||
+    value === 'other'
+  )
 }
 
 export function mapStudyPointRow(row: StudyPointRow): StudyPoint {

@@ -22,6 +22,8 @@ import { QuickStartGuide } from '../components/QuickStartGuide'
 import { TaskDetail } from '../components/TaskDetail'
 import { TaskEditor } from '../components/TaskEditor'
 import { ToastStack, type ToastItem, type ToastKind } from '../components/ToastStack'
+import { UnipusLoginDialog } from '../components/UnipusLoginDialog'
+import { UnipusLogoutDialog } from '../components/UnipusLogoutDialog'
 import type { useAccountMenu } from '../hooks/useAccountMenu'
 import type { UseActivitiesAndScoresResult } from '../hooks/useActivitiesAndScores'
 import type { UsePortalAndDownloadsResult } from '../hooks/usePortalAndDownloads'
@@ -66,6 +68,23 @@ export interface AppTaskActions {
   requestDelete: (task: Task) => void
 }
 
+export interface UnipusLoginDialogState {
+  open: boolean
+  opening: boolean
+  busy: boolean
+  error: string | null
+  onClose: () => void
+  onReopenLoginWindow: () => void
+  onComplete: () => void
+}
+
+export interface UnipusLogoutDialogState {
+  open: boolean
+  busy: boolean
+  onClose: () => void
+  onConfirm: (options: { clearLocalData: boolean }) => void
+}
+
 interface AppModalsProps {
   data: BootstrapData
   activities: Pick<
@@ -99,6 +118,7 @@ interface AppModalsProps {
   setPortalStagedBanner: (banner: PortalStagedBanner | null) => void
   panels: Omit<AppPanels, 'materialDownloadsOpen'>
   chaoxingConnected: boolean
+  unipusConnected: boolean
   isWorkspaceReadOnly: boolean
   toasts: ToastItem[]
   dismissToast: (id: number) => void
@@ -129,6 +149,8 @@ interface AppModalsProps {
   handleSubmissionStaged: (result: HomeworkStageResult, task: Task) => void
   refreshBootstrap: () => Promise<BootstrapData>
   confirmDelete: () => Promise<void>
+  unipusLogin: UnipusLoginDialogState
+  unipusLogout: UnipusLogoutDialogState
   notify: (kind: ToastKind, message: string) => void
 }
 
@@ -165,6 +187,7 @@ export function AppModals({
     setPdfPreviewTarget
   },
   chaoxingConnected,
+  unipusConnected,
   isWorkspaceReadOnly,
   toasts,
   dismissToast,
@@ -200,6 +223,8 @@ export function AppModals({
   handleSubmissionStaged,
   refreshBootstrap,
   confirmDelete,
+  unipusLogin,
+  unipusLogout,
   notify
 }: AppModalsProps): JSX.Element {
   const selectedCourse = selectedTask?.courseId
@@ -274,6 +299,7 @@ export function AppModals({
             launchEntryId={portalLaunch}
             uiZoom={data.settings.uiZoom}
             suspended={portalSuspended}
+            unipusConnected={unipusConnected}
             stagedBanner={portalStagedBanner}
             onDismissStagedBanner={() => setPortalStagedBanner(null)}
             onLaunchHandled={handleLaunchHandled}
@@ -293,6 +319,27 @@ export function AppModals({
           onAuthenticated={handleLoginAuthenticated}
           busy={accountBusy}
           notify={notify}
+        />
+      ) : null}
+
+      {unipusLogin.open ? (
+        <UnipusLoginDialog
+          busy={unipusLogin.busy}
+          opening={unipusLogin.opening}
+          error={unipusLogin.error}
+          onClose={unipusLogin.onClose}
+          onReopenLoginWindow={unipusLogin.onReopenLoginWindow}
+          onComplete={unipusLogin.onComplete}
+        />
+      ) : null}
+
+      {unipusLogout.open ? (
+        <UnipusLogoutDialog
+          busy={unipusLogout.busy}
+          displayName={data.unipus.displayName}
+          school={data.unipus.school}
+          onClose={unipusLogout.onClose}
+          onConfirm={unipusLogout.onConfirm}
         />
       ) : null}
 

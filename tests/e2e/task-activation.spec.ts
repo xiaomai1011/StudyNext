@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import electronPath from 'electron'
@@ -102,7 +102,20 @@ test.afterAll(async () => {
   rmSync(DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
+function registeredProtocolCommand(): string | null {
+  if (process.platform !== 'win32') return null
+  const result = spawnSync(
+    'reg.exe',
+    ['query', 'HKCU\\Software\\Classes\\studynext\\shell\\open\\command', '/ve'],
+    { encoding: 'utf8', windowsHide: true }
+  )
+  if (result.error) throw result.error
+  return result.status === 0 ? result.stdout : null
+}
+
 test('启动参数激活、单实例转发和缺失任务降级', async () => {
+  const background = process.env.STUDYNEXT_TEST_BACKGROUND === '1'
+  const originalCommand = background ? registeredProtocolCommand() : null
   await launch()
   const taskId = await createTask(TASK_TITLE)
   const secondId = await createTask(SECOND_TITLE)
@@ -114,13 +127,9 @@ test('启动参数激活、单实例转发和缺失任务降级', async () => {
   await expectFocusedTask(TASK_TITLE)
 
   if (process.platform === 'win32') {
-    const command = execFileSync(
-      'reg.exe',
-      ['query', 'HKCU\\Software\\Classes\\studynext\\shell\\open\\command', '/ve'],
-      { encoding: 'utf8', windowsHide: true }
-    )
-    expect(command.toLowerCase()).toContain('electron.exe')
-    expect(command).toContain('studynext')
+    const command = registeredProtocolCommand()
+    if (background) expect(command).toBe(originalCommand)
+    else expect(command?.toLowerCase()).toContain('electron.exe')
   }
 
   const secondExit = await spawnSecondInstance(['--focus-task', secondId])

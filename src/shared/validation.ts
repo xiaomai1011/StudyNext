@@ -86,6 +86,7 @@ export const settingsPatchSchema = z
     trustedSsoDomains: z.array(ssoDomain).max(20, '最多配置 20 个 SSO 域名').optional(),
     downloadDirectory: z.string().trim().max(500).optional(),
     autoRefreshMinutes: z.number().int().min(0).max(60).optional(),
+    unipusAutoSyncEnabled: z.boolean().optional(),
     uiZoom: z.number().min(0.75).max(1.35).optional(),
     scheduleAdjustments: z
       .array(scheduleAdjustmentSchema)
@@ -93,6 +94,49 @@ export const settingsPatchSchema = z
       .optional()
   })
   .strict()
+
+const unipusSyncFields = z.object({ force: z.boolean().optional() }).strict()
+export const unipusSyncSchema = unipusSyncFields.optional()
+export const unipusSyncIpcSchema = unipusSyncFields
+  .extend({ reason: z.enum(['manual', 'auto']).optional() })
+  .optional()
+export const unipusLogoutSchema = z
+  .object({ clearLocalData: z.boolean().optional() })
+  .strict()
+  .optional()
+
+const nullableIsoDate = z.iso.datetime().nullable()
+const unipusCount = z.number().int().nonnegative()
+export const unipusLoginDetectedEventSchema = z.object({
+  outcome: z.enum(['authenticated', 'error']),
+  status: z.object({
+    authState: z.enum(['unknown', 'logged_out', 'authenticated', 'expired']),
+    connection: z.literal('web_session'),
+    syncState: z.enum(['not_configured', 'syncing', 'success', 'partial', 'failure']),
+    message: z.string(),
+    displayName: z.string().nullable(),
+    school: z.string().nullable(),
+    accountBound: z.boolean(),
+    userDisconnected: z.boolean(),
+    checkedAt: nullableIsoDate,
+    lastAttemptAt: nullableIsoDate,
+    lastSyncAt: nullableIsoDate,
+    lastCompleteSyncAt: nullableIsoDate,
+    lastOutcome: z.enum(['success', 'partial', 'failure', 'cancelled']).nullable(),
+    consecutiveFailures: unipusCount,
+    nextRetryAt: nullableIsoDate,
+    syncedCourses: unipusCount,
+    syncedTasks: unipusCount,
+    syncedChapters: unipusCount,
+    syncedExams: unipusCount,
+    syncedNotices: unipusCount,
+    syncedMaterials: unipusCount,
+    failedSections: unipusCount,
+    warnings: z.array(z.string())
+  }),
+  accountBound: z.boolean(),
+  error: z.string().nullable().optional()
+})
 
 export const favoriteSchema = z.object({ id: z.string().uuid(), favorite: z.boolean() }).strict()
 

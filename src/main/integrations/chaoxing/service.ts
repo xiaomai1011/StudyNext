@@ -760,6 +760,13 @@ export class ChaoxingSessionService {
     return { ...this.status }
   }
 
+  isSyncInProgress(): boolean {
+    return (
+      (this.activeOp !== null && this.activeOp.kind !== 'auth_check') ||
+      (this.preflightOp !== null && this.preflightOp.kind !== 'auth_check')
+    )
+  }
+
   /**
    * 设置页“检查同步”的入口：鉴权检查本身也必须是一个可取消操作。
    * 旧实现先单独 await check()，取消信号在鉴权阶段没有活动操作可绑定，
@@ -1728,6 +1735,10 @@ export class ChaoxingSessionService {
         { state: states.teacherFeedback, value: record.teacherFeedback },
         existing?.teacherFeedback
       )
+      const promptSummary = record.promptSummary
+      const canUpdatePrompt =
+        typeof promptSummary === 'string' &&
+        (record.fieldStates?.promptSummary ?? 'present') === 'present'
       const submittedAt = resolveObservedField(
         { state: states.submittedAt, value: record.submittedAt },
         existing?.submittedAt
@@ -1764,6 +1775,7 @@ export class ChaoxingSessionService {
           ...(score !== undefined ? { score } : {}),
           ...(fullScore !== undefined ? { fullScore } : {}),
           ...(teacherFeedback !== undefined ? { teacherFeedback } : {}),
+          ...(canUpdatePrompt ? { promptSummary } : {}),
           ...(attachments !== undefined ? { attachments } : {})
         }
       )
@@ -2024,6 +2036,8 @@ export class ChaoxingSessionService {
   }
 
   async fetchCourseScoreOverview(courseId: string): Promise<CourseScoreOverviewDto> {
+    this.throwIfSessionResetting()
+    const generation = this.workspaceGeneration
     const course = this.store.getCourse(courseId)
     const checkedAt = new Date().toISOString()
     if (!course || course.source !== 'chaoxing' || !course.externalId) {
@@ -2071,13 +2085,23 @@ export class ChaoxingSessionService {
     } catch {
       cpi = ''
     }
-    return this.adapter.fetchCourseScoreOverview({
+    const result = await this.adapter.fetchCourseScoreOverview({
       courseId: platformCourseId,
       clazzId,
       ...(cpi ? { cpi } : {}),
       courseName: course.name,
       userId: this.status.studentId ?? null
     })
+    if (generation !== this.workspaceGeneration) {
+      throw new ChaoxingAccessError('CANCELLED', '课程成绩查询已取消')
+    }
+    if (
+      !this.store.readOnly &&
+      (result.availability === 'ok' || result.availability === 'partial')
+    ) {
+      this.store.upsertCourseScoreOverview(courseId, result)
+    }
+    return result
   }
 
   private abortTaskDetailRequests(): void {
@@ -2163,6 +2187,7 @@ export class ChaoxingSessionService {
         { state: detail.fields.teacherFeedback, value: detail.teacherFeedback },
         current.teacherFeedback
       )
+      const promptSummary = detail.fields.promptSummary === 'present' ? detail.promptSummary : null
       const attachments = resolveObservedAttachments(
         { state: detail.fields.attachments, value: detail.attachments },
         current.attachments
@@ -2186,6 +2211,7 @@ export class ChaoxingSessionService {
           ...(fullScore !== undefined ? { fullScore } : {}),
           ...(submittedAt !== undefined ? { submittedAt } : {}),
           ...(teacherFeedback !== undefined ? { teacherFeedback } : {}),
+          ...(promptSummary ? { promptSummary } : {}),
           ...(attachments !== undefined ? { attachments } : {})
         }
       ).task

@@ -9,7 +9,8 @@ import type {
   NavigateTarget,
   StudyNextApi,
   StudyPoint,
-  SyncStatus
+  SyncStatus,
+  UnipusSessionStatus
 } from '@shared/types'
 import type {
   ManualSyncResult,
@@ -50,6 +51,20 @@ export interface AppSync {
   handleChaoxingCheck: () => Promise<ChaoxingSessionStatus>
   handleChaoxingSync: (force?: boolean, options?: { silent?: boolean }) => Promise<ManualSyncResult>
   handleCancelSync: () => Promise<boolean>
+  /** 顶栏「取消同步」：同时取消学习通与 U校园（仅取消进行中的那一侧）。 */
+  handleTopCancelSync: () => void
+}
+
+export interface UnipusActions {
+  handleStartLogin: () => void
+  handleOpenPortal: () => void
+  handleSync: (force?: boolean) => Promise<void>
+  handleCancel: () => void
+  handleCheck: () => Promise<void>
+  handleOpenLogout: () => void
+  handleLogout: (options: { clearLocalData: boolean }) => Promise<void>
+  syncing: boolean
+  cancelling: boolean
 }
 
 export interface CourseFocusProps {
@@ -77,7 +92,11 @@ interface AppMainViewProps {
   data: BootstrapData
   navigation: AppNavigation
   isWorkspaceReadOnly: boolean
-  chaoxingConnected: boolean
+  unipus: UnipusSessionStatus
+  unipusActions: UnipusActions
+  /** 本次会话内用户已主动忽略 U校园 过期提示。 */
+  unipusExpiredDismissed: boolean
+  onDismissUnipusExpired: () => void
   sync: Pick<
     AppSync,
     | 'effectiveSyncStatus'
@@ -148,7 +167,10 @@ export function AppMainView({
   data,
   navigation: { route, navigate, isCourseRoute, isTasksRoute },
   isWorkspaceReadOnly,
-  chaoxingConnected,
+  unipus,
+  unipusActions,
+  unipusExpiredDismissed,
+  onDismissUnipusExpired,
   sync: {
     effectiveSyncStatus,
     lastCompleteSyncAt,
@@ -162,8 +184,8 @@ export function AppMainView({
   activities: {
     activitiesSnapshot,
     activitiesLoading,
-    scoreOverviewByCourse,
     scoreLoadingCourseId,
+    scoreOverviewByCourse,
     handleRefreshActivities,
     handleToggleCourseActivityIgnored,
     handleRefreshCourseScore,
@@ -266,6 +288,19 @@ export function AppMainView({
     noteCountByExamId.set(note.examId, (noteCountByExamId.get(note.examId) ?? 0) + 1)
   }
 
+  const unipusExpired =
+    unipus.accountBound && unipus.authState === 'expired' && !unipusExpiredDismissed
+  // 仅在 U校园 已绑定且会话过期时展示一条非阻塞提示；未接入时不渲染任何 U校园 元素。
+  // 低噪原则：只在「今天」页出现一次，可手动忽略；账号菜单与设置页始终保留诚实的已过期状态。
+  const unipusExpiredBanner = unipusExpired
+    ? {
+        readOnly: isWorkspaceReadOnly,
+        onRelogin: unipusActions.handleStartLogin,
+        onDismiss: onDismissUnipusExpired
+      }
+    : null
+  const chaoxingConnected = data.chaoxing.authState === 'authenticated'
+
   return route === 'dashboard' || route === 'calendar' ? (
     <Dashboard
       courses={data.courses}
@@ -283,6 +318,7 @@ export function AppMainView({
       weekStartsOn={data.settings.calendarWeekStartsOn}
       theme={data.settings.theme}
       scheduleAdjustments={data.settings.scheduleAdjustments}
+      unipusExpiredBanner={unipusExpiredBanner}
       onOpenTask={(task) => setSelectedTaskId(task.id)}
       onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
       onOpenCourse={handlePaletteCourse}
@@ -350,6 +386,15 @@ export function AppMainView({
       onDownloadPanelHandled={() => setMaterialDownloadsOpen(false)}
       onToggleFavorite={(course) => handleToggleFavorite(course.id, course.favorite)}
       onOpenOfficial={(course) => {
+        if (course.source === 'unipus') {
+          const target = course.learningProgress?.continueStudyUrl ?? course.sourceUrl
+          if (!target) {
+            notify('error', '该课程暂无可靠的 U校园 官方入口')
+            return
+          }
+          void openPortalUrlWithFeedback(target, `已在 U校园 打开「${course.name}」`)
+          return
+        }
         const url = getCourseOfficialUrl(course)
         if (!url) {
           notify('error', '该课程暂无可靠的学习通官方入口')
@@ -362,7 +407,7 @@ export function AppMainView({
         )
       }}
       onOpenPortalUrl={(url, message) => {
-        void openPortalUrlWithFeedback(url, message ?? '已在学习通官方页面打开')
+        void openPortalUrlWithFeedback(url, message ?? '已在官方页面打开')
       }}
       onRetryCourse={handleChaoxingRetryCourse}
       onTogglePoint={handleTogglePoint}
@@ -479,6 +524,8 @@ export function AppMainView({
       settings={data.settings}
       syncStatus={effectiveSyncStatus}
       chaoxing={data.chaoxing}
+      unipus={unipus}
+      unipusActions={unipusActions}
       appInfo={data.appInfo}
       reminderRuntime={data.reminderRuntime}
       updateState={updateState}

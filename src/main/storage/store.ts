@@ -6,6 +6,8 @@ import type {
   AppSettings,
   Chapter,
   Course,
+  CourseLearningProgress,
+  CourseScoreOverviewDto,
   DataSource,
   Exam,
   HomeworkSubmissionDraft,
@@ -26,6 +28,7 @@ import { SCHEMA } from './schema'
 import { migrateSchema } from './migrations'
 import * as demoSeed from './demo-seed'
 import * as coursesDomain from './domain/courses'
+import * as scoreOverviewsDomain from './domain/score-overviews'
 import * as tasksDomain from './domain/tasks'
 import * as backupDomain from './domain/backup'
 import * as deliveriesDomain from './domain/deliveries'
@@ -34,6 +37,7 @@ import * as notesDomain from './domain/notes-notices-exams'
 import * as homeworkDraftsDomain from './domain/homework-drafts'
 import * as settingsDomain from './domain/settings'
 import * as metaDomain from './domain/meta'
+import * as unipusDomain from './domain/unipus'
 import type { NotificationDeliveryFailure } from './mappers'
 import type { ImportedTaskUpsertResult } from './domain/tasks'
 import type { TransactionRunner } from './domain/common'
@@ -261,6 +265,22 @@ export class StudyNextStore {
     return coursesDomain.getCourse(this.db, id)
   }
 
+  upsertCourseScoreOverview(
+    courseId: string,
+    overview: CourseScoreOverviewDto,
+    source: DataSource = 'chaoxing'
+  ): void {
+    scoreOverviewsDomain.upsertCourseScoreOverview(this.db, courseId, overview, source)
+  }
+
+  getCourseScoreOverview(courseId: string): CourseScoreOverviewDto | null {
+    return scoreOverviewsDomain.getCourseScoreOverview(this.db, this.readOnly, courseId)
+  }
+
+  listCourseScoreOverviews(): Array<{ courseId: string; overview: CourseScoreOverviewDto }> {
+    return scoreOverviewsDomain.listCourseScoreOverviews(this.db, this.readOnly)
+  }
+
   /** 按来源 + 名称查找课程；用于导入任务时限定在 import 记录内匹配。 */
   findCourseByName(name: string, source?: DataSource): Course | null {
     return coursesDomain.findCourseByName(this.db, name, source)
@@ -275,8 +295,8 @@ export class StudyNextStore {
     return coursesDomain.createImportedCourse(this.db, name)
   }
 
-  listChapters(): Chapter[] {
-    return coursesDomain.listChapters(this.db)
+  listChapters(courseId?: string): Chapter[] {
+    return coursesDomain.listChapters(this.db, courseId)
   }
 
   listStudyPoints(): StudyPoint[] {
@@ -319,6 +339,14 @@ export class StudyNextStore {
     return coursesDomain.upsertSnapshotPoint(this.db, input, source)
   }
 
+  upsertUnipusChapter(input: coursesDomain.UnipusChapterInput): Chapter {
+    return coursesDomain.upsertUnipusChapter(this.db, input)
+  }
+
+  updateUnipusCourseLearningProgress(courseId: string, progress: CourseLearningProgress): void {
+    coursesDomain.updateUnipusCourseLearningProgress(this.db, courseId, progress)
+  }
+
   deleteProviderStudyPoints(courseId: string, source: DataSource = 'chaoxing'): number {
     return coursesDomain.deleteProviderStudyPoints(this.db, courseId, source)
   }
@@ -353,6 +381,10 @@ export class StudyNextStore {
 
   updateTask(id: string, input: TaskUpsertInput): Task {
     return tasksDomain.updateTask(this.db, this.tx, id, input)
+  }
+
+  updateTaskPromptSummary(taskId: string, promptSummary: string): void {
+    tasksDomain.updateTaskPromptSummary(this.db, this.readOnly, taskId, promptSummary)
   }
 
   upsertImportedTask(
@@ -461,6 +493,22 @@ export class StudyNextStore {
 
   deleteOfficialEntry(id: string): void {
     settingsDomain.deleteOfficialEntry(this.db, id)
+  }
+
+  assertUnipusAccount(openId: string): void {
+    unipusDomain.assertUnipusAccount(this.db, openId)
+  }
+
+  bindUnipusAccount(openId: string): void {
+    this.tx(() => unipusDomain.bindUnipusAccount(this.db, openId))
+  }
+
+  clearSourceData(source: 'unipus'): void {
+    switch (source) {
+      case 'unipus':
+        this.tx(() => unipusDomain.clearUnipusData(this.db))
+        break
+    }
   }
 
   getMeta(key: string): string | null {

@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { BUILTIN_ENTRIES, COURSE_COLORS, DEFAULT_SETTINGS } from '@shared/constants'
+import {
+  BUILTIN_ENTRIES,
+  COURSE_COLORS,
+  DEFAULT_SETTINGS,
+  UNIPUS_BUILTIN_ENTRIES
+} from '@shared/constants'
 import type { CourseSession, StudyPointKind } from '@shared/types'
 import { localDateWithOffset } from '../lib/time'
 import { currentSemesterLabel } from './mappers'
@@ -280,7 +285,8 @@ export function seedDefaults(db: DatabaseSync, tx: TransactionRunner): void {
         (id, label, description, url, kind, enabled, sort_order, is_builtin)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `)
-  for (const entry of BUILTIN_ENTRIES) {
+  const builtinEntries = [...BUILTIN_ENTRIES, ...UNIPUS_BUILTIN_ENTRIES]
+  for (const entry of builtinEntries) {
     insertEntry.run(
       entry.id,
       entry.label,
@@ -295,7 +301,7 @@ export function seedDefaults(db: DatabaseSync, tx: TransactionRunner): void {
   const updateBuiltinUrl = db.prepare(
     'UPDATE official_entries SET url = ? WHERE id = ? AND is_builtin = 1'
   )
-  for (const entry of BUILTIN_ENTRIES) {
+  for (const entry of builtinEntries) {
     // Built-in URLs can be corrected between releases; user-created entries
     // and per-entry enabled flags are never touched here.
     updateBuiltinUrl.run(entry.url, entry.id)
@@ -497,14 +503,12 @@ export function clearDemoData(
 ): { courses: number; tasks: number } {
   return tx(() => {
     const demoTaskIds = (
-      db.prepare("SELECT id FROM tasks WHERE source = 'demo'").all() as unknown as Array<{
-        id: string
-      }>
-    ).map((row) => row.id)
-    const demoCourseIds = (
-      db.prepare("SELECT id FROM courses WHERE source = 'demo'").all() as unknown as Array<{
-        id: string
-      }>
+      db
+        .prepare(
+          `SELECT id FROM tasks WHERE source = 'demo'
+        AND NOT EXISTS (SELECT 1 FROM study_notes WHERE task_id = tasks.id AND source <> 'demo')`
+        )
+        .all() as unknown as Array<{ id: string }>
     ).map((row) => row.id)
     for (const taskId of demoTaskIds) {
       db.prepare('DELETE FROM task_reminders WHERE task_id = ?').run(taskId)
@@ -512,14 +516,30 @@ export function clearDemoData(
       db.prepare('DELETE FROM notification_delivery_failures WHERE task_id = ?').run(taskId)
       db.prepare('DELETE FROM task_change_log WHERE task_id = ?').run(taskId)
     }
-    for (const courseId of demoCourseIds) {
-      db.prepare('DELETE FROM study_points WHERE course_id = ?').run(courseId)
-      db.prepare('DELETE FROM course_chapters WHERE course_id = ?').run(courseId)
-    }
-    db.prepare("DELETE FROM study_notes WHERE source = 'demo'").run()
-    db.prepare("DELETE FROM tasks WHERE source = 'demo'").run()
-    db.prepare("DELETE FROM courses WHERE source = 'demo'").run()
-    return { courses: demoCourseIds.length, tasks: demoTaskIds.length }
+    db.exec(`
+      DELETE FROM study_points WHERE source = 'demo';
+      DELETE FROM study_notes WHERE source = 'demo'
+        AND NOT EXISTS (SELECT 1 FROM homework_submission_drafts draft JOIN tasks task ON task.id = draft.task_id
+          WHERE draft.source_note_id = study_notes.id AND task.source <> 'demo');
+      DELETE FROM course_chapters WHERE source = 'demo'
+        AND NOT EXISTS (SELECT 1 FROM study_points WHERE chapter_id = course_chapters.id)
+        AND NOT EXISTS (SELECT 1 FROM study_notes WHERE chapter_id = course_chapters.id AND source <> 'demo');
+      DELETE FROM tasks WHERE source = 'demo'
+        AND NOT EXISTS (SELECT 1 FROM study_notes WHERE task_id = tasks.id AND source <> 'demo');
+    `)
+    // Legacy callers could attach non-demo chapters or points to a demo course.
+    const result = db
+      .prepare(
+        `
+      DELETE FROM courses WHERE source = 'demo'
+        AND NOT EXISTS (SELECT 1 FROM course_chapters WHERE course_id = courses.id)
+        AND NOT EXISTS (SELECT 1 FROM study_points WHERE course_id = courses.id)
+        AND NOT EXISTS (SELECT 1 FROM tasks WHERE course_id = courses.id)
+        AND NOT EXISTS (SELECT 1 FROM study_notes WHERE course_id = courses.id AND source <> 'demo')
+    `
+      )
+      .run()
+    return { courses: Number(result.changes), tasks: demoTaskIds.length }
   })
 }
 

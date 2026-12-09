@@ -3402,6 +3402,8 @@ html[data-theme='dark'] {
 
 .notices-toolbar {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 12px;

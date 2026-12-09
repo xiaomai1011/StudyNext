@@ -16,12 +16,30 @@ import { STUDY_POINT_LABEL } from '@shared/constants'
 import {
   getChapterWorkflowSummary,
   resolveChapterOfficialDestination,
+  type ChapterOfficialDestination,
   type ChapterWorkflowSummary
 } from '@shared/course-workflow'
 import { normalizePortalTargetUrl } from '@shared/portal-url'
-import { formatMinutes } from '../../lib/format'
+import { formatDateTime, formatMinutes } from '../../lib/format'
 import { Button, EmptyState } from '../../ui/primitives'
 import type { CourseChaptersTabProps } from './types'
+
+/**
+ * U校园 单元在被动采集到真实小节目录之前（`sections` / `studyPoints` 均为空），
+ * 展开时给出可执行的说明，避免点击单元行看起来「没有反应」。
+ */
+function buildUnipusChapterHint(
+  requiredTaskCount: number | null | undefined,
+  electiveTaskCount: number | null | undefined
+): string {
+  const taskParts: string[] = []
+  if (requiredTaskCount) taskParts.push(`${requiredTaskCount} 项必修任务点`)
+  if (electiveTaskCount) taskParts.push(`${electiveTaskCount} 项选修任务点`)
+  if (taskParts.length === 0) {
+    return '打开一次 U校园 官方课程页后，StudyNext 会自动同步本单元的完整小节目录与逐节进度。'
+  }
+  return `该单元包含 ${taskParts.join('、')}。打开一次 U校园 官方课程页后，StudyNext 会自动同步完整小节目录与逐节进度。`
+}
 
 export function CourseChaptersTab({
   course,
@@ -101,10 +119,12 @@ export function CourseChaptersTab({
   }, [notes])
 
   const allExpanded = chapters.every((chapter) => expandedChapterIds.has(chapter.id))
+  const isUnipusCourse = course.source === 'unipus'
+  const platformName = isUnipusCourse ? 'U校园' : '学习通'
 
   return (
     <div className="course-chapters-pane">
-      {chapters.length > 0 ? (
+      {chapters.length > 0 || (progress?.total ?? 0) > 0 ? (
         <div className="course-pane-bar">
           <div className="course-progress-summary">
             <span className="course-progress-pct">
@@ -147,48 +167,50 @@ export function CourseChaptersTab({
                   }`}
             </span>
           </div>
-          <div className="course-pane-tools">
-            <div className="course-filter-pills" role="group" aria-label="筛选章节状态">
-              <button
-                type="button"
-                className={chapterFilter === 'all' ? 'rail-pill active' : 'rail-pill'}
-                aria-pressed={chapterFilter === 'all'}
-                onClick={() => onChapterFilterChange('all')}
-              >
-                全部
-              </button>
-              <button
-                type="button"
-                className={chapterFilter === 'incomplete' ? 'rail-pill active' : 'rail-pill'}
-                aria-pressed={chapterFilter === 'incomplete'}
-                onClick={() => onChapterFilterChange('incomplete')}
-              >
-                未完成 {unfinishedChapterCount}
-              </button>
-            </div>
-            <label className="mini-search">
-              <Search size={12} />
-              <input
-                value={chapterQuery}
-                onChange={(event) => onChapterQueryChange(event.target.value)}
-                placeholder="搜索章节、小节或附件…"
-                aria-label="搜索章节"
-              />
-              {chapterQuery ? (
+          {chapters.length > 0 ? (
+            <div className="course-pane-tools">
+              <div className="course-filter-pills" role="group" aria-label="筛选章节状态">
                 <button
                   type="button"
-                  className="course-rail-clear"
-                  aria-label="清除章节搜索"
-                  onClick={() => onChapterQueryChange('')}
+                  className={chapterFilter === 'all' ? 'rail-pill active' : 'rail-pill'}
+                  aria-pressed={chapterFilter === 'all'}
+                  onClick={() => onChapterFilterChange('all')}
                 >
-                  <X size={11} />
+                  全部
                 </button>
-              ) : null}
-            </label>
-            <button type="button" className="text-link" onClick={onToggleAllChapters}>
-              {allExpanded ? '全部折叠' : '全部展开'}
-            </button>
-          </div>
+                <button
+                  type="button"
+                  className={chapterFilter === 'incomplete' ? 'rail-pill active' : 'rail-pill'}
+                  aria-pressed={chapterFilter === 'incomplete'}
+                  onClick={() => onChapterFilterChange('incomplete')}
+                >
+                  未完成 {unfinishedChapterCount}
+                </button>
+              </div>
+              <label className="mini-search">
+                <Search size={12} />
+                <input
+                  value={chapterQuery}
+                  onChange={(event) => onChapterQueryChange(event.target.value)}
+                  placeholder="搜索章节、小节或附件…"
+                  aria-label="搜索章节"
+                />
+                {chapterQuery ? (
+                  <button
+                    type="button"
+                    className="course-rail-clear"
+                    aria-label="清除章节搜索"
+                    onClick={() => onChapterQueryChange('')}
+                  >
+                    <X size={11} />
+                  </button>
+                ) : null}
+              </label>
+              <button type="button" className="text-link" onClick={onToggleAllChapters}>
+                {allExpanded ? '全部折叠' : '全部展开'}
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -209,7 +231,9 @@ export function CourseChaptersTab({
           }
           description={
             chapters.length === 0
-              ? '可以直接点击右上角「进入学习通课堂」查看官方章节，或刷新本课同步。'
+              ? isUnipusCourse
+                ? '同步后 U校园 数字教材的单元、必修/选修要求与学习期限会集中显示在这里。'
+                : '可以直接点击右上角「进入学习通课堂」查看官方章节，或刷新本课同步。'
               : chapterFilter === 'incomplete' && !chapterQuery.trim()
                 ? resumeTarget?.kind === 'all_done'
                   ? '已同步的章节学习任务都已完成，切换到「全部」可随时回顾。'
@@ -242,20 +266,48 @@ export function CourseChaptersTab({
             const chPoints = pointsByChapter.get(chapter.id) ?? []
             const donePoints = chPoints.filter((pt) => pt.status === 'done').length
             const chPercent =
-              chPoints.length > 0 ? Math.round((donePoints / chPoints.length) * 100) : null
+              isUnipusCourse && (chapter.progress > 0 || chPoints.length > 0)
+                ? Math.round(chapter.progress)
+                : chPoints.length > 0
+                  ? Math.round((donePoints / chPoints.length) * 100)
+                  : null
+            const contentSectionIds = new Set(chapter.sections.map((section) => section.chapterId))
+            const { requiredTaskCount, electiveTaskCount } = chapter.learningStrategy ?? {}
             const chSummary = chapterSummaryMap.get(chapter.id)
             const hasChildren = chapter.sections.length > 0 || chPoints.length > 0
             const chapterNumber = chapterIndexMap.get(chapter.id) ?? idx + 1
-            const chapterDestination = resolveChapterOfficialDestination(course, chapter, {
-              chapterPoints: chPoints,
-              mode:
-                chSummary?.status === 'incomplete'
-                  ? 'resume'
-                  : chSummary?.status === 'locked'
-                    ? 'chapter_only'
-                    : 'review'
-            })
+            // U校园 单元卡片的一键「去学习」入口：单元直达 > 教材继续学习 > 课程页。
+            const unipusStudyDestination: ChapterOfficialDestination | null = isUnipusCourse
+              ? (() => {
+                  const chapterUrl = normalizePortalTargetUrl(chapter.sourceUrl)
+                  if (chapterUrl) return { kind: 'chapter', url: chapterUrl, section: null }
+                  const courseUrl =
+                    normalizePortalTargetUrl(course.learningProgress?.continueStudyUrl) ??
+                    normalizePortalTargetUrl(course.sourceUrl)
+                  if (courseUrl) return { kind: 'course', url: courseUrl, section: null }
+                  return { kind: 'none', url: null, section: null }
+                })()
+              : null
+            const chapterDestination =
+              unipusStudyDestination ??
+              resolveChapterOfficialDestination(course, chapter, {
+                chapterPoints: chPoints,
+                mode:
+                  chSummary?.status === 'incomplete'
+                    ? 'resume'
+                    : chSummary?.status === 'locked'
+                      ? 'chapter_only'
+                      : 'review'
+              })
             const chapterUrl = chapterDestination.url
+            // 无任务点明细时用平台汇总的必修/选修数量代替空白态。
+            const showStrategyTaskPills =
+              chPoints.length === 0 && (Boolean(requiredTaskCount) || Boolean(electiveTaskCount))
+            // 尚未被动采集到小节目录的 U校园 单元：展开后给出明确的下一步。
+            const unipusChapterHint =
+              isUnipusCourse && !hasChildren
+                ? buildUnipusChapterHint(requiredTaskCount, electiveTaskCount)
+                : null
             return (
               <div
                 key={chapter.id}
@@ -283,17 +335,61 @@ export function CourseChaptersTab({
                       {String(chapterNumber).padStart(2, '0')}
                     </span>
                     <span className="studio-chapter-title">{chapter.title}</span>
+                    {chapter.learningStrategy?.caption ? (
+                      <span className="studio-chapter-caption">
+                        {chapter.learningStrategy.caption}
+                      </span>
+                    ) : null}
+                    {chapter.learningStrategy?.requirement ? (
+                      <span
+                        className={`studio-chapter-req ${chapter.learningStrategy.requirement}`}
+                      >
+                        {chapter.learningStrategy.requirement === 'required' ? '必修' : '选修'}
+                      </span>
+                    ) : null}
+                    {chapter.learningStrategy?.studyEndAt ? (
+                      <span className="studio-chapter-deadline">
+                        截止 {formatDateTime(chapter.learningStrategy.studyEndAt)}
+                      </span>
+                    ) : null}
                   </button>
                   <div className="studio-chapter-right">
                     {chPoints.length > 0 ? (
                       <span className="studio-chapter-meta-chip">
                         {donePoints}/{chPoints.length}
                       </span>
-                    ) : chSummary && chSummary.sectionTotal > 0 ? (
+                    ) : !isUnipusCourse && chSummary && chSummary.sectionTotal > 0 ? (
                       <span className="studio-chapter-meta-chip">
                         {chSummary.sectionDone}/{chSummary.sectionTotal} 节
                       </span>
                     ) : null}
+                    {showStrategyTaskPills ? (
+                      <>
+                        {requiredTaskCount ? (
+                          <span className="studio-chapter-task-pill required">
+                            必修 {requiredTaskCount} 项任务点
+                          </span>
+                        ) : null}
+                        {electiveTaskCount ? (
+                          <span className="studio-chapter-task-pill">
+                            选修 {electiveTaskCount} 项任务点
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        {requiredTaskCount ? (
+                          <span className="studio-chapter-meta-chip">
+                            必修 {requiredTaskCount} 项
+                          </span>
+                        ) : null}
+                        {electiveTaskCount ? (
+                          <span className="studio-chapter-meta-chip">
+                            选修 {electiveTaskCount} 项
+                          </span>
+                        ) : null}
+                      </>
+                    )}
                     <div className="progress-track studio-chapter-track">
                       <div
                         className="progress-fill"
@@ -304,7 +400,7 @@ export function CourseChaptersTab({
                       />
                     </div>
                     <span className="studio-chapter-pct">
-                      {chPercent !== null ? `${chPercent}%` : '无任务点'}
+                      {chPercent !== null ? `${chPercent}%` : isUnipusCourse ? '—' : '无任务点'}
                     </span>
                     {onOpenChapterNote ? (
                       <button
@@ -334,12 +430,12 @@ export function CourseChaptersTab({
                       aria-disabled={!chapterUrl}
                       title={
                         chapterDestination.kind === 'section' && chapterDestination.section
-                          ? `在学习通官方页面打开小节「${chapterDestination.section.number ? `${chapterDestination.section.number} ` : ''}${chapterDestination.section.title}」`
+                          ? `在官方页面打开小节「${chapterDestination.section.number ? `${chapterDestination.section.number} ` : ''}${chapterDestination.section.title}」`
                           : chapterDestination.kind === 'chapter'
-                            ? '在学习通官方页面打开该章节'
+                            ? `在${platformName}官方页面打开该章节`
                             : chapterDestination.kind === 'course'
-                              ? '当前章节缺少直达地址，将在学习通打开所属课程页'
-                              : '该章节及所属课程均缺少可用的学习通官方入口'
+                              ? `当前章节缺少直达地址，将在${platformName}打开所属课程页`
+                              : `该章节及所属课程均缺少可用的${platformName}官方入口`
                       }
                       onClick={() => void onOpenDestination(course, chapter, chapterDestination)}
                     >
@@ -368,6 +464,9 @@ export function CourseChaptersTab({
                                     ? 'studio-sec-icon locked'
                                     : 'studio-sec-icon'
                               }
+                              title={
+                                section.completed ? '已完成' : section.locked ? '未解锁' : '未完成'
+                              }
                             >
                               {section.completed ? (
                                 <CheckCircle2 size={14} />
@@ -381,6 +480,11 @@ export function CourseChaptersTab({
                               <span className="studio-sec-num">{section.number}</span>
                             ) : null}
                             <span className="studio-sec-title">{section.title}</span>
+                            {section.kind && section.kind !== 'other' ? (
+                              <span className="studio-point-meta">
+                                {STUDY_POINT_LABEL[section.kind]}
+                              </span>
+                            ) : null}
                             {section.pendingCount > 0 ? (
                               <span className="studio-sec-pending">
                                 待完成 {section.pendingCount}
@@ -390,7 +494,7 @@ export function CourseChaptersTab({
                               <button
                                 type="button"
                                 className="studio-section-open"
-                                title="在学习通官方页面打开该小节"
+                                title={`在${platformName}官方页面打开该小节`}
                                 onClick={() =>
                                   void onOpenDestination(course, chapter, {
                                     kind: 'section',
@@ -426,34 +530,55 @@ export function CourseChaptersTab({
                       )
                     })}
 
-                    {chPoints.map((point) => (
+                    {chPoints
+                      .filter(
+                        (point) => !isUnipusCourse || !contentSectionIds.has(point.externalId)
+                      )
+                      .map((point) => (
+                        <button
+                          key={point.id}
+                          type="button"
+                          className={
+                            point.status === 'done'
+                              ? 'study-point studio-point-row done'
+                              : 'study-point studio-point-row'
+                          }
+                          disabled={pendingPointId === point.id}
+                          onClick={() => void onTogglePoint(point)}
+                        >
+                          <span className="studio-sec-icon">
+                            {point.status === 'done' ? (
+                              <CheckCircle2 size={14} />
+                            ) : (
+                              <Circle size={14} />
+                            )}
+                          </span>
+                          <span className="studio-sec-title">{point.title}</span>
+                          <span className="studio-point-meta">
+                            {STUDY_POINT_LABEL[point.kind]}
+                            {point.durationMinutes
+                              ? ` · ${formatMinutes(point.durationMinutes)}`
+                              : ''}
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                ) : null}
+
+                {expanded && unipusChapterHint ? (
+                  <div className="studio-chapter-body unipus-chapter-hint-body">
+                    <p className="unipus-chapter-hint-text">{unipusChapterHint}</p>
+                    {chapterUrl ? (
                       <button
-                        key={point.id}
                         type="button"
-                        className={
-                          point.status === 'done'
-                            ? 'study-point studio-point-row done'
-                            : 'study-point studio-point-row'
-                        }
-                        disabled={pendingPointId === point.id}
-                        onClick={() => void onTogglePoint(point)}
+                        className="unipus-chapter-hint-action"
+                        title={`在${platformName}官方页面打开该课程页并同步本单元目录`}
+                        onClick={() => void onOpenDestination(course, chapter, chapterDestination)}
                       >
-                        <span className="studio-sec-icon">
-                          {point.status === 'done' ? (
-                            <CheckCircle2 size={14} />
-                          ) : (
-                            <Circle size={14} />
-                          )}
-                        </span>
-                        <span className="studio-sec-title">{point.title}</span>
-                        <span className="studio-point-meta">
-                          {STUDY_POINT_LABEL[point.kind]}
-                          {point.durationMinutes
-                            ? ` · ${formatMinutes(point.durationMinutes)}`
-                            : ''}
-                        </span>
+                        打开 U校园 课程页并同步目录
+                        <ExternalLink size={11} />
                       </button>
-                    ))}
+                    ) : null}
                   </div>
                 ) : null}
               </div>

@@ -45,7 +45,7 @@ function ensureAllowedDownloadUrl(raw: string): string {
 }
 
 function buildPlatformFileSource(
-  store: StudyNextStore,
+  store: Pick<StudyNextStore, 'getCourse'>,
   material: Material,
   dataId: string
 ): MaterialDownloadSource {
@@ -84,7 +84,7 @@ function buildPlatformFileSource(
  * never reuses a temporary URL captured by an earlier download attempt.
  */
 export function resolveMaterialDownloadSource(
-  store: StudyNextStore,
+  store: Pick<StudyNextStore, 'listMaterials' | 'getCourse'>,
   materialId: string
 ): MaterialDownloadSource {
   const material = store.listMaterials().find((item) => item.id === materialId)

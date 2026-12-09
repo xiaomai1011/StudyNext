@@ -10,7 +10,6 @@ import {
 import {
   AlertTriangle,
   ArrowLeft,
-  Atom,
   BellRing,
   BookOpen,
   LayoutDashboard,
@@ -24,9 +23,17 @@ import {
   Settings as SettingsIcon,
   X
 } from 'lucide-react'
-import type { AppUpdateState, BootstrapData, NavigateTarget, StudyNextApi } from '@shared/types'
+import type {
+  AppUpdateState,
+  BootstrapData,
+  NavigateTarget,
+  StudyNextApi,
+  SyncProgressEvent,
+  UnipusSessionStatus
+} from '@shared/types'
 import { isTaskActionable } from '@shared/task-state'
 import { AppUpdateBanner } from '../components/AppUpdateBanner'
+import { BrandMark } from '../components/BrandMark'
 import { TopbarAccountMenu, TopbarZoomMenu } from '../components/TopbarMenus'
 import type { useAccountMenu } from '../hooks/useAccountMenu'
 import type { AppNavigation, AppSync } from './AppMainView'
@@ -39,8 +46,19 @@ export interface AppUpdateActions {
   handleOpenUpdateRelease: () => void
 }
 
+export interface UnipusTopbarState {
+  status: UnipusSessionStatus
+  syncing: boolean
+  cancelling: boolean
+  progress: SyncProgressEvent | null
+  handleCancelSync: () => void
+  handleStartLogin: () => void
+  handleOpenPortal: () => void
+  handleOpenSettings: () => void
+}
+
 interface AppTopbarProps {
-  data: Pick<BootstrapData, 'tasks' | 'notices' | 'chaoxing' | 'settings'>
+  data: Pick<BootstrapData, 'tasks' | 'notices' | 'chaoxing' | 'unipus' | 'settings'>
   api: Pick<StudyNextApi, 'window'>
   navigation: AppNavigation & {
     canGoBack: boolean
@@ -68,8 +86,13 @@ interface AppTopbarProps {
   }
   sync: Pick<
     AppSync,
-    'isSyncingNow' | 'syncSnapshot' | 'topbarSyncIndicator' | 'handleTopSync' | 'handleCancelSync'
+    | 'isSyncingNow'
+    | 'syncSnapshot'
+    | 'topbarSyncIndicator'
+    | 'handleTopSync'
+    | 'handleTopCancelSync'
   >
+  unipus: UnipusTopbarState
   isWorkspaceReadOnly: boolean
   updateActions: AppUpdateActions
   updateState: AppUpdateState | null
@@ -108,8 +131,9 @@ export function AppTopbar({
     syncSnapshot: { progress: syncProgress, cancelling: cancellingSync },
     topbarSyncIndicator,
     handleTopSync,
-    handleCancelSync
+    handleTopCancelSync
   },
+  unipus,
   isWorkspaceReadOnly,
   updateActions: {
     handleDownloadUpdate,
@@ -134,6 +158,20 @@ export function AppTopbar({
         : isTasksRoute
           ? 'tasks'
           : null
+
+  // U校园 只是可选连接器：未接入时顶栏不出现任何 U校园 痕迹。
+  const unipusAuthenticated = unipus.status.authState === 'authenticated'
+  const unipusExpired = unipus.status.authState === 'expired'
+  const unipusConnected =
+    unipusAuthenticated || unipusExpired || Boolean(unipus.status.accountBound)
+  const unipusBusy = unipus.syncing
+  const syncBusy = isSyncingNow || unipusBusy
+  const syncButtonLabel = syncBusy ? '正在同步平台数据' : topbarSyncIndicator.label
+  const syncButtonTooltip = unipusBusy
+    ? (unipus.progress?.message ?? '正在后台同步 U校园 数据…')
+    : unipusConnected
+      ? `${topbarSyncIndicator.tooltip}${unipusAuthenticated ? ' · 同时同步 U校园' : ''}`
+      : topbarSyncIndicator.tooltip
 
   const navRef = useRef<HTMLElement | null>(null)
   const [slider, setSlider] = useState<{ left: number; width: number; ready: boolean }>({
@@ -166,6 +204,20 @@ export function AppTopbar({
     return () => observer.disconnect()
   }, [activePrimaryNav])
 
+  const onTopSyncClick = (): void => {
+    handleTopSync()
+  }
+
+  const onCancelSyncClick = (): void => {
+    handleTopCancelSync()
+  }
+
+  const syncProgressMessage = unipusBusy
+    ? unipus.progress?.message || '正在后台同步 U校园 数据，你可继续浏览页面…'
+    : syncProgress?.message || '正在后台同步学习通数据，你可继续浏览页面…'
+  const syncProgressEvent = unipusBusy ? unipus.progress : syncProgress
+  const syncCancelling = cancellingSync || unipus.cancelling
+
   return (
     <>
       <header
@@ -181,9 +233,7 @@ export function AppTopbar({
             onClick={() => navigate('dashboard')}
             title="回到今天"
           >
-            <span className="studio-brand-mark">
-              <Atom size={13} />
-            </span>
+            <BrandMark size={22} className="studio-brand-mark" />
             <span>StudyNext</span>
           </button>
           {canGoBack || portalOverlayOpen ? (
@@ -257,13 +307,15 @@ export function AppTopbar({
           <button
             type="button"
             className="studio-icon-btn titlebar-status"
-            onClick={handleTopSync}
-            disabled={isSyncingNow}
-            aria-label={topbarSyncIndicator.label}
-            title={topbarSyncIndicator.tooltip}
+            onClick={onTopSyncClick}
+            disabled={syncBusy}
+            aria-label={syncButtonLabel}
+            title={syncButtonTooltip}
           >
-            <RefreshCw size={13} className={isSyncingNow ? 'spin' : undefined} />
-            <span className={`studio-status-dot ${topbarSyncIndicator.tone}`} />
+            <RefreshCw size={13} className={syncBusy ? 'spin' : undefined} />
+            <span
+              className={`studio-status-dot ${unipusBusy ? 'syncing' : topbarSyncIndicator.tone}`}
+            />
           </button>
 
           <TopbarZoomMenu
@@ -302,6 +354,19 @@ export function AppTopbar({
               setAccountMenuOpen(false)
               void window.studynext.app.openExternal('https://i.chaoxing.com/base')
             }}
+            {...(unipusConnected
+              ? {
+                  secondary: {
+                    label: 'U校园 AI 版',
+                    status: unipusAuthenticated ? ('connected' as const) : ('expired' as const),
+                    detail:
+                      unipus.status.displayName?.trim() || unipus.status.school?.trim() || null,
+                    onOpenPortal: unipus.handleOpenPortal,
+                    onRelogin: unipus.handleStartLogin,
+                    onOpenSettings: unipus.handleOpenSettings
+                  }
+                }
+              : {})}
           />
 
           <button
@@ -344,26 +409,26 @@ export function AppTopbar({
           </div>
         </div>
 
-        {isSyncingNow ? (
+        {syncBusy ? (
           <>
             <span className="studio-topbar-aurora-line" aria-hidden="true" />
             <div className="studio-sync-progress-bar" role="status" aria-live="polite">
               <span className="studio-sync-progress-main">
                 <RefreshCw size={12} className="spin" aria-hidden="true" />
-                <span>{syncProgress?.message || '正在后台同步学习通数据，你可继续浏览页面…'}</span>
-                {syncProgress && syncProgress.total > 0 ? (
+                <span>{syncProgressMessage}</span>
+                {syncProgressEvent && syncProgressEvent.total > 0 ? (
                   <span className="studio-sync-progress-step">
-                    {syncProgress.current}/{syncProgress.total}
+                    {syncProgressEvent.current}/{syncProgressEvent.total}
                   </span>
                 ) : null}
               </span>
               <button
                 type="button"
                 className="studio-sync-progress-cancel"
-                onClick={() => void handleCancelSync()}
-                disabled={cancellingSync}
+                onClick={onCancelSyncClick}
+                disabled={syncCancelling}
               >
-                {cancellingSync ? '正在取消…' : '取消同步'}
+                {syncCancelling ? '正在取消…' : '取消同步'}
               </button>
             </div>
           </>

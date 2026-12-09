@@ -10,6 +10,7 @@ import {
 } from '@playwright/test'
 import { StudyNextStore } from '../../src/main/storage/store'
 import type { StudyNextApi } from '../../src/shared/types'
+import type { AgentBridgeDiscovery } from '../../src/main/agent-bridge/types'
 
 declare global {
   interface Window {
@@ -20,6 +21,7 @@ declare global {
 const ROOT = process.cwd()
 const DATA_DIR = mkdtempSync(join(ROOT, '.tmp-legacy-readonly-e2e-'))
 const LEGACY = join(DATA_DIR, 'studynext.sqlite')
+const DISCOVERY = join(DATA_DIR, 'agent-bridge.json')
 const KEEP_FILE = join(DATA_DIR, 'keep-download.pdf')
 
 let app: ElectronApplication
@@ -82,6 +84,14 @@ test('只读历史工作区可启动、可读、不删除下载文件且拒绝�
   expect(bootstrap.appInfo.workspace.mode).toBe('readonly')
   expect(bootstrap.tasks.some((task) => task.title === '历史只读任务')).toBe(true)
 
+  await expect.poll(() => existsSync(DISCOVERY)).toBe(true)
+  const { port, token } = JSON.parse(readFileSync(DISCOVERY, 'utf8')) as AgentBridgeDiscovery
+  const health = await fetch(`http://127.0.0.1:${port}/v1/health`, {
+    headers: { Authorization: `Bearer ${token}` }
+  })
+  expect(health.status).toBe(200)
+  expect(await health.json()).toMatchObject({ workspaceMode: 'readonly', readOnly: true })
+
   const error = await page.evaluate(async () => {
     try {
       await window.studynext.tasks.create({
@@ -105,4 +115,7 @@ test('只读历史工作区可启动、可读、不删除下载文件且拒绝�
   const after = readFileSync(LEGACY)
   expect(after.length).toBe(beforeSize)
   expect(createHash('sha256').update(after).digest('hex')).toBe(beforeHash)
+
+  await app.close()
+  expect(existsSync(DISCOVERY)).toBe(false)
 })

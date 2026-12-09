@@ -122,6 +122,8 @@ test('所有主要视图在浅色与深色主题下完整渲染并支持自由�
       )
     )
     .toBe(0.9)
+  // The main process applies zoom before the renderer receives the new settings.
+  await expect(page.getByRole('button', { name: '界面缩放比例 90%', exact: true })).toBeVisible()
   await page.keyboard.press('Control+0')
   await expect
     .poll(() =>

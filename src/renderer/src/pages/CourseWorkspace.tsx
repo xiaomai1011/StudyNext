@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
-import { BookOpen, ExternalLink, LogIn, MapPin, RefreshCw, Star, UserRound } from 'lucide-react'
-import type { Chapter, Course, StudyPoint } from '@shared/types'
+import {
+  ArrowRight,
+  BookOpen,
+  ExternalLink,
+  LogIn,
+  MapPin,
+  Play,
+  RefreshCw,
+  Star,
+  UserRound
+} from 'lucide-react'
+import type { Chapter, Course, CourseScoreOverviewDto, StudyPoint } from '@shared/types'
 import {
   examsForCourse,
   getCourseOfficialUrl,
@@ -19,11 +29,13 @@ import {
   type StudyResumeMap
 } from '@shared/course-workflow'
 import { countFailedDownloads, filterCourseMaterials } from '@shared/materials'
+import { normalizePortalTargetUrl } from '@shared/portal-url'
 import { getCourseSemester } from '@shared/semesters'
 import { getCourseProgress } from '@shared/study-progress'
 import { isTaskActionable } from '@shared/task-state'
 import { CourseNotebook } from '../components/CourseNotebook'
 import { CourseActivitiesPanel } from '../components/CourseActivitiesPanel'
+import { SourcePill } from '../components/SourceBadges'
 import { errorMessage } from '../lib/format'
 import { Button, EmptyState } from '../ui/primitives'
 import { CourseRail } from './course-workspace/CourseRail'
@@ -44,6 +56,54 @@ import {
 } from './course-workspace/types'
 
 export type { CourseWorkspaceTab } from './course-workspace/types'
+
+interface CourseScoreHighlight {
+  key: string
+  label: string
+  value: string
+}
+
+interface CourseScoreSummary {
+  overall: string
+  max: string | null
+  highlights: CourseScoreHighlight[]
+}
+
+function formatScoreNumber(value: number): string {
+  if (Number.isInteger(value)) return String(value)
+  return value.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
+}
+
+/**
+ * 课程头部下方的成绩概览条：仅在已加载成绩（ok / partial）时展示。
+ * 最多 2 项关键构成（优先带权重且有得分的项），完整明细在「考试与通知」页签。
+ */
+function summarizeCourseScore(
+  overview: CourseScoreOverviewDto | null | undefined
+): CourseScoreSummary | null {
+  if (!overview) return null
+  if (overview.availability !== 'ok' && overview.availability !== 'partial') return null
+  const overall = overview.overallScore === null ? '—' : formatScoreNumber(overview.overallScore)
+  const max = overview.maxScore === null ? null : formatScoreNumber(overview.maxScore)
+  const highlights: CourseScoreHighlight[] = []
+  for (const weight of overview.weights) {
+    if (highlights.length >= 2) break
+    const label = weight.label.trim()
+    if (!label) continue
+    const parts: string[] = []
+    if (weight.earnedScore !== null && weight.fullScore !== null) {
+      parts.push(`${formatScoreNumber(weight.earnedScore)}/${formatScoreNumber(weight.fullScore)}`)
+    } else if (weight.earnedScore !== null) {
+      parts.push(formatScoreNumber(weight.earnedScore))
+    } else if (weight.originScore != null) {
+      parts.push(formatScoreNumber(weight.originScore))
+    }
+    if (weight.detail?.trim()) parts.push(weight.detail.trim())
+    if (parts.length === 0) continue
+    highlights.push({ key: weight.key, label, value: parts.join(' · ') })
+  }
+  return { overall, max, highlights }
+}
 
 export function CourseWorkspace({
   courses,
@@ -354,8 +414,14 @@ export function CourseWorkspace({
   }, [activeCourse, courseChapters, pointsByChapter, resumeMap])
 
   const activeProgress = useMemo(
-    () => (activeCourse ? getCourseProgress(activeCourse.id, chapters, points) : null),
+    // 传入完整 course：U校园 课程无任务点明细时使用教材汇总进度（如 37% · 95/257）。
+    () => (activeCourse ? getCourseProgress(activeCourse, chapters, points) : null),
     [activeCourse, chapters, points]
+  )
+
+  const activeScoreSummary = useMemo(
+    () => (activeCourse ? summarizeCourseScore(scoreOverviewByCourse?.[activeCourse.id]) : null),
+    [activeCourse, scoreOverviewByCourse]
   )
 
   const courseTasks = useMemo(() => {
@@ -412,7 +478,18 @@ export function CourseWorkspace({
   const activeDownloads = downloads.filter((item) => item.state === 'progressing').length
   const failedDownloads = countFailedDownloads(downloads)
 
-  const officialUrl = activeCourse ? getCourseOfficialUrl(activeCourse) : null
+  const isUnipusCourse = activeCourse?.source === 'unipus'
+  const officialUrl = activeCourse
+    ? isUnipusCourse
+      ? (normalizePortalTargetUrl(activeCourse.learningProgress?.continueStudyUrl) ??
+        getCourseOfficialUrl(activeCourse))
+      : getCourseOfficialUrl(activeCourse)
+    : null
+  const textbookProgress = isUnipusCourse ? (activeCourse?.learningProgress ?? null) : null
+  const textbookPointsLabel =
+    textbookProgress && textbookProgress.totalPoints !== null
+      ? `${textbookProgress.finishedPoints ?? 0} / ${textbookProgress.totalPoints} 任务点`
+      : null
 
   const handleLocateDownloadedMaterial = (courseId: string, materialId: string): void => {
     setShowDownloads(false)
@@ -482,6 +559,11 @@ export function CourseWorkspace({
     setActiveTab('activities')
   }, [focusActivityId])
 
+  // U校园 课程不提供学习通课堂活动扫描，聚焦到该页签时回落到章节页。
+  useEffect(() => {
+    if (activeTab === 'activities' && isUnipusCourse) setActiveTab('chapters')
+  }, [activeTab, isUnipusCourse])
+
   const toggleChapter = (id: string): void => {
     setExpandedChapterIds((prev) => {
       const next = new Set(prev)
@@ -509,14 +591,15 @@ export function CourseWorkspace({
     const persistedSection = destination.kind === 'section' ? destination.section : null
     recordStudyActivity(course.id, chapter.id, persistedSection)
     if (onOpenPortalUrl) {
+      const platformName = course.source === 'unipus' ? 'U校园' : '学习通'
       let message: string
       if (destination.kind === 'section' && destination.section) {
         const label = `${destination.section.number} ${destination.section.title}`.trim()
-        message = `已在学习通打开小节「${label}」`
+        message = `已在${platformName}打开小节「${label}」`
       } else if (destination.kind === 'chapter') {
-        message = `已在学习通打开章节「${chapter.title}」`
+        message = `已在${platformName}打开章节「${chapter.title}」`
       } else {
-        message = `当前章节暂无直达地址，已在学习通打开课程页「${course.name}」`
+        message = `当前章节暂无直达地址，已在${platformName}打开课程页「${course.name}」`
       }
       onOpenPortalUrl(destination.url, message)
     } else {
@@ -542,8 +625,8 @@ export function CourseWorkspace({
   }
 
   const handleTogglePoint = async (point: StudyPoint): Promise<void> => {
-    if (point.source === 'chaoxing') {
-      notify('info', '学习通章节任务点进度由平台同步，请点击「去学习通学习」完成。')
+    if (point.source === 'chaoxing' || point.source === 'unipus') {
+      notify('info', '平台章节任务点进度由官方同步，请点击「去学习」在官方页面完成。')
       return
     }
     setPendingPointId(point.id)
@@ -659,6 +742,7 @@ export function CourseWorkspace({
                 <div className="course-hero-title-row">
                   <span className="course-hero-swatch" aria-hidden="true" />
                   <h1 className="page-title course-hero-title">{activeCourse.name}</h1>
+                  <SourcePill source={activeCourse.source} />
                   <button
                     type="button"
                     className={
@@ -682,6 +766,11 @@ export function CourseWorkspace({
                   </span>
                   {activeCourse.semester ? <span>{activeCourse.semester}</span> : null}
                   {activeCourse.className ? <span>{activeCourse.className}</span> : null}
+                  {textbookPointsLabel ? (
+                    <span className="course-hero-textbook" title="U校园 数字教材任务点进度">
+                      教材进度 {textbookPointsLabel}
+                    </span>
+                  ) : null}
                   {activeCourse.schedule.slice(0, 2).map((session) => (
                     <span key={session.id} className="course-hero-slot">
                       <MapPin size={11} />
@@ -709,15 +798,46 @@ export function CourseWorkspace({
                   size="sm"
                   disabled={!officialUrl}
                   title={
-                    officialUrl ? '在应用内打开学习通课程页面' : '该课程暂无可靠的学习通官方入口'
+                    officialUrl
+                      ? isUnipusCourse
+                        ? '在隔离的 U校园 门户中继续学习该课程'
+                        : '在应用内打开学习通课程页面'
+                      : '该课程暂无可靠的官方入口'
                   }
                   onClick={() => onOpenOfficial(activeCourse)}
                 >
-                  <ExternalLink size={13} />
-                  进入学习通课堂
+                  {isUnipusCourse ? <Play size={13} /> : <ExternalLink size={13} />}
+                  {isUnipusCourse ? '继续学习' : '进入学习通课堂'}
                 </Button>
               </div>
             </header>
+
+            {activeScoreSummary ? (
+              <div className="course-score-strip" role="group" aria-label="成绩概览">
+                <div className="course-score-strip-main">
+                  <span className="course-score-strip-label">综合成绩</span>
+                  <span className="course-score-strip-total">
+                    {activeScoreSummary.overall}
+                    {activeScoreSummary.max ? (
+                      <span className="course-score-strip-max"> / {activeScoreSummary.max}</span>
+                    ) : null}
+                  </span>
+                </div>
+                {activeScoreSummary.highlights.map((highlight) => (
+                  <div className="course-score-strip-highlight" key={highlight.key}>
+                    <span className="course-score-strip-highlight-label">{highlight.label}</span>
+                    <span className="course-score-strip-highlight-value">{highlight.value}</span>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="text-link course-score-strip-link"
+                  onClick={() => setActiveTab('updates')}
+                >
+                  查看明细 <ArrowRight size={12} />
+                </button>
+              </div>
+            ) : null}
 
             {activeResumeTarget ? (
               <CourseResumeBanner
@@ -742,6 +862,7 @@ export function CourseWorkspace({
                 notes: courseStudyNotes.length,
                 updates: courseExams.length + courseNotices.length
               }}
+              showActivities={!isUnipusCourse}
               onSelect={setActiveTab}
             />
 
@@ -782,7 +903,7 @@ export function CourseWorkspace({
                   onToggleTask={onToggleTask}
                   onArchiveTask={onArchiveTask}
                 />
-              ) : activeTab === 'activities' ? (
+              ) : activeTab === 'activities' && !isUnipusCourse ? (
                 <div className="course-activities-pane">
                   <CourseActivitiesPanel
                     activities={activitiesSnapshot?.activities ?? []}

@@ -1,5 +1,6 @@
 import type { PlatformStatusKind, TaskAttachment } from '@shared/types'
 import { isDueAtUnknown } from '@shared/domain'
+import { normalizeHomeworkPromptSummary } from '@shared/homework-submission'
 import type { FieldReadState } from '../field-semantics'
 import {
   ChaoxingParseError,
@@ -72,8 +73,9 @@ export interface ChaoxingHomeworkDetail {
   score: string | null
   submittedAtText: string | null
   teacherFeedback: string | null
+  promptSummary: string | null
   attachments: TaskAttachment[]
-  /** 页面是否具备完整作业详情结构；不完整时只采信明确读到的附件。 */
+  /** 页面是否具备完整作业详情结构；不完整时只采信明确识别的题干和附件。 */
   complete: boolean
   /**
    * 每个字段的读取状态。同步层据此区分“没读到”“读到有效值”“平台明确为空”，
@@ -83,6 +85,7 @@ export interface ChaoxingHomeworkDetail {
     score: FieldReadState
     fullScore: FieldReadState
     teacherFeedback: FieldReadState
+    promptSummary: FieldReadState
     submittedAt: FieldReadState
     deadline: FieldReadState
     attachments: FieldReadState
@@ -339,6 +342,126 @@ function readAttachmentFieldState(html: string, attachments: TaskAttachment[]): 
   return 'unread'
 }
 
+const PROMPT_STEM_CLASSES = new Set(['mark_name', 'zy_title', 'stem_content'])
+const NON_PROMPT_CLASSES = new Set([
+  'mark_answer',
+  'py_answer',
+  'answerbg',
+  'stuanswer',
+  'stem_answer',
+  'sub_answer',
+  'mark_key',
+  'mark_judge',
+  'mark_score',
+  'analysis',
+  'edui-editor',
+  'webuploader-container'
+])
+const NON_PROMPT_TAGS = new Set([
+  'input',
+  'button',
+  'select',
+  'nav',
+  'footer',
+  'head',
+  'template',
+  'iframe'
+])
+const QUESTION_NUMBER = /^(?:\d+[.、．](?!\d)|[一二三四五六七八九十百]+[.、．])\s*/
+const PROMPT_CHROME =
+  /^(?:(?:作业详情|提交作业|做作业|作业作答|返回(?:上一页)?|保存草稿|暂时保存|主观题作答区|暂无(?:题目|内容)?|正在加载|加载中|loading)[\s。！.!…/|、·-]*)+$/i
+const PROMPT_TAG_PATTERN = /<([a-z][\w:-]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi
+const PROMPT_ANSWER_LABEL = /\s*(?:我的答案|学生答案|正确答案|参考答案|答案解析)\s*[:：]/
+
+function promptPlainText(html: string): string {
+  return decodeEntities(
+    html.replace(/<\/?[a-z][\w:-]*(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, ' ')
+  )
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function meaningfulPromptText(text: string): string | null {
+  const stem = (text.split(PROMPT_ANSWER_LABEL)[0] ?? '').trim()
+  const body = stem.replace(QUESTION_NUMBER, '')
+  if (
+    PROMPT_CHROME.test(body) ||
+    Array.from(body.replace(/[\p{P}\s\u200B-\u200D]/gu, '')).length < 4
+  ) {
+    return null
+  }
+  return stem
+}
+
+function removeNonPromptMarkup(html: string): string {
+  const markup = html.replace(
+    /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>[\s\S]*?(?:<\/\1\s*>|$)/gi,
+    ' '
+  )
+  const parts: string[] = []
+  let start = 0
+  for (const match of markup.matchAll(PROMPT_TAG_PATTERN)) {
+    if (match.index < start) continue
+    const tag = match[1]?.toLowerCase() ?? ''
+    const classes = readTagAttributes(match[0]).get('class')?.toLowerCase().split(/\s+/) ?? []
+    if (!NON_PROMPT_TAGS.has(tag) && !classes.some((name) => NON_PROMPT_CLASSES.has(name))) continue
+    parts.push(markup.slice(start, match.index), '\n')
+    start =
+      VOID_TAGS.has(tag) || match[0].endsWith('/>')
+        ? match.index + match[0].length
+        : (findElementEnd(markup, match.index, tag) ?? markup.length)
+  }
+  return parts.join('') + markup.slice(start)
+}
+
+/** Read question text from known stem elements, then try numbered blocks after homework metadata. */
+export function extractHomeworkPromptSummary(html: string): string | null {
+  const markup = removeNonPromptMarkup(html)
+  const stems = new Set<string>()
+  let questionEnd = -1
+  let stemEnd = -1
+  for (const match of markup.matchAll(PROMPT_TAG_PATTERN)) {
+    if (match.index < stemEnd) continue
+    const tag = match[1]?.toLowerCase() ?? ''
+    const classes = readTagAttributes(match[0]).get('class')?.toLowerCase().split(/\s+/) ?? []
+    if (classes.includes('questionli') && match.index >= questionEnd) {
+      questionEnd = findElementEnd(markup, match.index, tag) ?? -1
+    }
+    if (
+      !classes.some((name) => PROMPT_STEM_CLASSES.has(name)) &&
+      !(tag === 'h3' && match.index < questionEnd)
+    ) {
+      continue
+    }
+    const end = findElementEnd(markup, match.index, tag)
+    if (end === null) continue
+    const content = markup.slice(match.index + match[0].length, end)
+    const stem = meaningfulPromptText(promptPlainText(content))
+    if (!stem) continue
+    stems.add(stem)
+    stemEnd = end
+  }
+  if (stems.size === 0) {
+    const blocks = markup
+      .replace(
+        /<\/?(?:address|article|br|div|h[1-6]|hr|li|p|pre|section|t[dh]|tr|ul|ol)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi,
+        '\n'
+      )
+      .split(/\r?\n/)
+      .map(promptPlainText)
+    let afterMetadata = false
+    for (const block of blocks) {
+      if (afterMetadata && QUESTION_NUMBER.test(block)) {
+        const stem = meaningfulPromptText(block)
+        if (stem) stems.add(stem)
+      } else if (/(?:题量|满分|截止时间)(?:\s*[:：\d]|\s*$)/.test(block)) {
+        afterMetadata = true
+      }
+    }
+  }
+  return normalizeHomeworkPromptSummary([...stems].join('\n'))
+}
+
 export function parseHomeworkDetail(html: string): ChaoxingHomeworkDetail {
   const text = stripTags(html)
   const hasHomeworkMarker =
@@ -348,6 +471,8 @@ export function parseHomeworkDetail(html: string): ChaoxingHomeworkDetail {
   const complete =
     hasHomeworkMarker &&
     /(?:题量|满分|作答时间|截止时间|截止日期|提交时间|得分|教师批语)[:：]/.test(text)
+  const promptSummary = extractHomeworkPromptSummary(html)
+  const promptState = promptSummary ? 'present' : 'unread'
   const result: ChaoxingHomeworkDetail = {
     title: null,
     questionCount: null,
@@ -357,12 +482,14 @@ export function parseHomeworkDetail(html: string): ChaoxingHomeworkDetail {
     score: null,
     submittedAtText: null,
     teacherFeedback: null,
+    promptSummary,
     attachments: [],
     complete,
     fields: {
       score: 'unread',
       fullScore: 'unread',
       teacherFeedback: 'unread',
+      promptSummary: promptState,
       submittedAt: 'unread',
       deadline: 'unread',
       attachments: 'unread'
@@ -486,6 +613,7 @@ export function parseHomeworkDetail(html: string): ChaoxingHomeworkDetail {
       teacherFeedback: 'unread',
       submittedAt: 'unread',
       deadline: 'unread',
+      promptSummary: promptState,
       attachments: result.attachments.length > 0 ? 'present' : 'unread'
     }
     return result
@@ -508,7 +636,7 @@ export function parseTaskAttachments(html: string): TaskAttachment[] {
   const tags = /<(iframe|div|span|li|a)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi
   for (const match of markup.matchAll(tags)) {
     const tag = match[1]?.toLowerCase() ?? ''
-    const attrs = readAttachmentAttributes(match[0])
+    const attrs = readTagAttributes(match[0])
     const data = attrs.get('data')
     const payload = tag === 'iframe' ? readAttachmentPayload(data) : null
     const objectId = firstAttachmentId(
@@ -550,12 +678,12 @@ export function parseTaskAttachments(html: string): TaskAttachment[] {
   return [...attachments.values()]
 }
 
-function readAttachmentAttributes(tag: string): Map<string, string> {
+function readTagAttributes(tag: string): Map<string, string> {
   const attributes = new Map<string, string>()
-  for (const [, key, doubleQuoted, singleQuoted] of tag.matchAll(
-    /\s+([^\s=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|[^\s>]+))?/g
+  for (const [, key, doubleQuoted, singleQuoted, unquoted] of tag.matchAll(
+    /\s+([^\s=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g
   )) {
-    const value = doubleQuoted ?? singleQuoted
+    const value = doubleQuoted ?? singleQuoted ?? unquoted
     if (key && value !== undefined) attributes.set(key.toLowerCase(), value)
   }
   return attributes
@@ -614,7 +742,7 @@ function readAttachmentContent(content: string): {
   let objectId: string | null = null
   for (const match of content.matchAll(/<([a-z][\w-]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi)) {
     const tag = match[1]?.toLowerCase() ?? ''
-    const attrs = readAttachmentAttributes(match[0])
+    const attrs = readTagAttributes(match[0])
     const className = attrs.get('class') ?? ''
     const nameMarker = ATTACHMENT_NAME_CLASS.test(className)
     const sizeMarker = ATTACHMENT_SIZE_CLASS.test(className)

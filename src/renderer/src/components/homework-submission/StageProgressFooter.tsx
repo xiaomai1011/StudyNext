@@ -20,6 +20,7 @@ export interface StageProgressFooterProps {
   onSaveDraft: () => void
   onStageToPortal: () => void
   onRequestClose: () => void
+  platformName?: string
 }
 
 export function StageProgressFooter({
@@ -38,7 +39,8 @@ export function StageProgressFooter({
   onClearDraft,
   onSaveDraft,
   onStageToPortal,
-  onRequestClose
+  onRequestClose,
+  platformName = '学习通'
 }: StageProgressFooterProps): JSX.Element {
   const primaryButtonLabel = staging
     ? '正在上传到提交区…'
@@ -51,8 +53,8 @@ export function StageProgressFooter({
     (closing
       ? '正在保存本地草稿并关闭…'
       : probing
-        ? '正在后台打开学习通作业页并读取题目与模板…'
-        : '正在将正文与附件填入学习通提交区，请稍候…')
+        ? `正在后台打开${platformName}作业页并读取题目与模板…`
+        : `正在将正文与附件填入${platformName}提交区，请稍候…`)
 
   const actionDisabled = busy || readOnly || !hydrated
 

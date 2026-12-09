@@ -1,6 +1,6 @@
 import type { CourseActivityRepository } from './repository'
 import type { ChaoxingActivityClient } from './client'
-import { toActivityRequestError } from './client'
+import { CourseActivityRequestError, toActivityRequestError } from './client'
 import type {
   CourseActivity,
   CourseActivityCourse,
@@ -181,6 +181,7 @@ export class ChaoxingActivityService {
         }
       }
 
+      options.signal?.throwIfAborted()
       this.repository.upsertMany(detailed, checkedAt)
       const activities = this.repository.list({ courseKey: course.courseKey, limit: 1000 })
       const status = warnings.length > 0 ? 'partial' : 'ok'
@@ -202,20 +203,24 @@ export class ChaoxingActivityService {
         error: null
       }
     } catch (error) {
-      const requestError = toActivityRequestError(error)
+      const requestError = options.signal?.aborted
+        ? new CourseActivityRequestError('CANCELLED', '操作已取消。')
+        : toActivityRequestError(error)
       const errorInfo: CourseActivityErrorInfo = {
         courseKey: course.courseKey,
         code: requestError.code,
         message: requestError.message
       }
-      this.repository.recordScan({
-        courseKey: course.courseKey,
-        courseName: course.courseName,
-        status: 'unavailable',
-        checkedAt,
-        message: requestError.message.slice(0, 500),
-        activityCount: this.repository.countByCourse(course.courseKey)
-      })
+      if (requestError.code !== 'CANCELLED') {
+        this.repository.recordScan({
+          courseKey: course.courseKey,
+          courseName: course.courseName,
+          status: 'unavailable',
+          checkedAt,
+          message: requestError.message.slice(0, 500),
+          activityCount: this.repository.countByCourse(course.courseKey)
+        })
+      }
       return {
         courseKey: course.courseKey,
         courseName: course.courseName,

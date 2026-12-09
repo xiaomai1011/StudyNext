@@ -5,6 +5,7 @@ import {
   type PersonalBackupImportResult,
   type PersonalBackupPayload
 } from '@shared/backup'
+import { redactCredentialText } from '@shared/diagnostics'
 import { isDueAtUnknown, isPlatformTaskSubmitted } from '@shared/domain'
 import type { Course, ScheduleAdjustment } from '@shared/types'
 import { UserFacingError } from '../../lib/errors'
@@ -28,15 +29,21 @@ export function buildPersonalBackup(
   const notes = listStudyNotes(db, readOnly).filter((note) => note.source !== 'demo')
   const tasks = listTasks(db)
   const manualTasks = tasks.filter((task) => task.source === 'manual')
-  const archivedPlatformTaskExternalIds = tasks
-    .filter(
-      (task) =>
-        task.source === 'chaoxing' &&
-        Boolean(task.externalId) &&
-        Boolean(task.archivedAt) &&
-        task.status !== 'done'
+  const archivedIds = (source: 'chaoxing' | 'unipus'): string[] => [
+    ...new Set(
+      tasks.flatMap((task) =>
+        task.source === source &&
+        task.externalId &&
+        task.archivedAt &&
+        task.status !== 'done' &&
+        (source === 'chaoxing' ||
+          /^unipus:[A-Za-z0-9_-]+:work:[A-Za-z0-9_-]{1,100}$/.test(task.externalId))
+          ? [task.externalId]
+          : []
+      )
     )
-    .map((task) => task.externalId!)
+  ]
+  const archivedUnipusTaskExternalIds = archivedIds('unipus')
   const settings = getSettings(db)
 
   return {
@@ -47,10 +54,10 @@ export function buildPersonalBackup(
       const course = note.courseId ? courseById.get(note.courseId) : null
       return {
         id: note.id,
-        title: note.title,
-        content: note.content,
+        title: redactCredentialText(note.title),
+        content: redactCredentialText(note.content),
         kind: note.kind,
-        tags: [...note.tags],
+        tags: note.tags.map(redactCredentialText),
         pinned: note.pinned,
         reviewState: note.reviewState,
         courseExternalId: course?.externalId ?? null,
@@ -63,8 +70,8 @@ export function buildPersonalBackup(
       const course = task.courseId ? courseById.get(task.courseId) : null
       return {
         id: task.id,
-        title: task.title,
-        description: task.description,
+        title: redactCredentialText(task.title),
+        description: redactCredentialText(task.description),
         courseExternalId: course?.externalId ?? null,
         courseName: course?.name ?? null,
         priority: task.priority,
@@ -77,7 +84,8 @@ export function buildPersonalBackup(
         updatedAt: task.updatedAt
       }
     }),
-    archivedPlatformTaskExternalIds: [...new Set(archivedPlatformTaskExternalIds)],
+    archivedPlatformTaskExternalIds: archivedIds('chaoxing'),
+    ...(archivedUnipusTaskExternalIds.length > 0 ? { archivedUnipusTaskExternalIds } : {}),
     settings: {
       theme: settings.theme,
       closeToTray: settings.closeToTray,
@@ -87,6 +95,7 @@ export function buildPersonalBackup(
       catchUpMissedReminders: settings.catchUpMissedReminders,
       autoCheckUpdates: settings.autoCheckUpdates,
       autoRefreshMinutes: settings.autoRefreshMinutes,
+      unipusAutoSyncEnabled: settings.unipusAutoSyncEnabled,
       uiZoom: settings.uiZoom,
       scheduleAdjustments: [...(settings.scheduleAdjustments ?? [])]
     }
@@ -99,8 +108,11 @@ function resolveCourseIdForBackup(
   courseName: string | null
 ): string | null {
   if (courseExternalId) {
-    const exact = courses.find((course) => course.externalId === courseExternalId)
-    if (exact) return exact.id
+    const unipus = /^unipus:(?:course|inst):/.test(courseExternalId)
+    const exact = courses.find(
+      (course) => course.externalId === courseExternalId && (course.source === 'unipus') === unipus
+    )
+    if (exact || unipus) return exact?.id ?? null
   }
   if (courseName) {
     const normalized = courseName.trim().toLowerCase()
@@ -169,17 +181,19 @@ export function importPersonalBackup(
 
     for (const note of payload.notes) {
       const courseId = resolveCourseIdForBackup(courses, note.courseExternalId, note.courseName)
-      const fingerprint = `${courseId ?? ''}|${note.title.trim()}|${note.content.trim()}`
+      const title = redactCredentialText(note.title)
+      const content = redactCredentialText(note.content)
+      const fingerprint = `${courseId ?? ''}|${title.trim()}|${content.trim()}`
       if (existingNoteIds.has(note.id) || existingNoteFingerprints.has(fingerprint)) {
         skippedNotes += 1
         continue
       }
       createStudyNote(db, {
         courseId,
-        title: note.title,
-        content: note.content,
+        title,
+        content,
         kind: note.kind,
-        tags: note.tags,
+        tags: note.tags.map(redactCredentialText),
         pinned: note.pinned,
         reviewState: note.reviewState
       })
@@ -195,7 +209,8 @@ export function importPersonalBackup(
 
     for (const task of payload.manualTasks) {
       const dueIso = new Date(task.dueAt).toISOString()
-      const fingerprint = `${task.title.trim()}|${dueIso}`
+      const title = redactCredentialText(task.title)
+      const fingerprint = `${title.trim()}|${dueIso}`
       if (existingTaskIds.has(task.id) || existingManualFingerprints.has(fingerprint)) {
         skippedTasks += 1
         continue
@@ -205,8 +220,8 @@ export function importPersonalBackup(
         db,
         (work) => work(),
         {
-          title: task.title,
-          description: task.description,
+          title,
+          description: redactCredentialText(task.description),
           courseId,
           priority: task.priority,
           kind: task.kind,
@@ -223,13 +238,17 @@ export function importPersonalBackup(
       importedTasks += 1
     }
 
-    if (payload.archivedPlatformTaskExternalIds.length > 0) {
-      const wanted = new Set(payload.archivedPlatformTaskExternalIds)
+    if (
+      payload.archivedPlatformTaskExternalIds.length > 0 ||
+      payload.archivedUnipusTaskExternalIds?.length
+    ) {
+      const chaoxing = new Set(payload.archivedPlatformTaskExternalIds)
+      const unipus = new Set(payload.archivedUnipusTaskExternalIds)
       const now = new Date()
       for (const task of existingTasks) {
-        if (task.source !== 'chaoxing' || !task.externalId || !wanted.has(task.externalId)) {
-          continue
-        }
+        const wanted =
+          task.source === 'unipus' ? unipus : task.source === 'chaoxing' ? chaoxing : null
+        if (!task.externalId || !wanted?.has(task.externalId)) continue
         if (
           task.archivedAt ||
           task.status === 'done' ||
@@ -260,6 +279,9 @@ export function importPersonalBackup(
       catchUpMissedReminders: payload.settings.catchUpMissedReminders,
       autoCheckUpdates: payload.settings.autoCheckUpdates,
       autoRefreshMinutes: payload.settings.autoRefreshMinutes,
+      ...(payload.settings.unipusAutoSyncEnabled !== undefined
+        ? { unipusAutoSyncEnabled: payload.settings.unipusAutoSyncEnabled }
+        : {}),
       uiZoom: payload.settings.uiZoom,
       scheduleAdjustments: merged.next
     })
