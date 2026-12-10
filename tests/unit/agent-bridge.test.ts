@@ -810,31 +810,42 @@ describe('local read-only agent bridge', () => {
     expect(load).toHaveBeenCalledWith(url, { visible: false })
   })
 
-  it('returns verified local materials without starting a download', async () => {
-    const { material, options } = fixture
-    const savePath = join(directory, material.name)
-    writeFileSync(savePath, 'local', 'utf8')
-    options.store.upsertMaterialLocalFile({
-      materialId: material.id,
-      courseId: fixture.course.id,
-      downloadId: null,
-      filename: material.name,
-      savePath,
-      fileSize: 5,
-      downloadedAt: checkedAt
-    })
-    Object.defineProperty(options.store, 'readOnly', { value: true })
-    const response = await post(`/v1/materials/${material.id}/download`)
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({
-      status: 'already_local',
-      materialId: material.id,
-      filename: material.name,
-      savePath,
-      fileSize: 5
-    })
-    expect(fixture.downloadFile).not.toHaveBeenCalled()
-  })
+  it.each(['CHAOXING_WORKSPACE_MISMATCH', 'CHAOXING_NOT_AUTHENTICATED'] as const)(
+    'checks the live account before network downloads but not for local files (%s)',
+    async (code) => {
+      const { material, options } = fixture
+      const route = `/v1/materials/${material.id}/download`
+      options.requireVerifiedActiveAccount.mockRejectedValue(
+        new UserFacingError(code, '无法核验账号')
+      )
+      await expectError(await post(route), 403, code)
+      expect(options.requireVerifiedActiveAccount).toHaveBeenCalledOnce()
+      expect(fixture.downloadFile).not.toHaveBeenCalled()
+      const savePath = join(directory, material.name)
+      writeFileSync(savePath, 'local', 'utf8')
+      options.store.upsertMaterialLocalFile({
+        materialId: material.id,
+        courseId: fixture.course.id,
+        downloadId: null,
+        filename: material.name,
+        savePath,
+        fileSize: 5,
+        downloadedAt: checkedAt
+      })
+      Object.defineProperty(options.store, 'readOnly', { value: true })
+      const response = await post(route)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({
+        status: 'already_local',
+        materialId: material.id,
+        filename: material.name,
+        savePath,
+        fileSize: 5
+      })
+      expect(fixture.downloadFile).not.toHaveBeenCalled()
+      expect(options.requireVerifiedActiveAccount).toHaveBeenCalledOnce()
+    }
+  )
 
   it('awaits a matching completed event and isolates throwing Portal listeners', async () => {
     const item = downloadRecord({ materialId: fixture.material.id })

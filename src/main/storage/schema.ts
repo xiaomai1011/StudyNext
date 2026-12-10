@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS material_text_cache (
   file_size INTEGER NOT NULL,
   file_mtime_ms INTEGER NOT NULL,
   format TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'ok',
   page_count INTEGER NOT NULL,
   total_chars INTEGER NOT NULL,
   extracted_at TEXT NOT NULL

@@ -28,7 +28,12 @@ import {
   type ExtractedDocumentPage
 } from '../main/materials/document-extractor'
 import { readVerifiedLocalFileSize, readVerifiedLocalFileStat } from '../main/materials/local-files'
-import type { MaterialTextCache, MaterialTextSearch } from '../main/storage/domain/material-text'
+import {
+  describeMaterialTextCache,
+  type MaterialTextCache,
+  type MaterialTextSearch
+} from '../main/storage/domain/material-text'
+import { sanitizeMaterialText } from '@shared/agent-text'
 import {
   AgentBridgeClient,
   type BridgeConnection,
@@ -74,7 +79,6 @@ import {
   bridgeMatchesWorkspace,
   buildFreshness,
   sanitizeAgentResult,
-  sanitizeTextForAgent,
   type Freshness
 } from './sanitize'
 import { resolveWorkspace, WorkspaceResolutionError, type ResolvedWorkspace } from './workspace'
@@ -419,6 +423,8 @@ const contentSchema = z
     query: text.optional(),
     courseQuery,
     pageStart: z.int().min(1).default(1),
+    charOffset: z.int().min(0).default(0),
+    force: z.boolean().default(false),
     pageEnd: z.int().min(1).optional(),
     maxChars: z.int().min(1000).max(40_000).default(16_000),
     downloadIfMissing: z.boolean().default(false)
@@ -450,10 +456,10 @@ const upsertNoteSchema = z.strictObject({
   materialId: entityId.optional(),
   title: text.max(120),
   content: z.string().max(100_000),
-  kind: z.enum(['lecture', 'review', 'draft', 'mistake']).default('review'),
+  kind: z.enum(['lecture', 'review', 'draft', 'mistake']).optional(),
   tags: z.array(text.max(24)).max(12).optional(),
   pinned: z.boolean().optional(),
-  reviewState: z.enum(['none', 'to_review', 'mastered']).default('to_review')
+  reviewState: z.enum(['none', 'to_review', 'mastered']).optional()
 })
 
 const tools = [
@@ -1457,16 +1463,20 @@ function sliceSafe(text: string, maxChars: number): string {
 
 function limitContent(
   pages: ExtractedDocumentPage[],
+  pageStart: number,
   pageEnd: number,
   pageCount: number,
-  maxChars: number
+  maxChars: number,
+  charOffset: number
 ) {
   let chars = 0
   let truncated = false
   let nextPage = pageEnd + 1
+  let nextCharOffset = 0
   const limited: ExtractedDocumentPage[] = []
   for (const page of pages) {
-    const text = sanitizeTextForAgent(page.text)
+    const offset = page.pageNumber === pageStart ? charOffset : 0
+    const text = sanitizeMaterialText(page.text).slice(offset)
     const remaining = maxChars - chars
     if (text.length <= remaining) {
       chars += text.length
@@ -1474,12 +1484,12 @@ function limitContent(
       continue
     }
     truncated = true
-    // Avoid discarding a page's tail when it would fit as the first page of the next request.
-    if (limited.length > 0) {
-      nextPage = page.pageNumber
-    } else {
-      limited.push({ pageNumber: page.pageNumber, text: sliceSafe(text, remaining) })
-      nextPage = page.pageNumber + 1
+    nextPage = page.pageNumber
+    // Start later pages on the next request rather than partially returning them here.
+    if (limited.length === 0) {
+      const slice = sliceSafe(text, remaining)
+      limited.push({ pageNumber: page.pageNumber, text: slice })
+      nextCharOffset = offset + slice.length
     }
     break
   }
@@ -1487,7 +1497,8 @@ function limitContent(
     pages: limited,
     truncated,
     hasMore: nextPage <= pageCount,
-    nextPageStart: nextPage <= pageCount ? nextPage : null
+    nextPageStart: nextPage <= pageCount ? nextPage : null,
+    nextCharOffset: nextPage <= pageCount ? nextCharOffset : null
   }
 }
 
@@ -1523,7 +1534,7 @@ async function readMaterialContent(args: z.infer<typeof contentSchema>, context:
       status: 'not_downloaded',
       message: '请先下载文件，或设置 downloadIfMissing 后重试。'
     }
-  const { pageStart, maxChars } = args
+  const { pageStart, maxChars, charOffset } = args
   const requestedEnd = args.pageEnd ?? pageStart + 9
   const pageEnd = Math.min(requestedEnd, pageStart + 19, Number.MAX_SAFE_INTEGER)
   const resultFor = (
@@ -1533,7 +1544,7 @@ async function readMaterialContent(args: z.infer<typeof contentSchema>, context:
     pages: ExtractedDocumentPage[],
     cached: boolean
   ) => {
-    const limited = limitContent(pages, pageEnd, pageCount, maxChars)
+    const limited = limitContent(pages, pageStart, pageEnd, pageCount, maxChars, charOffset)
     return {
       ...target,
       status: 'ok',
@@ -1548,18 +1559,22 @@ async function readMaterialContent(args: z.infer<typeof contentSchema>, context:
   }
   if (materialId) {
     const readCache = () => context.materialText(materialId, pageStart, pageEnd)
-    const fromCache = () => {
+    const fromCache = (extractedAt?: string | null) => {
       const result = readCache()
       if (!result || !cacheMatchesFile(result.cache, savePath)) return null
-      const { format, pageCount, totalChars } = result.cache
+      if (extractedAt !== undefined && extractedAt !== result.cache.extractedAt) return null
+      const { status, format, pageCount, totalChars } = result.cache
+      if (status !== 'ok') return { ...target, ...describeMaterialTextCache(result.cache) }
+      if (!format) return null
       return resultFor(format, pageCount, totalChars, result.pages, true)
     }
-    const cached = fromCache()
+    const cached = args.force ? null : fromCache()
     if (cached) return cached
-    const live = await context.live((client) => client.extractMaterial(materialId))
+    const live = await context.live((client) => client.extractMaterial(materialId, args.force))
     if (live.ok) {
       if (live.data.status !== 'ok') return { ...target, ...live.data }
-      const indexed = fromCache()
+      // The read-only bridge can extract without updating an existing cache.
+      const indexed = fromCache(args.force ? live.data.extractedAt : undefined)
       if (indexed) return indexed
     } else if (!bridgeOffline(live)) {
       reportBridgeFailure(context, live)
@@ -1600,8 +1615,8 @@ async function searchMaterialContent(
     const unindexed: string[] = []
     for (const { id, path } of local) {
       const cache = caches.get(id)
-      const group = cache && cacheMatchesFile(cache, path) ? indexed : unindexed
-      group.push(id)
+      if (!cache || !cacheMatchesFile(cache, path)) unindexed.push(id)
+      else if (cache.status === 'ok') indexed.push(id)
     }
     return { indexed, unindexed }
   }
@@ -1635,7 +1650,14 @@ async function upsertStudyNote(args: z.infer<typeof upsertNoteSchema>, context: 
   if (course.error) return course.error
   const response = await context.live((client) =>
     client.upsertStudyNote(noteId, {
-      ...fields,
+      ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)),
+      ...(noteId === undefined
+        ? {
+            kind: fields.kind ?? 'review',
+            reviewState: fields.reviewState ?? 'to_review',
+            tags: fields.tags ?? []
+          }
+        : {}),
       ...(course.id === undefined ? {} : { courseId: course.id })
     })
   )
@@ -1736,7 +1758,14 @@ export function createToolRegistry(options: ToolOptions) {
           args,
           (demo) => (context = createContext(options, demo, signal))
         )
-        return { result: sanitizeAgentResult(result), isError: false }
+        return {
+          result: sanitizeAgentResult(
+            result,
+            '',
+            tool.definition.name === 'studynext_read_material_content'
+          ),
+          isError: false
+        }
       } catch (error) {
         const details =
           error instanceof ToolError

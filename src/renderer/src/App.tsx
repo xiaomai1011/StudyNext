@@ -53,6 +53,10 @@ import { AppTopbar } from './app-shell/AppTopbar'
 import { hasOpenModal } from './components/modal-focus'
 import type { PdfPreviewTarget } from './components/PdfPreviewModal'
 import type { ToastItem, ToastKind } from './components/ToastStack'
+import {
+  createBootstrapRefreshQueue,
+  type IncrementalRefreshResult
+} from '@shared/bootstrap-refresh'
 import { errorMessage, relativeTime, reminderOffsetLabel } from './lib/format'
 import type { CourseWorkspaceTab } from './pages/CourseWorkspace'
 
@@ -148,8 +152,6 @@ export default function App(): JSX.Element {
   const [unipusExpiredDismissed, setUnipusExpiredDismissed] = useState(false)
   const unipusBusyRef = useRef(false)
   const unipusLoginOpenRef = useRef(unipusLoginOpen)
-  const unipusRefreshInFlightRef = useRef(false)
-  const unipusRefreshQueuedRef = useRef(false)
 
   const routeHistoryRef = useRef<NavigateTarget[]>([])
   const mainScrollRef = useRef<HTMLDivElement | null>(null)
@@ -265,15 +267,25 @@ export default function App(): JSX.Element {
     return next
   }, [api])
 
-  const refreshBootstrapIncremental = useCallback(async (): Promise<void> => {
+  const refreshBootstrapIncremental = useCallback(async (): Promise<IncrementalRefreshResult> => {
     const startRevision = dataRevisionRef.current
     const startIdentity = snapshotIdentity(dataRef.current)
-    const next = await api.bootstrap()
-    // 中途切片刷新期间若发生了正式刷新、切号或本地修改（收藏/缩放等），丢弃陈旧中间快照。
-    if (startRevision !== dataRevisionRef.current) return
-    if (startIdentity && snapshotIdentity(next) !== startIdentity) return
-    dataRevisionRef.current += 1
-    setDataState(next)
+    try {
+      const next = await api.bootstrap()
+      // 切号后不能提交旧工作区快照，也不能为旧工作区安排重试。
+      if (
+        snapshotIdentity(dataRef.current) !== startIdentity ||
+        (startIdentity !== null && snapshotIdentity(next) !== startIdentity)
+      )
+        return 'failed'
+      // 本地修改或正式刷新使中间快照过时；允许同工作区的通知重试。
+      if (startRevision !== dataRevisionRef.current) return 'discarded'
+      dataRevisionRef.current += 1
+      setDataState(next)
+      return 'applied'
+    } catch {
+      return 'failed'
+    }
   }, [api])
 
   const handleBeforePortalOpen = useCallback(async (): Promise<void> => {
@@ -539,26 +551,13 @@ export default function App(): JSX.Element {
   }, [api])
 
   useEffect(() => {
-    let mounted = true
-    const runCoalescedRefresh = (): void => {
-      if (unipusRefreshInFlightRef.current) {
-        unipusRefreshQueuedRef.current = true
-        return
-      }
-      unipusRefreshInFlightRef.current = true
-      void refreshBootstrapIncremental()
-        .catch(() => undefined)
-        .finally(() => {
-          unipusRefreshInFlightRef.current = false
-          if (!mounted || !unipusRefreshQueuedRef.current) return
-          unipusRefreshQueuedRef.current = false
-          runCoalescedRefresh()
-        })
-    }
-    const unsubscribe = api.unipus.onSyncDataUpdated(runCoalescedRefresh)
-    const unsubscribeNotes = api.notes.onUpdated(runCoalescedRefresh)
+    const refresh = createBootstrapRefreshQueue(refreshBootstrapIncremental, () =>
+      snapshotIdentity(dataRef.current)
+    )
+    const unsubscribe = api.unipus.onSyncDataUpdated(refresh.request)
+    const unsubscribeNotes = api.notes.onUpdated(refresh.request)
     return () => {
-      mounted = false
+      refresh.dispose()
       unsubscribe()
       unsubscribeNotes()
     }

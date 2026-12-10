@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { StudyNextStore } from '../../src/main/storage/store'
+import { migrateSchema } from '../../src/main/storage/migrations'
 import type { MaterialTextCacheInput } from '../../src/main/storage/domain/material-text'
 
 describe('material text repository', () => {
   let store: StudyNextStore
   let courseId: string
   let materialId: string
-  function cache(...text: string[]): MaterialTextCacheInput {
+  function cache(...text: string[]): Extract<MaterialTextCacheInput, { status: 'ok' }> {
     return {
       materialId,
       format: 'text',
       filePath: 'notes.txt',
       fileSize: 23,
       fileMtimeMs: 123.456,
-      pageCount: text.length,
-      totalChars: text.reduce((sum, page) => sum + page.length, 0),
+      status: 'ok',
       extractedAt: '2026-12-10T00:00:00.000Z',
       pages: text.map((page, index) => ({ pageNumber: index + 1, text: page }))
     }
@@ -55,6 +55,64 @@ describe('material text repository', () => {
       []
     )
     expect(store.searchMaterialText({ query: '算法数据', materialIds: [], limit: 3 })).toEqual([])
+  })
+
+  it('redacts credentials before storing text and rejects legacy raw secret matches', () => {
+    const original = [
+      'Public lesson',
+      'Authorization: Bearer LEGACYHEADERSECRET',
+      'Bearer SuPeRfAkEbEaReRtOkEnVVV89',
+      'Bearer short-FiXtUrE',
+      'eyJfakeheader.fakePayload.zz',
+      'https://example.test/lesson?ticket=QUERY_SECRET',
+      'password="薪密 fixture password"'
+    ].join('\n')
+    store.upsertMaterialTextCache(cache(original))
+    const queries = [
+      'LEGACYHEADERSECRET',
+      'VV',
+      'short-FiXtUrE',
+      'fakePayload',
+      'QUERY_SECRET',
+      '薪密'
+    ]
+    for (const table of ['material_text_pages', 'material_text_fts']) {
+      const text = String(store.db.prepare(`SELECT text FROM ${table}`).get()?.text)
+      expect(text).toContain('Public lesson')
+      for (const query of queries) expect(text).not.toContain(query)
+      // Simulate an index created by the older version.
+      store.db
+        .prepare(`UPDATE ${table} SET text = ? WHERE material_id = ?`)
+        .run(original, materialId)
+    }
+    for (const query of queries) expect(store.searchMaterialText({ query, limit: 5 })).toEqual([])
+    expect(store.searchMaterialText({ query: 'lesson', limit: 5 })).toMatchObject([
+      { materialId, snippet: expect.stringContaining('Public lesson') }
+    ])
+  })
+
+  it('migrates old entries to ok and stores terminal attempts without stale text', () => {
+    const entry = cache('old searchable words')
+    store.upsertMaterialTextCache(entry)
+    store.db.exec('ALTER TABLE material_text_cache DROP COLUMN status')
+    migrateSchema(store.db)
+    migrateSchema(store.db)
+    expect(store.getMaterialTextCache(materialId)).toMatchObject({ status: 'ok', pageCount: 1 })
+    const { pages: _pages, ...metadata } = entry
+    store.upsertMaterialTextCache({ ...metadata, status: 'unsupported_format', format: null })
+    expect(store.getMaterialTextCache(materialId)).toMatchObject({
+      status: 'unsupported_format',
+      format: null,
+      fileSize: entry.fileSize,
+      fileMtimeMs: entry.fileMtimeMs,
+      pageCount: 0,
+      totalChars: 0
+    })
+    expect(store.getMaterialTextPages(materialId, 1, 5)).toEqual([])
+    expect(store.listIndexedMaterialIds()).toEqual([])
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM material_text_fts').get()?.n).toBe(0)
+    store.upsertMaterialTextCache(entry)
+    expect(store.listIndexedMaterialIds()).toEqual([materialId])
   })
 
   it('replaces or rolls back all rows atomically and cascades index cleanup', () => {

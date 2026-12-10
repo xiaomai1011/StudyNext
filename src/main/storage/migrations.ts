@@ -188,6 +188,7 @@ export function migrateSchema(db: DatabaseSync): void {
         updated_at TEXT NOT NULL
       );
     `)
+  ensureColumn(db, 'material_text_cache', 'status', "TEXT NOT NULL DEFAULT 'ok'")
   ensureColumn(
     db,
     'study_notes',

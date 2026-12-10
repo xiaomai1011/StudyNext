@@ -21,7 +21,8 @@ import type { PortalService } from '../../src/main/portal/service'
 import type { CreateTaskOptions } from '../../src/main/storage/domain/tasks'
 import { StudyNextStore } from '../../src/main/storage/store'
 import { AgentBridgeClient } from '../../src/mcp/bridge-client'
-import { sanitizeAgentResult, sanitizeTextForAgent, stripUrlQuery } from '../../src/mcp/sanitize'
+import { sanitizeAgentResult } from '../../src/mcp/sanitize'
+import { sanitizeTextForAgent, stripUrlQuery } from '../../src/shared/agent-text'
 import { createToolRegistry } from '../../src/mcp/tools'
 
 const signed =
@@ -607,7 +608,8 @@ describe('StudyNext cache queries', () => {
       cached: false,
       truncated: true,
       hasMore: true,
-      nextPageStart: 2,
+      nextPageStart: 1,
+      nextCharOffset: 1000,
       pages: [{ pageNumber: 1, text: expect.stringMatching(/^第0页/) }]
     })
     expect(JSON.stringify(result)).not.toContain('offline-private')
@@ -1349,6 +1351,134 @@ describe('StudyNext tools against AgentBridgeService', () => {
     })
   })
 
+  it('resumes an oversized single page with the exact continuation offset', async () => {
+    await startBridge()
+    const head = 'a'.repeat(999)
+    const tail = '📚' + 'b'.repeat(499) + ' final'
+    const { material } = addTextMaterial(head + tail)
+    const request = { materialId: material.id, maxChars: 1000 }
+    const first = await run('read_material_content', request)
+    expect(first).toMatchObject({
+      status: 'ok',
+      truncated: true,
+      hasMore: true,
+      nextPageStart: 1,
+      nextCharOffset: head.length,
+      pages: [{ pageNumber: 1, text: head }]
+    })
+    const cursor = first as { nextPageStart: number; nextCharOffset: number }
+    expect(
+      await run('read_material_content', {
+        ...request,
+        pageStart: cursor.nextPageStart,
+        charOffset: cursor.nextCharOffset
+      })
+    ).toMatchObject({
+      status: 'ok',
+      truncated: false,
+      hasMore: false,
+      nextPageStart: null,
+      nextCharOffset: null,
+      pages: [{ pageNumber: 1, text: tail }]
+    })
+  })
+
+  it('does not expose indexed credentials or matches from legacy rows on either search path', async () => {
+    await startBridge()
+    const text =
+      '公开课件\nBearer AbCDSecretTokenZZUU7777777\nhttps://example.test/lesson?ticket=PQPrivateQuery'
+    const { material } = addTextMaterial(text)
+    const materialId = material.id
+    expect(
+      await run('search_material_text', { materialId, query: '公开课件', indexMissing: true })
+    ).toMatchObject({
+      hits: [{ materialId }]
+    })
+    const assertNoHits = async () => {
+      for (const query of ['SecretToken', 'ZZ', 'PrivateQuery', 'PQ']) {
+        expect(await run('search_material_text', { materialId, query })).toMatchObject({ hits: [] })
+      }
+    }
+    await assertNoHits()
+    for (const table of ['material_text_pages', 'material_text_fts']) {
+      const stored = store.db
+        .prepare(`SELECT text FROM ${table} WHERE material_id = ?`)
+        .get(materialId)
+      expect(stored?.text).not.toMatch(/SecretToken|PrivateQuery/)
+      store.db.prepare(`UPDATE ${table} SET text = ? WHERE material_id = ?`).run(text, materialId)
+    }
+    await assertNoHits()
+  })
+
+  it('records terminal indexing attempts and reaches valid files in the next batch', async () => {
+    await startBridge()
+    const { id: courseId } = store.createImportedCourse('索引覆盖测试')
+    const badNames = Array.from(
+      { length: 11 },
+      (_, i) => `a${i.toString().padStart(2, '0')}.${i % 2 ? 'txt' : 'zip'}`
+    )
+    const entries = [...badNames, 'z-valid.txt'].map((name) => ({
+      externalId: name,
+      name,
+      kind: 'file' as const
+    }))
+    store.replaceProviderMaterials(courseId, entries)
+    const paths = new Map<string, string>()
+    for (const material of store.listMaterials().filter((item) => item.courseId === courseId)) {
+      const text = material.name === 'z-valid.txt' ? '全文可搜索' : ''
+      const savePath = join(directory, material.name)
+      paths.set(material.name, savePath)
+      writeFileSync(savePath, text)
+      store.upsertMaterialLocalFile({
+        materialId: material.id,
+        courseId,
+        filename: material.name,
+        savePath,
+        fileSize: Buffer.byteLength(text),
+        downloadId: null,
+        downloadedAt: moment(0)
+      })
+    }
+    const args = { courseId, query: '全文可搜索', indexMissing: true }
+    expect(await run('search_material_text', args)).toMatchObject({
+      hits: [],
+      indexedMaterialsCount: 0,
+      unindexedLocalMaterialsCount: 2
+    })
+    const valid = store.listMaterials().find(({ name }) => name === 'z-valid.txt')!
+    expect(await run('search_material_text', args)).toMatchObject({
+      hits: [{ materialId: valid.id }],
+      indexedMaterialsCount: 1,
+      unindexedLocalMaterialsCount: 0
+    })
+    const empty = store.listMaterials().find(({ name }) => name === 'a01.txt')!
+    const unsupported = store.listMaterials().find(({ name }) => name === 'a00.zip')!
+    const cache = store.getMaterialTextCache(empty.id)
+    expect(cache).toMatchObject({ status: 'empty_text', pageCount: 0, totalChars: 0 })
+    expect(store.getMaterialTextCache(unsupported.id)).toMatchObject({
+      status: 'unsupported_format'
+    })
+    expect(await run('read_material_content', { materialId: empty.id })).toMatchObject({
+      status: 'empty_text',
+      cached: true,
+      extractedAt: cache?.extractedAt
+    })
+    expect(await run('read_material_content', { materialId: empty.id, force: true })).toMatchObject(
+      {
+        status: 'empty_text',
+        cached: false
+      }
+    )
+    writeFileSync(paths.get(empty.name)!, '全文可搜索')
+    expect(await run('search_material_text', args)).toMatchObject({
+      hits: expect.arrayContaining([
+        { materialId: empty.id, courseId, name: empty.name, pageNumber: 1, snippet: '全文可搜索' }
+      ]),
+      indexedMaterialsCount: 2,
+      unindexedLocalMaterialsCount: 0
+    })
+  })
+
   it('starts scoped batch downloads and reports unmatched or ambiguous courses', async () => {
     const { portal } = await startBridge()
     const courseId = fixture.course.id
@@ -1396,11 +1526,28 @@ describe('StudyNext tools against AgentBridgeService', () => {
       }
     })
     const note = store.listStudyNotes().find((item) => item.title === fields.title)!
+    await run('upsert_study_note', {
+      ...fields,
+      noteId: note.id,
+      kind: 'lecture',
+      reviewState: 'mastered',
+      tags: ['lecture'],
+      pinned: true
+    })
     expect(
       await run('upsert_study_note', { noteId: note.id, title: '改标题', content: '新内容' })
     ).toMatchObject({
       status: 'updated',
-      note: { id: note.id, courseId: fixture.course.id, content: '新内容', agentManaged: true }
+      note: {
+        id: note.id,
+        courseId: fixture.course.id,
+        content: '新内容',
+        agentManaged: true,
+        kind: 'lecture',
+        reviewState: 'mastered',
+        tags: ['lecture'],
+        pinned: true
+      }
     })
     expect(await run('list_notes', { query: '改标题' })).toMatchObject({
       notes: [{ id: note.id, agentManaged: true }]

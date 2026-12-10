@@ -1,8 +1,8 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { extname } from 'node:path'
+import { extname, posix } from 'node:path'
 import { crc32, inflateRawSync } from 'node:zlib'
-import { extractText, getDocumentProxy } from 'unpdf'
+import { getDocumentProxy } from 'unpdf'
 
 export type DocumentFormat = 'pdf' | 'pptx' | 'docx' | 'text'
 export interface ExtractedDocumentPage {
@@ -23,10 +23,21 @@ export type ExtractedDocumentResult =
   | {
       status: 'unsupported_format' | 'file_too_large' | 'corrupt_file' | 'file_not_found'
       reason: string
+      format?: DocumentFormat
     }
 
 const MIB = 1024 * 1024
 const PAGE_CHARS = 4000
+const MAX_PDF_PAGES = 500
+const MAX_EXTRACTED_CHARS = 2_000_000
+
+class ExtractionLimitError extends Error {}
+
+function extractionLimit(requested: number | undefined, cap: number): number {
+  return requested !== undefined && Number.isSafeInteger(requested) && requested >= 0
+    ? Math.min(requested, cap)
+    : cap
+}
 const TEXT_EXTENSIONS = new Set(
   '.txt .md .markdown .csv .json .xml .yaml .yml .py .js .ts .tsx .jsx .java .c .cc .cpp .h .hpp .sql .html .css'.split(
     ' '
@@ -43,7 +54,7 @@ function check(condition: unknown): asserts condition {
   if (!condition) throw new Error('Invalid document')
 }
 
-function virtualPages(blocks: Iterable<string>): string[] {
+function virtualPages(blocks: Iterable<string>, consume: (chars: number) => void): string[] {
   const pages: string[] = []
   let page: string[] = []
   let chars = 0
@@ -54,7 +65,9 @@ function virtualPages(blocks: Iterable<string>): string[] {
       chars = 0
     }
     // A single long line/paragraph remains intact.
-    chars += block.length + Number(page.length > 0)
+    const length = block.length + Number(page.length > 0)
+    consume(length)
+    chars += length
     page.push(block)
   }
   if (page.length || pages.length === 0) pages.push(page.join('\n'))
@@ -203,11 +216,111 @@ function* paragraphs(xml: string, prefix: 'a' | 'w'): Iterable<string> {
   }
 }
 
-const SLIDE = /^ppt\/slides\/slide(\d+)\.xml$/
-const NOTES = /^ppt\/notesSlides\/notesSlide(\d+)\.xml$/
+const PRESENTATION = 'ppt/presentation.xml'
+const PRESENTATION_RELS = 'ppt/_rels/presentation.xml.rels'
+const SLIDE = /^ppt\/slides\/[^/]+\.xml$/
+const NUMERIC_SLIDE = /^ppt\/slides\/slide(\d+)\.xml$/
+const NOTES = /^ppt\/notesSlides\/[^/]+\.xml$/
+const SLIDE_RELS = /^ppt\/slides\/_rels\/[^/]+\.xml\.rels$/
 
-async function extract(bytes: Buffer, format: DocumentFormat): Promise<string[]> {
-  if (format === 'text') return virtualPages(lines(decodeText(bytes).replace(/\r\n?/g, '\n')))
+function* officeTags(xml: string, tag: RegExp): Iterable<Map<string, string>> {
+  // Ignore markup examples inside XML comments, CDATA and processing instructions.
+  const tokens = new RegExp('<!--|<\\?|<!\\[CDATA\\[|' + tag.source, 'g')
+  for (let match = tokens.exec(xml); match !== null; match = tokens.exec(xml)) {
+    const marker = match[0]
+    const close =
+      marker === '<!--' ? '-->' : marker === '<?' ? '?>' : marker === '<![CDATA[' ? ']]>' : ''
+    if (close) {
+      const end = xml.indexOf(close, tokens.lastIndex)
+      check(end !== -1)
+      tokens.lastIndex = end + close.length
+      continue
+    }
+    const attrs = new Map<string, string>()
+    for (const [, name, double, single] of marker.matchAll(
+      /\s([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
+    )) {
+      if (name) attrs.set(name, decodeXml(double ?? single ?? ''))
+    }
+    yield attrs
+  }
+}
+
+function* relatedParts(
+  xml: string,
+  ownerPart: string,
+  relationshipType: 'slide' | 'notesSlide',
+  pathPattern: RegExp
+): Iterable<[string, string]> {
+  for (const attrs of officeTags(xml, /<(?:[\w.-]+:)?Relationship(?=[\s/>])[^<>]*>/)) {
+    if (
+      !attrs.get('Type')?.endsWith('/' + relationshipType) ||
+      attrs.get('TargetMode') === 'External'
+    )
+      continue
+    const id = attrs.get('Id')
+    const target = attrs.get('Target')
+    if (!id || !target || /[:\\?#]/.test(target)) continue
+    const path = posix.resolve('/', posix.dirname(ownerPart), target).slice(1)
+    if (pathPattern.test(path)) yield [id, path]
+  }
+}
+
+function slideOrder(xml: Map<string, string>): string[] {
+  const relationships = new Map(
+    relatedParts(xml.get(PRESENTATION_RELS) ?? '', PRESENTATION, 'slide', SLIDE)
+  )
+  const ordered = new Set<string>()
+  for (const attrs of officeTags(xml.get(PRESENTATION) ?? '', /<p:sldId(?=[\s/>])[^<>]*>/)) {
+    const id = attrs.get('r:id')
+    const path = id ? relationships.get(id) : undefined
+    if (path && xml.has(path)) ordered.add(path)
+  }
+  if (ordered.size) return [...ordered]
+  return [...xml.keys()]
+    .flatMap((name) => {
+      const number = NUMERIC_SLIDE.exec(name)?.[1]
+      return number === undefined ? [] : [{ name, number: Number(number) }]
+    })
+    .sort((a, b) => a.number - b.number)
+    .map(({ name }) => name)
+}
+
+function slideNotes(xml: Map<string, string>, slidePath: string): string {
+  const rels = xml.get('ppt/slides/_rels/' + posix.basename(slidePath) + '.rels')
+  if (rels !== undefined) {
+    for (const [, path] of relatedParts(rels, slidePath, 'notesSlide', NOTES)) {
+      const notes = xml.get(path)
+      if (notes !== undefined) return notes
+    }
+    return ''
+  }
+  const suffix = NUMERIC_SLIDE.exec(slidePath)?.[1]
+  return suffix === undefined ? '' : (xml.get('ppt/notesSlides/notesSlide' + suffix + '.xml') ?? '')
+}
+
+function joinParagraphs(xml: string, consume: (chars: number) => void): string {
+  const parts: string[] = []
+  for (const part of paragraphs(xml, 'a')) {
+    consume(part.length + Number(parts.length > 0))
+    parts.push(part)
+  }
+  return parts.join('\n').trim()
+}
+
+async function extract(
+  bytes: Buffer,
+  format: DocumentFormat,
+  maxPages: number,
+  maxExtractedChars: number
+): Promise<string[]> {
+  let total = 0
+  const consume = (chars: number): void => {
+    total += chars
+    if (total > maxExtractedChars) throw new ExtractionLimitError('文档超出文本提取字符数限制。')
+  }
+  if (format === 'text')
+    return virtualPages(lines(decodeText(bytes).replace(/\r\n?/g, '\n')), consume)
   if (format === 'pdf') {
     check(bytes.subarray(0, 5).equals(Buffer.from('%PDF-')))
     const pdf = await getDocumentProxy(new Uint8Array(bytes), {
@@ -216,13 +329,31 @@ async function extract(bytes: Buffer, format: DocumentFormat): Promise<string[]>
       useWasm: false
     })
     try {
-      const { text } = await extractText(pdf, { mergePages: false })
-      return text.map((page) =>
-        page
-          .replace(/[^\S\n]+/g, ' ')
-          .replace(/ *\n */g, '\n')
-          .trim()
-      )
+      if (pdf.numPages > maxPages) throw new ExtractionLimitError('PDF 超出文本提取页数限制。')
+      const pages: string[] = []
+      for (let p = 1; p <= pdf.numPages; p++) {
+        const page = await pdf.getPage(p)
+        try {
+          const { items } = await page.getTextContent()
+          const parts: string[] = []
+          for (const item of items) {
+            if (!('str' in item)) continue
+            consume(item.str.length + Number(item.hasEOL))
+            if (item.str) parts.push(item.str)
+            if (item.hasEOL) parts.push('\n')
+          }
+          pages.push(
+            parts
+              .join('')
+              .replace(/[^\S\n]+/g, ' ')
+              .replace(/ *\n */g, '\n')
+              .trim()
+          )
+        } finally {
+          page.cleanup()
+        }
+      }
+      return pages
     } finally {
       await pdf.loadingTask.destroy()
     }
@@ -232,32 +363,34 @@ async function extract(bytes: Buffer, format: DocumentFormat): Promise<string[]>
       'word/document.xml'
     )
     check(xml && /<w:document(?=[\s>])/.test(xml))
-    return virtualPages(paragraphs(xml, 'w'))
+    return virtualPages(paragraphs(xml, 'w'), consume)
   }
-  const xml = readOfficeXml(bytes, (name) => SLIDE.test(name) || NOTES.test(name))
-  const slides = [...xml.keys()].flatMap((name) => {
-    const slide = SLIDE.exec(name)?.[1]
-    return slide === undefined ? [] : [{ name, slide }]
-  })
+  const xml = readOfficeXml(
+    bytes,
+    (name) =>
+      name === PRESENTATION ||
+      name === PRESENTATION_RELS ||
+      SLIDE.test(name) ||
+      SLIDE_RELS.test(name) ||
+      NOTES.test(name)
+  )
+  const slides = slideOrder(xml)
   check(slides.length > 0)
-  return slides
-    .sort((a, b) => Number(a.slide) - Number(b.slide))
-    .map(({ name, slide }) => {
-      const body = xml.get(name)!
-      check(/<p:sld(?=[\s>])/.test(body))
-      const text = [...paragraphs(body, 'a')].join('\n').trim()
-      const notes = [
-        ...paragraphs(xml.get('ppt/notesSlides/notesSlide' + slide + '.xml') ?? '', 'a')
-      ]
-        .join('\n')
-        .trim()
-      return notes ? (text ? text + '\n' : '') + '[讲稿备注]\n' + notes : text
-    })
+  return slides.map((name) => {
+    const body = xml.get(name)
+    check(body && /<p:sld(?=[\s>])/.test(body))
+    const text = joinParagraphs(body, consume)
+    const notes = joinParagraphs(slideNotes(xml, name), consume)
+    if (!notes) return text
+    const label = (text ? '\n' : '') + '[讲稿备注]\n'
+    consume(label.length)
+    return text + label + notes
+  })
 }
 
 export async function extractDocumentText(
   filePath: string,
-  options?: { filenameHint?: string }
+  options?: { filenameHint?: string; maxPages?: number; maxExtractedChars?: number }
 ): Promise<ExtractedDocumentResult> {
   const format =
     formatFor(options?.filenameHint ?? filePath) ??
@@ -274,7 +407,7 @@ export async function extractDocumentText(
       fileSize = stat.size
       fileMtimeMs = stat.mtimeMs
       if (fileSize > (format === 'text' ? 10 : 40) * MIB) {
-        return { status: 'file_too_large', reason: '文件超出文本提取大小限制。' }
+        return { status: 'file_too_large', format, reason: '文件超出文本提取大小限制。' }
       }
       bytes = Buffer.alloc(fileSize)
       let position = 0
@@ -289,10 +422,14 @@ export async function extractDocumentText(
       await file.close()
     }
 
-    const pages = (await extract(bytes, format)).map((text, index) => ({
-      pageNumber: index + 1,
-      text
-    }))
+    const pages = (
+      await extract(
+        bytes,
+        format,
+        extractionLimit(options?.maxPages, MAX_PDF_PAGES),
+        extractionLimit(options?.maxExtractedChars, MAX_EXTRACTED_CHARS)
+      )
+    ).map((text, index) => ({ pageNumber: index + 1, text }))
     const metadata = { format, pageCount: pages.length, fileSize, fileMtimeMs }
     if (!pages.some(({ text }) => text.trim())) {
       return { ...metadata, status: 'empty_text', reason: '文件没有可提取的文本层。' }
@@ -307,6 +444,8 @@ export async function extractDocumentText(
     if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) {
       return { status: 'file_not_found', reason: '未找到本地文件。' }
     }
-    return { status: 'corrupt_file', reason: '无法读取文本：文件损坏、不完整或无法访问。' }
+    if (error instanceof ExtractionLimitError)
+      return { status: 'file_too_large', format, reason: error.message }
+    return { status: 'corrupt_file', format, reason: '无法读取文本：文件损坏、不完整或无法访问。' }
   }
 }

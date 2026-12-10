@@ -289,24 +289,23 @@ describe('MCP read-only SQLite', () => {
       store.upsertMaterialTextCache({
         materialId,
         format: 'text',
-        pageCount: 1,
+        status: 'ok',
         filePath: join(directory, 'note.md'),
         fileMtimeMs: 12,
         fileSize: text.length,
-        totalChars: text.length,
         extractedAt: '2026-12-10T00:00:00.000Z',
         pages: [{ pageNumber: 1, text }]
       })
+      store.db.exec('ALTER TABLE material_text_cache DROP COLUMN status')
       const workspace = resolveWorkspace(directory)
-      expect(readMaterialText(workspace, materialId, 1, 1)?.pages).toEqual([
-        { pageNumber: 1, text }
-      ])
+      expect(readMaterialText(workspace, materialId, 1, 1)).toMatchObject({
+        cache: { status: 'ok' },
+        pages: [{ pageNumber: 1, text: 'public searchable content\n' }]
+      })
       expect(readMaterialTextSearch(workspace, { query: 'searchable', limit: 5 })).toMatchObject([
         { materialId, snippet: 'public searchable content' }
       ])
-      expect(
-        JSON.stringify(readMaterialTextSearch(workspace, { query: 'LONG-PRIVATE', limit: 5 }))
-      ).not.toContain('FIXTURE-LONG-PRIVATE')
+      expect(readMaterialTextSearch(workspace, { query: 'LONG-PRIVATE', limit: 5 })).toEqual([])
     } finally {
       store.close()
     }

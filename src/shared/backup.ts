@@ -57,7 +57,7 @@ export type PortableBackupSettings = Pick<
   | 'uiZoom'
   | 'scheduleAdjustments'
 > &
-  Partial<Pick<AppSettings, 'unipusAutoSyncEnabled' | 'agentNoteWriteEnabled'>>
+  Partial<Pick<AppSettings, 'unipusAutoSyncEnabled'>>
 
 export interface PersonalBackupPayload {
   format: typeof PERSONAL_BACKUP_FORMAT
@@ -172,6 +172,7 @@ const portableSettingsSchema = z
     autoCheckUpdates: z.boolean().optional().default(DEFAULT_SETTINGS.autoCheckUpdates),
     autoRefreshMinutes: z.number().int().min(0).max(180),
     unipusAutoSyncEnabled: z.boolean().optional(),
+    // Legacy backups may carry this field; never copy it to portable settings.
     agentNoteWriteEnabled: z.boolean().optional(),
     uiZoom: z.number().min(UI_ZOOM_MIN).max(UI_ZOOM_MAX),
     scheduleAdjustments: z.array(scheduleAdjustmentBackupSchema).max(200).optional()
@@ -233,9 +234,6 @@ export function parsePersonalBackupJson(rawText: string): PersonalBackupPayload 
       autoRefreshMinutes: data.settings.autoRefreshMinutes,
       ...(data.settings.unipusAutoSyncEnabled !== undefined
         ? { unipusAutoSyncEnabled: data.settings.unipusAutoSyncEnabled }
-        : {}),
-      ...(data.settings.agentNoteWriteEnabled !== undefined
-        ? { agentNoteWriteEnabled: data.settings.agentNoteWriteEnabled }
         : {}),
       uiZoom: data.settings.uiZoom,
       ...(data.settings.scheduleAdjustments !== undefined

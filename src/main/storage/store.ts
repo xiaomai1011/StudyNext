@@ -159,8 +159,8 @@ export class StudyNextStore {
     return textDomain.getMaterialTextPages(this.db, this.readOnly, materialId, pageStart, pageEnd)
   }
 
-  upsertMaterialTextCache(input: textDomain.MaterialTextCacheInput): void {
-    textDomain.upsertMaterialTextCache(this.db, this.tx, input)
+  upsertMaterialTextCache(input: textDomain.MaterialTextCacheInput) {
+    return textDomain.upsertMaterialTextCache(this.db, this.tx, input)
   }
 
   deleteMaterialTextCache(materialId: string): void {

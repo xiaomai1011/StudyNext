@@ -193,11 +193,11 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 - `POST /v1/refresh/sync` 同步全量数据或重试单课，`POST /v1/refresh/activities` 刷新单课或未忽略课程的活动。
 - `POST /v1/courses/:courseId/score-overview` 核验当前工作区与实时 UID 后读取学习通成绩；只读历史工作区仅返回缓存。
 - `POST /v1/tasks/:taskId/refresh-detail` 刷新作业详情，可选后台补读题干。
-- `POST /v1/materials/:materialId/download` 和 `POST /v1/tasks/:taskId/attachments/:attachmentIndex/download` 复用 Portal 下载队列并返回本地文件状态。
+- `POST /v1/materials/:materialId/download` 和 `POST /v1/tasks/:taskId/attachments/:attachmentIndex/download` 复用 Portal 下载队列；已核验的本机文件可离线返回，否则启动下载前必须核验实时账号。
 
 - `POST /v1/materials/download-batch` 校验实时账号后按范围启动有限批量的下载。
-- `POST /v1/materials/:materialId/extract` 只读已核验的已下载文件，按路径、大小及修改时间复用缓存；主进程事务更新分页文本与 FTS5 trigram 索引，短词搜索使用 `instr`。只读工作区不写索引。
-- `POST /v1/notes` 和 `PATCH /v1/notes/:noteId` 要求可写工作区且显式开启 Agent 笔记写入。Agent 只能编辑标记为 Agent 管理的笔记；应用内手动编辑移除此标记。
+- `POST /v1/materials/:materialId/extract` 只读已核验的已下载文件，按路径、大小及修改时间复用缓存；PDF 最多提取 500 页，各格式最多提取 200 万字符。主进程先脱敏，再事务更新分页文本与 FTS5 trigram 索引；短词搜索使用 `instr`，两条路径均验证脱敏后的文本仍匹配。终态失败只记录元数据，文件变动或 `force: true` 才重试。只读工作区不写索引。
+- `POST /v1/notes` 和 `PATCH /v1/notes/:noteId` 要求可写工作区且显式开启 Agent 笔记写入。Agent 只能编辑标记为 Agent 管理的笔记；应用内手动编辑移除此标记；个人备份不迁移该权限。
 
 同步、成绩刷新和作业操作遵循 IPC 共用的实时账号校验。下载只接受当前工作区已知的资料或附件标识；复用任务附件时必须匹配平台对象 ID，不仅凭附件序号。只读历史工作区可查询状态、读取已缓存成绩和复用已存在的下载。
 
@@ -221,6 +221,8 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 - 课堂活动 `studynext_get_activities`
 - 桌面端刷新和已知文件下载 `studynext_refresh_data`、`studynext_download_file`、`studynext_download_course_materials`
 - 文件文本与笔记写入 `studynext_read_material_content`、`studynext_search_material_text`、`studynext_upsert_study_note`
+
+`studynext_read_material_content` 从 `pageStart`（从 1 开始）与 `charOffset`（页内 UTF-16 偏移，从 0 开始）继续读取；若 `hasMore` 为真，将 `nextPageStart` 和 `nextCharOffset` 作为下次的游标。`studynext_search_material_text` 的 `indexMissing` 每次最多尝试 10 个未处理文件；已记录终态的未变更文件不占用下一批配额。
 
 `studynext_list_courses` 的 `type: "overview"` 和 `type: "materials"` 可读取课程概览和资料列表，`studynext_refresh_data` 的 `scope: "status"` 可读取两平台状态。调用也接受 `studynext_get_today_brief`、`studynext_get_course_overview`、`studynext_list_exams`、`studynext_list_notices`、`studynext_list_materials` 和 `studynext_get_sync_status`。
 

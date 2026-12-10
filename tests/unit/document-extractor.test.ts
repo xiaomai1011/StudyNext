@@ -128,6 +128,50 @@ describe('bounded document extraction', () => {
     })
   })
 
+  it('rejects PDFs over the page cap and stops at the cumulative page text budget', async () => {
+    const page = 'BT /F1 12 Tf 20 30 Td (First page) Tj ET'
+    const tooMany = fixture('too-many.pdf', pdf(Array<string>(501).fill(page)))
+    expect(await extractDocumentText(tooMany)).toMatchObject({
+      status: 'file_too_large',
+      reason: expect.stringContaining('页数')
+    })
+    const path = fixture('budget.pdf', pdf([page, page]))
+    expect(await extractDocumentText(path, { maxExtractedChars: 12 })).toMatchObject({
+      status: 'file_too_large',
+      reason: expect.stringContaining('字符数')
+    })
+    expect(await extractDocumentText(path, { maxExtractedChars: 20 })).toMatchObject({
+      status: 'ok',
+      totalChars: 20
+    })
+  })
+
+  it('applies the cumulative text budget to text, DOCX and PPTX', async () => {
+    const files = [
+      fixture('budget.txt', 'alpha\nbeta'),
+      fixture(
+        'budget.docx',
+        zip([
+          {
+            name: 'word/document.xml',
+            text: '<w:document><w:p><w:t>alpha</w:t></w:p><w:p><w:t>beta</w:t></w:p></w:document>'
+          }
+        ])
+      ),
+      fixture(
+        'budget.pptx',
+        zip([
+          { name: 'ppt/slides/slide1.xml', text: '<p:sld><a:p><a:t>alpha</a:t></a:p></p:sld>' },
+          { name: 'ppt/slides/slide2.xml', text: '<p:sld><a:p><a:t>beta</a:t></a:p></p:sld>' }
+        ])
+      )
+    ]
+    for (const file of files)
+      expect(await extractDocumentText(file, { maxExtractedChars: 8 })).toMatchObject({
+        status: 'file_too_large'
+      })
+  })
+
   it('normalizes UTF BOMs and paginates on line boundaries', async () => {
     const line = '甲'.repeat(2500)
     const path = fixture(
@@ -170,6 +214,49 @@ describe('bounded document extraction', () => {
       pages: [
         { pageNumber: 1, text: '先 & 中 文\n[讲稿备注]\n备注 "一"' },
         { pageNumber: 2, text: "后 < '" }
+      ]
+    })
+  })
+
+  it('follows PPTX display order and speaker-note relationships instead of file suffixes', async () => {
+    const xml = (tag: string, text: string) =>
+      '<p:' + tag + '><a:p><a:t>' + text + '</a:t></a:p></p:' + tag + '>'
+    const rel = (id: string, type: string, target: string) =>
+      `<Relationship Target='${target}' Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Id="${id}"/>`
+    const path = fixture(
+      'presentation.pptx',
+      zip([
+        {
+          name: 'ppt/presentation.xml',
+          text: '<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId r:id="rId1" id="257"/></p:sldIdLst></p:presentation>'
+        },
+        {
+          name: 'ppt/_rels/presentation.xml.rels',
+          text:
+            '<Relationships>' +
+            rel('rId1', 'slide', '/ppt/slides/slide1.xml') +
+            rel('rId2', 'slide', './slides/slide2.xml') +
+            '</Relationships>'
+        },
+        { name: 'ppt/slides/slide1.xml', text: xml('sld', 'slide-one') },
+        { name: 'ppt/slides/slide2.xml', text: xml('sld', 'slide-two') },
+        { name: 'ppt/slides/_rels/slide1.xml.rels', text: '<Relationships/>' },
+        {
+          name: 'ppt/slides/_rels/slide2.xml.rels',
+          text:
+            '<Relationships>' +
+            rel('rId3', 'notesSlide', '../notesSlides/notesSlide1.xml') +
+            '</Relationships>'
+        },
+        { name: 'ppt/notesSlides/notesSlide1.xml', text: xml('notes', 'paired-notes') },
+        { name: 'ppt/notesSlides/notesSlide2.xml', text: xml('notes', 'wrong-by-suffix') }
+      ])
+    )
+    expect(await extractDocumentText(path)).toMatchObject({
+      status: 'ok',
+      pages: [
+        { pageNumber: 1, text: 'slide-two\n[讲稿备注]\npaired-notes' },
+        { pageNumber: 2, text: 'slide-one' }
       ]
     })
   })

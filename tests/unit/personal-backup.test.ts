@@ -253,6 +253,30 @@ describe('personal data backup export & non-destructive merge import', () => {
     }
   })
 
+  it('ignores the legacy Agent write permission on import and never exports it', () => {
+    const store = createTempStore()
+    try {
+      const backup = store.exportPersonalBackup('0.6.0')
+      const legacy = { ...backup, settings: { ...backup.settings, agentNoteWriteEnabled: true } }
+      store.importPersonalBackup(JSON.stringify(legacy))
+      expect(store.getSettings().agentNoteWriteEnabled).toBe(false)
+
+      store.updateSettings({ agentNoteWriteEnabled: true })
+      expect(store.exportPersonalBackup('0.6.0').settings).not.toHaveProperty(
+        'agentNoteWriteEnabled'
+      )
+      store.importPersonalBackup(
+        JSON.stringify({
+          ...legacy,
+          settings: { ...legacy.settings, agentNoteWriteEnabled: false }
+        })
+      )
+      expect(store.getSettings().agentNoteWriteEnabled).toBe(true)
+    } finally {
+      store.close()
+    }
+  })
+
   it('rejects malformed or unknown-format backup JSON cleanly', () => {
     expect(() => parsePersonalBackupJson('{not valid json')).toThrow(/JSON/)
     expect(() => parsePersonalBackupJson(JSON.stringify({ format: 'wrong-v99' }))).toThrow(

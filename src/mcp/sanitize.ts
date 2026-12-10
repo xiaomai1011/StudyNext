@@ -1,4 +1,5 @@
-import { redactDiagnosticText, redactUnipusCredentialText } from '@shared/diagnostics'
+import { sanitizeTextForAgent, stripUrlQuery } from '@shared/agent-text'
+import { redactUnipusCredentialText } from '@shared/diagnostics'
 import { isDueAtUnknown } from '@shared/domain'
 import type { ChaoxingAuthState } from '@shared/types'
 import type { BridgeConnection } from './bridge-client'
@@ -6,52 +7,8 @@ import type { CachedSession, CachedUnipusSession } from './reader'
 import type { AgentBridgeUnipusHealth } from '../main/agent-bridge/types'
 import type { ResolvedWorkspace } from './workspace'
 
-const HTTP_URL = /https?:\/\/[^\s，。！？；：、（）【】《》"'<>`]+/gi
-const CREDENTIAL_HEADER =
-  /^[\t ]*(?:>[\t ]*)?(?:cookie|authorization|set-cookie)[\t ]*:[^\r\n]*(?:\r?\n[\t ]+[^\r\n]*)*(?:\r?\n|$)/gim
-const CREDENTIAL_VALUE =
-  /(?<![\p{L}\p{N}_-])((?:access_token|refresh_token|cx_p_token|p_auth_token|token|password|passwd|pwd|jsessionid|sessionid|_uid|workenc|stuenc|penc|openc|cookie|set-cookie|authorization)["']?[\t ]*[:=][\t ]*)(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|(?:bearer|basic|digest|token)[\t ]+[^\s,;&"']+|[^\s,;&"']+)/giu
-const BEARER_TOKEN =
-  /\b(Bearer)[\t ]+(?:eyJ[\w-]+(?:\.[\w-]+){2}|[A-Za-z0-9+/_=-]{24,})(?![\w.=-])/gi
-const BASIC_TOKEN = /\bBasic[\t ]+([A-Za-z0-9+/]{8,}={0,2})(?![\w+/=])/gi
 const SECRET_FIELD =
   /^(?:access[_-]?token|refresh[_-]?token|token|password|passwd|pwd|authorization|set[_-]?cookie|cookies?|session[_-]?id|jwt|rt|refresh_jwt|__token|(?:u-)?openid|ssoid|x-annotator-auth-token|PORTAL_STATE_PERSISTENT)$/i
-
-export function stripUrlQuery(url: string | null | undefined): string | null {
-  if (!url) return null
-  try {
-    const parsed = new URL(url)
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
-    parsed.username = ''
-    parsed.password = ''
-    parsed.search = ''
-    parsed.hash = ''
-    const decoded = decodeURIComponent(parsed.pathname)
-    return redactUnipusCredentialText(decoded) === decoded ? parsed.href : null
-  } catch {
-    return null
-  }
-}
-
-export function sanitizeTextForAgent(text: string): string {
-  return redactUnipusCredentialText(text)
-    .replace(CREDENTIAL_HEADER, '')
-    .replace(HTTP_URL, (match: string) => {
-      // Keep sentence punctuation and Markdown closing delimiters outside the URL.
-      const suffix = match.match(/[)\],.!;]+$/)?.[0] ?? ''
-      const url = suffix ? match.slice(0, -suffix.length) : match
-      return (stripUrlQuery(url) ?? '[REDACTED]') + suffix
-    })
-    .replace(CREDENTIAL_VALUE, (match: string, prefix: string) => {
-      // Apply the diagnostic redactor to the credential only. Treat quoted values as a whole.
-      const header = 'Authorization: '
-      return prefix + redactDiagnosticText(header + match.slice(prefix.length)).slice(header.length)
-    })
-    .replace(BEARER_TOKEN, '$1 [REDACTED]')
-    .replace(BASIC_TOKEN, (match: string, encoded: string) =>
-      Buffer.from(encoded, 'base64').includes(58) ? 'Basic [REDACTED]' : match
-    )
-}
 
 export function normalizeTaskDueAt(dueAt: string): { dueAt: string | null; dueAtUnknown: boolean } {
   return isDueAtUnknown(dueAt)
@@ -131,7 +88,11 @@ export function buildFreshness(
 }
 
 /** Final output boundary for nested free text and explicit URL fields. */
-export function sanitizeAgentResult(value: unknown, key = ''): unknown {
+export function sanitizeAgentResult(
+  value: unknown,
+  key = '',
+  preserveMaterialPages = false
+): unknown {
   if (typeof value === 'string') {
     if (key === 'url' || key.endsWith('Url')) return stripUrlQuery(value)
     if (key === 'savePath' || key === 'localPath') {
@@ -144,7 +105,11 @@ export function sanitizeAgentResult(value: unknown, key = ''): unknown {
     return Object.fromEntries(
       Object.entries(value)
         .filter(([name]) => !SECRET_FIELD.test(name))
-        .map(([name, item]) => [name, sanitizeAgentResult(item, name)])
+        .map(([name, item]) => [
+          name,
+          // Material content is already sanitized as full pages before cursor slicing.
+          preserveMaterialPages && name === 'pages' ? item : sanitizeAgentResult(item, name)
+        ])
     )
   }
   return value

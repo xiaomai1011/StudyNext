@@ -178,9 +178,9 @@ node out/mcp/studynext-mcp.cjs query studynext_get_briefing '{}'
 
 16 个工具支持离线查询本地课表、任务、课程、成绩、考试、通知、笔记、资料与课堂活动。默认查询合并学习通、U校园、手动与导入数据，支持 `source: "chaoxing"` 或 `source: "unipus"` 的工具可按平台筛选。`freshness` 包含两平台的登录态和同步时间，可用 `studynext_refresh_data` 的 `scope: "status"` 读取详细状态。可用 `--data-dir <path>` 或 `STUDYNEXT_DATA_DIR` 指定数据目录。复制数据目录后，注册表中的旧绝对路径会在副本内重新定位，查询不会回到原目录。
 
-MCP 进程对 SQLite 和工作区注册表只读。实时刷新、批量下载、全文索引及笔记写入由同工作区的桌面端执行。已下载的 PDF、PPTX、DOCX 和文本文件可离线分页提取；不提供 OCR。全文搜索使用桌面端已建立的索引。
+MCP 进程对 SQLite 和工作区注册表只读。实时刷新、批量下载、全文索引及笔记写入由同工作区的桌面端执行。已下载的 PDF、PPTX、DOCX 和文本文件可离线分页提取；不提供 OCR。长页使用 `nextPageStart` 与 `nextCharOffset` 续读；全文搜索使用桌面端建立的脱敏索引。
 
-笔记写入默认关闭；在设置中启用「允许本地 Agent 写入笔记」后，Agent 只能创建和修改由 Agent 管理的笔记。用户手动编辑笔记后，Agent 无法再覆盖。返回内容含个人学习数据和已下载文件的路径，请仅连接信任的 Agent 客户端。响应移除链接中的查询串、片段和凭据，账号会话仍由桌面端持有。[架构与工具列表](docs/ARCHITECTURE.md#独立-stdio-mcp-与-cli)
+笔记写入默认关闭，且不会随个人备份迁移；在设置中启用「允许本地 Agent 写入笔记」后，Agent 只能创建和修改由 Agent 管理的笔记。用户手动编辑笔记后，Agent 无法再覆盖。返回内容含个人学习数据和已下载文件的路径，请仅连接信任的 Agent 客户端。响应移除链接中的查询串、片段和凭据，账号会话仍由桌面端持有。[架构与工具列表](docs/ARCHITECTURE.md#独立-stdio-mcp-与-cli)
 
 ## 已知限制与透明说明
 

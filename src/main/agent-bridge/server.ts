@@ -28,6 +28,7 @@ import {
   probeHomeworkPage,
   type HomeworkProbeDeps
 } from '../portal/homework-staging'
+import { describeMaterialTextCache } from '../storage/domain/material-text'
 import type { StudyNextStore } from '../storage/store'
 import {
   downloadBatchMaterials,
@@ -563,50 +564,54 @@ export class AgentBridgeService {
       cache.fileSize === stat.size &&
       cache.fileMtimeMs === stat.mtimeMs
     ) {
-      return {
-        status: 'ok',
-        materialId,
-        format: cache.format,
-        pageCount: cache.pageCount,
-        totalChars: cache.totalChars,
-        cached: true,
-        extractedAt: cache.extractedAt
-      }
+      return describeMaterialTextCache(cache)
     }
     const result = await extractDocumentText(file.savePath, { filenameHint: material.name })
     this.requireAvailable(signal)
     if (result.status === 'file_not_found') throw new BridgeRequestError(404, 'MATERIAL_NOT_LOCAL')
+    const latest = readVerifiedLocalFileStat(file.savePath)
+    if (!latest) throw new BridgeRequestError(404, 'MATERIAL_NOT_LOCAL')
+    if (
+      latest.size !== stat.size ||
+      latest.mtimeMs !== stat.mtimeMs ||
+      ('fileSize' in result &&
+        (latest.size !== result.fileSize || latest.mtimeMs !== result.fileMtimeMs))
+    ) {
+      throw new BridgeRequestError(409, 'MATERIAL_FILE_CHANGED')
+    }
+    const extractedAt = new Date().toISOString()
+    const metadata = {
+      materialId,
+      filePath: file.savePath,
+      fileSize: stat.size,
+      fileMtimeMs: stat.mtimeMs,
+      extractedAt
+    }
     if (result.status === 'ok') {
-      const latest = readVerifiedLocalFileStat(file.savePath)
-      if (!latest) throw new BridgeRequestError(404, 'MATERIAL_NOT_LOCAL')
-      if (latest.size !== result.fileSize || latest.mtimeMs !== result.fileMtimeMs)
-        throw new BridgeRequestError(409, 'MATERIAL_FILE_CHANGED')
-      const extractedAt = new Date().toISOString()
-      if (!store.readOnly)
-        store.upsertMaterialTextCache({
-          ...result,
-          materialId,
-          filePath: file.savePath,
-          extractedAt
-        })
+      const counts = store.readOnly
+        ? result
+        : store.upsertMaterialTextCache({ ...metadata, ...result })
       return {
         status: 'ok',
         materialId,
         format: result.format,
-        pageCount: result.pageCount,
-        totalChars: result.totalChars,
+        pageCount: counts.pageCount,
+        totalChars: counts.totalChars,
         cached: false,
         extractedAt
       }
     }
+    const format = result.format ?? null
+    if (!store.readOnly)
+      store.upsertMaterialTextCache({ ...metadata, status: result.status, format })
     return {
       status: result.status,
       materialId,
-      format: 'format' in result ? result.format : null,
-      pageCount: 'pageCount' in result ? result.pageCount : 0,
+      format,
+      pageCount: 0,
       totalChars: 0,
       cached: false,
-      extractedAt: null,
+      extractedAt: store.readOnly ? null : extractedAt,
       reason: result.reason
     }
   }

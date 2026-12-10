@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs'
 import type { PortalDownload } from '@shared/types'
 import type { PortalService } from '../portal/service'
 import type { StudyNextStore } from '../storage/store'
@@ -104,24 +103,27 @@ function downloadResult(item: PortalDownload) {
 }
 
 export async function downloadMaterial(
-  { store, portal }: BridgeDownloadServices,
+  { store, portal, requireVerifiedActiveAccount }: BridgeDownloadServices,
   materialId: string,
   { waitTimeoutMs }: AgentBridgeDownloadRequest,
   signal: AbortSignal
 ): Promise<AgentBridgeDownloadResult> {
   const local = portal.listMaterialLocalFiles().find((entry) => entry.materialId === materialId)
-  if (local && existsSync(local.savePath)) {
+  const localSize = readVerifiedLocalFileSize(local?.savePath)
+  if (local && localSize !== null) {
     return {
       status: 'already_local',
       materialId,
       filename: local.filename,
       savePath: local.savePath,
-      fileSize: local.fileSize
+      fileSize: localSize
     }
   }
   requireWritableWorkspace(store)
   signal.throwIfAborted()
   const source = resolveMaterialDownloadSource(store, materialId)
+  await requireVerifiedActiveAccount(signal)
+  signal.throwIfAborted()
   const started = await portal.downloadFile(
     source.url,
     source.materialName,

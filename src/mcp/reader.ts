@@ -50,7 +50,6 @@ import {
   searchMaterialText,
   type MaterialTextSearch
 } from '../main/storage/domain/material-text'
-import { sanitizeTextForAgent } from './sanitize'
 
 export class WorkspaceReadError extends Error {}
 
@@ -349,7 +348,7 @@ export function readMaterialTextCaches(workspace: ResolvedWorkspace) {
 
 export function readMaterialTextSearch(workspace: ResolvedWorkspace, options: MaterialTextSearch) {
   return workspace.exists
-    ? readDatabase(workspace, (db) => searchMaterialText(db, true, options, sanitizeTextForAgent))
+    ? readDatabase(workspace, (db) => searchMaterialText(db, true, options))
     : []
 }
 
