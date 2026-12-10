@@ -1,6 +1,6 @@
 # StudyNext 架构设计
 
-本文描述 v0.6.0 开发版的实现。
+本文描述 v0.7.0 的实现。
 
 ## 1. 设计目标
 
@@ -82,6 +82,8 @@ src/main/
   integrations/chaoxing/      Web Session 适配器、受控并发与全局请求限流（concurrency.ts）、逐跳重定向白名单客户端（session-client.ts）、DOM 解析器、只读课堂活动引擎（activities/）、下载
     cookie-api.ts             cookie-only 协议门面（360 行，路由到 cookie-api/ 无环子模块）
     cookie-api/               http、chapters、mobile-lists、notices-probes、stat2-score、score-weights、ananas-pdf、parse-utils、types
+    service.ts               学习通会话服务门面
+    service/                 5 个子模块：course-scores（成绩）、persistence（入库）、status（状态）、streaming（流式同步）、task-detail（作业详情）
   integrations/unipus/        U校园会话验证、只读同步与平台数据解析
   materials/                  资料下载来源、批量下载并发编排（batch-download.ts）、本地文件核验与只读 PDF 预览（pdf-preview.ts：官方域白名单 + 逐跳重定向 + 40 MB 上限 + %PDF- 魔数校验）
   portal/                     URL 白名单、WebContentsView、安全、下载、上传事件
@@ -102,9 +104,14 @@ src/renderer/src/
   App.tsx                     三顶层标签、全局缩放、同步协调、细粒度定位与 Portal 浮层（1,510 行，由 2,321 行拆分 4 个 Hook 与 TopbarMenus 减重）
   hooks/                      useSyncScheduler、usePortalAndDownloads、useStudyNotesWorkflow、useActivitiesAndScores、useAccountMenu
   pages/                      Dashboard、CourseWorkspace（+ course-workspace/ 子模块）、Tasks、Calendar、Records、Exams、Notices、Settings
+    Settings.tsx             设置导航与分区组装
+    settings/                7 个拆分模块：AppearanceSection、BehaviorSection、DataAboutSection、ImportSection、PortalSyncSection、RemindersSection、helpers
+                             另含 ThirdPartyConnectorsSection（第三方平台）、use-settings-scroll-spy 与 active-nav-visibility（导航定位）
   components/                 CommandPalette、TopbarMenus、TaskDetail、TaskEditor、DownloadQueue、CourseNotebook、CourseActivitiesPanel、TodayActivitiesCard、CourseScorePanel、LoginDialog、Modal、Toast、PdfPreviewModal（隔离只读 PDF 预览）、QuickStartGuide（5 步动画快速开始）、homework-submission/（9 个作业暂存工作台子模块）
   styles.css + ui/            15 份原生 CSS（styles + tokens/primitives/pages/settings/unipus/redesign/studio/notebook/activities/score-panel/calendar/homework-submission/quick-start/craft-delight），已移除未使用的 Tailwind，由 lightningcss 压缩
-src/mcp/                      独立只读 stdio MCP / CLI
+src/mcp/                      独立 stdio MCP / CLI（离线只读，写入经桌面 Bridge 授权）
+  tools.ts                   16 个工具的注册与分派
+  tools/                     8 个子模块：briefing-tasks、context、courses-records、material-content、materials、notes、schemas、sync
 companion/reminder-go/        Go 无头 DDL 提醒引擎：读取工作区、去重投递 Windows 通知
 tests/unit/                   Vitest 单元测试
 tests/e2e/                    Playwright Electron E2E（含 global-teardown.ts 自动清理 .tmp-*）

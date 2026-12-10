@@ -81,6 +81,15 @@ E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-tear
 
 ## 5. 带日期的基线
 
+### 2026-12-10（v0.7.0 发布门禁）
+
+- `RELEASE_TAG=v0.7.0 node scripts/verify-release-tag.cjs`：退出码 0。发行说明生成器以临时清单运行，退出码 0；严格验证 UTF-8 无 BOM、安装包名 `StudyNext-Setup-0.7.0.exe`、下载链接、4 条亮点与 SHA-256，随后删除临时清单及输出。
+- `go test -v ./...`（`companion/reminder-go/`）：5 个含测试的包通过，16 个顶层测试及 15 个子测试通过，另有 3 个包无测试。`npm run build:companion`：退出码 0，生成 7,648,256 字节的 Windows x64 伴侣。
+- `npm run format:check`、`npm run lint`（0 错误 / 0 告警）、`npm run typecheck`、`npm run build`：均通过。`npm test -- --maxWorkers=2`：102 个文件、1,404 项全部通过（43.63 秒）。
+- `node out/mcp/studynext-mcp.cjs --list-tools`：退出码 0，返回 16 个不同的工具。
+- 清除 `ELECTRON_RUN_AS_NODE` 并设置 `STUDYNEXT_TEST_BACKGROUND=1` 后运行 `npx playwright test`：134/134 通过（2.6 分钟，退出码 0）。
+- 本轮未生成或校验真实 NSIS 安装包，未使用真实平台账号，也未创建标签或发布。
+
 ### 2026-12-10（本地 Agent 资料文本与笔记）
 
 - 格式、ESLint、类型检查、单测 1,390 项（101 个文件）、Electron 端到端 134 项、Electron 与独立 MCP 构建通过。
