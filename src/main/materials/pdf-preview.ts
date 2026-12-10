@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { isAllowedPortalUrl } from '../portal/security'
 import { UserFacingError } from '../lib/errors'
 
@@ -201,21 +201,49 @@ async function readBoundedBytes(response: Response, maxBytes: number): Promise<U
   return merged
 }
 
+function localPdfTooLarge(): UserFacingError {
+  return new UserFacingError(
+    'PDF_PREVIEW_TOO_LARGE',
+    '该本地 PDF 超过 40 MB 应用内预览上限，请点击「打开本地文件」用系统阅读器查看。'
+  )
+}
+
+async function readBoundedLocalPdf(savePath: string): Promise<Uint8Array> {
+  const handle = await open(savePath, 'r')
+  try {
+    const stat = await handle.stat()
+    if (!stat.isFile()) throw new Error('Not a regular file')
+    if (stat.size > MAX_PDF_PREVIEW_BYTES) throw localPdfTooLarge()
+
+    const chunks: Buffer[] = []
+    let total = 0
+    const chunkSize = 64 * 1024
+    while (true) {
+      // Read at most one byte beyond the limit to detect growth after stat().
+      const chunk = Buffer.allocUnsafe(Math.min(chunkSize, MAX_PDF_PREVIEW_BYTES + 1 - total))
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
+      if (bytesRead === 0) break
+      total += bytesRead
+      if (total > MAX_PDF_PREVIEW_BYTES) throw localPdfTooLarge()
+      // Keep only the bytes read, without retaining a larger buffer for a short read.
+      chunks.push(bytesRead === chunk.length ? chunk : Buffer.from(chunk.subarray(0, bytesRead)))
+    }
+    const raw = Buffer.concat(chunks, total)
+    return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+  } finally {
+    await handle.close()
+  }
+}
+
 /** 读取本机已下载的受登记 PDF 文件用于应用内只读预览。 */
 export async function readLocalVerifiedPdfBytes(savePath: string): Promise<VerifiedPdfPayload> {
-  let raw: Buffer
+  let bytes: Uint8Array
   try {
-    raw = await readFile(savePath)
-  } catch {
+    bytes = await readBoundedLocalPdf(savePath)
+  } catch (error) {
+    if (error instanceof UserFacingError) throw error
     throw new UserFacingError('PDF_LOCAL_NOT_FOUND', '本地 PDF 文件不存在或已被移动，请重新下载。')
   }
-  if (raw.byteLength > MAX_PDF_PREVIEW_BYTES) {
-    throw new UserFacingError(
-      'PDF_PREVIEW_TOO_LARGE',
-      '该本地 PDF 超过 40 MB 应用内预览上限，请点击「打开本地文件」用系统阅读器查看。'
-    )
-  }
-  const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
   if (!hasPdfMagicHeader(bytes)) {
     throw new UserFacingError(
       'PDF_PREVIEW_INVALID_CONTENT',

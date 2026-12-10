@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { resolveWorkspaceFilePath } from './workspace-path'
+import { assertWorkspacePath, resolveWorkspaceFilePath } from './workspace-path'
 
 export interface WorkspaceAccount {
   id: string
@@ -209,6 +209,8 @@ export class WorkspaceManager {
     this.dataDir = resolve(dataDir)
     this.registryPath = join(this.dataDir, REGISTRY_FILE)
     this.workspacesDir = join(this.dataDir, WORKSPACES_DIR)
+    mkdirSync(this.dataDir, { recursive: true })
+    assertWorkspacePath(this.dataDir, this.workspacesDir)
     mkdirSync(this.workspacesDir, { recursive: true })
   }
 
@@ -311,13 +313,15 @@ export class WorkspaceManager {
       this.writeRegistry(registry)
       return existing
     }
+    const filePath = join(this.workspacesDir, `${id}.sqlite`)
+    assertWorkspacePath(this.dataDir, filePath)
     const record: WorkspaceRecord = {
       id,
       accountId: account.id,
       platformUid,
       displayName: account.displayName ?? null,
       school: account.school ?? null,
-      filePath: join(this.workspacesDir, `${id}.sqlite`),
+      filePath,
       createdAt: now,
       lastUsedAt: now,
       status: 'active',
@@ -352,6 +356,7 @@ export class WorkspaceManager {
     legacyPath: string,
     beforePublish?: (temporaryPath: string) => void
   ): WorkspaceRecord {
+    assertWorkspacePath(this.dataDir, legacyPath)
     const workspace = this.ensureWorkspaceForAccount(account)
     if (existsSync(workspace.filePath)) {
       throw new Error('目标工作区已存在，禁止自动覆盖或删除已有数据')
@@ -391,6 +396,7 @@ export class WorkspaceManager {
 
   /** Preserve an unattributed legacy database as a read-only historical workspace copy. */
   createLegacyReadonlyWorkspace(legacyPath: string): WorkspaceRecord {
+    assertWorkspacePath(this.dataDir, legacyPath)
     const id = `legacy-${createHash('sha256')
       .update(`legacy:${resolve(legacyPath)}`)
       .digest('hex')
@@ -399,6 +405,7 @@ export class WorkspaceManager {
     const existing = registry.workspaces.find((item) => item.id === id)
     if (existing) return existing
     const destination = join(this.workspacesDir, `${id}.sqlite`)
+    assertWorkspacePath(this.dataDir, destination)
     if (!existsSync(destination)) backupSqliteDatabase(legacyPath, destination)
     const verified = verifySqliteDatabase(destination)
     if (verified.integrity !== 'ok')
@@ -431,6 +438,7 @@ export class WorkspaceManager {
     const registry = this.readRegistry()
     const existing = registry.workspaces.find((item) => item.id === id)
     const localPath = join(this.workspacesDir, 'local.sqlite')
+    assertWorkspacePath(this.dataDir, localPath)
     if (existing) {
       if (resolve(existing.filePath) !== resolve(localPath)) {
         existing.filePath = localPath
@@ -496,6 +504,7 @@ export class WorkspaceManager {
     activeAccount: WorkspaceAccount | null,
     options: { legacyPath?: string; fallbackWorkspaceId?: string } = {}
   ): WorkspaceRecord {
+    if (options.legacyPath) assertWorkspacePath(this.dataDir, options.legacyPath)
     const registry = this.readRegistry()
     const pending = registry.pendingSwitch
     if (pending) {

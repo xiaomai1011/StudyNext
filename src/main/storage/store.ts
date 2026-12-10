@@ -25,6 +25,7 @@ import type {
   TaskUpsertInput
 } from '@shared/types'
 import { SCHEMA } from './schema'
+import { assertWorkspacePath } from './workspace-path'
 import { migrateSchema } from './migrations'
 import * as demoSeed from './demo-seed'
 import * as coursesDomain from './domain/courses'
@@ -46,6 +47,7 @@ export type { ImportedTaskUpsertResult } from './domain/tasks'
 export type { NotificationDeliveryFailure } from './mappers'
 
 export interface StudyNextStoreOptions {
+  dataDir?: string
   readOnly?: boolean
   workspaceId?: string
   accountId?: string
@@ -64,6 +66,7 @@ export class StudyNextStore {
   /** 本工作区已授权的本地作业附件（fileId -> 绝对路径），永不接受渲染进程伪造路径。 */
   private readonly homeworkFileRegistry =
     homeworkDraftsDomain.createHomeworkFileAuthorizationRegistry()
+  private readonly dataDir: string | undefined
   private transactionDepth = 0
   private readonly tx: TransactionRunner = (work) => this.runInTransaction(work)
 
@@ -74,7 +77,9 @@ export class StudyNextStore {
     this.readOnly = options.readOnly === true
     this.workspaceId = options.workspaceId ?? null
     this.accountId = options.accountId ?? null
-    if (filePath !== ':memory:') {
+    this.dataDir = options.dataDir
+    this.assertContainedPath()
+    if (filePath !== ':memory:' && !this.readOnly) {
       mkdirSync(dirname(filePath), { recursive: true })
     }
     this.db = this.readOnly
@@ -96,8 +101,15 @@ export class StudyNextStore {
 
   reopen(): void {
     if (this.db.isOpen) return
+    this.assertContainedPath()
     this.db.open()
     this.configureConnection()
+  }
+
+  private assertContainedPath(): void {
+    if (this.dataDir !== undefined && this.filePath !== ':memory:') {
+      assertWorkspacePath(this.dataDir, this.filePath)
+    }
   }
 
   private configureConnection(): void {

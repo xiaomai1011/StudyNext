@@ -278,7 +278,7 @@ describe.skipIf(process.platform !== 'win32' || !binary)(
 
     it('merges the persisted retry time with the next normal reminder and clears a successful retry', () => {
       const dir = tempDir()
-      const store = new StudyNextStore(join(dir, 'studynext.sqlite'))
+      const store = new StudyNextStore(join(dir, 'workspaces', 'local.sqlite'))
       try {
         store.clearDemoData()
         const due = task(store, '2026-11-22T10:10:00.000Z')
@@ -308,26 +308,33 @@ describe.skipIf(process.platform !== 'win32' || !binary)(
       }
     })
 
-    it('skips the selected read-only workspace without touching the database or state', () => {
-      const dir = tempDir()
-      const path = join(dir, 'studynext.sqlite')
-      const store = new StudyNextStore(path)
-      store.clearDemoData()
-      task(store, '2026-11-22T10:30:00.000Z')
-      store.close()
-      const workspaces = new WorkspaceManager(dir)
-      const historical = workspaces.createLegacyReadonlyWorkspace(path)
-      workspaces.setActive(historical.id)
-      const before = readFileSync(historical.filePath)
-      expect(check(dir, '--commit-dry-run')).toMatchObject({
-        readOnly: true,
-        candidates: 0,
-        delivered: 0,
-        nextReminderAt: null,
-        errors: []
-      })
-      expect(readFileSync(historical.filePath)).toEqual(before)
-      expect(() => readFileSync(join(dir, 'notification-system.json'))).toThrow(/ENOENT/)
-    })
+    it.each(['unattributed legacy', 'registered historical'] as const)(
+      'skips the %s database without touching the database or state',
+      (kind) => {
+        const dir = tempDir()
+        const path = join(dir, 'studynext.sqlite')
+        const store = new StudyNextStore(path)
+        store.clearDemoData()
+        task(store, '2026-11-22T10:30:00.000Z')
+        store.close()
+        let selectedPath = path
+        if (kind === 'registered historical') {
+          const workspaces = new WorkspaceManager(dir)
+          const historical = workspaces.createLegacyReadonlyWorkspace(path)
+          workspaces.setActive(historical.id)
+          selectedPath = historical.filePath
+        }
+        const before = readFileSync(selectedPath)
+        expect(check(dir, '--commit-dry-run')).toMatchObject({
+          readOnly: true,
+          candidates: 0,
+          delivered: 0,
+          nextReminderAt: null,
+          errors: []
+        })
+        expect(readFileSync(selectedPath)).toEqual(before)
+        expect(() => readFileSync(join(dir, 'notification-system.json'))).toThrow(/ENOENT/)
+      }
+    )
   }
 )

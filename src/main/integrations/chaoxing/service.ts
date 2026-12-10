@@ -2035,11 +2035,34 @@ export class ChaoxingSessionService {
     }
   }
 
-  async fetchCourseScoreOverview(courseId: string): Promise<CourseScoreOverviewDto> {
-    this.throwIfSessionResetting()
-    const generation = this.workspaceGeneration
+  async fetchCourseScoreOverview(
+    courseId: string,
+    options: { beforePull?: (signal: AbortSignal) => Promise<void>; signal?: AbortSignal } = {}
+  ): Promise<CourseScoreOverviewDto> {
     const course = this.store.getCourse(courseId)
     const checkedAt = new Date().toISOString()
+    if (this.store.readOnly) {
+      return (
+        this.store.getCourseScoreOverview(courseId) ?? {
+          courseKey: course?.externalId ?? courseId,
+          availability: 'unavailable',
+          checkedAt,
+          overallScore: null,
+          maxScore: null,
+          progressPercent: null,
+          weights: [],
+          warnings: ['当前为只读历史工作区，仅展示已缓存的成绩概览。']
+        }
+      )
+    }
+    this.throwIfSessionResetting()
+    const generation = this.workspaceGeneration
+    const signal = options.signal ?? new AbortController().signal
+    const checkCurrentWorkspace = (): void => {
+      if (signal.aborted || generation !== this.workspaceGeneration) {
+        throw new ChaoxingAccessError('CANCELLED', '课程成绩查询已取消')
+      }
+    }
     if (!course || course.source !== 'chaoxing' || !course.externalId) {
       return {
         courseKey: course?.externalId ?? courseId,
@@ -2085,16 +2108,20 @@ export class ChaoxingSessionService {
     } catch {
       cpi = ''
     }
-    const result = await this.adapter.fetchCourseScoreOverview({
-      courseId: platformCourseId,
-      clazzId,
-      ...(cpi ? { cpi } : {}),
-      courseName: course.name,
-      userId: this.status.studentId ?? null
-    })
-    if (generation !== this.workspaceGeneration) {
-      throw new ChaoxingAccessError('CANCELLED', '课程成绩查询已取消')
-    }
+    checkCurrentWorkspace()
+    await options.beforePull?.(signal)
+    checkCurrentWorkspace()
+    const result = await this.adapter.fetchCourseScoreOverview(
+      {
+        courseId: platformCourseId,
+        clazzId,
+        ...(cpi ? { cpi } : {}),
+        courseName: course.name,
+        userId: this.status.studentId ?? null
+      },
+      signal
+    )
+    checkCurrentWorkspace()
     if (
       !this.store.readOnly &&
       (result.availability === 'ok' || result.availability === 'partial')

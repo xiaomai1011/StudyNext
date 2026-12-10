@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   isIsolatedRuntime,
   shouldMutateHostOsIntegrations,
+  shouldShowOsReminderNotification,
   shouldRegisterProtocolHandler
 } from '../../src/main/lib/runtime-isolation'
 
@@ -23,6 +24,13 @@ describe('runtime isolation', () => {
         const isolated = backgroundIsolated || dataDirIsolated
         expect(isIsolatedRuntime(env)).toBe(isolated)
         expect(shouldRegisterProtocolHandler(env)).toBe(!isolated)
+        expect(shouldShowOsReminderNotification(env)).toBe(!isolated)
+        expect(
+          shouldShowOsReminderNotification({
+            ...env,
+            STUDYNEXT_TEST_ALLOW_OS_NOTIFICATIONS: '1'
+          })
+        ).toBe(true)
         expect(shouldMutateHostOsIntegrations({ isPackaged, env })).toBe(isPackaged && !isolated)
       })
     })

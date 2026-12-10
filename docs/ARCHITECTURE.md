@@ -152,7 +152,7 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 ## 5. 账号与工作区
 
 - `LoginDialog` 直接打开学习通官方登录页。`chaoxing:complete-web-login` 核验实时平台 UID，将登录会话保留在 Chromium 的隔离持久分区内。打包版启用 Cookie 加密。StudyNext 不在本地保存密码。
-- 每个账号按平台数字 UID 派生稳定工作区 ID。数据库位于数据目录 `workspaces/`，启动身份由 `account-workspaces.json` 中匹配的待切换记录或当前已验证工作区恢复。旧 UUID 绑定继续沿用原 UID 对应的数据库。桌面、MCP 和 Go 提醒伴侣按相同的路径规则读取注册表：拒绝越界的相对路径，保留目录内的绝对路径；目录外的绝对路径按文件名在当前数据目录重新定位。原父目录名为 `workspaces` 则保留该层级，其余优先查找根目录、再查找 `workspaces/` 中的同名文件；均不存在时只有 `studynext.sqlite` 默认使用根目录。
+- 每个账号按平台数字 UID 派生稳定工作区 ID。数据库位于数据目录 `workspaces/`，启动身份由 `account-workspaces.json` 中匹配的待切换记录或当前已验证工作区恢复。旧 UUID 绑定继续沿用原 UID 对应的数据库。桌面、MCP 和 Go 提醒伴侣按相同的路径规则读取注册表：拒绝越界的相对路径，保留目录内的绝对路径；目录外的绝对路径按文件名在当前数据目录重新定位。原父目录名为 `workspaces` 则保留该层级，其余优先查找根目录、再查找 `workspaces/` 中的同名文件；均不存在时只有 `studynext.sqlite` 默认使用根目录。选中注册表路径或默认数据库路径后，校验实际目标；文件尚不存在时校验最深的现有父目录，拒绝逃出真实数据目录的符号链接或 Windows 联接点。
 - `chaoxing:logout` 检查作业暂存、编辑和上传状态，取消当前学习通操作，暂停提醒调度并清空 Portal 会话。工作区发生变化时受控重启至 `local-default` 或只读历史库。在原安全工作区退出时可立即重新登录。
 - 归属不明的历史数据库单独保留为只读副本。后台同步发现会话失效时等待用户通过官方页面重新登录。
 - U校园登录窗口使用独立持久分区，直达官方 `/portal/sso/login`。主进程监听登录窗口导航，只在返回可读取会话的官方页面后轮询；读取到会话后复用手动登录校验、账号绑定和首次只读同步。SSO 页面可在可见登录窗口中正常使用，但会中断嵌入浏览视图的会话或隐藏恢复。
@@ -191,11 +191,11 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 
 - `GET /v1/health` 查询应用版本、工作区、登录态和最近同步结果。
 - `POST /v1/refresh/sync` 同步全量数据或重试单课，`POST /v1/refresh/activities` 刷新单课或未忽略课程的活动。
-- `POST /v1/courses/:courseId/score-overview` 读取实时成绩概览。
+- `POST /v1/courses/:courseId/score-overview` 核验当前工作区与实时 UID 后读取学习通成绩；只读历史工作区仅返回缓存。
 - `POST /v1/tasks/:taskId/refresh-detail` 刷新作业详情，可选后台补读题干。
 - `POST /v1/materials/:materialId/download` 和 `POST /v1/tasks/:taskId/attachments/:attachmentIndex/download` 复用 Portal 下载队列并返回本地文件状态。
 
-同步和作业操作遵循 IPC 共用的实时账号校验。下载只接受当前工作区已知的资料或附件标识。只读历史工作区可查询状态、读取实时成绩和复用已存在的下载。
+同步、成绩刷新和作业操作遵循 IPC 共用的实时账号校验。下载只接受当前工作区已知的资料或附件标识；复用任务附件时必须匹配平台对象 ID，不仅凭附件序号。只读历史工作区可查询状态、读取已缓存成绩和复用已存在的下载。
 
 ### 独立 stdio MCP 与 CLI
 
@@ -203,7 +203,7 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 
 - `--data-dir` 优先于 `STUDYNEXT_DATA_DIR`，其后使用平台默认目录。每次工具调用只读注册表，先选择已验证的待切换工作区，再查活动账号或只读历史工作区。无匹配工作区时按本机提醒伴侣的顺序回退。待切换账号身份冲突时返回错误。
 - 每次读取新建 `DatabaseSync` 只读连接，使用 `busy_timeout=5000`、`query_only=ON` 和 `trusted_schema=OFF`，并在短读事务结束后关闭。在线读取可见已提交的 WAL 更新，已正常关闭的 WAL 缓存无需重新生成日志文件。只有 WAL 且缺少共享内存文件的异常缓存由桌面端恢复。
-- 实时工具从发现文件取得临时凭据，通过回环 Bridge 交给桌面端执行，只在工作区匹配时发送刷新或下载请求。CLI 和 MCP 共用同一个工具注册表及 Zod 入参校验，stdio 使用 JSON-RPC 2.0 换行分帧。
+- 实时工具从发现文件取得临时凭据，通过回环 Bridge 交给桌面端执行，只在工作区匹配时发送刷新或下载请求。CLI 和 MCP 共用同一个工具注册表及 Zod 入参校验，stdio 使用 JSON-RPC 2.0 换行分帧，输入帧上限 1 MiB，并发请求上限 16；输出流施加背压时等待排空再继续写入。
 - 查询默认合并学习通、U校园、手动和导入的数据。支持 `source` 的工具可精确筛选 `chaoxing` 或 `unipus`；演示数据只在 `source: "all"` 且 `includeDemo: true` 时返回。`freshness` 包含工作区、Bridge 状态和两平台的同步时间、登录态与警告。未确认截止时间返回 `dueAt: null`，隐藏成绩沿用平台设置，草稿只返回数量和时间。返回前移除 URL 查询串、片段和凭据，校验本地下载路径。
 - `studynext_refresh_data` 默认刷新学习通和已登录或已绑定的 U校园。桌面端通过 `/v1/unipus/sync` 执行只读同步。U校园作业详情读取本地摘要，成绩从 SQLite 缓存读取。
 
@@ -297,7 +297,7 @@ Renderer 触发
 - **单元测试**：Vitest，覆盖纯函数、SQLite schema/迁移、提醒调度与重试、导入、安全、同步状态、IPC 校验。
 - **E2E**：Playwright 启动真实 Electron，覆盖导航、视图渲染、任务 CRUD、资料工作流、Portal 安全、账号切换、提醒与响应式。
 - **截图**：`views.spec.ts` 截取浅色与深色主题的主要视图，缩放回归截图写入 Playwright 测试输出目录。截图前等待 `page-in` 动画（≥300ms）。
-- **测试隔离**：E2E 使用工作区内临时 `STUDYNEXT_DATA_DIR`，不触碰真实 `%LOCALAPPDATA%`；测试结束清理进程与目录。非空白的 `STUDYNEXT_DATA_DIR` 或 `STUDYNEXT_TEST_BACKGROUND=1` 均禁止桌面主进程变更开机启动、协议处理器、计划任务及安装更新，也跳过启动时检查更新。
+- **测试隔离**：E2E 使用工作区内临时 `STUDYNEXT_DATA_DIR`，不触碰真实 `%LOCALAPPDATA%`；测试结束清理进程与目录。非空白的 `STUDYNEXT_DATA_DIR` 或 `STUDYNEXT_TEST_BACKGROUND=1` 均禁止桌面主进程变更开机启动、协议处理器、计划任务及安装更新，也跳过启动时检查更新。下载默认写入数据目录下的 `downloads/`，拒绝配置在目录外的下载路径；进程内提醒保留应用内事件，默认不发送操作系统通知。
 - **真实账号验收**：由用户本人在真实环境执行；Mock/单测通过不等于真实平台通过。
 
 详细命令与最近基线见 [TESTING.md](TESTING.md)。

@@ -9,6 +9,10 @@ export function shouldMutateHostOsIntegrations(options: {
   return options.isPackaged && !isIsolatedRuntime(options.env)
 }
 
+export function shouldShowOsReminderNotification(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !isIsolatedRuntime(env) || env.STUDYNEXT_TEST_ALLOW_OS_NOTIFICATIONS === '1'
+}
+
 export function shouldRegisterProtocolHandler(env?: NodeJS.ProcessEnv): boolean {
   return !isIsolatedRuntime(env)
 }

@@ -33,6 +33,7 @@ export function openStartupWorkspace(dataPath: string): StartupWorkspaceContext 
   }
   workspaces.clearPendingSwitch()
   const store = new StudyNextStore(workspace.filePath, {
+    dataDir: dataPath,
     workspaceId: workspace.id,
     accountId: workspace.accountId,
     readOnly: workspace.status === 'readonly'

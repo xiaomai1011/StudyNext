@@ -14,7 +14,7 @@ import type { AgentBridgeDiscovery } from '../../src/main/agent-bridge/types'
 import { ChaoxingActivityService } from '../../src/main/integrations/chaoxing/activities/service'
 import { ChaoxingActivityClient } from '../../src/main/integrations/chaoxing/activities/client'
 import { CourseActivityRepository } from '../../src/main/integrations/chaoxing/activities/repository'
-import type { ChaoxingSessionService } from '../../src/main/integrations/chaoxing/service'
+import { ChaoxingSessionService } from '../../src/main/integrations/chaoxing/service'
 import type { CourseActivityDraft } from '../../src/main/integrations/chaoxing/activities/types'
 import { readUnipusSessionStatus } from '../../src/main/integrations/unipus/service'
 import { UserFacingError } from '../../src/main/lib/errors'
@@ -157,7 +157,7 @@ function makeFixture(directory: string) {
     warnings: [],
     stats: { courses: 0, activities: 0, active: 0, scheduled: 0, ended: 0, completed: 0 }
   })
-  const overview: CourseScoreOverviewDto = {
+  const overview = {
     courseKey: course.externalId ?? '',
     availability: 'ok',
     checkedAt,
@@ -165,8 +165,16 @@ function makeFixture(directory: string) {
     maxScore: 100,
     progressPercent: 30,
     warnings: [],
-    weights: []
-  }
+    weights: [],
+    scoreHidden: false,
+    studySummary: null
+  } satisfies CourseScoreOverviewDto
+  const fetchScores = vi.fn(async () => overview)
+  const scoreService = new ChaoxingSessionService(store, {
+    checkSession: vi.fn(),
+    pull: vi.fn(),
+    fetchCourseScoreOverview: fetchScores
+  })
   const chaoxing = {
     getStatus: vi.fn(() => status),
     isSyncInProgress: vi.fn(() => false),
@@ -174,7 +182,7 @@ function makeFixture(directory: string) {
       .fn<ChaoxingSessionService['syncWithAuthCheck']>()
       .mockResolvedValue(status),
     retryCourse: vi.fn().mockResolvedValue(status),
-    fetchCourseScoreOverview: vi.fn(async () => overview),
+    fetchCourseScoreOverview: vi.fn(scoreService.fetchCourseScoreOverview.bind(scoreService)),
     refreshTaskDetail: vi.fn(async () => task)
   }
   // Use the real Portal subscription and download list while simulating transfer events.
@@ -226,6 +234,7 @@ function makeFixture(directory: string) {
     task,
     material,
     overview,
+    fetchScores,
     downloadFile,
     downloadAttachment,
     refreshCourse,
@@ -582,7 +591,11 @@ describe('local read-only agent bridge', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual(fixture.overview)
     expect(fixture.options.chaoxing.fetchCourseScoreOverview).toHaveBeenCalledWith(
-      fixture.course.id
+      fixture.course.id,
+      { beforePull: expect.any(Function), signal: expect.any(AbortSignal) }
+    )
+    expect(fixture.options.requireVerifiedActiveAccount).toHaveBeenCalledWith(
+      expect.any(AbortSignal)
     )
     fixture.options.chaoxing.fetchCourseScoreOverview.mockResolvedValueOnce({
       ...fixture.overview,
@@ -605,6 +618,37 @@ describe('local read-only agent bridge', () => {
         { key: 'https://mooc1.chaoxing.com/example', detail: 'https://mooc1.chaoxing.com/example' }
       ]
     })
+  })
+
+  it('rejects score refresh when live-account verification reports a workspace mismatch', async () => {
+    fixture.options.requireVerifiedActiveAccount.mockRejectedValueOnce(
+      new UserFacingError('CHAOXING_WORKSPACE_MISMATCH', '账号工作区不匹配')
+    )
+    await expectError(
+      await post(`/v1/courses/${fixture.course.id}/score-overview`),
+      403,
+      'CHAOXING_WORKSPACE_MISMATCH'
+    )
+    expect(fixture.fetchScores).not.toHaveBeenCalled()
+    expect(fixture.options.store.getCourseScoreOverview(fixture.course.id)).toBeNull()
+  })
+
+  it('serves cached scores in a read-only workspace without making live requests', async () => {
+    const path = `/v1/courses/${fixture.course.id}/score-overview`
+    const { store, requireVerifiedActiveAccount } = fixture.options
+    Object.defineProperty(store, 'readOnly', { value: true })
+    expect(await (await post(path)).json()).toMatchObject({
+      availability: 'unavailable',
+      warnings: ['当前为只读历史工作区，仅展示已缓存的成绩概览。']
+    })
+    Object.defineProperty(store, 'readOnly', { value: false })
+    store.upsertCourseScoreOverview(fixture.course.id, fixture.overview)
+    Object.defineProperty(store, 'readOnly', { value: true })
+    const response = await post(path)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(fixture.overview)
+    expect(fixture.fetchScores).not.toHaveBeenCalled()
+    expect(requireVerifiedActiveAccount).not.toHaveBeenCalled()
   })
 
   it('returns cached Unipus scores and task details without starting a homework timer', async () => {
@@ -865,6 +909,40 @@ describe('local read-only agent bridge', () => {
       fileSize: 10
     })
     expect(fixture.downloadAttachment).toHaveBeenCalledOnce()
+  })
+
+  it('downloads a new object rather than reusing an older attachment at the same index', async () => {
+    const savePath = join(directory, 'old-attachment.pdf')
+    writeFileSync(savePath, 'old attachment')
+    fixture.publish(
+      downloadRecord({
+        state: 'completed',
+        receivedBytes: 14,
+        filename: 'old-attachment.pdf',
+        savePath,
+        attachmentTaskId: fixture.task.id,
+        attachmentObjectId: 'b'.repeat(24),
+        attachmentIndex: 0
+      })
+    )
+    const newDownload = downloadRecord({ id: 'new-attachment', attachmentObjectId: objectId })
+    fixture.downloadAttachment.mockResolvedValueOnce(newDownload)
+
+    const response = await post(`/v1/tasks/${fixture.task.id}/attachments/0/download`, {
+      waitTimeoutMs: 0
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      status: 'in_progress',
+      downloadId: newDownload.id
+    })
+    expect(fixture.downloadAttachment).toHaveBeenCalledExactlyOnceWith(
+      fixture.task.id,
+      0,
+      objectId,
+      '题目.pdf',
+      signedUrl
+    )
   })
 
   it('returns in-progress after the clamped timeout and removes its listener', async () => {

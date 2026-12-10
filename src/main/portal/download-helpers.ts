@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, net, session, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, mkdirSync, unlinkSync } from 'node:fs'
-import { basename, extname, isAbsolute, join } from 'node:path'
+import { basename, extname, isAbsolute, join, relative } from 'node:path'
 import { PORTAL_PARTITION } from '@shared/constants'
 import { classifyDownloadFailure, formatDownloadFailureSummary } from '@shared/download-error'
 import { downloadSourceKey, selectRetryableFailedDownloads } from '@shared/materials'
@@ -12,6 +12,8 @@ import {
   resolveTaskAttachmentSource
 } from '../integrations/chaoxing/attachment-download'
 import { errorMessage, UserFacingError } from '../lib/errors'
+import { isIsolatedRuntime } from '../lib/runtime-isolation'
+import { isPathCanonicallyWithinDir } from '../storage/workspace-path'
 import { resolveMaterialDownloadSource } from '../materials/download-source'
 import {
   invalidateMissingDownloadLocalFile,
@@ -54,8 +56,24 @@ export function resolveDownloadDirectory(
   { create = true }: { create?: boolean } = {}
 ): string {
   const configured = store.getSettings().downloadDirectory.trim()
-  const directory =
-    configured && isAbsolute(configured) ? configured : join(app.getPath('downloads'), 'StudyNext')
+  const isolated = isIsolatedRuntime()
+  const dataDir =
+    isolated && process.env.STUDYNEXT_TEST_ALLOW_EXTERNAL_DOWNLOAD_DIR !== '1'
+      ? app.getPath('userData')
+      : null
+  const useConfigured =
+    isAbsolute(configured) &&
+    (dataDir === null ||
+      relative(dataDir, configured) === '' ||
+      isPathCanonicallyWithinDir(dataDir, configured))
+  const directory = useConfigured
+    ? configured
+    : isolated
+      ? app.getPath('downloads')
+      : join(app.getPath('downloads'), 'StudyNext')
+  if (!useConfigured && dataDir !== null && !isPathCanonicallyWithinDir(dataDir, directory)) {
+    throw new UserFacingError('DOWNLOAD_DIRECTORY_INVALID', '测试下载目录必须位于隔离数据目录内。')
+  }
   if (create) mkdirSync(directory, { recursive: true })
   return directory
 }

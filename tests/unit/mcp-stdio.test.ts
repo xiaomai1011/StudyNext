@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough, Readable, Writable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { serveStdio } from '../../src/mcp/protocol'
+import { MAX_IN_FLIGHT_REQUESTS, MAX_MCP_FRAME_BYTES, serveStdio } from '../../src/mcp/protocol'
 import { createToolRegistry } from '../../src/mcp/tools'
 
 interface Reply {
@@ -118,6 +118,88 @@ describe('StudyNext stdio JSON-RPC', () => {
       { jsonrpc: '2.0', id: 7, error: { code: -32601, message: 'Method not found' } },
       { jsonrpc: '2.0', id: 8, result: {} }
     ])
+  })
+
+  it('discards overlong byte frames across chunks and resynchronizes at the next newline', async () => {
+    const input = Readable.from([
+      '{"jsonrpc":"2.0","id":1,"method":"ping","padding":"',
+      Buffer.from('界'.repeat(Math.floor(MAX_MCP_FRAME_BYTES / 3))),
+      '"}\n',
+      rpc('ping', 2)
+    ])
+    const output = capture()
+    await serveStdio(input, output.stream, createToolRegistry({ dataDir }), 'test-version')
+    expect(output.replies()).toEqual([
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: expect.any(String) } },
+      { jsonrpc: '2.0', id: 2, result: {} }
+    ])
+  })
+
+  it('rejects requests above the in-flight cap and accepts new work once a slot frees', async () => {
+    const input = new PassThrough()
+    const output = capture()
+    const registry = createToolRegistry({ dataDir })
+    let finish!: () => void
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const call = vi.spyOn(registry, 'call').mockImplementation(async () => {
+      await gate
+      return { result: {}, isError: false }
+    })
+    const serving = serveStdio(input, output.stream, registry, 'test-version')
+    input.write(
+      Array.from({ length: MAX_IN_FLIGHT_REQUESTS + 1 }, (_, id) => rpc('tools/call', id)).join(
+        '\n'
+      ) + '\n'
+    )
+    try {
+      await vi.waitFor(() =>
+        expect(output.replies()).toContainEqual({
+          jsonrpc: '2.0',
+          id: MAX_IN_FLIGHT_REQUESTS,
+          error: { code: -32000, message: expect.any(String) }
+        })
+      )
+      expect(call).toHaveBeenCalledTimes(MAX_IN_FLIGHT_REQUESTS)
+      finish()
+      await vi.waitFor(() => expect(output.replies()).toHaveLength(MAX_IN_FLIGHT_REQUESTS + 1))
+      input.end(rpc('tools/call', 'after-drain') + '\n')
+    } finally {
+      finish()
+      input.end()
+      await serving
+    }
+    expect(call).toHaveBeenCalledTimes(MAX_IN_FLIGHT_REQUESTS + 1)
+    expect(output.replies().at(-1)).toMatchObject({ id: 'after-drain', result: { isError: false } })
+  })
+
+  it('waits for stdout drain before issuing further writes, including tool responses', async () => {
+    let release!: () => void
+    let count = 0
+    const stream = new Writable({
+      highWaterMark: 1,
+      write(_chunk, _encoding, callback) {
+        if (count++ === 0) release = callback
+        else callback()
+      }
+    })
+    const write = vi.spyOn(stream, 'write')
+    const registry = createToolRegistry({ dataDir })
+    vi.spyOn(registry, 'call').mockResolvedValue({ result: {}, isError: false })
+    const input = Readable.from([
+      [rpc('tools/call', 1), rpc('tools/call', 2), rpc('ping', 3)].join('\n')
+    ])
+    const serving = serveStdio(input, stream, registry, 'test-version')
+    try {
+      await vi.waitFor(() => expect(write).toHaveBeenCalled())
+      expect(write).toHaveBeenCalledOnce()
+      expect(write.mock.results[0]?.value).toBe(false)
+    } finally {
+      release?.()
+      await serving
+    }
+    expect(write).toHaveBeenCalledTimes(3)
   })
 
   it('passes cancellation to an in-flight tool without replying to the notification', async () => {

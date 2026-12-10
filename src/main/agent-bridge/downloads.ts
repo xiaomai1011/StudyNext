@@ -145,8 +145,7 @@ export async function downloadTaskAttachment(
     if (
       item.state !== 'completed' ||
       item.attachmentTaskId !== taskId ||
-      (item.attachmentObjectId !== attachment.objectId &&
-        item.attachmentIndex !== attachmentIndex) ||
+      item.attachmentObjectId !== attachment.objectId ||
       !item.savePath
     )
       continue

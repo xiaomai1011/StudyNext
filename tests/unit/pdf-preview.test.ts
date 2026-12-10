@@ -1,13 +1,17 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   fetchVerifiedPdfBytes,
+  MAX_PDF_PREVIEW_BYTES,
   hasPdfMagicHeader,
   isAllowedPdfPreviewUrl,
   readLocalVerifiedPdfBytes
 } from '../../src/main/materials/pdf-preview'
+
+vi.mock('node:fs/promises', { spy: true })
 
 const tempDirs: string[] = []
 
@@ -106,6 +110,40 @@ describe('in-app read-only PDF preview security & validation', () => {
     await expect(
       fetchVerifiedPdfBytes('https://s3.cldisk.com/huge.pdf', hugeFetch)
     ).rejects.toThrow(/40 MB/)
+  })
+
+  it('rejects an oversized local PDF before reading any of its bytes', async () => {
+    const read = vi.fn()
+    const close = vi.fn()
+    const stat = vi.fn(async () => ({ isFile: () => true, size: MAX_PDF_PREVIEW_BYTES + 1 }))
+    vi.mocked(open).mockResolvedValueOnce({ read, close, stat } as unknown as Awaited<
+      ReturnType<typeof open>
+    >)
+    await expect(readLocalVerifiedPdfBytes('oversized.pdf')).rejects.toMatchObject({
+      code: 'PDF_PREVIEW_TOO_LARGE'
+    })
+    expect(open).toHaveBeenLastCalledWith('oversized.pdf', 'r')
+    expect(stat).toHaveBeenCalledOnce()
+    expect(read).not.toHaveBeenCalled()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it('enforces the byte limit even when stat reports a smaller size', async () => {
+    let bytesRead = 0
+    const read = vi.fn(async (_buffer: Buffer, _offset: number, length: number) => {
+      bytesRead += length
+      return { bytesRead: length }
+    })
+    const close = vi.fn()
+    const stat = vi.fn(async () => ({ isFile: () => true, size: 1024 }))
+    vi.mocked(open).mockResolvedValueOnce({ read, close, stat } as unknown as Awaited<
+      ReturnType<typeof open>
+    >)
+    await expect(readLocalVerifiedPdfBytes('growing.pdf')).rejects.toMatchObject({
+      code: 'PDF_PREVIEW_TOO_LARGE'
+    })
+    expect(bytesRead).toBe(MAX_PDF_PREVIEW_BYTES + 1)
+    expect(close).toHaveBeenCalledOnce()
   })
 
   it('reads verified local PDF files and rejects non-PDF local files', async () => {

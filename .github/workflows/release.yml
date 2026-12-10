@@ -23,6 +23,12 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Verify tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node scripts/verify-release-tag.cjs
+
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
@@ -42,6 +48,37 @@ jobs:
         shell: pwsh
         working-directory: companion/reminder-go
         run: go test -v ./...
+
+      - name: Build Go companion for integration tests
+        run: npm run build:companion
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test -- --maxWorkers=2
+
+      - name: Build
+        run: npm run build
+
+      - name: MCP standalone CLI smoke test
+        run: node out/mcp/studynext-mcp.cjs --list-tools
+
+      # Windows CI runs Electron without GPU acceleration or the Chromium sandbox.
+      - name: E2E smoke tests (background Electron)
+        env:
+          STUDYNEXT_TEST_BACKGROUND: '1'
+        run: >-
+          npx playwright test tests/e2e/app.spec.ts tests/e2e/overdue-archive.spec.ts
+          tests/e2e/checkpoint4b-fix.spec.ts tests/e2e/ux-improvements.spec.ts
+          tests/e2e/unipus-portal.spec.ts tests/e2e/account-workspace.spec.ts
+          tests/e2e/legacy-readonly.spec.ts
 
       - name: Build Windows NSIS installer
         run: npm run build:win

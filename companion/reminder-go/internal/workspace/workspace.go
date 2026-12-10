@@ -45,8 +45,61 @@ func isPathWithinDir(root, candidate string) bool {
 	return err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel)
 }
 
+// Validate an existing target or the deepest existing ancestor of a new path.
+func checkDatabasePath(dataDir, candidate string) error {
+	root, err := filepath.Abs(dataDir)
+	if err != nil {
+		return err
+	}
+	path, err := filepath.Abs(candidate)
+	if err != nil {
+		return err
+	}
+	invalidPath := errors.New("invalid database path")
+	if !isPathWithinDir(root, path) {
+		return invalidPath
+	}
+	canonicalRoot, err := canonicalPath(root)
+	if err != nil {
+		return fmt.Errorf("resolve data directory: %w", err)
+	}
+	if info, err := os.Stat(canonicalRoot); err != nil || !info.IsDir() {
+		return invalidPath
+	}
+	for current := path; isPathWithinDir(root, current); current = filepath.Dir(current) {
+		// Lstat detects a dangling link instead of treating it as a missing path.
+		if _, err := os.Lstat(current); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		canonical, err := canonicalPath(current)
+		if err != nil || !isPathWithinDir(canonicalRoot, canonical) {
+			return invalidPath
+		}
+		if current != path {
+			if info, err := os.Stat(canonical); err != nil || !info.IsDir() {
+				return invalidPath
+			}
+		}
+		return nil
+	}
+	return nil // The deepest existing ancestor is the data directory itself.
+}
+
 // Keep this registry-path contract in sync with src/main/storage/workspace-path.ts.
 func resolveWorkspaceFilePath(dataDir, raw string) (string, error) {
+	candidate, err := resolveWorkspacePathLexically(dataDir, raw)
+	if err != nil {
+		return "", err
+	}
+	if err := checkDatabasePath(dataDir, candidate); err != nil {
+		return "", err
+	}
+	return candidate, nil
+}
+
+func resolveWorkspacePathLexically(dataDir, raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	invalidPath := errors.New("invalid database path")
 	if raw == "" || strings.ContainsRune(raw, 0) {
@@ -124,11 +177,20 @@ func Resolve(dataDir string) (Workspace, error) {
 	legacy := filepath.Join(dataDir, "studynext.sqlite")
 	contents, err := os.ReadFile(filepath.Join(dataDir, "account-workspaces.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		exists, err := fileExists(local)
-		if exists || err != nil {
-			return Workspace{Path: local}, err
+		if err := checkDatabasePath(dataDir, local); err != nil {
+			return Workspace{}, err
 		}
-		return Workspace{Path: legacy}, nil
+		exists, err := fileExists(local)
+		if err != nil {
+			return Workspace{}, err
+		}
+		if exists {
+			return Workspace{Path: local}, nil
+		}
+		if err := checkDatabasePath(dataDir, legacy); err != nil {
+			return Workspace{}, err
+		}
+		return Workspace{Path: legacy, ReadOnly: true}, nil
 	}
 	if err != nil {
 		return Workspace{}, fmt.Errorf("read workspace registry: %w", err)
@@ -179,9 +241,18 @@ func Resolve(dataDir string) (Workspace, error) {
 
 	// With a registry but no verified account, Electron views legacy data as
 	// read-only history. There's no need to make a SQLite copy to skip it.
+	if err := checkDatabasePath(dataDir, legacy); err != nil {
+		return Workspace{}, err
+	}
 	exists, err := fileExists(legacy)
-	if exists || err != nil {
-		return Workspace{Path: legacy, ReadOnly: true}, err
+	if err != nil {
+		return Workspace{}, err
+	}
+	if exists {
+		return Workspace{Path: legacy, ReadOnly: true}, nil
+	}
+	if err := checkDatabasePath(dataDir, local); err != nil {
+		return Workspace{}, err
 	}
 	return Workspace{Path: local}, nil
 }

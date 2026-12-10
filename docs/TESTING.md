@@ -80,6 +80,11 @@ E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-tear
 
 ## 5. 带日期的基线
 
+### 2026-12-10（审计加固）
+
+- Go 伴侣测试和构建、格式、lint、类型检查、桌面/MCP 构建及 CLI 工具列表冒烟通过。Vitest 99 个文件、1,373 项全部通过（默认与 `--maxWorkers=2`）。清除 `ELECTRON_RUN_AS_NODE` 后，以 `STUDYNEXT_TEST_BACKGROUND=1` 运行全部 Electron E2E：134/134 通过。
+- 回归覆盖 Windows 联接点、未归属旧库只读、成绩实时账号校验、附件对象匹配、本地 PDF 读取上限、隔离下载与提醒、MCP 帧与流控、发布标签和 IPC 错误码。未打包、发布或使用真实账号验证。
+
 ### 2026-12-09（隔离运行与工作区路径搬迁）
 
 - `go test -v ./...`、`npm run build:companion`、格式检查、lint、类型检查及桌面和 MCP 构建通过。Vitest 97 个文件 1,352 项通过，Electron E2E 134 项通过。

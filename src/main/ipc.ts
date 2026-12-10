@@ -937,7 +937,9 @@ export function registerIpc(options: RegisterIpcOptions): void {
     const id = parseInput(courseScoreId, courseId)
     return store.getCourse(id)?.source === 'unipus'
       ? unipus.courseScoreOverview(id)
-      : chaoxing.fetchCourseScoreOverview(id)
+      : chaoxing.fetchCourseScoreOverview(id, {
+          beforePull: (signal) => requireVerifiedActiveAccount(signal)
+        })
   })
   handle(IPC.chaoxingPdfPreview, (_event, objectId) =>
     chaoxing.fetchPdfPreview(parseInput(ananasObjectIdSchema, objectId))

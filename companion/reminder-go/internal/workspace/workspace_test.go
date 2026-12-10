@@ -1,10 +1,16 @@
 package workspace
 
 import (
+	"bytes"
+	"database/sql"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
+
+	_ "modernc.org/sqlite"
 )
 
 func writeRegistry(t *testing.T, dir string, value registry) {
@@ -22,7 +28,7 @@ func TestFallbackWithoutRegistry(t *testing.T) {
 	dir := t.TempDir()
 	legacy := filepath.Join(dir, "studynext.sqlite")
 	local := filepath.Join(dir, "workspaces", "local.sqlite")
-	if got, err := Resolve(dir); err != nil || got != (Workspace{Path: legacy}) {
+	if got, err := Resolve(dir); err != nil || got != (Workspace{Path: legacy, ReadOnly: true}) {
 		t.Fatalf("legacy resolution = %+v, %v", got, err)
 	}
 	if err := os.Mkdir(filepath.Dir(local), 0700); err != nil {
@@ -33,6 +39,57 @@ func TestFallbackWithoutRegistry(t *testing.T) {
 	}
 	if got, err := Resolve(dir); err != nil || got != (Workspace{Path: local}) {
 		t.Fatalf("local resolution = %+v, %v", got, err)
+	}
+}
+
+func TestRejectsWorkspacesJunctionOutsideProfile(t *testing.T) {
+	root, external := t.TempDir(), t.TempDir()
+	sentinel := filepath.Join(external, "local.sqlite")
+	db, err := sql.Open("sqlite", sentinel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec("CREATE TABLE sentinel (value TEXT); INSERT INTO sentinel VALUES ('untouched')")
+	closeErr := db.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("create sentinel: %v; close: %v", err, closeErr)
+	}
+	original, err := os.ReadFile(sentinel)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(root, "workspaces")
+	if runtime.GOOS == "windows" {
+		if output, err := exec.Command("cmd.exe", "/c", "mklink", "/J", link, external).CombinedOutput(); err != nil {
+			t.Fatalf("create junction: %v (%s)", err, output)
+		}
+	} else if err := os.Symlink(external, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(link) })
+
+	if _, err := Resolve(root); err == nil {
+		t.Fatal("accepted the external default database without a registry")
+	}
+	writeRegistry(t, root, registry{Version: 1})
+	if _, err := Resolve(root); err == nil {
+		t.Fatal("accepted the external default database with a registry")
+	}
+	active := workspaceRecord{ID: "active", AccountID: "a", PlatformUID: "1234", Path: "workspaces/local.sqlite", Status: "active"}
+	writeRegistry(t, root, registry{Version: 1, ActiveID: active.ID, Workspaces: []workspaceRecord{active}})
+	if _, err := Resolve(root); err == nil {
+		t.Fatal("accepted the external registered database")
+	}
+	if _, err := resolveWorkspaceFilePath(root, "workspaces/new/deep.sqlite"); err == nil {
+		t.Fatal("accepted a missing target beneath an external directory")
+	}
+	got, err := os.ReadFile(sentinel)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("external database was changed: %v", err)
+	}
+	if entries, err := os.ReadDir(external); err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected external directory contents: %v, %v", entries, err)
 	}
 }
 

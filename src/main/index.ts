@@ -62,6 +62,7 @@ import { AppUpdaterService } from './lib/app-updater'
 import { errorMessage, UserFacingError } from './lib/errors'
 import {
   isIsolatedRuntime,
+  shouldShowOsReminderNotification,
   shouldMutateHostOsIntegrations,
   shouldRegisterProtocolHandler
 } from './lib/runtime-isolation'
@@ -347,9 +348,7 @@ if (headlessReminderCheck || installSystemReminders || uninstallSystemReminders)
 
 async function initialize(): Promise<void> {
   const dataPath = app.getPath('userData')
-  if (backgroundTestMode && process.env.STUDYNEXT_DATA_DIR) {
-    app.setPath('downloads', dataPath)
-  }
+  if (isIsolatedRuntime()) app.setPath('downloads', join(dataPath, 'downloads'))
   const startup = openStartupWorkspace(dataPath)
   const { workspaces, workspace: startupWorkspace } = startup
   workspaceManager = workspaces
@@ -987,7 +986,7 @@ function applySettings(settings: AppSettings): void {
 }
 
 function showReminderNotification(event: ReminderFiredEvent): void {
-  if (!Notification.isSupported()) {
+  if (!shouldShowOsReminderNotification() || !Notification.isSupported()) {
     // The scheduler still emits the in-app reminder event; only the OS-level
     // notification is unavailable on this platform/session.
     return

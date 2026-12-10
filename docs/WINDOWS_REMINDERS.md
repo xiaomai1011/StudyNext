@@ -7,7 +7,7 @@
 
 StudyNext 的提醒分两层：
 
-1. **进程内提醒**：Electron 主进程运行时的 `ReminderScheduler`，负责应用内提醒与系统通知。
+1. **进程内提醒**：Electron 主进程运行时的 `ReminderScheduler`，负责应用内提醒与系统通知。隔离运行时默认不发送系统通知，但仍发送应用内提醒事件；需要测试系统通知时显式设置 `STUDYNEXT_TEST_ALLOW_OS_NOTIFICATIONS=1`。
 2. **系统级提醒**：Windows Task Scheduler 在当前用户登录会话中触发一次性任务，运行 `StudyNext.exe --check-reminders`，由无头检查读取 SQLite 并发送到期系统通知。
 
 系统级提醒不是后台常驻服务，也不是“关机后仍能提醒”。它依赖：

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
-import type { ChaoxingSessionStatus } from '@shared/types'
+import type { ChaoxingSessionStatus, CourseScoreOverviewDto } from '@shared/types'
 import { registerIpc } from '../../src/main/ipc'
 import { logoutToSafeWorkspace } from '../../src/main/logout-workspace'
 import { ChaoxingSessionService } from '../../src/main/integrations/chaoxing/service'
@@ -35,6 +35,16 @@ const WEB_ACCOUNT = { id: sessionAccountIdForPlatformUid(PLATFORM_UID), platform
 const LEGACY_ACCOUNT_ID = '4a410d8f-9de8-4f39-acb5-849624ad4187'
 const TASK_ID = 'a730553f-20f7-40e5-b929-1d266b5a60bf'
 const SOURCE_URL = 'https://mooc1.chaoxing.com/mooc2/work/task?workId=1'
+const overview = {
+  courseKey: '123:456',
+  availability: 'ok',
+  checkedAt: '2026-12-09T00:00:00.000Z',
+  overallScore: 90,
+  maxScore: 100,
+  progressPercent: null,
+  weights: [],
+  warnings: []
+} satisfies CourseScoreOverviewDto
 let directory: string
 let workspaces: WorkspaceManager
 let store: StudyNextStore
@@ -99,6 +109,7 @@ function install(
       httpStatus: 200,
       cookieDomainCount: 1
     })),
+    fetchCourseScoreOverview: vi.fn(async () => overview),
     pull: vi.fn(async () => ({
       courses: [],
       tasks: [],
@@ -137,6 +148,7 @@ function install(
   registerIpc({
     store: {
       ...storeContext,
+      getCourse: store.getCourse.bind(store),
       getTask: () => ({
         id: TASK_ID,
         source: 'chaoxing',
@@ -153,6 +165,7 @@ function install(
       checkLiveIdentity: chaoxing.checkLiveIdentity.bind(chaoxing),
       checkWithOperation: chaoxing.checkWithOperation.bind(chaoxing),
       refreshTaskDetail,
+      fetchCourseScoreOverview: chaoxing.fetchCourseScoreOverview.bind(chaoxing),
       sync: chaoxing.sync.bind(chaoxing)
     },
     workspaces,
@@ -377,6 +390,61 @@ it('成功检查学习通会话后持久化 Cookie', async () => {
   const { persistSessionCookies } = install({ workspace: 'account' })
   await expect(invoke(IPC.chaoxingCheck)).resolves.toMatchObject({ authState: 'authenticated' })
   expect(persistSessionCookies).toHaveBeenCalledExactlyOnceWith()
+})
+
+describe('课程成绩工作区权限 IPC', () => {
+  function seedCourse() {
+    return store.upsertProviderCourse({
+      externalId: overview.courseKey,
+      name: '课程成绩',
+      teacher: '',
+      sourceUrl: null
+    }).course
+  }
+
+  it('rejects a different live UID before fetching or caching scores', async () => {
+    const { adapter } = install({
+      workspace: 'account',
+      liveUid: '10000456',
+      cachedUid: PLATFORM_UID
+    })
+    const course = seedCourse()
+    await expect(invoke(IPC.chaoxingCourseScoreOverview, [course.id])).rejects.toMatchObject({
+      code: 'CHAOXING_IDENTITY_MISMATCH'
+    })
+    expect(adapter.checkSession).toHaveBeenCalledOnce()
+    expect(adapter.fetchCourseScoreOverview).not.toHaveBeenCalled()
+    expect(store.getCourseScoreOverview(course.id)).toBeNull()
+  })
+
+  it('rejects an active workspace mismatch without using the old database', async () => {
+    const { adapter } = install({ workspace: 'account' })
+    const course = seedCourse()
+    const other = workspaces.ensureWorkspaceForAccount({
+      id: 'another-account',
+      platformUid: '10000456'
+    })
+    workspaces.setActive(other.id)
+    await expect(invoke(IPC.chaoxingCourseScoreOverview, [course.id])).rejects.toMatchObject({
+      code: 'CHAOXING_WORKSPACE_MISMATCH'
+    })
+    expect(adapter.fetchCourseScoreOverview).not.toHaveBeenCalled()
+    expect(store.getCourseScoreOverview(course.id)).toBeNull()
+  })
+
+  it('does not persist a score response that arrives during a workspace switch', async () => {
+    const { adapter, chaoxing } = install({ workspace: 'account' })
+    const course = seedCourse()
+    adapter.fetchCourseScoreOverview.mockImplementationOnce(async () => {
+      chaoxing.beginAccountSwitch()
+      return overview
+    })
+    await expect(invoke(IPC.chaoxingCourseScoreOverview, [course.id])).rejects.toThrow(
+      '课程成绩查询已取消'
+    )
+    expect(adapter.fetchCourseScoreOverview).toHaveBeenCalledOnce()
+    expect(store.getCourseScoreOverview(course.id)).toBeNull()
+  })
 })
 
 describe('作业附件工作区权限 IPC', () => {

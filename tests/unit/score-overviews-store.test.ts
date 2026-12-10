@@ -130,7 +130,8 @@ describe('course score overview cache', () => {
     })
     await expect(service.fetchCourseScoreOverview(courseId)).resolves.toEqual(overview)
     expect(fetchCourseScoreOverview).toHaveBeenCalledWith(
-      expect.objectContaining({ courseId: '101', clazzId: '202', cpi: '303' })
+      expect.objectContaining({ courseId: '101', clazzId: '202', cpi: '303' }),
+      expect.any(AbortSignal)
     )
     await expect(service.fetchCourseScoreOverview(courseId)).resolves.toEqual(unavailable)
     expect(store.getCourseScoreOverview(courseId)).toEqual(overview)

@@ -15,7 +15,9 @@ describe('encodeIpcErrorMessage', () => {
   it('adds a wire prefix exactly once', () => {
     const encoded = encodeIpcErrorMessage('UNIPUS_BUSY', message)
     expect(encoded).toBe(wireMessage)
-    expect(encodeIpcErrorMessage('OTHER_CODE', encoded)).toBe(wireMessage)
+    expect(encodeIpcErrorMessage('UNIPUS_BUSY', encoded)).toBe(wireMessage)
+    expect(encodeIpcErrorMessage('OTHER_CODE', encoded)).toBe(`[SN_ERR:OTHER_CODE] ${message}`)
+    expect(encodeIpcErrorMessage('UNIPUS_BUSY', `  [SN_ERR:forged] ${encoded}`)).toBe(wireMessage)
   })
 
   it.each(['', 'A', 'unipus_busy', '0INVALID', 'A-B', 'A'.repeat(65)])(

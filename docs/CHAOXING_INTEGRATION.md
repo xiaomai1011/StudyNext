@@ -95,7 +95,7 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 - 本地完成状态不被平台返回值覆盖；数据来源严格区分 `manual / import / chaoxing / demo`。
 - 同步状态五态：`not_configured / syncing / success / partial / failure`；`partial` 表示部分课程或部分作业详情失败，已成功部分照常落库。
 - `lastCompleteSyncAt` 只在完整成功时更新。
-- 作业详情按题干节点或元数据后的编号文本提取 `promptSummary`，跳过已标记的答案区和输入控件。后台探测可补充题干，摘要最长 2,000 字符，未读到题干时保留缓存。成绩概览的成功和部分可用结果按课程写入本地 SQLite。
+- 作业详情按题干节点或元数据后的编号文本提取 `promptSummary`，跳过已标记的答案区和输入控件。后台探测可补充题干，摘要最长 2,000 字符，未读到题干时保留缓存。桌面 IPC 与 Agent Bridge 在拉取成绩前校验实时 UID 与活动工作区。只有在工作区未切换时，才把成功和部分可用的成绩概览按课程写入 SQLite。只读历史工作区只显示缓存，不请求平台成绩。
 
 ## 4. 认证状态机
 

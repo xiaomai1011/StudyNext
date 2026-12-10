@@ -1,6 +1,6 @@
 const IPC_ERROR_CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,63}$/
 const IPC_ERROR_PREFIX_RE = /^\[SN_ERR:([A-Z][A-Z0-9_]{1,63})\]\s*/
-const IPC_ERROR_MARKER_RE = /^\[SN_ERR:[^\]\r\n]*\]/
+const IPC_ERROR_MARKER_RE = /^(?:\s*\[SN_ERR:[^\]\r\n]*\]\s*)+/
 const IPC_INVOKE_PREFIX_RE = /^Error invoking remote method ['"][^'"]+['"]:\s*/i
 const ERROR_NAME_PREFIX_RE = /^(?:[A-Za-z_$][\w$]*)?Error:\s*/
 
@@ -10,8 +10,8 @@ export interface ParsedIpcError {
 }
 
 export function encodeIpcErrorMessage(code: string, message: string): string {
-  if (!IPC_ERROR_CODE_PATTERN.test(code) || IPC_ERROR_MARKER_RE.test(message)) return message
-  return `[SN_ERR:${code}] ${message}`
+  if (!IPC_ERROR_CODE_PATTERN.test(code)) return message
+  return `[SN_ERR:${code}] ${message.replace(IPC_ERROR_MARKER_RE, '')}`
 }
 
 export function parseIpcError(error: unknown): ParsedIpcError {

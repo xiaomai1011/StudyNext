@@ -409,7 +409,7 @@ export class AgentBridgeService {
     if (path === '/v1/refresh/activities')
       return this.refreshActivities(parseInput(activitiesSchema, input), signal)
     const score = /^\/v1\/courses\/([^/]+)\/score-overview$/.exec(path)
-    if (score) return this.scoreOverview(parsePathParameter(entityIdSchema, score[1]))
+    if (score) return this.scoreOverview(parsePathParameter(entityIdSchema, score[1]), signal)
     const detail = /^\/v1\/tasks\/([^/]+)\/(?:detail|refresh-detail)$/.exec(path)
     if (detail)
       return this.refreshTaskDetail(
@@ -581,14 +581,17 @@ export class AgentBridgeService {
     }
   }
 
-  private async scoreOverview(courseId: string) {
-    const { store, chaoxing, unipus } = this.options
+  private async scoreOverview(courseId: string, signal: AbortSignal) {
+    const { store, chaoxing, unipus, requireVerifiedActiveAccount } = this.options
     const course = store.getCourse(courseId)
     if (course?.source === 'unipus' && !unipus) throw new BridgeRequestError(404, 'NOT_FOUND')
     const overview =
       course?.source === 'unipus' && unipus
         ? unipus.courseScoreOverview(courseId)
-        : await chaoxing.fetchCourseScoreOverview(courseId)
+        : await chaoxing.fetchCourseScoreOverview(courseId, {
+            beforePull: (requestSignal) => requireVerifiedActiveAccount(requestSignal),
+            signal
+          })
     return {
       ...overview,
       courseKey: sanitizeBridgeText(overview.courseKey),

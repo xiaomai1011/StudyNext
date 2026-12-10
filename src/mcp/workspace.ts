@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto'
-import { readFileSync, statSync } from 'node:fs'
+import { lstatSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { z } from 'zod'
 import { userDataPathCandidates } from '../main/lib/user-data'
-import { resolveWorkspaceFilePath } from '../main/storage/workspace-path'
+import {
+  isPathCanonicallyWithinDir,
+  resolveWorkspaceFilePath
+} from '../main/storage/workspace-path'
 import type { WorkspaceRecord } from '../main/storage/workspaces'
 
 export class WorkspaceResolutionError extends Error {}
@@ -89,15 +92,21 @@ export function resolveWorkspace(dataDir: string): ResolvedWorkspace {
     workspaceMode: ResolvedWorkspace['workspaceMode'],
     displayName: string | null,
     school: string | null = null
-  ): ResolvedWorkspace => ({
-    dataDir: root,
-    dbPath,
-    workspaceId,
-    workspaceMode,
-    displayName,
-    school,
-    exists: statSync(dbPath, { throwIfNoEntry: false })?.isFile() ?? false
-  })
+  ): ResolvedWorkspace => {
+    const rootExists = !!lstatSync(root, { throwIfNoEntry: false })
+    if (rootExists && !isPathCanonicallyWithinDir(root, dbPath)) {
+      throw new WorkspaceResolutionError('工作区数据库路径无效。')
+    }
+    return {
+      dataDir: root,
+      dbPath,
+      workspaceId,
+      workspaceMode,
+      displayName,
+      school,
+      exists: rootExists && (statSync(dbPath, { throwIfNoEntry: false })?.isFile() ?? false)
+    }
+  }
   const localWorkspace = (): ResolvedWorkspace =>
     describe(local, 'local-default', 'local', '本机工作区')
   const legacyWorkspace = (): ResolvedWorkspace => {

@@ -38,6 +38,7 @@ import { listCourseScoreOverviews } from '../main/storage/domain/score-overviews
 import { getSettings } from '../main/storage/domain/settings'
 import { listTasks } from '../main/storage/domain/tasks'
 import { readCachedUnipusSession } from '../main/storage/domain/unipus'
+import { isPathCanonicallyWithinDir } from '../main/storage/workspace-path'
 import { mapTaskChangeRow, mapTaskRow } from '../main/storage/mappers'
 import type { TaskChangeRow, TaskRow } from '../main/storage/rows'
 import type { ResolvedWorkspace } from './workspace'
@@ -277,7 +278,10 @@ function readSnapshot(db: DatabaseSync): WorkspaceSnapshot {
 }
 
 function readDatabase<T>(workspace: ResolvedWorkspace, read: (db: DatabaseSync) => T): T {
-  const { dbPath } = workspace
+  const { dbPath, dataDir } = workspace
+  if (!isPathCanonicallyWithinDir(dataDir, dbPath)) {
+    throw new WorkspaceReadError('工作区数据库路径无效。')
+  }
   let location = dbPath
   // A read-only SQLite open can create WAL and SHM files on a cleanly closed WAL database.
   // Use an immutable URI for that checkpointed snapshot, and a normal lock-aware connection
