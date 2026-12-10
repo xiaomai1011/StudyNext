@@ -3,7 +3,6 @@ import type {
   ChaoxingAvatarUpdatedEvent,
   ChaoxingSessionStatus,
   CourseScoreOverviewDto,
-  PlatformStatusKind,
   SyncDataUpdatedEvent,
   SyncOperationKind,
   SyncOperationState,
@@ -11,24 +10,19 @@ import type {
   SyncState,
   Task
 } from '@shared/types'
-import { isDueAtUnknown, isPlatformTaskDone } from '@shared/domain'
-import { resolveNoticeCourseName } from '@shared/notice-course'
 import { UserFacingError } from '../../lib/errors'
 import type { StudyNextStore } from '../../storage/store'
 import type { SyncNavigationGuard, SyncNavigationResult } from '../../portal/service'
 import { ChaoxingAccessError, ChaoxingSessionAdapter } from './adapter'
-import type {
-  ChaoxingAdapterLike,
-  ChaoxingPullChunk,
-  ChaoxingPullOptions,
-  ChaoxingPullResult
-} from './adapter'
-import { resolveTaskIdentityConflicts } from './identity'
-import { resolveObservedAttachments, resolveObservedField } from './field-semantics'
-import { detectHomeworkSubmissionClosed, resolveDeadline } from './parsers'
+import type { ChaoxingAdapterLike, ChaoxingPullOptions } from './adapter'
+import { fetchCourseScoreOverview } from './service/course-scores'
+import { persistResult } from './service/persistence'
+import { appendDetail, buildDetail, persistStatus, readStatus } from './service/status'
+import { buildTerminalTaskDetailSkip, createStreamingPersister } from './service/streaming'
+import { persistTaskDetail } from './service/task-detail'
 
-const STATUS_META_KEY = 'chaoxing_session_status'
-const STATUS_MAX_AGE_MS = 12 * 60 * 60 * 1000
+export { buildDetail }
+
 const SHORT_CACHE_MS = 5 * 60 * 1000
 const AVATAR_LOAD_TIMEOUT_MS = 3_000
 /** 刚完成的鉴权检查可以复用：pull 内重复请求 /base 是纯损耗。 */
@@ -38,8 +32,6 @@ const SCHEDULE_TTL_MS = 6 * 60 * 60 * 1000
 const CHAOXING_SCHEDULE_SYNCED_AT_META_KEY = 'chaoxing_schedule_synced_at'
 /** 上次课表对应的课程集合签名；课程增删必须让课表缓存失效。 */
 const CHAOXING_SCHEDULE_COURSE_SIGNATURE_META_KEY = 'chaoxing_schedule_course_signature'
-/** 增量落库后的界面刷新节流窗口：同一窗口内的多个切片合并成一次 IPC 通知。 */
-const DATA_UPDATED_THROTTLE_MS = 200
 
 /** 课程集合签名：去重排序后拼接，任何增删都会改变签名。 */
 function buildCourseSignature(externalIds: readonly string[]): string {
@@ -54,59 +46,6 @@ export interface SessionSyncOutcome {
   operationId?: string
 }
 
-/** 一次同步的最终计数；与逐切片落库后的累计值保持一致。 */
-interface PersistCounts {
-  courses: number
-  tasks: number
-  exams: number
-  chapters: number
-  notices: number
-  materials: number
-  observedTaskExternalIds: string[]
-}
-
-/**
- * 同步中途已经落库的切片记录。最终事务据此跳过重复写入，同时保证
- * `synced*` 计数与 `lastCompleteSyncAt` 等提交语义和一次性提交完全一致。
- */
-interface StreamedPersistState {
-  courseIdMap: Map<string, string>
-  courses: boolean
-  schedule: boolean
-  exams: boolean
-  notices: boolean
-  taskCourses: Set<string>
-  chapterCourses: Set<string>
-  materialCourses: Set<string>
-  chunksPersisted: number
-  taskCount: number
-  examCount: number
-  chapterCount: number
-  noticeCount: number
-  materialCount: number
-  observedTaskExternalIds: string[]
-  /** 逐切片身份冲突解析产生的警告；最终提交仍要写进同步详情。 */
-  warnings: string[]
-}
-
-/** 一个切片成功写库后需要补记的簿记信息。 */
-type ChunkPersistMark =
-  | { kind: 'courses' }
-  | { kind: 'schedule' }
-  | { kind: 'exams'; count: number }
-  | { kind: 'notices'; count: number }
-  | { kind: 'tasks'; courseExternalId: string; count: number; observedTaskExternalIds: string[] }
-  | { kind: 'chapters'; courseExternalId: string; count: number }
-  | { kind: 'materials'; courseExternalId: string; count: number }
-
-/** 增量落库的入口与清理句柄；定时器必须在同步结束时统一释放。 */
-interface StreamingPersister {
-  streamed: StreamedPersistState
-  onChunk: (chunk: ChaoxingPullChunk) => void
-  dispose: () => void
-}
-
-/** 主进程操作所有权句柄：首次 await 前建立，取消/代次在异步边界统一校验。 */
 export interface ChaoxingOwnedOperation {
   id: string
   kind: SyncOperationKind
@@ -167,7 +106,7 @@ export class ChaoxingSessionService {
     private readonly onAvatarUpdated?: (event: ChaoxingAvatarUpdatedEvent) => void,
     private readonly onDataUpdated?: (event: SyncDataUpdatedEvent) => void
   ) {
-    this.status = this.readStatus()
+    this.status = readStatus(this.store)
     this.adapter.onProgress = (event): void => {
       this.onProgress({ ...event, ...(this.activeOp?.id ? { opId: this.activeOp.id } : {}) })
     }
@@ -251,7 +190,7 @@ export class ChaoxingSessionService {
    */
   private buildPullOptions(force: boolean, opId: string, generation: number): ChaoxingPullOptions {
     const auth = this.hasFreshVerifiedAuth(opId, generation)
-    const shouldSkipTaskDetail = force ? undefined : this.buildTerminalTaskDetailSkip()
+    const shouldSkipTaskDetail = force ? undefined : buildTerminalTaskDetailSkip(this.store)
     return {
       skipSessionCheck: auth !== null,
       ...(auth ? { verifiedUid: auth.uid } : {}),
@@ -262,249 +201,15 @@ export class ChaoxingSessionService {
       ...(shouldSkipTaskDetail ? { shouldSkipTaskDetail } : {})
     }
   }
-
-  /**
-   * 已结算作业（已批阅/已完成、截止时间已知、且已读到分数）重复读取详情
-   * 不会再产生新信息。快照在 pull 之前取，状态或证据不满足时仍完整重读。
-   */
-  private buildTerminalTaskDetailSkip():
-    | ((externalId: string, platformStatusKind: PlatformStatusKind) => boolean)
-    | undefined {
-    const settled = new Map<
-      string,
-      {
-        platformStatusKind: PlatformStatusKind
-        dueAt: string
-        score: string | null
-        fullScore: string | null
-      }
-    >()
-    for (const task of this.store.listTasks()) {
-      if (task.source !== 'chaoxing' || !task.externalId) continue
-      settled.set(task.externalId, {
-        platformStatusKind: task.platformStatusKind,
-        dueAt: task.dueAt,
-        score: task.score,
-        fullScore: task.fullScore
-      })
-    }
-    if (settled.size === 0) return undefined
-    return (externalId, platformStatusKind) => {
-      if (platformStatusKind !== 'reviewed' && platformStatusKind !== 'done') return false
-      const existing = settled.get(externalId)
-      if (!existing) return false
-      if (existing.platformStatusKind !== platformStatusKind) return false
-      if (isDueAtUnknown(existing.dueAt)) return false
-      return existing.score !== null || existing.fullScore !== null
-    }
-  }
-
-  /**
-   * 增量落库：adapter 每读到一个数据切片就立刻写入 SQLite（片内独立小事务），
-   * 并通过 `onDataUpdated` 通知渲染进程静默刷新。簿记（计数、已流式课程集合）
-   * 只在事务提交成功后才更新；写入失败时不标记切片，最终原子事务会重试并
-   * 把真实数据库错误暴露给调用方（保持 D-006 错误可见性）。
-   */
   private createStreamingPersister(
     op: { id: string; controller: AbortController },
     generation: number
-  ): StreamingPersister {
-    const streamed: StreamedPersistState = {
-      courseIdMap: new Map(),
-      courses: false,
-      schedule: false,
-      exams: false,
-      notices: false,
-      taskCourses: new Set(),
-      chapterCourses: new Set(),
-      materialCourses: new Set(),
-      chunksPersisted: 0,
-      taskCount: 0,
-      examCount: 0,
-      chapterCount: 0,
-      noticeCount: 0,
-      materialCount: 0,
-      observedTaskExternalIds: [],
-      warnings: []
-    }
-    let lastNotifyAt = 0
-    let pendingNotifyTimer: ReturnType<typeof setTimeout> | null = null
-    let pendingNotifyPhase: SyncDataUpdatedEvent['phase'] | null = null
-    let disposed = false
-
-    const isBlocked = (): boolean =>
-      disposed ||
-      generation !== this.workspaceGeneration ||
-      op.controller.signal.aborted ||
-      this.sessionResetting
-
-    const publish = (phase: SyncDataUpdatedEvent['phase']): void => {
-      if (generation !== this.workspaceGeneration || op.controller.signal.aborted) return
-      lastNotifyAt = Date.now()
-      try {
-        this.onDataUpdated?.({ opId: op.id, phase })
-      } catch {
-        // 界面刷新回调失败绝不能影响数据同步本身。
-      }
-    }
-
-    const notifyDataUpdated = (phase: SyncDataUpdatedEvent['phase']): void => {
-      if (generation !== this.workspaceGeneration || op.controller.signal.aborted) return
-      const elapsed = Date.now() - lastNotifyAt
-      if (elapsed >= DATA_UPDATED_THROTTLE_MS) {
-        if (pendingNotifyTimer !== null) {
-          clearTimeout(pendingNotifyTimer)
-          pendingNotifyTimer = null
-          pendingNotifyPhase = null
-        }
-        publish(phase)
-        return
-      }
-      // 节流窗口内只保留一个尾随定时器，最新阶段胜出：逐课程切片自然合并，
-      // 不会因为课程数量多而洪水式刷新界面。
-      pendingNotifyPhase = phase
-      if (pendingNotifyTimer !== null) return
-      pendingNotifyTimer = setTimeout(() => {
-        pendingNotifyTimer = null
-        const trailing = pendingNotifyPhase
-        pendingNotifyPhase = null
-        if (trailing) publish(trailing)
-      }, DATA_UPDATED_THROTTLE_MS - elapsed)
-    }
-
-    const handlePullChunk = (chunk: ChaoxingPullChunk): void => {
-      // 代次变化（账号切换）/取消/会话清理之后的迟到切片绝不落库。
-      if (isBlocked()) return
-      let mark: ChunkPersistMark | null = null
-      let nextCourseIdMap: Map<string, string> | null = null
-      try {
-        const txCourseIdMap = new Map(streamed.courseIdMap)
-        mark = this.store.runInTransaction((): ChunkPersistMark | null => {
-          switch (chunk.kind) {
-            case 'courses':
-              if (chunk.courses.length === 0) return null
-              // 课表可能稍后单独到达：课程切片只写课程本体，不覆盖已有课表。
-              this.persistCoursesList(chunk.courses, null, txCourseIdMap)
-              nextCourseIdMap = txCourseIdMap
-              return { kind: 'courses' }
-            case 'schedule':
-              this.persistCoursesList(chunk.courses, chunk.schedule, txCourseIdMap)
-              nextCourseIdMap = txCourseIdMap
-              return chunk.courses.length > 0 ? { kind: 'schedule' } : null
-            case 'exams':
-              return { kind: 'exams', count: this.persistExamsList(chunk.exams) }
-            case 'notices':
-              return { kind: 'notices', count: this.persistNoticesList(chunk.notices, []) }
-            case 'course_tasks': {
-              // 课程尚未落库（如课程切片回滚）时延后整个作业切片，避免以 courseId=null 写库并被最终事务跳过。
-              if (!this.resolveStreamedCourseId(chunk.courseExternalId, txCourseIdMap)) {
-                return null
-              }
-              nextCourseIdMap = txCourseIdMap
-              const persisted = this.persistTaskList(
-                chunk.tasks,
-                chunk.checkedAt,
-                txCourseIdMap,
-                streamed.warnings
-              )
-              return {
-                kind: 'tasks',
-                courseExternalId: chunk.courseExternalId,
-                count: persisted.count,
-                observedTaskExternalIds: persisted.observedTaskExternalIds
-              }
-            }
-            case 'course_chapters': {
-              if (!this.resolveStreamedCourseId(chunk.courseExternalId, txCourseIdMap)) {
-                return null
-              }
-              nextCourseIdMap = txCourseIdMap
-              return {
-                kind: 'chapters',
-                courseExternalId: chunk.courseExternalId,
-                count: this.persistChaptersList([chunk.chapters], txCourseIdMap)
-              }
-            }
-            case 'course_materials': {
-              if (!this.resolveStreamedCourseId(chunk.courseExternalId, txCourseIdMap)) {
-                return null
-              }
-              nextCourseIdMap = txCourseIdMap
-              return {
-                kind: 'materials',
-                courseExternalId: chunk.courseExternalId,
-                count: this.persistMaterialsList([chunk.materials], txCourseIdMap)
-              }
-            }
-          }
-        })
-      } catch {
-        // 增量写入失败不静默吞掉永久性数据库错误：不标记该切片，也不污染主键映射，
-        // 最终原子事务会重新写入并把真实错误暴露给调用方（D-006）。
-        return
-      }
-      if (nextCourseIdMap) {
-        for (const [extId, id] of (nextCourseIdMap as Map<string, string>).entries()) {
-          streamed.courseIdMap.set(extId, id)
-        }
-      }
-      if (!mark) return
-      streamed.chunksPersisted += 1
-      switch (mark.kind) {
-        case 'courses':
-          streamed.courses = true
-          break
-        case 'schedule':
-          streamed.schedule = true
-          break
-        case 'exams':
-          streamed.exams = true
-          streamed.examCount += mark.count
-          break
-        case 'notices':
-          streamed.notices = true
-          streamed.noticeCount += mark.count
-          break
-        case 'tasks':
-          streamed.taskCourses.add(mark.courseExternalId)
-          streamed.taskCount += mark.count
-          streamed.observedTaskExternalIds.push(...mark.observedTaskExternalIds)
-          break
-        case 'chapters':
-          streamed.chapterCourses.add(mark.courseExternalId)
-          streamed.chapterCount += mark.count
-          break
-        case 'materials':
-          streamed.materialCourses.add(mark.courseExternalId)
-          streamed.materialCount += mark.count
-          break
-      }
-      notifyDataUpdated(mark.kind)
-    }
-
-    return {
-      streamed,
-      onChunk: handlePullChunk,
-      dispose: (): void => {
-        disposed = true
-        if (pendingNotifyTimer !== null) clearTimeout(pendingNotifyTimer)
-        pendingNotifyTimer = null
-        pendingNotifyPhase = null
-      }
-    }
-  }
-
-  /** 切片到达时解析课程主键；本地已有该课程时补进本轮映射。 */
-  private resolveStreamedCourseId(
-    courseExternalId: string,
-    courseIdMap: Map<string, string>
-  ): string | null {
-    const known = courseIdMap.get(courseExternalId)
-    if (known) return known
-    const existing = this.store.findCourseByExternalId('chaoxing', courseExternalId)
-    if (!existing) return null
-    courseIdMap.set(courseExternalId, existing.id)
-    return existing.id
+  ) {
+    return createStreamingPersister(this.store, op, {
+      isCurrentWorkspace: () => generation === this.workspaceGeneration,
+      isSessionResetting: () => this.sessionResetting,
+      onDataUpdated: (event) => this.onDataUpdated?.(event)
+    })
   }
 
   private setOperationStatus(
@@ -1123,7 +828,8 @@ export class ChaoxingSessionService {
       }
       this.setOperationStatus(op.id, kind, 'persist', false)
       const committed = this.store.runInTransaction(() => {
-        const counts = this.persistResult(
+        const counts = persistResult(
+          this.store,
           result,
           streaming.streamed.chunksPersisted > 0 ? streaming.streamed : null
         )
@@ -1170,7 +876,7 @@ export class ChaoxingSessionService {
           syncedMaterials: counts.materials,
           detail
         }
-        this.persistStatus(nextStatus)
+        persistStatus(this.store, nextStatus)
         return { counts, message, detail, status: nextStatus }
       })
       this.status = committed.status
@@ -1394,7 +1100,8 @@ export class ChaoxingSessionService {
       }
       this.setOperationStatus(op.id, 'retry_course', 'persist', false)
       const committed = this.store.runInTransaction(() => {
-        const counts = this.persistResult(
+        const counts = persistResult(
+          this.store,
           result,
           streaming.streamed.chunksPersisted > 0 ? streaming.streamed : null
         )
@@ -1423,7 +1130,7 @@ export class ChaoxingSessionService {
           lastCourseRetryObservedTaskExternalIds: counts.observedTaskExternalIds,
           detail
         }
-        this.persistStatus(nextStatus)
+        persistStatus(this.store, nextStatus)
         return { counts, partial, status: nextStatus }
       })
       this.status = committed.status
@@ -1535,600 +1242,22 @@ export class ChaoxingSessionService {
     }
   }
 
-  /**
-   * 最终提交：把本次 pull 的完整结果写入数据库。`streamed` 非空说明同步过程中
-   * 已经逐切片落库过，这里只补写未流式（或流式失败）的切片，并用同样的规则
-   * 重算计数，保证状态回执与一次性提交完全等价。
-   */
-  private persistResult(
-    result: ChaoxingPullResult,
-    streamed: StreamedPersistState | null = null
-  ): PersistCounts {
-    for (const warning of streamed?.warnings ?? []) {
-      if (!result.warnings.includes(warning)) result.warnings.push(warning)
-    }
-    const courseIdMap = new Map<string, string>()
-    const courses = result.courses.length
-    // 课程切片只写课程本体；课表切片缺失时需要再补一次（连同课表一起写入）。
-    const needsCourseWrite = !streamed?.courses || (Boolean(result.schedule) && !streamed.schedule)
-    if (needsCourseWrite) {
-      this.persistCoursesList(result.courses, result.schedule, courseIdMap)
-    } else {
-      for (const bundle of result.courses) {
-        const existing = this.store.findCourseByExternalId('chaoxing', bundle.externalId)
-        if (existing) courseIdMap.set(bundle.externalId, existing.id)
-      }
-    }
-
-    let tasks = 0
-    let observedTaskExternalIds: string[] = []
-    if (streamed) {
-      const remainingTasks = result.tasks.filter(
-        (task) => !streamed.taskCourses.has(task.courseExternalId)
-      )
-      const persisted = this.persistTaskList(
-        remainingTasks,
-        result.checkedAt,
-        courseIdMap,
-        result.warnings
-      )
-      tasks = streamed.taskCount + persisted.count
-      observedTaskExternalIds = [
-        ...streamed.observedTaskExternalIds,
-        ...persisted.observedTaskExternalIds
-      ]
-    } else {
-      const persisted = this.persistTaskList(
-        result.tasks,
-        result.checkedAt,
-        courseIdMap,
-        result.warnings
-      )
-      tasks = persisted.count
-      observedTaskExternalIds = persisted.observedTaskExternalIds
-    }
-
-    const exams = streamed?.exams ? streamed.examCount : this.persistExamsList(result.exams ?? [])
-
-    let chapters = 0
-    if (streamed) {
-      const remainingChapters = (result.chapters ?? []).filter(
-        (bundle) => !streamed.chapterCourses.has(bundle.courseExternalId)
-      )
-      chapters = streamed.chapterCount + this.persistChaptersList(remainingChapters, courseIdMap)
-    } else {
-      chapters = this.persistChaptersList(result.chapters ?? [], courseIdMap)
-    }
-
-    const notices = Math.max(
-      streamed?.notices
-        ? streamed.noticeCount
-        : this.persistNoticesList(
-            result.notices ?? [],
-            result.courses.map((course) => course.name)
-          ),
-      this.store.listNotices().length
-    )
-
-    let materialUpserts = 0
-    if (streamed) {
-      const remainingMaterials = (result.materials ?? []).filter(
-        (group) => !streamed.materialCourses.has(group.courseExternalId)
-      )
-      materialUpserts =
-        streamed.materialCount + this.persistMaterialsList(remainingMaterials, courseIdMap)
-    } else {
-      materialUpserts = this.persistMaterialsList(result.materials ?? [], courseIdMap)
-    }
-    const materials = Math.max(materialUpserts, this.store.listMaterials().length)
-
-    return {
-      courses,
-      tasks,
-      exams,
-      chapters,
-      notices,
-      materials,
-      observedTaskExternalIds
-    }
-  }
-
-  /** 课程列表落库（可选写入课表）。增量切片与最终提交共用，避免两套逻辑漂移。 */
-  private persistCoursesList(
-    courses: ChaoxingPullResult['courses'],
-    schedule: ChaoxingPullResult['schedule'],
-    courseIdMap: Map<string, string>
-  ): number {
-    if (courses.length > 0) {
-      // 真实数据到达后移除演示种子，避免“同步成功但界面仍显示演示课程”。
-      this.store.clearDemoData()
-    }
-    let persisted = 0
-    for (const bundle of courses) {
-      const { course } = this.store.upsertProviderCourse(
-        {
-          externalId: bundle.externalId,
-          name: bundle.name,
-          teacher: bundle.teacher,
-          sourceUrl: bundle.sourceUrl,
-          clazzId: bundle.clazzId,
-          ...(bundle.className ? { className: bundle.className } : {}),
-          ...(schedule
-            ? {
-                schedule: bundle.schedule,
-                semesterStart: schedule.semesterStart,
-                maxWeek: schedule.maxWeek
-              }
-            : {})
-        },
-        'chaoxing'
-      )
-      courseIdMap.set(bundle.externalId, course.id)
-      persisted += 1
-    }
-    return persisted
-  }
-
-  /** 作业列表落库（DATA-012 三态 + 身份冲突解析）。切片与最终提交共用。 */
-  private persistTaskList(
-    tasks: ChaoxingPullResult['tasks'],
-    checkedAt: string,
-    courseIdMap: Map<string, string>,
-    warnings: string[]
-  ): { count: number; observedTaskExternalIds: string[] } {
-    const reminderOffsets = this.store.getSettings().defaultReminderOffsets
-    // 同一作业可能在列表页出现多次（桌面/移动两套 DOM）。这里按 externalId 去重，
-    // 但同一教学班内“无平台 ID 的同名作业”会得到相同 externalId：此时必须按页面
-    // 稳定参数区分并显式报告冲突，不能由 Map 静默保留最后一条。
-    const resolved = resolveTaskIdentityConflicts(tasks, (baseId) => {
-      return this.store
-        .listTasks()
-        .filter(
-          (task) =>
-            task.source === 'chaoxing' &&
-            typeof task.externalId === 'string' &&
-            (task.externalId === baseId || task.externalId.startsWith(`${baseId}:`))
-        )
-        .map((task) => ({
-          externalId: task.externalId as string,
-          sourceUrl: task.sourceUrl,
-          ...(task.platformStatus ? { platformStatus: task.platformStatus } : {})
-        }))
-    })
-    for (const warning of resolved.warnings) {
-      if (!warnings.includes(warning)) warnings.push(warning)
-    }
-    const uniqueTasks = resolved.records
-    const observedTaskExternalIds: string[] = []
-    let count = 0
-    for (const record of uniqueTasks) {
-      observedTaskExternalIds.push(record.externalId)
-      const existing = this.store.findTaskByExternalId('chaoxing', record.externalId)
-      const detailRead = record.detailRead !== false
-      const keepExistingDueAt =
-        (!detailRead || isDueAtUnknown(record.dueAt)) && existing && !isDueAtUnknown(existing.dueAt)
-          ? existing.dueAt
-          : record.dueAt
-      // DATA-012：按“未读取 / 读到有效值 / 平台明确为空”三态决定是否覆盖旧值。
-      // 没有 fieldStates 的旧夹具只能按“实际有值才视为已读取”保守处理；
-      // detailRead 不能单独证明所有字段都已可靠读取（CP3-04）。
-      const states = record.fieldStates ?? {
-        score: record.score !== null ? ('present' as const) : ('unread' as const),
-        fullScore: record.fullScore !== null ? ('present' as const) : ('unread' as const),
-        teacherFeedback:
-          record.teacherFeedback !== null && record.teacherFeedback.trim().length > 0
-            ? ('present' as const)
-            : ('unread' as const),
-        submittedAt: record.submittedAt !== null ? ('present' as const) : ('unread' as const),
-        deadline: !isDueAtUnknown(record.dueAt) ? ('present' as const) : ('unread' as const),
-        attachments: record.attachments.length > 0 ? ('present' as const) : ('unread' as const)
-      }
-      const score = resolveObservedField(
-        { state: states.score, value: record.score },
-        existing?.score
-      )
-      const fullScore = resolveObservedField(
-        { state: states.fullScore, value: record.fullScore },
-        existing?.fullScore
-      )
-      const teacherFeedback = resolveObservedField(
-        { state: states.teacherFeedback, value: record.teacherFeedback },
-        existing?.teacherFeedback
-      )
-      const promptSummary = record.promptSummary
-      const canUpdatePrompt =
-        typeof promptSummary === 'string' &&
-        (record.fieldStates?.promptSummary ?? 'present') === 'present'
-      const submittedAt = resolveObservedField(
-        { state: states.submittedAt, value: record.submittedAt },
-        existing?.submittedAt
-      )
-      const attachments = resolveObservedAttachments(
-        { state: states.attachments, value: record.attachments },
-        existing?.attachments
-      )
-      this.store.upsertImportedTask(
-        {
-          title: record.title,
-          description:
-            (!detailRead || record.description.trim().length === 0) && existing !== null
-              ? existing.description
-              : record.description,
-          courseId: courseIdMap.get(record.courseExternalId) ?? null,
-          priority: 'medium',
-          kind: 'homework',
-          status: isPlatformTaskDone(record.platformStatusKind) ? 'done' : 'todo',
-          dueAt: keepExistingDueAt,
-          reminderOffsets,
-          sourceUrl: record.sourceUrl ?? existing?.sourceUrl ?? null
-        },
-        {
-          externalId: record.externalId,
-          source: 'chaoxing',
-          sourceUpdatedAt: checkedAt,
-          platformStatus: record.platformStatus,
-          platformStatusKind: record.platformStatusKind,
-          ...(record.submissionClosed !== undefined
-            ? { submissionClosed: record.submissionClosed }
-            : {}),
-          ...(submittedAt !== undefined ? { submittedAt } : {}),
-          ...(score !== undefined ? { score } : {}),
-          ...(fullScore !== undefined ? { fullScore } : {}),
-          ...(teacherFeedback !== undefined ? { teacherFeedback } : {}),
-          ...(canUpdatePrompt ? { promptSummary } : {}),
-          ...(attachments !== undefined ? { attachments } : {})
-        }
-      )
-      count += 1
-    }
-    return { count, observedTaskExternalIds }
-  }
-
-  private persistMaterialsList(
-    groups: NonNullable<ChaoxingPullResult['materials']>,
-    courseIdMap: Map<string, string>
-  ): number {
-    let count = 0
-    for (const group of groups) {
-      const courseId = courseIdMap.get(group.courseExternalId)
-      if (!courseId) continue
-      if (group.incomplete === true) {
-        // 本次资料页读取不完整（分页被截断/某页失败）：绝不能用更小的集合
-        // 覆盖一份更完整的本地列表，否则一次瞬时失败会“删掉”用户资料。
-        const existingCount = this.store
-          .listMaterials()
-          .filter((item) => item.courseId === courseId).length
-        if (existingCount > group.items.length) continue
-      }
-      count += this.store.replaceProviderMaterials(courseId, group.items, 'chaoxing')
-    }
-    return count
-  }
-
-  private persistNoticesList(
-    notices: NonNullable<ChaoxingPullResult['notices']>,
-    courseNames: readonly string[]
-  ): number {
-    const knownCourseNames = Array.from(
-      new Set([...courseNames, ...this.store.listCourses().map((course) => course.name)])
-    )
-    let count = 0
-    for (const notice of notices) {
-      const courseName = resolveNoticeCourseName({
-        title: notice.title,
-        body: notice.body,
-        sender: notice.sender,
-        currentCourseName: notice.courseName,
-        knownCourseNames
-      })
-      this.store.upsertProviderNotice(
-        {
-          ...notice,
-          courseName,
-          category: courseName ? 'course' : notice.category === 'system' ? 'system' : 'notice'
-        },
-        'chaoxing'
-      )
-      count += 1
-    }
-    return count
-  }
-
-  private persistChaptersList(
-    bundles: NonNullable<ChaoxingPullResult['chapters']>,
-    courseIdMap: Map<string, string>
-  ): number {
-    let chapters = 0
-    for (const bundle of bundles) {
-      const courseId = courseIdMap.get(bundle.courseExternalId)
-      if (!courseId) continue
-      // 不在这里物理删除 study_points。total 为 0 可能是“明确无任务点”，
-      // 也可能是页面未完整加载；无法可靠区分时必须保留已有学习点和本地状态。
-      const existingChapters = this.store
-        .listChapters()
-        .filter((item) => item.courseId === courseId)
-
-      for (const chapter of bundle.chapters) {
-        const existingChapter = existingChapters.find(
-          (item) => item.externalId === chapter.externalId
-        )
-        // 全量同步不扫描章节附件；已有附件在本次结果为空时保留，避免被覆盖丢失。
-        const sections = chapter.contentSections.map((section) => {
-          const existingSection = existingChapter?.sections.find(
-            (item) => item.number === section.number
-          )
-          return {
-            ...section,
-            resources:
-              section.resources.length > 0 ? section.resources : (existingSection?.resources ?? [])
-          }
-        })
-
-        const { chapter: stored } = this.store.upsertSnapshotChapter(
-          {
-            courseId,
-            externalId: chapter.externalId,
-            title: chapter.title,
-            sortOrder: chapter.sortOrder,
-            progress: chapter.progress,
-            sourceUrl: bundle.sourceUrl,
-            sections
-          },
-          'chaoxing'
-        )
-        for (const section of chapter.sections) {
-          this.store.upsertSnapshotPoint(
-            {
-              chapterId: stored.id,
-              courseId,
-              externalId: section.externalId,
-              title: section.title,
-              kind: section.kind,
-              completed: section.completed,
-              durationMinutes: null,
-              sortOrder: section.sortOrder
-            },
-            'chaoxing'
-          )
-        }
-        chapters += 1
-      }
-    }
-    return chapters
-  }
-
-  private persistExamsList(exams: NonNullable<ChaoxingPullResult['exams']>): number {
-    let count = 0
-    for (const record of exams) {
-      this.store.upsertProviderExam(
-        {
-          externalId: record.externalId,
-          title: record.title,
-          courseName: record.courseName,
-          startAt: record.startAt,
-          endAt: record.endAt,
-          durationMinutes: record.durationMinutes,
-          examStatus: record.examStatus,
-          answerStatus: record.answerStatus,
-          score: record.score,
-          mode: record.mode,
-          sourceUrl: record.sourceUrl
-        },
-        'chaoxing'
-      )
-      count += 1
-    }
-    return count
-  }
-
-  private readStatus(): ChaoxingSessionStatus {
-    const raw = this.store.getMeta(STATUS_META_KEY)
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as Partial<ChaoxingSessionStatus>
-        if (
-          parsed.authState === 'unknown' ||
-          parsed.authState === 'logged_out' ||
-          parsed.authState === 'authenticated' ||
-          parsed.authState === 'expired'
-        ) {
-          const checkedAt = typeof parsed.checkedAt === 'string' ? parsed.checkedAt : null
-          const stale = checkedAt !== null && Date.now() - Date.parse(checkedAt) > STATUS_MAX_AGE_MS
-          const authState =
-            stale && parsed.authState === 'authenticated' ? 'expired' : parsed.authState
-          const loggedOut = authState === 'logged_out'
-          const lastOutcome =
-            parsed.lastOutcome === 'success' ||
-            parsed.lastOutcome === 'partial' ||
-            parsed.lastOutcome === 'failure' ||
-            parsed.lastOutcome === 'not_configured' ||
-            parsed.lastOutcome === 'cancelled' ||
-            parsed.lastOutcome === 'too_late'
-              ? parsed.lastOutcome
-              : null
-          return {
-            authState,
-            connection: 'web_session',
-            message: stale
-              ? '上次登录检查已超过 12 小时，请重新检查'
-              : (parsed.message ?? '尚未检查学习通连接'),
-            displayName: loggedOut ? null : (parsed.displayName ?? null),
-            school: loggedOut ? null : (parsed.school ?? null),
-            studentId: loggedOut ? null : (parsed.studentId ?? null),
-            avatarUrl: loggedOut ? null : (parsed.avatarUrl ?? null),
-            checkedAt,
-            lastSyncAt: parsed.lastSyncAt ?? null,
-            lastCompleteSyncAt: parsed.lastCompleteSyncAt ?? null,
-            lastAttemptAt: parsed.lastAttemptAt ?? null,
-            lastOutcome,
-            lastOutcomeMessage: parsed.lastOutcomeMessage ?? null,
-            lastOutcomeDetail: parsed.lastOutcomeDetail ?? null,
-            lastOutcomeAt: parsed.lastOutcomeAt ?? null,
-            lastCourseRetryOutcome: parsed.lastCourseRetryOutcome ?? null,
-            lastCourseRetryObservedTaskExternalIds:
-              parsed.lastCourseRetryObservedTaskExternalIds ?? null,
-            lastRunCached: parsed.lastRunCached ?? null,
-            lastRunStage: parsed.lastRunStage ?? null,
-            lastRunCommitted: parsed.lastRunCommitted ?? null,
-            lastOperationId: parsed.lastOperationId ?? null,
-            lastOperationKind:
-              parsed.lastOperationKind === 'manual_sync' ||
-              parsed.lastOperationKind === 'auto_sync' ||
-              parsed.lastOperationKind === 'retry_course' ||
-              parsed.lastOperationKind === 'submit_verify' ||
-              parsed.lastOperationKind === 'auth_check'
-                ? parsed.lastOperationKind
-                : null,
-            lastOperationState: parsed.lastOperationState ?? null,
-            userDisconnected: parsed.userDisconnected === true,
-            syncedCourses: parsed.syncedCourses ?? 0,
-            syncedTasks: parsed.syncedTasks ?? 0,
-            syncedChapters: parsed.syncedChapters ?? 0,
-            syncedExams: parsed.syncedExams ?? 0,
-            syncedNotices: parsed.syncedNotices ?? 0,
-            syncedMaterials: parsed.syncedMaterials ?? 0,
-            transport: parsed.transport ?? 'none',
-            httpStatus: parsed.httpStatus ?? null,
-            cookieDomainCount: parsed.cookieDomainCount ?? 0,
-            detail: parsed.detail ?? null
-          }
-        }
-      } catch {
-        // 损坏的状态按未知处理，不影响本地数据。
-      }
-    }
-    return {
-      authState: 'unknown',
-      connection: 'web_session',
-      message: '尚未检查学习通连接',
-      displayName: null,
-      school: null,
-      studentId: null,
-      avatarUrl: null,
-      checkedAt: null,
-      lastSyncAt: null,
-      lastCompleteSyncAt: null,
-      lastAttemptAt: null,
-      lastOutcome: null,
-      lastOutcomeMessage: null,
-      lastOutcomeDetail: null,
-      lastOutcomeAt: null,
-      lastCourseRetryOutcome: null,
-      lastCourseRetryObservedTaskExternalIds: null,
-      lastRunCached: null,
-      lastRunStage: null,
-      lastRunCommitted: null,
-      lastOperationId: null,
-      lastOperationKind: null,
-      lastOperationState: null,
-      userDisconnected: false,
-      syncedCourses: 0,
-      syncedTasks: 0,
-      syncedChapters: 0,
-      syncedExams: 0,
-      syncedNotices: 0,
-      syncedMaterials: 0,
-      transport: 'none',
-      httpStatus: null,
-      cookieDomainCount: 0,
-      detail: null
-    }
-  }
-
-  async fetchCourseScoreOverview(
+  fetchCourseScoreOverview(
     courseId: string,
     options: { beforePull?: (signal: AbortSignal) => Promise<void>; signal?: AbortSignal } = {}
   ): Promise<CourseScoreOverviewDto> {
-    const course = this.store.getCourse(courseId)
-    const checkedAt = new Date().toISOString()
-    if (this.store.readOnly) {
-      return (
-        this.store.getCourseScoreOverview(courseId) ?? {
-          courseKey: course?.externalId ?? courseId,
-          availability: 'unavailable',
-          checkedAt,
-          overallScore: null,
-          maxScore: null,
-          progressPercent: null,
-          weights: [],
-          warnings: ['当前为只读历史工作区，仅展示已缓存的成绩概览。']
+    return fetchCourseScoreOverview(this.store, this.adapter, courseId, options, {
+      begin: () => {
+        this.throwIfSessionResetting()
+        const generation = this.workspaceGeneration
+        return (signal) => {
+          if (signal.aborted || generation !== this.workspaceGeneration) {
+            throw new ChaoxingAccessError('CANCELLED', '课程成绩查询已取消')
+          }
         }
-      )
-    }
-    this.throwIfSessionResetting()
-    const generation = this.workspaceGeneration
-    const signal = options.signal ?? new AbortController().signal
-    const checkCurrentWorkspace = (): void => {
-      if (signal.aborted || generation !== this.workspaceGeneration) {
-        throw new ChaoxingAccessError('CANCELLED', '课程成绩查询已取消')
-      }
-    }
-    if (!course || course.source !== 'chaoxing' || !course.externalId) {
-      return {
-        courseKey: course?.externalId ?? courseId,
-        availability: 'unavailable',
-        checkedAt,
-        overallScore: null,
-        maxScore: null,
-        progressPercent: null,
-        weights: [],
-        warnings: ['该课程不是学习通同步课程，无法拉取平时分权重与成绩构成。']
-      }
-    }
-    const parts = course.externalId.split(':')
-    const platformCourseId = parts[0]?.trim() ?? ''
-    const clazzId = (course.clazzId ?? parts[1] ?? '').trim()
-    if (!platformCourseId || !clazzId) {
-      return {
-        courseKey: course.externalId,
-        availability: 'unavailable',
-        checkedAt,
-        overallScore: null,
-        maxScore: null,
-        progressPercent: null,
-        weights: [],
-        warnings: ['课程缺少平台 courseId/clazzId，请先重新同步课程。']
-      }
-    }
-    if (!this.adapter.fetchCourseScoreOverview) {
-      return {
-        courseKey: `${platformCourseId}:${clazzId}`,
-        availability: 'unavailable',
-        checkedAt,
-        overallScore: null,
-        maxScore: null,
-        progressPercent: null,
-        weights: [],
-        warnings: ['当前适配器未启用成绩构成查询。']
-      }
-    }
-    let cpi = ''
-    try {
-      cpi = new URL(course.sourceUrl ?? '').searchParams.get('cpi') ?? ''
-    } catch {
-      cpi = ''
-    }
-    checkCurrentWorkspace()
-    await options.beforePull?.(signal)
-    checkCurrentWorkspace()
-    const result = await this.adapter.fetchCourseScoreOverview(
-      {
-        courseId: platformCourseId,
-        clazzId,
-        ...(cpi ? { cpi } : {}),
-        courseName: course.name,
-        userId: this.status.studentId ?? null
       },
-      signal
-    )
-    checkCurrentWorkspace()
-    if (
-      !this.store.readOnly &&
-      (result.availability === 'ok' || result.availability === 'partial')
-    ) {
-      this.store.upsertCourseScoreOverview(courseId, result)
-    }
-    return result
+      studentId: () => this.status.studentId ?? null
+    })
   }
 
   private abortTaskDetailRequests(): void {
@@ -2166,82 +1295,7 @@ export class ChaoxingSessionService {
       if (current?.externalId !== task.externalId || current.sourceUrl !== task.sourceUrl) {
         throw new UserFacingError('TASK_DETAIL_CHANGED', '该任务已更新，请重新打开后刷新。')
       }
-      const { detail, checkedAt } = result
-      if (current.sourceUpdatedAt && Date.parse(current.sourceUpdatedAt) > Date.parse(checkedAt)) {
-        return current
-      }
-      const now = new Date(checkedAt)
-      const dueAt =
-        (detail.fields.deadline === 'present' && resolveDeadline(detail.deadlineText, now)) ||
-        current.dueAt
-      const submissionClosed =
-        current.platformStatusKind === 'not_submitted' || current.platformStatusKind === 'unknown'
-          ? (result.submissionClosed ??
-            detectHomeworkSubmissionClosed({
-              listStatus: current.platformStatus,
-              finalUrl: result.finalUrl,
-              detailHtml: result.body,
-              dueAt,
-              now
-            }))
-          : undefined
-      const score = resolveObservedField(
-        { state: detail.fields.score, value: detail.score },
-        current.score
-      )
-      const fullScore = resolveObservedField(
-        {
-          state: detail.fields.fullScore,
-          value: detail.fullScore === null ? null : String(detail.fullScore)
-        },
-        current.fullScore
-      )
-      const submittedAtValue = resolveDeadline(
-        detail.submittedAtText?.replace(/(\d{2}:\d{2}):\d{2}$/, '$1') ?? null,
-        now
-      )
-      const submittedAt = resolveObservedField(
-        {
-          state:
-            detail.fields.submittedAt === 'present' && submittedAtValue === null
-              ? 'unread'
-              : detail.fields.submittedAt,
-          value: submittedAtValue
-        },
-        current.submittedAt
-      )
-      const teacherFeedback = resolveObservedField(
-        { state: detail.fields.teacherFeedback, value: detail.teacherFeedback },
-        current.teacherFeedback
-      )
-      const promptSummary = detail.fields.promptSummary === 'present' ? detail.promptSummary : null
-      const attachments = resolveObservedAttachments(
-        { state: detail.fields.attachments, value: detail.attachments },
-        current.attachments
-      )
-      return this.store.upsertImportedTask(
-        {
-          title: current.title,
-          description: current.description,
-          courseId: current.courseId,
-          priority: current.priority,
-          kind: current.kind,
-          dueAt,
-          reminderOffsets: current.reminders.map((reminder) => reminder.offsetMinutes)
-        },
-        {
-          source: 'chaoxing',
-          externalId: task.externalId,
-          sourceUpdatedAt: checkedAt,
-          ...(submissionClosed !== undefined ? { submissionClosed } : {}),
-          ...(score !== undefined ? { score } : {}),
-          ...(fullScore !== undefined ? { fullScore } : {}),
-          ...(submittedAt !== undefined ? { submittedAt } : {}),
-          ...(teacherFeedback !== undefined ? { teacherFeedback } : {}),
-          ...(promptSummary ? { promptSummary } : {}),
-          ...(attachments !== undefined ? { attachments } : {})
-        }
-      ).task
+      return persistTaskDetail(this.store, current, task.externalId, result)
     } finally {
       this.taskDetailRequests.delete(taskId)
     }
@@ -2252,41 +1306,7 @@ export class ChaoxingSessionService {
     return this.adapter.fetchPdfPreview(objectId)
   }
 
-  private persistStatus(status: ChaoxingSessionStatus): void {
-    this.store.setMeta(STATUS_META_KEY, JSON.stringify(status))
-  }
-
   private persist(): void {
-    this.persistStatus(this.status)
+    persistStatus(this.store, this.status)
   }
-}
-
-function isIdentityWarning(warning: string): boolean {
-  return /identity_(?:unknown|conflict)|标识冲突|无法确认|身份不一致|缺少可靠平台 ID/.test(warning)
-}
-
-export function buildDetail(result: ChaoxingPullResult): string | null {
-  const parts: string[] = []
-  if (result.errors.length > 0) {
-    const shown = result.errors.slice(0, 5).join('；')
-    const omitted =
-      result.errors.length > 5 ? `；另有 ${result.errors.length - 5} 条失败未显示` : ''
-    parts.push(`失败：${shown}${omitted}`)
-  }
-  if (result.warnings.length > 0) {
-    // 身份类警告优先展示，不能因为普通读取警告过多而被截掉。
-    const identityWarnings = result.warnings.filter(isIdentityWarning)
-    const otherWarnings = result.warnings.filter((warning) => !isIdentityWarning(warning))
-    if (identityWarnings.length > 0) {
-      parts.push(`身份提示：${identityWarnings.join('；')}`)
-    }
-    if (otherWarnings.length > 0) {
-      parts.push(`提示：${otherWarnings.join('；')}`)
-    }
-  }
-  return parts.length > 0 ? parts.join('。') : null
-}
-
-function appendDetail(detail: string | null, message: string): string {
-  return detail ? `${detail}；${message}` : message
 }
