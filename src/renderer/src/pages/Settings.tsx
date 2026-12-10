@@ -1292,8 +1292,8 @@ export function Settings({
                     允许本地 Agent 写入笔记
                   </div>
                   <div className="setting-desc">
-                    默认关闭。开启后，连接此工作区的 Agent 可创建和修改由 Agent 管理的笔记；
-                    手动编辑过的笔记不允许 Agent 覆盖。
+                    默认关闭。开启后，本机 MCP 接口可新建笔记并更新它自己写入的笔记；
+                    你手动编辑过的笔记会转为个人笔记，接口不再覆盖。
                   </div>
                 </div>
                 <button

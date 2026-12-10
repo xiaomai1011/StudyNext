@@ -149,6 +149,12 @@ function draftEqualsNote(draft: NoteDraft, note: StudyNote): boolean {
   )
 }
 
+const AGENT_MANAGED_TOOLTIP = '由本机 MCP 接口写入；你手动编辑后将转为个人笔记，外部 Agent 不再覆盖'
+
+function isDraftClean(draft: NoteDraft, note: StudyNote | null): boolean {
+  return note !== null && draftEqualsNote(draft, note)
+}
+
 export function CourseNotebook({
   course,
   chapters,
@@ -325,11 +331,13 @@ export function CourseNotebook({
   const activeNoteId = activeNote?.id ?? null
   const activeNoteRef = useRef(activeNote)
   activeNoteRef.current = activeNote
+  const lastSyncedNoteRef = useRef<StudyNote | null>(null)
   useEffect(() => {
     const current = activeNoteRef.current
     if (pendingSaveRef.current && pendingSaveRef.current.noteId !== activeNoteId) {
       flushPendingSaveRef.current()
     }
+    lastSyncedNoteRef.current = current
     if (!current) {
       setDraft(null)
       setSaveState('idle')
@@ -340,6 +348,26 @@ export function CourseNotebook({
     setTagInput('')
     setTagInputOpen(false)
   }, [activeNoteId])
+
+  // Adopt newer snapshots of the open note (e.g. writes coming from the local MCP interface)
+  // while never clobbering local typing or an in-flight save.
+  useEffect(() => {
+    const current = activeNote
+    const synced = lastSyncedNoteRef.current
+    if (!current || !synced || synced.id !== current.id) return
+    if (synced.updatedAt === current.updatedAt) return
+    if (pendingSaveRef.current) return
+    if (saveState === 'dirty' || saveState === 'saving') return
+    if (draft && draftEqualsNote(draft, current)) {
+      // Draft already matches the newest snapshot (e.g. right after our own save): only re-anchor.
+      lastSyncedNoteRef.current = current
+      return
+    }
+    if (draft && !isDraftClean(draft, synced)) return
+    lastSyncedNoteRef.current = current
+    setDraft(draftFromNote(current))
+    setSaveState('idle')
+  }, [activeNote, draft, saveState])
 
   // Flush pending autosave on window close and component unmount
   useEffect(() => {
@@ -833,6 +861,11 @@ export function CourseNotebook({
                         <span className={`nb-kind-tag kind-${note.kind}`}>
                           {STUDY_NOTE_KIND_LABEL[note.kind]}
                         </span>
+                        {note.agentManaged ? (
+                          <span className="nb-agent-badge" title={AGENT_MANAGED_TOOLTIP}>
+                            MCP
+                          </span>
+                        ) : null}
                         {checklist.total > 0 ? (
                           <span className="nb-checklist-pill">
                             <ListChecks size={10} aria-hidden="true" />
@@ -874,6 +907,11 @@ export function CourseNotebook({
                     onBlur={() => flushPendingSave()}
                   />
                   <div className="nb-head-actions">
+                    {activeNote.agentManaged ? (
+                      <span className="nb-agent-badge" title={AGENT_MANAGED_TOOLTIP}>
+                        MCP
+                      </span>
+                    ) : null}
                     <span className={`nb-save-status is-${saveState}`}>
                       {readOnly
                         ? '只读'
