@@ -386,7 +386,7 @@ export function noteCourseMatches(data: VisibleSnapshot, note: StudyNote, query:
 }
 
 export function noteInfo(data: VisibleSnapshot, note: StudyNote, includeContent: boolean) {
-  const { id, title, kind, tags, reviewState, pinned, source, updatedAt } = note
+  const { id, title, kind, tags, reviewState, pinned, source, updatedAt, agentManaged } = note
   const exam = data.examById.get(note.examId ?? '')
   const course = noteCourse(data, note)
   return {
@@ -397,6 +397,7 @@ export function noteInfo(data: VisibleSnapshot, note: StudyNote, includeContent:
     reviewState,
     pinned,
     source,
+    agentManaged,
     updatedAt,
     courseName: course?.name ?? exam?.courseName ?? null,
     ...(course ? { courseSource: course.source } : {}),

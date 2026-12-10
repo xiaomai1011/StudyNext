@@ -135,13 +135,13 @@ StudyNext 是开源项目自建安装包，暂未购买商业代码签名证书�
 - **沙箱化渲染器**：React 渲染器不接触 Node.js、SQLite、文件系统或通用 IPC，只通过 preload 暴露的最小类型化 API 工作。
 - **隔离登录会话**。账号密码仅在学习通官方页面输入。打包版通过 Chromium 的加密 Cookie 存储保留 Web Session，StudyNext 不在本地保存登录密码。
 - **工作区数据边界**。桌面端、MCP 与 Go 提醒伴侣拒绝指向数据目录外的数据库链接。学习通成绩刷新核验实时账号；只读历史工作区只展示已缓存成绩。
-- **本机只读 Agent 接入**。应用运行时在数据目录发布 `agent-bridge.json`，供受信任的本机客户端查询状态、刷新课程数据或下载已知资料与附件。文件中的临时凭据仅用于该次 Bridge 监听。接口与字段约束见 [架构说明](docs/ARCHITECTURE.md#本机只读-agent-bridge)。
+- **本机 Agent 接入**。应用运行时在数据目录发布 `agent-bridge.json`，供受信任的本机客户端查询、刷新及下载资料，或在用户允许时写入 Agent 笔记。文件中的临时凭据仅用于该次 Bridge 监听。接口与字段约束见 [架构说明](docs/ARCHITECTURE.md#本机-agent-bridge)。
 - **零敏感日志与导出**：账号、密码、Cookie、Token、完整敏感 URL 不写入日志、源码、测试快照或导出文件；个人备份与诊断包均排除这些字段。
 - **严格只读同步**：课程、作业、考试、章节、通知、资料、课表与课堂活动均只读读取；不自动刷课、不伪造学习记录、不自动签到、不自动考试，也不绕过验证码、MFA 或监考。
 - **最终提交留在官方页**：作业编辑、附件上传、草稿保存与最终提交都在隔离官方页由用户本人完成；暂存工作台只负责本地准备与一键填报。
 - **AI 解题已移除**：产品不再提供 AI 解题入口；旧数据库中的 `questions` / `ai_config` 仅做只读迁移兼容。
 
-## AI Agent 只读接入（MCP / CLI）
+## 本地 Agent 接入（MCP / CLI）
 
 使用 Node.js 22.13+。开发目录运行 `npm run build:mcp` 会生成 `out/mcp/studynext-mcp.cjs`。安装版的同一文件位于 `resources/mcp/studynext-mcp.cjs`，可以单独运行。
 
@@ -176,9 +176,11 @@ node out/mcp/studynext-mcp.cjs --list-tools
 node out/mcp/studynext-mcp.cjs query studynext_get_briefing '{}'
 ```
 
-12 个工具支持离线查询本地课表、任务、课程、成绩、考试、通知、笔记、资料与课堂活动。默认查询合并学习通、U校园、手动与导入数据，支持 `source: "chaoxing"` 或 `source: "unipus"` 的工具可按平台筛选。`freshness` 包含两平台的登录态和同步时间，可用 `studynext_refresh_data` 的 `scope: "status"` 读取详细状态。可用 `--data-dir <path>` 或 `STUDYNEXT_DATA_DIR` 指定数据目录。复制数据目录后，注册表中的旧绝对路径会在副本内重新定位，查询不会回到原目录。
+16 个工具支持离线查询本地课表、任务、课程、成绩、考试、通知、笔记、资料与课堂活动。默认查询合并学习通、U校园、手动与导入数据，支持 `source: "chaoxing"` 或 `source: "unipus"` 的工具可按平台筛选。`freshness` 包含两平台的登录态和同步时间，可用 `studynext_refresh_data` 的 `scope: "status"` 读取详细状态。可用 `--data-dir <path>` 或 `STUDYNEXT_DATA_DIR` 指定数据目录。复制数据目录后，注册表中的旧绝对路径会在副本内重新定位，查询不会回到原目录。
 
-MCP 进程对 SQLite 和工作区注册表只读。实时刷新和新下载由同工作区的桌面端执行，可能更新本地缓存或写入下载目录。返回内容包含个人学习数据、笔记及已下载文件的路径，适合交给你信任的 Agent 客户端。响应移除链接中的查询串、片段和凭据，接口只开放学习数据查询、刷新及已知文件下载。现有账号会话由桌面端持有。[架构与工具列表](docs/ARCHITECTURE.md#独立-stdio-mcp-与-cli)
+MCP 进程对 SQLite 和工作区注册表只读。实时刷新、批量下载、全文索引及笔记写入由同工作区的桌面端执行。已下载的 PDF、PPTX、DOCX 和文本文件可离线分页提取；不提供 OCR。全文搜索使用桌面端已建立的索引。
+
+笔记写入默认关闭；在设置中启用「允许本地 Agent 写入笔记」后，Agent 只能创建和修改由 Agent 管理的笔记。用户手动编辑笔记后，Agent 无法再覆盖。返回内容含个人学习数据和已下载文件的路径，请仅连接信任的 Agent 客户端。响应移除链接中的查询串、片段和凭据，账号会话仍由桌面端持有。[架构与工具列表](docs/ARCHITECTURE.md#独立-stdio-mcp-与-cli)
 
 ## 已知限制与透明说明
 

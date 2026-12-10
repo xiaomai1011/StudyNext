@@ -22,6 +22,7 @@ export function getSettings(db: DatabaseSync): AppSettings {
   }
   const autoCheckUpdates = read('autoCheckUpdates')
   const unipusAutoSyncEnabled = read('unipusAutoSyncEnabled')
+  const agentNoteWriteEnabled = read('agentNoteWriteEnabled')
   const rawZoom = read('uiZoom')
   const uiZoom =
     typeof rawZoom === 'number' && Number.isFinite(rawZoom)
@@ -50,6 +51,10 @@ export function getSettings(db: DatabaseSync): AppSettings {
       typeof unipusAutoSyncEnabled === 'boolean'
         ? unipusAutoSyncEnabled
         : DEFAULT_SETTINGS.unipusAutoSyncEnabled,
+    agentNoteWriteEnabled:
+      typeof agentNoteWriteEnabled === 'boolean'
+        ? agentNoteWriteEnabled
+        : DEFAULT_SETTINGS.agentNoteWriteEnabled,
     uiZoom,
     scheduleAdjustments
   }

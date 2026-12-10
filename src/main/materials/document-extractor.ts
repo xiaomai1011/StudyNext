@@ -1,0 +1,312 @@
+import { constants } from 'node:fs'
+import { open } from 'node:fs/promises'
+import { extname } from 'node:path'
+import { crc32, inflateRawSync } from 'node:zlib'
+import { extractText, getDocumentProxy } from 'unpdf'
+
+export type DocumentFormat = 'pdf' | 'pptx' | 'docx' | 'text'
+export interface ExtractedDocumentPage {
+  pageNumber: number
+  text: string
+}
+
+interface DocumentMetadata {
+  format: DocumentFormat
+  pageCount: number
+  fileSize: number
+  fileMtimeMs: number
+}
+
+export type ExtractedDocumentResult =
+  | (DocumentMetadata & { status: 'ok'; pages: ExtractedDocumentPage[]; totalChars: number })
+  | (DocumentMetadata & { status: 'empty_text'; reason: string })
+  | {
+      status: 'unsupported_format' | 'file_too_large' | 'corrupt_file' | 'file_not_found'
+      reason: string
+    }
+
+const MIB = 1024 * 1024
+const PAGE_CHARS = 4000
+const TEXT_EXTENSIONS = new Set(
+  '.txt .md .markdown .csv .json .xml .yaml .yml .py .js .ts .tsx .jsx .java .c .cc .cpp .h .hpp .sql .html .css'.split(
+    ' '
+  )
+)
+
+function formatFor(filename: string): DocumentFormat | null {
+  const ext = extname(filename).toLowerCase()
+  if (ext === '.pdf' || ext === '.docx' || ext === '.pptx') return ext.slice(1) as DocumentFormat
+  return TEXT_EXTENSIONS.has(ext) ? 'text' : null
+}
+
+function check(condition: unknown): asserts condition {
+  if (!condition) throw new Error('Invalid document')
+}
+
+function virtualPages(blocks: Iterable<string>): string[] {
+  const pages: string[] = []
+  let page: string[] = []
+  let chars = 0
+  for (const block of blocks) {
+    if (page.length && chars + block.length + 1 > PAGE_CHARS) {
+      pages.push(page.join('\n'))
+      page = []
+      chars = 0
+    }
+    // A single long line/paragraph remains intact.
+    chars += block.length + Number(page.length > 0)
+    page.push(block)
+  }
+  if (page.length || pages.length === 0) pages.push(page.join('\n'))
+  return pages
+}
+
+function* lines(text: string): Iterable<string> {
+  let start = 0
+  let end = text.indexOf('\n')
+  while (end !== -1) {
+    yield text.slice(start, end)
+    start = end + 1
+    end = text.indexOf('\n', start)
+  }
+  yield text.slice(start)
+}
+
+function readOfficeXml(bytes: Buffer, wanted: (name: string) => boolean): Map<string, string> {
+  const endSignature = 0x06054b50
+  let end = bytes.length - 22
+  const earliest = Math.max(0, end - 0xffff)
+  for (; end >= earliest; end--) {
+    if (
+      bytes.readUInt32LE(end) === endSignature &&
+      end + 22 + bytes.readUInt16LE(end + 20) === bytes.length
+    )
+      break
+  }
+  check(end >= earliest && bytes.readUInt32LE(end + 4) === 0)
+  const count = bytes.readUInt16LE(end + 10)
+  const directorySize = bytes.readUInt32LE(end + 12)
+  const directoryStart = bytes.readUInt32LE(end + 16)
+  check(
+    count <= 500 && bytes.readUInt16LE(end + 8) === count && directoryStart + directorySize === end
+  )
+
+  const result = new Map<string, string>()
+  let offset = directoryStart
+  let total = 0
+  for (let i = 0; i < count; i++) {
+    check(offset + 46 <= end && bytes.readUInt32LE(offset) === 0x02014b50)
+    const flags = bytes.readUInt16LE(offset + 8)
+    const method = bytes.readUInt16LE(offset + 10)
+    const crc = bytes.readUInt32LE(offset + 16)
+    const compressed = bytes.readUInt32LE(offset + 20)
+    const size = bytes.readUInt32LE(offset + 24)
+    const nameLength = bytes.readUInt16LE(offset + 28)
+    const extraLength = bytes.readUInt16LE(offset + 30)
+    const commentLength = bytes.readUInt16LE(offset + 32)
+    const disk = bytes.readUInt16LE(offset + 34)
+    const local = bytes.readUInt32LE(offset + 42)
+    const next = offset + 46 + nameLength + extraLength + commentLength
+    check(next <= end && disk === 0)
+    const nameBytes = bytes.subarray(offset + 46, offset + 46 + nameLength)
+    const name = nameBytes.toString('utf8')
+    offset = next
+    if (!wanted(name)) continue
+    check(!result.has(name) && (flags & 0x2041) === 0 && (method === 0 || method === 8))
+    total += size
+    check(size <= 4 * MIB && total <= 24 * MIB)
+    check(local + 30 <= directoryStart && bytes.readUInt32LE(local) === 0x04034b50)
+    check(bytes.readUInt16LE(local + 6) === flags && bytes.readUInt16LE(local + 8) === method)
+    check(bytes.readUInt16LE(local + 26) === nameLength)
+    if (!(flags & 8)) {
+      check(
+        bytes.readUInt32LE(local + 14) === crc &&
+          bytes.readUInt32LE(local + 18) === compressed &&
+          bytes.readUInt32LE(local + 22) === size
+      )
+    }
+    const start = local + 30 + nameLength + bytes.readUInt16LE(local + 28)
+    check(
+      start + compressed <= directoryStart &&
+        bytes.subarray(local + 30, local + 30 + nameLength).equals(nameBytes)
+    )
+    const data = bytes.subarray(start, start + compressed)
+    const xml = method === 0 ? data : inflateRawSync(data, { maxOutputLength: Math.max(size, 1) })
+    check(xml.length === size && crc32(xml) === crc)
+    result.set(name, decodeText(xml))
+  }
+  check(offset === end)
+  return result
+}
+
+function decodeText(bytes: Buffer): string {
+  const encoding =
+    bytes[0] === 0xff && bytes[1] === 0xfe
+      ? 'utf-16le'
+      : bytes[0] === 0xfe && bytes[1] === 0xff
+        ? 'utf-16be'
+        : 'utf-8'
+  return new TextDecoder(encoding, { fatal: true }).decode(bytes)
+}
+
+const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+
+function decodeXml(text: string): string {
+  return text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);/g, (entity, name: string) => {
+    if (!name.startsWith('#')) return XML_ENTITIES[name] ?? entity
+    const codePoint = name.startsWith('#x')
+      ? Number.parseInt(name.slice(2), 16)
+      : Number(name.slice(1))
+    if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return entity
+    return String.fromCodePoint(codePoint)
+  })
+}
+
+function* paragraphs(xml: string, prefix: 'a' | 'w'): Iterable<string> {
+  // Scan tags once instead of backtracking over unmatched paragraph starts.
+  const tags = /<!--|<\?|<!\[CDATA\[|<(\/?)([aw]):(p|t|tab|br)(?=[\s/>])[^<>]*>/g
+  let paragraph: string[] | undefined
+  let textStart: number | undefined
+  for (let match = tags.exec(xml); match !== null; match = tags.exec(xml)) {
+    const marker = match[0]
+    if (marker === '<!--' || marker === '<?' || marker === '<![CDATA[') {
+      const close = marker === '<!--' ? '-->' : marker === '<?' ? '?>' : ']]>'
+      const end = xml.indexOf(close, tags.lastIndex)
+      check(end !== -1)
+      if (textStart !== undefined) {
+        paragraph?.push(decodeXml(xml.slice(textStart, match.index)))
+        if (marker === '<![CDATA[') paragraph?.push(xml.slice(tags.lastIndex, end))
+        textStart = end + close.length
+      }
+      tags.lastIndex = end + close.length
+      continue
+    }
+    if (match[2] !== prefix) continue
+    const closing = match[1] === '/'
+    const selfClosing = match[0].endsWith('/>')
+    switch (match[3]) {
+      case 'p':
+        if (paragraph) yield paragraph.join('')
+        paragraph = closing || selfClosing ? undefined : []
+        textStart = undefined
+        break
+      case 't':
+        if (closing && textStart !== undefined)
+          paragraph?.push(decodeXml(xml.slice(textStart, match.index)))
+        textStart =
+          !closing && !selfClosing && paragraph ? match.index + match[0].length : undefined
+        break
+      case 'tab':
+      case 'br':
+        if (!closing && prefix === 'w') paragraph?.push(match[3] === 'tab' ? '\t' : '\n')
+    }
+  }
+}
+
+const SLIDE = /^ppt\/slides\/slide(\d+)\.xml$/
+const NOTES = /^ppt\/notesSlides\/notesSlide(\d+)\.xml$/
+
+async function extract(bytes: Buffer, format: DocumentFormat): Promise<string[]> {
+  if (format === 'text') return virtualPages(lines(decodeText(bytes).replace(/\r\n?/g, '\n')))
+  if (format === 'pdf') {
+    check(bytes.subarray(0, 5).equals(Buffer.from('%PDF-')))
+    const pdf = await getDocumentProxy(new Uint8Array(bytes), {
+      stopAtErrors: true,
+      useSystemFonts: false,
+      useWasm: false
+    })
+    try {
+      const { text } = await extractText(pdf, { mergePages: false })
+      return text.map((page) =>
+        page
+          .replace(/[^\S\n]+/g, ' ')
+          .replace(/ *\n */g, '\n')
+          .trim()
+      )
+    } finally {
+      await pdf.loadingTask.destroy()
+    }
+  }
+  if (format === 'docx') {
+    const xml = readOfficeXml(bytes, (name) => name === 'word/document.xml').get(
+      'word/document.xml'
+    )
+    check(xml && /<w:document(?=[\s>])/.test(xml))
+    return virtualPages(paragraphs(xml, 'w'))
+  }
+  const xml = readOfficeXml(bytes, (name) => SLIDE.test(name) || NOTES.test(name))
+  const slides = [...xml.keys()].flatMap((name) => {
+    const slide = SLIDE.exec(name)?.[1]
+    return slide === undefined ? [] : [{ name, slide }]
+  })
+  check(slides.length > 0)
+  return slides
+    .sort((a, b) => Number(a.slide) - Number(b.slide))
+    .map(({ name, slide }) => {
+      const body = xml.get(name)!
+      check(/<p:sld(?=[\s>])/.test(body))
+      const text = [...paragraphs(body, 'a')].join('\n').trim()
+      const notes = [
+        ...paragraphs(xml.get('ppt/notesSlides/notesSlide' + slide + '.xml') ?? '', 'a')
+      ]
+        .join('\n')
+        .trim()
+      return notes ? (text ? text + '\n' : '') + '[讲稿备注]\n' + notes : text
+    })
+}
+
+export async function extractDocumentText(
+  filePath: string,
+  options?: { filenameHint?: string }
+): Promise<ExtractedDocumentResult> {
+  const format =
+    formatFor(options?.filenameHint ?? filePath) ??
+    (options?.filenameHint && !extname(options.filenameHint) ? formatFor(filePath) : null)
+  if (!format) return { status: 'unsupported_format', reason: '不支持该文件类型。' }
+  try {
+    const file = await open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+    let bytes: Buffer
+    let fileSize: number
+    let fileMtimeMs: number
+    try {
+      const stat = await file.stat()
+      if (!stat.isFile()) return { status: 'file_not_found', reason: '未找到本地文件。' }
+      fileSize = stat.size
+      fileMtimeMs = stat.mtimeMs
+      if (fileSize > (format === 'text' ? 10 : 40) * MIB) {
+        return { status: 'file_too_large', reason: '文件超出文本提取大小限制。' }
+      }
+      bytes = Buffer.alloc(fileSize)
+      let position = 0
+      while (position < fileSize) {
+        const { bytesRead } = await file.read(bytes, position, fileSize - position, position)
+        check(bytesRead > 0)
+        position += bytesRead
+      }
+      const after = await file.stat()
+      check(after.size === fileSize && after.mtimeMs === fileMtimeMs)
+    } finally {
+      await file.close()
+    }
+
+    const pages = (await extract(bytes, format)).map((text, index) => ({
+      pageNumber: index + 1,
+      text
+    }))
+    const metadata = { format, pageCount: pages.length, fileSize, fileMtimeMs }
+    if (!pages.some(({ text }) => text.trim())) {
+      return { ...metadata, status: 'empty_text', reason: '文件没有可提取的文本层。' }
+    }
+    return {
+      ...metadata,
+      status: 'ok',
+      pages,
+      totalChars: pages.reduce((total, page) => total + page.text.length, 0)
+    }
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+      return { status: 'file_not_found', reason: '未找到本地文件。' }
+    }
+    return { status: 'corrupt_file', reason: '无法读取文本：文件损坏、不完整或无法访问。' }
+  }
+}

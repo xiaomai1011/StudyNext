@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { DEFAULT_SETTINGS } from '@shared/constants'
 import type {
   AppNotice,
   AppSettings,
@@ -37,11 +38,12 @@ import * as materialsDomain from './domain/materials-downloads'
 import * as notesDomain from './domain/notes-notices-exams'
 import * as homeworkDraftsDomain from './domain/homework-drafts'
 import * as settingsDomain from './domain/settings'
+import * as textDomain from './domain/material-text'
 import * as metaDomain from './domain/meta'
 import * as unipusDomain from './domain/unipus'
 import type { NotificationDeliveryFailure } from './mappers'
 import type { ImportedTaskUpsertResult } from './domain/tasks'
-import type { TransactionRunner } from './domain/common'
+import { hasTable, type TransactionRunner } from './domain/common'
 
 export type { ImportedTaskUpsertResult } from './domain/tasks'
 export type { NotificationDeliveryFailure } from './mappers'
@@ -149,6 +151,30 @@ export class StudyNextStore {
     return materialsDomain.getMaterial(this.db, id)
   }
 
+  getMaterialTextCache(materialId: string) {
+    return textDomain.getMaterialTextCache(this.db, this.readOnly, materialId)
+  }
+
+  getMaterialTextPages(materialId: string, pageStart: number, pageEnd: number) {
+    return textDomain.getMaterialTextPages(this.db, this.readOnly, materialId, pageStart, pageEnd)
+  }
+
+  upsertMaterialTextCache(input: textDomain.MaterialTextCacheInput): void {
+    textDomain.upsertMaterialTextCache(this.db, this.tx, input)
+  }
+
+  deleteMaterialTextCache(materialId: string): void {
+    textDomain.deleteMaterialTextCache(this.db, materialId)
+  }
+
+  listIndexedMaterialIds(): string[] {
+    return textDomain.listIndexedMaterialIds(this.db, this.readOnly)
+  }
+
+  searchMaterialText(options: textDomain.MaterialTextSearch) {
+    return textDomain.searchMaterialText(this.db, this.readOnly, options)
+  }
+
   listStudyNotes(): StudyNote[] {
     return notesDomain.listStudyNotes(this.db, this.readOnly)
   }
@@ -163,6 +189,14 @@ export class StudyNextStore {
 
   updateStudyNote(id: string, input: StudyNoteUpsertInput): StudyNote {
     return notesDomain.updateStudyNote(this.db, id, input)
+  }
+
+  createAgentStudyNote(input: StudyNoteUpsertInput): StudyNote {
+    return notesDomain.createAgentStudyNote(this.db, input)
+  }
+
+  updateAgentStudyNote(id: string, input: notesDomain.StudyNotePatchInput): StudyNote {
+    return notesDomain.updateAgentStudyNote(this.db, id, input)
   }
 
   deleteStudyNote(id: string): void {
@@ -480,6 +514,7 @@ export class StudyNextStore {
   }
 
   getSettings(): AppSettings {
+    if (this.readOnly && !hasTable(this.db, 'settings')) return DEFAULT_SETTINGS
     return settingsDomain.getSettings(this.db)
   }
 

@@ -555,12 +555,12 @@ export default function App(): JSX.Element {
           runCoalescedRefresh()
         })
     }
-    const unsubscribe = api.unipus.onSyncDataUpdated(() => {
-      runCoalescedRefresh()
-    })
+    const unsubscribe = api.unipus.onSyncDataUpdated(runCoalescedRefresh)
+    const unsubscribeNotes = api.notes.onUpdated(runCoalescedRefresh)
     return () => {
       mounted = false
       unsubscribe()
+      unsubscribeNotes()
     }
   }, [api, refreshBootstrapIncremental])
 

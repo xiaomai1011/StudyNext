@@ -1,3 +1,5 @@
+import type { DocumentFormat, ExtractedDocumentResult } from '../materials/document-extractor'
+import type { BatchMaterialDownloadSkippedItem } from '../materials/batch-download'
 import type {
   AppInfo,
   ChaoxingAuthState,
@@ -22,6 +24,7 @@ export interface AgentBridgeHealth {
   workspaceId: string
   workspaceMode: AppInfo['workspace']['mode']
   readOnly: boolean
+  agentNoteWriteEnabled: boolean
   authState: ChaoxingAuthState
   lastSyncAt: string | null
   lastCompleteSyncAt: string | null
@@ -55,6 +58,35 @@ export interface AgentBridgeTaskDetailRequest {
 
 export interface AgentBridgeDownloadRequest {
   waitTimeoutMs?: number | undefined
+}
+
+export interface AgentBridgeBatchDownloadRequest extends AgentBridgeDownloadRequest {
+  courseId?: string | undefined
+  folderPath?: string | undefined
+  includeSubfolders?: boolean | undefined
+  materialIds?: string[] | undefined
+  extensions?: string[] | undefined
+  limit?: number | undefined
+}
+
+export interface AgentBridgeBatchDownloadResult {
+  ok: boolean
+  alreadyLocal: AgentBridgeDownloadResult[]
+  completed: AgentBridgeDownloadResult[]
+  inProgress: AgentBridgeDownloadResult[]
+  failed: { materialId: string; name: string; error: string }[]
+  skipped: BatchMaterialDownloadSkippedItem[]
+}
+
+export interface AgentBridgeExtractResult {
+  status: ExtractedDocumentResult['status']
+  materialId: string
+  format: DocumentFormat | null
+  pageCount: number
+  totalChars: number
+  cached: boolean
+  extractedAt: string | null
+  reason?: string
 }
 
 export interface AgentBridgeSyncResult extends Pick<

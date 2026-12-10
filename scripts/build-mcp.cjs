@@ -6,6 +6,8 @@ const root = resolve(__dirname, '..')
 build({
   root,
   configFile: false,
+  // The standalone build always uses unpdf’s embedded PDF.js, not external pdfjs-dist assets.
+  define: { 'import.meta.resolve': 'undefined' },
   resolve: { alias: { '@shared': resolve(root, 'src/shared') } },
   build: {
     ssr: resolve(root, 'src/mcp/index.ts'),
@@ -15,7 +17,7 @@ build({
     minify: false,
     rollupOptions: {
       external: [/^node:/],
-      output: { format: 'cjs', entryFileNames: 'studynext-mcp.cjs', inlineDynamicImports: true }
+      output: { format: 'cjs', entryFileNames: 'studynext-mcp.cjs', codeSplitting: false }
     }
   },
   ssr: { noExternal: true }

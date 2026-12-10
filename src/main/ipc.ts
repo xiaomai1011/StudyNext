@@ -334,6 +334,8 @@ function toSettingsPatch(parsed: z.infer<typeof settingsPatchSchema>): Partial<A
   if (parsed.autoRefreshMinutes !== undefined) patch.autoRefreshMinutes = parsed.autoRefreshMinutes
   if (parsed.unipusAutoSyncEnabled !== undefined)
     patch.unipusAutoSyncEnabled = parsed.unipusAutoSyncEnabled
+  if (parsed.agentNoteWriteEnabled !== undefined)
+    patch.agentNoteWriteEnabled = parsed.agentNoteWriteEnabled
   if (parsed.uiZoom !== undefined) patch.uiZoom = Math.round(parsed.uiZoom * 100) / 100
   if (parsed.scheduleAdjustments !== undefined) {
     patch.scheduleAdjustments = parsed.scheduleAdjustments.map((item) => ({

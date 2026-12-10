@@ -51,7 +51,7 @@ npm run clean:tmp
 - 提醒：`scheduler`、`notification-retry`、`stale-delivery-retry`、`headless-reminders`、`system-reminder`。
 - 存储与工作区：`storage`、`storage-migration-v05`、`workspaces`、`user-data`。`score-overviews-store` 和 `homework-prompt-summary` 覆盖迁移、只读历史库及不完整刷新保留缓存。
 - 本机 Agent Bridge。`agent-bridge` 使用回环 HTTP 验证鉴权、生命周期、请求限制、U校园同步、成绩缓存、作业详情不触发计时、凭据脱敏和下载事件。`legacy-readonly.spec.ts` 验证真实 Electron 主进程的只读工作区健康查询。
-- 独立 MCP / CLI。`mcp-workspace-reader` 覆盖工作区选择、旧库缺表缺列、WAL 更新、双平台会话状态和读取前后文件一致性。`mcp-tools` 覆盖 12 个工具，使用真实 SQLite 和基于模拟平台服务的回环 Bridge 验证跨平台查询、来源筛选、同步、下载及离线降级。`mcp-stdio` 覆盖 JSON-RPC 握手、通知与取消、工具列表、调用和错误分帧。
+- 独立 MCP / CLI。`mcp-workspace-reader` 覆盖工作区选择、旧库缺表缺列、WAL 更新、双平台会话状态和读取前后文件一致性。`mcp-tools` 使用真实 SQLite 和基于模拟平台服务的回环 Bridge 验证跨平台查询、来源筛选、同步、下载、文本索引、Agent 笔记权限及离线降级。`mcp-stdio` 覆盖 JSON-RPC 握手、通知与取消、工具列表、调用和错误分帧。
 - UI/其他：`settings-scroll-spy`、`command-search`、`modal-focus`（如存在对应单测）、`release-integrity`、`icon-assets`、`upload-events`、`ipc-sync-run`、`ipc-web-login`。
 
 新增领域函数必须配单测；修复提醒/导入/安全/快照/同步逻辑必须加回归测试；新增 IPC 必须覆盖输入校验。
@@ -79,6 +79,12 @@ npm run clean:tmp
 E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-teardown.ts` 自动清理 `.tmp-*`；涉及真实学习通账号的流程必须手动执行并记录在 [STATUS.md](STATUS.md)。
 
 ## 5. 带日期的基线
+
+### 2026-12-10（本地 Agent 资料文本与笔记）
+
+- 格式、ESLint、类型检查、单测 1,390 项（101 个文件）、Electron 端到端 134 项、Electron 与独立 MCP 构建通过。
+- 独立 MCP CLI 列出 16 个工具（退出码 0）；在无 `node_modules` 的临时目录验证 PDF 文本提取。
+- 覆盖文档大小与 ZIP 解压限制、材料索引事务与级联清理、旧库只读降级，以及 Bridge 笔记写入授权与手动编辑保护。
 
 ### 2026-12-10（审计加固）
 

@@ -21,6 +21,88 @@ import { studyNoteExportSchema, studyNoteUpsertSchema } from '../../src/shared/v
 import type { AppNotice, Exam, StudyNote } from '../../src/shared/types'
 
 describe('课程学习笔记存储、校验与领域模板', () => {
+  it('allows partial Agent updates until a regular edit claims the note', () => {
+    const store = new StudyNextStore(':memory:')
+    try {
+      const fields = {
+        courseId: null,
+        title: 'Agent note',
+        content: 'original',
+        kind: 'review' as const,
+        tags: ['keep']
+      }
+      expect(store.getSettings().agentNoteWriteEnabled).toBe(false)
+      store.updateSettings({ agentNoteWriteEnabled: true })
+      expect(store.getSettings().agentNoteWriteEnabled).toBe(true)
+      const note = store.createAgentStudyNote(fields)
+      expect(note).toMatchObject({ agentManaged: true, source: 'manual' })
+      expect(store.updateAgentStudyNote(note.id, { pinned: true, content: '' })).toMatchObject({
+        agentManaged: true,
+        title: 'Agent note',
+        pinned: true,
+        content: '',
+        tags: ['keep']
+      })
+      expect(
+        store.updateStudyNote(note.id, { ...fields, title: 'Manual revision' }).agentManaged
+      ).toBe(false)
+      expect(() => store.updateAgentStudyNote(note.id, { title: 'blocked' })).toThrow(
+        expect.objectContaining({
+          code: 'AGENT_NOTE_MANUAL_PROTECTED'
+        })
+      )
+      expect(store.getStudyNote(note.id)?.title).toBe('Manual revision')
+      expect(() => store.updateAgentStudyNote('missing', { title: 'missing' })).toThrow(
+        expect.objectContaining({
+          code: 'NOTE_NOT_FOUND'
+        })
+      )
+    } finally {
+      store.close()
+    }
+  })
+
+  it('adds agent_managed idempotently without losing older notes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studynext-legacy-note-owner-'))
+    const file = join(dir, 'legacy.sqlite')
+    try {
+      const initial = new StudyNextStore(file)
+      const note = initial.createStudyNote({
+        courseId: null,
+        title: 'Old note',
+        content: '',
+        tags: [],
+        kind: 'review'
+      })
+      initial.db.exec('ALTER TABLE study_notes DROP COLUMN agent_managed')
+      initial.close()
+      const ro = new StudyNextStore(file, { readOnly: true })
+      try {
+        expect(ro.getStudyNote(note.id)?.agentManaged).toBe(false)
+      } finally {
+        ro.close()
+      }
+      for (let i = 0; i < 2; i++) {
+        const migrated = new StudyNextStore(file)
+        try {
+          expect(migrated.getStudyNote(note.id)).toMatchObject({
+            title: 'Old note',
+            agentManaged: false
+          })
+          expect(
+            migrated.db
+              .prepare('PRAGMA table_info(study_notes)')
+              .all()
+              .filter(({ name }) => name === 'agent_managed')
+          ).toHaveLength(1)
+        } finally {
+          migrated.close()
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
   it('SQLite 支持笔记增删改查、重启持久化与外键删除保护', () => {
     const dir = mkdtempSync(join(tmpdir(), 'studynext-notes-'))
     const dbFile = join(dir, 'workspace.db')

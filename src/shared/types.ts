@@ -499,6 +499,7 @@ export interface AppSettings {
   /** 自动刷新间隔（分钟）；0 表示关闭。 */
   autoRefreshMinutes: number
   unipusAutoSyncEnabled: boolean
+  agentNoteWriteEnabled: boolean
   /** 界面缩放比例（0.75–1.35，默认 1）。 */
   uiZoom: number
   /** 节假日停课或调休补课规则。 */
@@ -751,6 +752,7 @@ export interface StudyNote {
   pinned: boolean
   reviewState: StudyNoteReviewState
   source: 'demo' | 'manual'
+  agentManaged: boolean
   createdAt: string
   updatedAt: string
 }
@@ -1083,6 +1085,7 @@ export interface StudyNextApi {
     setPointCompleted: (id: string, completed: boolean) => Promise<ToggleStudyPointResult>
   }
   notes: {
+    onUpdated: (callback: () => void) => () => void
     list: () => Promise<StudyNote[]>
     create: (input: StudyNoteUpsertInput) => Promise<StudyNote>
     update: (id: string, input: StudyNoteUpsertInput) => Promise<StudyNote>

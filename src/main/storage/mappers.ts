@@ -488,6 +488,7 @@ export function mapStudyNoteRow(row: StudyNoteRow): StudyNote {
     pinned: row.pinned === 1,
     reviewState,
     source: row.source === 'demo' ? 'demo' : 'manual',
+    agentManaged: row.agent_managed === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }

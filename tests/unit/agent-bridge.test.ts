@@ -206,6 +206,7 @@ function makeFixture(directory: string) {
     })
   }
   const scheduler = { refresh: vi.fn() }
+  const onStudyNotesChanged = vi.fn()
   const requireVerifiedActiveAccount = vi.fn(async () => undefined)
   const persistAuthenticatedSessionCookies = vi.fn(async () => undefined)
   const isSwitchingAccount = vi.fn(() => false)
@@ -221,6 +222,7 @@ function makeFixture(directory: string) {
     unipus,
     activities,
     scheduler,
+    onStudyNotesChanged,
     requireVerifiedActiveAccount,
     persistAuthenticatedSessionCookies,
     isSwitchingAccount,
@@ -445,6 +447,7 @@ describe('local read-only agent bridge', () => {
       workspaceId: 'account-fixture',
       workspaceMode: 'account',
       readOnly: false,
+      agentNoteWriteEnabled: false,
       authState: 'authenticated',
       lastSyncAt: checkedAt,
       lastCompleteSyncAt: checkedAt,
@@ -564,6 +567,8 @@ describe('local read-only agent bridge', () => {
 
   it('rejects local writes in a read-only workspace', async () => {
     Object.defineProperty(fixture.options.store, 'readOnly', { value: true })
+    await expectError(await post('/v1/notes', { title: 'Read-only' }), 409, 'WORKSPACE_READ_ONLY')
+    await expectError(await post('/v1/materials/download-batch'), 409, 'WORKSPACE_READ_ONLY')
     await expectError(await post('/v1/refresh/sync'), 409, 'WORKSPACE_READ_ONLY')
     await expectError(await post('/v1/refresh/activities'), 409, 'WORKSPACE_READ_ONLY')
     await expectError(await post('/v1/unipus/sync'), 409, 'WORKSPACE_READ_ONLY')
@@ -979,6 +984,135 @@ describe('local read-only agent bridge', () => {
       downloadId: item.id,
       error: '网络异常 https://mooc1.chaoxing.com/example'
     })
+  })
+
+  it('enforces note opt-in, payload bounds, partial patching, and ownership', async () => {
+    const title = 'Agent 笔记'
+    await expectError(await post('/v1/notes', { title }), 403, 'AGENT_NOTE_WRITE_DISABLED')
+    fixture.options.store.updateSettings({ agentNoteWriteEnabled: true })
+    expect(await (await request('/v1/health')).json()).toMatchObject({
+      agentNoteWriteEnabled: true
+    })
+    await expectError(await post('/v1/notes', { title, source: 'demo' }), 400, 'INVALID_REQUEST')
+    const content = '中'.repeat(99_000) + '\nAuthorization: Bearer fixture-private'
+    const response = await post('/v1/notes', {
+      title,
+      content,
+      tags: ['算法'],
+      taskId: fixture.task.id
+    })
+    expect(response.status).toBe(200)
+    const note = await response.json()
+    expect(note).toMatchObject({ title, agentManaged: true, source: 'manual' })
+    expect(note.content).not.toContain('fixture-private')
+    expect(fixture.options.store.getStudyNote(note.id)?.content).toBe(content)
+    expect(fixture.options.onStudyNotesChanged).toHaveBeenCalledTimes(1)
+    const patch = (id: string, body: object) =>
+      request('/v1/notes/' + id, { method: 'PATCH', body: JSON.stringify(body) })
+    await expectError(await patch(note.id, {}), 400, 'INVALID_REQUEST')
+    await expectError(
+      await patch(note.id, { content: 'x'.repeat(100_001) }),
+      400,
+      'INVALID_REQUEST'
+    )
+    await expectError(
+      await patch(note.id, { content: '中'.repeat(132_000) }),
+      413,
+      'BODY_TOO_LARGE'
+    )
+    await expectError(await post('/v1/refresh/sync', { content }), 413, 'BODY_TOO_LARGE')
+    const updated = await patch(note.id, { pinned: true, taskId: null })
+    expect(await updated.json()).toMatchObject({
+      title,
+      pinned: true,
+      taskId: null,
+      tags: ['算法'],
+      agentManaged: true
+    })
+    const manual = fixture.options.store.createStudyNote({
+      courseId: null,
+      title,
+      content: '',
+      kind: 'lecture',
+      tags: []
+    })
+    await expectError(await patch(manual.id, { title: 'no' }), 403, 'AGENT_NOTE_MANUAL_PROTECTED')
+    await expectError(await patch('missing', { title: 'no' }), 404, 'NOTE_NOT_FOUND')
+    expect(fixture.options.onStudyNotesChanged).toHaveBeenCalledTimes(2)
+  })
+
+  it('verifies local files, refreshes changed extraction caches, and preserves read-only cache state', async () => {
+    const {
+      material,
+      options: { store }
+    } = fixture
+    const route = '/v1/materials/' + material.id + '/extract'
+    await expectError(await post(route), 404, 'MATERIAL_NOT_LOCAL')
+    store.db.prepare('UPDATE materials SET name = ? WHERE id = ?').run('讲义.txt', material.id)
+    const savePath = join(directory, 'renamed-download')
+    writeFileSync(savePath, '图论算法')
+    fixture.publish(downloadRecord({ state: 'completed', savePath, materialId: material.id }))
+    expect(await (await post(route)).json()).toMatchObject({
+      status: 'ok',
+      format: 'text',
+      pageCount: 1,
+      cached: false
+    })
+    expect(store.getMaterialTextPages(material.id, 1, 1)).toEqual([
+      { pageNumber: 1, text: '图论算法' }
+    ])
+    expect(await (await post(route)).json()).toMatchObject({ status: 'ok', cached: true })
+    writeFileSync(savePath, '新版遍历算法')
+    expect(await (await post(route)).json()).toMatchObject({ status: 'ok', cached: false })
+    expect(store.searchMaterialText({ query: '图论算法', limit: 5 })).toEqual([])
+    Object.defineProperty(store, 'readOnly', { value: true })
+    writeFileSync(savePath, '临时测试')
+    expect(await (await post(route, { force: true })).json()).toMatchObject({
+      status: 'ok',
+      cached: false,
+      totalChars: 4
+    })
+    expect(store.getMaterialTextPages(material.id, 1, 1)[0]?.text).toBe('新版遍历算法')
+  })
+
+  it('filters, validates auth, and waits for a verified batch completion', async () => {
+    const { material, course, options } = fixture
+    const route = '/v1/materials/download-batch'
+    await expectError(await post(route, { waitTimeoutMs: 60_001 }), 400, 'INVALID_REQUEST')
+    options.requireVerifiedActiveAccount.mockRejectedValueOnce(
+      new UserFacingError('CHAOXING_NOT_AUTHENTICATED', 'fixture')
+    )
+    await expectError(await post(route, { courseId: course.id }), 403, 'CHAOXING_NOT_AUTHENTICATED')
+    expect(
+      await (await post(route, { courseId: course.id, extensions: ['txt'] })).json()
+    ).toMatchObject({ ok: true, completed: [] })
+    expect(fixture.downloadFile).not.toHaveBeenCalled()
+    const started = downloadRecord({ materialId: material.id })
+    fixture.downloadFile.mockImplementationOnce(async () => {
+      fixture.publish(started)
+      setTimeout(() => {
+        writeFileSync(started.savePath!, 'local file')
+        fixture.publish({ ...started, state: 'completed', receivedBytes: 10 })
+      }, 20)
+      return started
+    })
+    const response = await post(route, {
+      materialIds: [material.id],
+      extensions: ['.PDF'],
+      waitTimeoutMs: 500
+    })
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      completed: [{ materialId: material.id, savePath: started.savePath, fileSize: 10 }],
+      failed: []
+    })
+    expect(
+      await (await post(route, { courseId: course.id, waitTimeoutMs: 0 })).json()
+    ).toMatchObject({
+      alreadyLocal: [{ materialId: material.id, savePath: started.savePath }],
+      completed: []
+    })
+    expect(options.portal['downloadListeners'].size).toBe(0)
   })
 
   it('offers only the specified routes and validates attachment indices', async () => {

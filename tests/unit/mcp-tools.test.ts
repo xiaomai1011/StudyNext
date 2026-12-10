@@ -566,7 +566,89 @@ async function run(tool: string, args: object = {}): Promise<unknown> {
   return response.result
 }
 
+function addTextMaterial(content: string) {
+  store.replaceProviderMaterials(fixture.course.id, [
+    {
+      externalId: 'text-material',
+      name: '笔记资料.txt',
+      kind: 'file',
+      folderPath: '课件 / 第 1 章'
+    }
+  ])
+  const material = store.listMaterials().find((item) => item.externalId === 'text-material')!
+  const savePath = join(directory, material.name)
+  writeFileSync(savePath, content)
+  store.upsertMaterialLocalFile({
+    materialId: material.id,
+    courseId: material.courseId,
+    filename: material.name,
+    savePath,
+    fileSize: Buffer.byteLength(content),
+    downloadId: null,
+    downloadedAt: moment(0)
+  })
+  return { material, savePath }
+}
+
 describe('StudyNext cache queries', () => {
+  it('exposes sixteen tools, reads local text offline without writing SQLite, and bounds pagination', async () => {
+    expect(registry.definitions).toHaveLength(16)
+    const lines = Array.from({ length: 23 }, (_, index) => '第' + index + '页' + '课'.repeat(2100))
+    const { material, savePath } = addTextMaterial(
+      'Cookie: SID=offline-private\n' + lines.join('\n')
+    )
+    const result = await run('read_material_content', {
+      materialId: material.id,
+      pageEnd: 30,
+      maxChars: 1000
+    })
+    expect(result).toMatchObject({
+      status: 'ok',
+      cached: false,
+      truncated: true,
+      hasMore: true,
+      nextPageStart: 2,
+      pages: [{ pageNumber: 1, text: expect.stringMatching(/^第0页/) }]
+    })
+    expect(JSON.stringify(result)).not.toContain('offline-private')
+    expect(store.getMaterialTextCache(material.id)).toBeNull()
+    expect(
+      await run('download_course_materials', {
+        courseQuery: '算法',
+        folderPath: '课件',
+        extensions: ['TXT']
+      })
+    ).toMatchObject({
+      status: 'bridge_offline',
+      alreadyLocal: [{ materialId: material.id, savePath }]
+    })
+    expect(
+      await run('download_course_materials', {
+        courseQuery: '算法',
+        folderPath: '课件',
+        includeSubfolders: false
+      })
+    ).toMatchObject({
+      alreadyLocal: []
+    })
+    expect(
+      await run('search_material_text', {
+        materialId: material.id,
+        query: '第0页',
+        indexMissing: true
+      })
+    ).toMatchObject({
+      indexedMaterialsCount: 0,
+      unindexedLocalMaterialsCount: 1,
+      hits: []
+    })
+    expect(
+      await registry.call('studynext_upsert_study_note', { title: 'offline', content: '' })
+    ).toMatchObject({
+      isError: true,
+      result: { error: { code: 'BRIDGE_OFFLINE' } }
+    })
+  })
   it('builds the briefing with holiday suppression, next makeup class, and actionable items', async () => {
     expect(await run('get_briefing', { refresh: true })).toMatchObject({
       date: '2026-12-07',
@@ -1233,6 +1315,109 @@ async function startBridge(id = workspaceId, initialUnipus?: UnipusSessionStatus
 }
 
 describe('StudyNext tools against AgentBridgeService', () => {
+  it('builds and searches a durable text index only through the bridge, including invalidation', async () => {
+    await startBridge()
+    const { material, savePath } = addTextMaterial(
+      '快速排序\n\nAuthorization: Bearer fixture-private\n掌握快速排序。'
+    )
+    const materialId = material.id
+    expect(
+      await run('search_material_text', { materialId, query: '快速排序', indexMissing: true })
+    ).toMatchObject({
+      indexedMaterialsCount: 1,
+      unindexedLocalMaterialsCount: 0,
+      hits: [{ materialId, pageNumber: 1 }]
+    })
+    const read = await run('read_material_content', { query: material.name, courseQuery: '算法' })
+    expect(read).toMatchObject({ status: 'ok', cached: true, hasMore: false, nextPageStart: null })
+    expect(JSON.stringify(read)).not.toContain('fixture-private')
+    writeFileSync(savePath, '堆排序')
+    expect(await run('search_material_text', { materialId, query: '排序' })).toMatchObject({
+      indexedMaterialsCount: 0,
+      unindexedLocalMaterialsCount: 1,
+      hits: []
+    })
+    expect(await run('read_material_content', { materialId })).toMatchObject({
+      status: 'ok',
+      cached: true,
+      pages: [{ pageNumber: 1, text: '堆排序' }]
+    })
+    await bridge?.stop()
+    expect(await run('search_material_text', { materialId, query: '排序' })).toMatchObject({
+      indexedMaterialsCount: 1,
+      hits: [{ materialId, snippet: '堆排序' }]
+    })
+  })
+
+  it('starts scoped batch downloads and reports unmatched or ambiguous courses', async () => {
+    const { portal } = await startBridge()
+    const courseId = fixture.course.id
+    expect(
+      await run('download_course_materials', {
+        courseId,
+        materialIds: [fixture.liveMaterial.id],
+        waitTimeoutMs: 500
+      })
+    ).toMatchObject({
+      status: 'ok',
+      completed: [
+        {
+          materialId: fixture.liveMaterial.id,
+          savePath: join(directory, fixture.liveMaterial.name)
+        }
+      ]
+    })
+    expect(portal.downloadFile).toHaveBeenCalledTimes(1)
+    expect(
+      await run('download_course_materials', { courseQuery: 'not in workspace' })
+    ).toMatchObject({ status: 'not_found' })
+    store.createImportedCourse('算法补充课')
+    expect(await run('download_course_materials', { courseQuery: '算法' })).toMatchObject({
+      status: 'ambiguous'
+    })
+    expect(portal.downloadFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('creates and patches Agent notes, but reports disabled and manual ownership errors', async () => {
+    await startBridge()
+    const fields = { title: '独立 Agent 笔记', content: '复习', courseQuery: '算法' }
+    expect(await registry.call('studynext_upsert_study_note', fields)).toMatchObject({
+      isError: true,
+      result: { error: { code: 'AGENT_NOTE_WRITE_DISABLED' } }
+    })
+    store.updateSettings({ agentNoteWriteEnabled: true })
+    expect(await run('upsert_study_note', fields)).toMatchObject({
+      status: 'created',
+      note: {
+        courseId: fixture.course.id,
+        agentManaged: true,
+        kind: 'review',
+        reviewState: 'to_review'
+      }
+    })
+    const note = store.listStudyNotes().find((item) => item.title === fields.title)!
+    expect(
+      await run('upsert_study_note', { noteId: note.id, title: '改标题', content: '新内容' })
+    ).toMatchObject({
+      status: 'updated',
+      note: { id: note.id, courseId: fixture.course.id, content: '新内容', agentManaged: true }
+    })
+    expect(await run('list_notes', { query: '改标题' })).toMatchObject({
+      notes: [{ id: note.id, agentManaged: true }]
+    })
+    store.updateStudyNote(note.id, { ...note, title: '用户修改' })
+    expect(
+      await registry.call('studynext_upsert_study_note', { ...fields, noteId: note.id })
+    ).toMatchObject({
+      isError: true,
+      result: { error: { code: 'AGENT_NOTE_MANUAL_PROTECTED' } }
+    })
+    Object.defineProperty(store, 'readOnly', { value: true })
+    expect(await registry.call('studynext_upsert_study_note', fields)).toMatchObject({
+      isError: true,
+      result: { error: { code: 'WORKSPACE_READ_ONLY' } }
+    })
+  })
   it('refreshes the briefing and sync data and uses the new database contents and freshness', async () => {
     const { chaoxing } = await startBridge()
     expect(await run('get_briefing', { refresh: true })).toMatchObject({

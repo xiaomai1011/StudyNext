@@ -1286,6 +1286,29 @@ export function Settings({
                 </div>
               </div>
 
+              <div className="setting-row">
+                <div className="setting-copy">
+                  <div className="setting-label" id="agent-note-write-label">
+                    允许本地 Agent 写入笔记
+                  </div>
+                  <div className="setting-desc">
+                    默认关闭。开启后，连接此工作区的 Agent 可创建和修改由 Agent 管理的笔记；
+                    手动编辑过的笔记不允许 Agent 覆盖。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-labelledby="agent-note-write-label"
+                  aria-checked={settings.agentNoteWriteEnabled}
+                  className={settings.agentNoteWriteEnabled ? 'switch on' : 'switch'}
+                  disabled={appInfo.workspace.mode === 'readonly'}
+                  onClick={() =>
+                    void update({ agentNoteWriteEnabled: !settings.agentNoteWriteEnabled })
+                  }
+                />
+              </div>
+
               <ThirdPartyConnectorsSection
                 settings={settings}
                 unipus={unipus}

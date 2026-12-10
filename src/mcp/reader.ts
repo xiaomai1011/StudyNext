@@ -43,6 +43,15 @@ import { mapTaskChangeRow, mapTaskRow } from '../main/storage/mappers'
 import type { TaskChangeRow, TaskRow } from '../main/storage/rows'
 import type { ResolvedWorkspace } from './workspace'
 
+import {
+  getMaterialTextCache,
+  getMaterialTextPages,
+  listMaterialTextCaches,
+  searchMaterialText,
+  type MaterialTextSearch
+} from '../main/storage/domain/material-text'
+import { sanitizeTextForAgent } from './sanitize'
+
 export class WorkspaceReadError extends Error {}
 
 export interface DraftSummary {
@@ -316,6 +325,32 @@ function readDatabase<T>(workspace: ResolvedWorkspace, read: (db: DatabaseSync) 
   } finally {
     db.close()
   }
+}
+
+export function readMaterialText(
+  workspace: ResolvedWorkspace,
+  materialId: string,
+  pageStart: number,
+  pageEnd: number
+) {
+  return workspace.exists
+    ? readDatabase(workspace, (db) => {
+        const cache = getMaterialTextCache(db, true, materialId)
+        return cache
+          ? { cache, pages: getMaterialTextPages(db, true, materialId, pageStart, pageEnd) }
+          : null
+      })
+    : null
+}
+
+export function readMaterialTextCaches(workspace: ResolvedWorkspace) {
+  return workspace.exists ? readDatabase(workspace, (db) => listMaterialTextCaches(db, true)) : []
+}
+
+export function readMaterialTextSearch(workspace: ResolvedWorkspace, options: MaterialTextSearch) {
+  return workspace.exists
+    ? readDatabase(workspace, (db) => searchMaterialText(db, true, options, sanitizeTextForAgent))
+    : []
 }
 
 export function readWorkspaceSessions(workspace: ResolvedWorkspace) {

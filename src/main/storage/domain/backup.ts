@@ -96,6 +96,7 @@ export function buildPersonalBackup(
       autoCheckUpdates: settings.autoCheckUpdates,
       autoRefreshMinutes: settings.autoRefreshMinutes,
       unipusAutoSyncEnabled: settings.unipusAutoSyncEnabled,
+      agentNoteWriteEnabled: settings.agentNoteWriteEnabled,
       uiZoom: settings.uiZoom,
       scheduleAdjustments: [...(settings.scheduleAdjustments ?? [])]
     }
@@ -281,6 +282,9 @@ export function importPersonalBackup(
       autoRefreshMinutes: payload.settings.autoRefreshMinutes,
       ...(payload.settings.unipusAutoSyncEnabled !== undefined
         ? { unipusAutoSyncEnabled: payload.settings.unipusAutoSyncEnabled }
+        : {}),
+      ...(payload.settings.agentNoteWriteEnabled !== undefined
+        ? { agentNoteWriteEnabled: payload.settings.agentNoteWriteEnabled }
         : {}),
       uiZoom: payload.settings.uiZoom,
       scheduleAdjustments: merged.next

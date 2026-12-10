@@ -76,6 +76,18 @@ export function getStudyNote(db: DatabaseSync, readOnly: boolean, id: string): S
 }
 
 export function createStudyNote(db: DatabaseSync, input: StudyNoteUpsertInput): StudyNote {
+  return insertNote(db, input, false)
+}
+
+export function createAgentStudyNote(db: DatabaseSync, input: StudyNoteUpsertInput): StudyNote {
+  return insertNote(db, input, true)
+}
+
+function insertNote(
+  db: DatabaseSync,
+  input: StudyNoteUpsertInput,
+  agentManaged: boolean
+): StudyNote {
   const now = new Date().toISOString()
   const id = randomUUID()
   const courseId = resolveExistingForeignId(db, 'courses', input.courseId)
@@ -90,8 +102,8 @@ export function createStudyNote(db: DatabaseSync, input: StudyNoteUpsertInput): 
   db.prepare(
     `INSERT INTO study_notes
           (id, course_id, chapter_id, task_id, exam_id, material_id, title, content, kind,
-           tags_json, pinned, review_state, source, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`
+           tags_json, pinned, review_state, agent_managed, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`
   ).run(
     id,
     courseId,
@@ -105,6 +117,7 @@ export function createStudyNote(db: DatabaseSync, input: StudyNoteUpsertInput): 
     JSON.stringify(tags),
     pinned,
     reviewState,
+    Number(agentManaged),
     now,
     now
   )
@@ -116,12 +129,42 @@ export function updateStudyNote(
   id: string,
   input: StudyNoteUpsertInput
 ): StudyNote {
+  return updateNote(db, id, input, false)
+}
+
+export type StudyNotePatchInput = {
+  [K in keyof StudyNoteUpsertInput]?: StudyNoteUpsertInput[K] | undefined
+}
+
+export function updateAgentStudyNote(
+  db: DatabaseSync,
+  id: string,
+  input: StudyNotePatchInput
+): StudyNote {
+  return updateNote(db, id, input, true)
+}
+
+function updateNote(
+  db: DatabaseSync,
+  id: string,
+  input: StudyNotePatchInput,
+  agentManaged: boolean
+): StudyNote {
   const existing = getStudyNote(db, false, id)
   if (!existing) {
     throw new UserFacingError('NOTE_NOT_FOUND', '笔记不存在或已被删除')
   }
+  if (agentManaged && !existing.agentManaged) {
+    throw new UserFacingError(
+      'AGENT_NOTE_MANUAL_PROTECTED',
+      '该笔记由用户手动创建或已手动编辑，禁止外部 Agent 覆盖。'
+    )
+  }
   const now = new Date().toISOString()
-  const courseId = resolveExistingForeignId(db, 'courses', input.courseId)
+  const courseId =
+    input.courseId === undefined
+      ? existing.courseId
+      : resolveExistingForeignId(db, 'courses', input.courseId)
   const chapterId =
     input.chapterId !== undefined
       ? resolveExistingForeignId(db, 'course_chapters', input.chapterId)
@@ -132,7 +175,7 @@ export function updateStudyNote(
       : existing.taskId
   const examId = input.examId !== undefined ? input.examId : existing.examId
   const materialId = input.materialId !== undefined ? input.materialId : existing.materialId
-  const tags = normalizeStudyNoteTags(input.tags)
+  const tags = input.tags === undefined ? existing.tags : normalizeStudyNoteTags(input.tags)
   const pinned = input.pinned !== undefined ? (input.pinned ? 1 : 0) : existing.pinned ? 1 : 0
   const reviewState: StudyNoteReviewState = input.reviewState ?? existing.reviewState
 
@@ -140,7 +183,7 @@ export function updateStudyNote(
     `UPDATE study_notes
          SET course_id = ?, chapter_id = ?, task_id = ?, exam_id = ?, material_id = ?,
              title = ?, content = ?, kind = ?, tags_json = ?, pinned = ?, review_state = ?,
-             source = 'manual', updated_at = ?
+             source = 'manual', agent_managed = ?, updated_at = ?
          WHERE id = ?`
   ).run(
     courseId,
@@ -148,12 +191,13 @@ export function updateStudyNote(
     taskId,
     examId,
     materialId,
-    input.title.trim(),
-    input.content,
-    input.kind,
+    input.title?.trim() ?? existing.title,
+    input.content ?? existing.content,
+    input.kind ?? existing.kind,
     JSON.stringify(tags),
     pinned,
     reviewState,
+    Number(agentManaged),
     now,
     id
   )

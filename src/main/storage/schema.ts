@@ -15,6 +15,31 @@ CREATE TABLE IF NOT EXISTS course_score_overviews (
 );
 `
 
+export const MATERIAL_TEXT_SCHEMA = `
+CREATE TABLE IF NOT EXISTS material_text_cache (
+  material_id TEXT PRIMARY KEY REFERENCES materials(id) ON DELETE CASCADE,
+  file_path TEXT NOT NULL,
+  file_size INTEGER NOT NULL,
+  file_mtime_ms INTEGER NOT NULL,
+  format TEXT NOT NULL,
+  page_count INTEGER NOT NULL,
+  total_chars INTEGER NOT NULL,
+  extracted_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS material_text_pages (
+  material_id TEXT NOT NULL REFERENCES material_text_cache(material_id) ON DELETE CASCADE,
+  page_number INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY (material_id, page_number)
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS material_text_fts
+  USING fts5(material_id UNINDEXED, page_number UNINDEXED, text, tokenize='trigram');
+CREATE TRIGGER IF NOT EXISTS delete_material_text_fts
+  AFTER DELETE ON material_text_cache BEGIN
+    DELETE FROM material_text_fts WHERE material_id = OLD.material_id;
+  END;
+`
+
 /**
  * Base schema for a fresh StudyNext workspace. Legacy columns that are added
  * later by `migrations.ts` are also declared here so new databases are created
@@ -272,6 +297,8 @@ CREATE TABLE IF NOT EXISTS app_meta (
   value TEXT NOT NULL
 );
 
+${MATERIAL_TEXT_SCHEMA}
+
 CREATE TABLE IF NOT EXISTS study_notes (
   id TEXT PRIMARY KEY,
   course_id TEXT REFERENCES courses(id) ON DELETE SET NULL,
@@ -287,6 +314,7 @@ CREATE TABLE IF NOT EXISTS study_notes (
   pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
   review_state TEXT NOT NULL DEFAULT 'none'
     CHECK (review_state IN ('none', 'to_review', 'mastered')),
+  agent_managed INTEGER NOT NULL DEFAULT 0 CHECK (agent_managed IN (0, 1)),
   source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('demo', 'manual')),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL

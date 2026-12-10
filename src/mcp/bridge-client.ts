@@ -2,10 +2,13 @@ import { readFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { CourseActivitiesSnapshot, CourseScoreOverviewDto } from '@shared/types'
+import type { CourseActivitiesSnapshot, CourseScoreOverviewDto, StudyNote } from '@shared/types'
 import type { ResolvedWorkspace } from './workspace'
 import type {
   AgentBridgeActivitiesRequest,
+  AgentBridgeBatchDownloadRequest,
+  AgentBridgeBatchDownloadResult,
+  AgentBridgeExtractResult,
   AgentBridgeDiscovery,
   AgentBridgeDownloadResult,
   AgentBridgeHealth,
@@ -38,6 +41,7 @@ const healthSchema = platformHealthSchema.extend({
   workspaceId: z.string(),
   workspaceMode: z.enum(['account', 'local', 'readonly']),
   readOnly: z.boolean(),
+  agentNoteWriteEnabled: z.boolean().default(false),
   unipus: platformHealthSchema.extend({ accountBound: z.boolean() }).optional()
 }) satisfies z.ZodType<AgentBridgeHealth>
 const bridgeErrorSchema = z.object({ error: z.string().regex(/^[A-Z0-9_]{1,80}$/) })
@@ -62,7 +66,7 @@ function failure(errorCode: string, status: number | null = null): BridgeFailure
 
 function send(
   discovery: AgentBridgeDiscovery,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PATCH',
   path: string,
   timeoutMs: number,
   body?: object,
@@ -143,7 +147,7 @@ export class AgentBridgeClient {
   ) {}
 
   private async call<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PATCH',
     path: string,
     timeoutMs: number,
     body?: object
@@ -158,7 +162,7 @@ export class AgentBridgeClient {
       return failure(code === 'ENOENT' ? 'ENOENT' : 'BRIDGE_INVALID_DISCOVERY')
     }
     try {
-      if (method === 'POST' && this.expectedWorkspace) {
+      if (method !== 'GET' && this.expectedWorkspace) {
         const { workspaceId, workspaceMode } = this.expectedWorkspace
         if (discovery.workspaceId !== workspaceId) return failure('BRIDGE_WORKSPACE_MISMATCH')
         // Pin the health check and POST to the same discovery token. A desktop restart
@@ -217,6 +221,30 @@ export class AgentBridgeClient {
       timeoutMs,
       req
     )
+  }
+
+  downloadCourseMaterials(input: AgentBridgeBatchDownloadRequest) {
+    return this.call<AgentBridgeBatchDownloadResult>(
+      'POST',
+      '/v1/materials/download-batch',
+      (input.waitTimeoutMs ?? 15_000) + 60_000,
+      input
+    )
+  }
+
+  extractMaterial(materialId: string, force = false) {
+    return this.call<AgentBridgeExtractResult>(
+      'POST',
+      `/v1/materials/${encodeURIComponent(materialId)}/extract`,
+      60_000,
+      { force }
+    )
+  }
+
+  upsertStudyNote(noteId: string | undefined, input: object) {
+    return noteId === undefined
+      ? this.call<StudyNote>('POST', '/v1/notes', 10_000, input)
+      : this.call<StudyNote>('PATCH', `/v1/notes/${encodeURIComponent(noteId)}`, 10_000, input)
   }
 
   downloadMaterial(materialId: string, waitTimeoutMs = 45_000) {

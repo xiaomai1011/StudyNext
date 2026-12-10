@@ -54,7 +54,7 @@ function toolData(reply: Reply | undefined): unknown {
 }
 
 describe('StudyNext stdio JSON-RPC', () => {
-  it('negotiates supported versions, lists 12 schemas, and ignores notifications', async () => {
+  it('negotiates supported versions, lists 16 schemas, and ignores notifications', async () => {
     const replies = await exchange(
       rpc('initialize', 1, { protocolVersion: '2025-06-18' }),
       rpc('notifications/initialized'),
@@ -79,7 +79,7 @@ describe('StudyNext stdio JSON-RPC', () => {
     expect(replies[3]?.result).toEqual({})
     const registry = createToolRegistry({ dataDir })
     expect(replies[4]?.result).toEqual({ tools: registry.definitions })
-    expect(new Set(registry.definitions.map(({ name }) => name)).size).toBe(12)
+    expect(new Set(registry.definitions.map(({ name }) => name)).size).toBe(16)
     for (const definition of registry.definitions) {
       expect(definition.inputSchema).toMatchObject({ type: 'object' })
       expect(definition.inputSchema).not.toHaveProperty('$schema')

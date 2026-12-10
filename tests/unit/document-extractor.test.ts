@@ -1,0 +1,231 @@
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { crc32, deflateRawSync } from 'node:zlib'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { extractDocumentText } from '../../src/main/materials/document-extractor'
+
+function zip(entries: Array<{ name: string; text: string; size?: number }>): Buffer {
+  const local: Buffer[] = []
+  const directory: Buffer[] = []
+  let offset = 0
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name)
+    const data = Buffer.from(entry.text)
+    const compressed = deflateRawSync(data)
+    const size = entry.size ?? data.length
+    const checksum = crc32(data)
+    const header = Buffer.alloc(30)
+    header.writeUInt32LE(0x04034b50)
+    header.writeUInt16LE(20, 4)
+    header.writeUInt16LE(8, 8)
+    header.writeUInt32LE(checksum, 14)
+    header.writeUInt32LE(compressed.length, 18)
+    header.writeUInt32LE(size, 22)
+    header.writeUInt16LE(name.length, 26)
+    local.push(header, name, compressed)
+
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50)
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(8, 10)
+    central.writeUInt32LE(checksum, 16)
+    central.writeUInt32LE(compressed.length, 20)
+    central.writeUInt32LE(size, 24)
+    central.writeUInt16LE(name.length, 28)
+    central.writeUInt32LE(offset, 42)
+    directory.push(central, name)
+    offset += header.length + name.length + compressed.length
+  }
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50)
+  end.writeUInt16LE(entries.length, 8)
+  end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(
+    directory.reduce((sum, part) => sum + part.length, 0),
+    12
+  )
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...local, ...directory, end])
+}
+
+function pdf(pages: readonly string[]): string {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [' +
+      pages.map((_, i) => 4 + i * 2 + ' 0 R').join(' ') +
+      '] /Count ' +
+      pages.length +
+      ' >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ...pages.flatMap((content, i) => [
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ' +
+        (5 + i * 2) +
+        ' 0 R >>',
+      '<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream'
+    ])
+  ]
+  let file = '%PDF-1.4\n'
+  const offsets = objects.map((object, index) => {
+    const offset = file.length
+    file += index + 1 + ' 0 obj\n' + object + '\nendobj\n'
+    return String(offset).padStart(10, '0') + ' 00000 n \n'
+  })
+  const start = file.length
+  return (
+    file +
+    'xref\n0 ' +
+    (objects.length + 1) +
+    '\n0000000000 65535 f \n' +
+    offsets.join('') +
+    'trailer\n<< /Size ' +
+    (objects.length + 1) +
+    ' /Root 1 0 R >>\nstartxref\n' +
+    start +
+    '\n%%EOF\n'
+  )
+}
+
+describe('bounded document extraction', () => {
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'studynext-document-'))
+  })
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+  function fixture(name: string, data: string | Buffer) {
+    const path = join(dir, name)
+    writeFileSync(path, data)
+    return path
+  }
+
+  it('reads PDF pages in order and distinguishes documents without text', async () => {
+    const text = fixture(
+      'report.pdf',
+      pdf([
+        'BT /F1 12 Tf 20 30 Td (First    page) Tj ET',
+        'BT /F1 12 Tf 20 30 Td (Second page) Tj ET'
+      ])
+    )
+    expect(await extractDocumentText(text)).toMatchObject({
+      status: 'ok',
+      format: 'pdf',
+      pageCount: 2,
+      pages: [
+        { pageNumber: 1, text: 'First page' },
+        { pageNumber: 2, text: 'Second page' }
+      ]
+    })
+    expect(await extractDocumentText(fixture('empty.pdf', pdf(['q Q'])))).toMatchObject({
+      status: 'empty_text',
+      format: 'pdf',
+      pageCount: 1
+    })
+    expect(await extractDocumentText(fixture('fake.pdf', 'not a PDF'))).toMatchObject({
+      status: 'corrupt_file'
+    })
+  })
+
+  it('normalizes UTF BOMs and paginates on line boundaries', async () => {
+    const line = '甲'.repeat(2500)
+    const path = fixture(
+      'random-name',
+      Buffer.from('\ufeff' + line + '\r\n第二行' + line, 'utf16le')
+    )
+    expect(await extractDocumentText(path, { filenameHint: 'code.TS' })).toMatchObject({
+      status: 'ok',
+      format: 'text',
+      totalChars: 5003,
+      pages: [
+        { pageNumber: 1, text: line },
+        { pageNumber: 2, text: '第二行' + line }
+      ]
+    })
+    const be = Buffer.from('\ufeff课件', 'utf16le').swap16()
+    expect(await extractDocumentText(fixture('notes.md', be))).toMatchObject({
+      status: 'ok',
+      pages: [{ pageNumber: 1, text: '课件' }]
+    })
+  })
+
+  it('extracts ordered slides with runs, numeric entities, and speaker notes', async () => {
+    const wrap = (text: string) => '<p:sld><a:p><a:t>' + text + '</a:t></a:p></p:sld>'
+    const path = fixture(
+      'slides.pptx',
+      zip([
+        { name: 'ppt/slides/slide10.xml', text: wrap('后 &lt; &apos;') },
+        { name: 'ppt/slides/slide2.xml', text: wrap('先 &amp; &#x4E2D; &#25991;') },
+        {
+          name: 'ppt/notesSlides/notesSlide2.xml',
+          text: '<p:notes><a:p><a:t>备</a:t><a:t>注 &quot;一&quot;</a:t></a:p></p:notes>'
+        }
+      ])
+    )
+    expect(await extractDocumentText(path)).toMatchObject({
+      status: 'ok',
+      format: 'pptx',
+      pageCount: 2,
+      pages: [
+        { pageNumber: 1, text: '先 & 中 文\n[讲稿备注]\n备注 "一"' },
+        { pageNumber: 2, text: "后 < '" }
+      ]
+    })
+  })
+
+  it('extracts DOCX paragraphs, inline tabs and breaks', async () => {
+    const path = fixture(
+      'notes.docx',
+      zip([
+        {
+          name: 'word/document.xml',
+          text: '<w:document><w:body><w:p><w:r><w:t>第</w:t><w:tab/><w:t>一</w:t><w:br/><w:t>段</w:t></w:r></w:p><w:p><w:t>第二段</w:t></w:p></w:body></w:document>'
+        }
+      ])
+    )
+    expect(await extractDocumentText(path)).toMatchObject({
+      status: 'ok',
+      format: 'docx',
+      pages: [{ pageNumber: 1, text: '第\t一\n段\n第二段' }]
+    })
+  })
+
+  it('rejects oversize files and ZIPs with excessive or forged sizes or counts', async () => {
+    const path = fixture('large.txt', '')
+    truncateSync(path, 10 * 1024 * 1024 + 1)
+    expect(await extractDocumentText(path)).toMatchObject({ status: 'file_too_large' })
+    const doc = (text: string, size?: number) =>
+      fixture(
+        'oversized.docx',
+        zip([{ name: 'word/document.xml', text, ...(size === undefined ? {} : { size }) }])
+      )
+    expect(await extractDocumentText(doc('x'.repeat(4 * 1024 * 1024 + 1)))).toMatchObject({
+      status: 'corrupt_file'
+    })
+    expect(await extractDocumentText(doc('x'.repeat(50_000), 10))).toMatchObject({
+      status: 'corrupt_file'
+    })
+    const slides = fixture(
+      'slides.pptx',
+      zip(
+        Array.from({ length: 7 }, (_, i) => ({
+          name: 'ppt/slides/slide' + i + '.xml',
+          text: 'x'.repeat(4 * 1024 * 1024)
+        }))
+      )
+    )
+    expect(await extractDocumentText(slides)).toMatchObject({ status: 'corrupt_file' })
+    const entries = fixture(
+      'many.pptx',
+      zip(Array.from({ length: 501 }, (_, i) => ({ name: 'ignored-' + i, text: '' })))
+    )
+    expect(await extractDocumentText(entries)).toMatchObject({ status: 'corrupt_file' })
+    expect(await extractDocumentText(join(dir, 'missing.txt'))).toMatchObject({
+      status: 'file_not_found'
+    })
+    expect(await extractDocumentText(join(dir, 'missing.zip'))).toMatchObject({
+      status: 'unsupported_format'
+    })
+  })
+})

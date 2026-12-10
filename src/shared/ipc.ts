@@ -11,6 +11,7 @@ export const IPC = {
   coursesSetFavorite: 'courses:set-favorite',
   studySetPointCompleted: 'study:set-point-completed',
   notesList: 'notes:list',
+  studyNotesUpdated: 'event:study-notes-updated',
   notesCreate: 'notes:create',
   notesUpdate: 'notes:update',
   notesRemove: 'notes:remove',

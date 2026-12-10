@@ -3,8 +3,20 @@ import { readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'nod
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { ChaoxingSessionStatus, CourseActivitiesSnapshot, Task } from '@shared/types'
-import { activityCourseKeySchema, unipusSyncSchema } from '@shared/validation'
+import type {
+  ChaoxingSessionStatus,
+  CourseActivitiesSnapshot,
+  StudyNote,
+  Task
+} from '@shared/types'
+import {
+  activityCourseKeySchema,
+  studyNotePatchSchema,
+  studyNoteUpsertSchema,
+  unipusSyncSchema
+} from '@shared/validation'
+import { extractDocumentText } from '../materials/document-extractor'
+import { readVerifiedLocalFileStat } from '../materials/local-files'
 import { activityCoursesFromCourses } from '../integrations/chaoxing/activities/course'
 import type { ChaoxingActivityService } from '../integrations/chaoxing/activities/service'
 import type { ChaoxingSessionService } from '../integrations/chaoxing/service'
@@ -18,6 +30,7 @@ import {
 } from '../portal/homework-staging'
 import type { StudyNextStore } from '../storage/store'
 import {
+  downloadBatchMaterials,
   downloadMaterial,
   downloadTaskAttachment,
   requireWritableWorkspace,
@@ -27,6 +40,7 @@ import { sanitizeBridgeText, stripUrlQuery } from './redaction'
 import type {
   AgentBridgeActivitiesRequest,
   AgentBridgeDiscovery,
+  AgentBridgeExtractResult,
   AgentBridgeHealth,
   AgentBridgeSyncRequest,
   AgentBridgeSyncResult,
@@ -38,6 +52,8 @@ import type {
 
 const LOOPBACK = '127.0.0.1'
 const MAX_BODY_BYTES = 64 * 1024
+const MAX_NOTE_BODY_BYTES = 384 * 1024
+const NOTE_PATH = /^\/v1\/notes\/([^/]+)$/
 const entityIdSchema = z.string().trim().min(1).max(120)
 const syncSchema = z.strictObject({
   force: z.boolean().optional(),
@@ -46,6 +62,28 @@ const syncSchema = z.strictObject({
 const activitiesSchema = z.strictObject({ courseKey: activityCourseKeySchema.optional() })
 const taskDetailSchema = z.strictObject({ probeIfEmpty: z.boolean().optional() })
 const downloadSchema = z.strictObject({ waitTimeoutMs: z.number().optional() })
+const batchDownloadSchema = z.strictObject({
+  courseId: entityIdSchema.optional(),
+  folderPath: z.string().trim().max(1000).optional(),
+  includeSubfolders: z.boolean().optional(),
+  materialIds: z.array(entityIdSchema).max(50).optional(),
+  extensions: z
+    .array(
+      z
+        .string()
+        .trim()
+        .regex(/^\.?[a-z0-9]+$/i)
+        .max(20)
+    )
+    .max(20)
+    .optional(),
+  limit: z.int().min(1).max(50).optional(),
+  waitTimeoutMs: z.int().min(0).max(60_000).optional()
+})
+const extractSchema = z.strictObject({ force: z.boolean().optional() })
+const createNoteSchema = studyNoteUpsertSchema.extend({
+  courseId: studyNoteUpsertSchema.shape.courseId.default(null)
+})
 const attachmentIndexSchema = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(0))
 
 interface AgentBridgeOptions extends BridgeDownloadServices {
@@ -55,7 +93,16 @@ interface AgentBridgeOptions extends BridgeDownloadServices {
   workspaceMode: AgentBridgeHealth['workspaceMode']
   store: BridgeDownloadServices['store'] &
     HomeworkProbeDeps['store'] &
-    Pick<StudyNextStore, 'listCourses'>
+    Pick<
+      StudyNextStore,
+      | 'listCourses'
+      | 'getSettings'
+      | 'getMaterial'
+      | 'getMaterialTextCache'
+      | 'upsertMaterialTextCache'
+      | 'createAgentStudyNote'
+      | 'updateAgentStudyNote'
+    >
   portal: BridgeDownloadServices['portal'] & HomeworkProbeDeps['portal']
   chaoxing: Pick<
     ChaoxingSessionService,
@@ -80,6 +127,7 @@ interface AgentBridgeOptions extends BridgeDownloadServices {
     | 'getIgnoredCourseKeys'
   >
   scheduler: Pick<NotificationScheduler, 'refresh'>
+  onStudyNotesChanged?: () => void
   isSwitchingAccount: () => boolean
   isInstallingUpdate: () => boolean
   persistAuthenticatedSessionCookies: (status: ChaoxingSessionStatus) => Promise<void>
@@ -105,7 +153,8 @@ function bridgeError(error: unknown): BridgeRequestError {
   if (error instanceof BridgeRequestError) return error
   if (!(error instanceof UserFacingError)) return new BridgeRequestError(500, 'INTERNAL_ERROR')
   const { code } = error
-  if (code.endsWith('_NOT_FOUND')) return new BridgeRequestError(404, code)
+  if (code.endsWith('_NOT_FOUND') || code === 'MATERIAL_NOT_LOCAL')
+    return new BridgeRequestError(404, code)
   if (code.endsWith('_BUSY') || code === 'WORKSPACE_READ_ONLY' || code === 'TASK_DETAIL_CHANGED') {
     return new BridgeRequestError(409, code)
   }
@@ -113,6 +162,8 @@ function bridgeError(error: unknown): BridgeRequestError {
     return new BridgeRequestError(503, 'APP_BUSY')
   }
   if (
+    code === 'AGENT_NOTE_WRITE_DISABLED' ||
+    code === 'AGENT_NOTE_MANUAL_PROTECTED' ||
     code === 'CHAOXING_NOT_AUTHENTICATED' ||
     code.startsWith('CHAOXING_IDENTITY_') ||
     code === 'CHAOXING_WORKSPACE_MISMATCH' ||
@@ -152,16 +203,16 @@ function parsePathParameter(schema: z.ZodType<string>, value: string | undefined
   return parseInput(schema, decoded)
 }
 
-function readJsonBody(request: IncomingMessage): Promise<unknown> {
+function readJsonBody(request: IncomingMessage, maxBytes: number): Promise<unknown> {
   const declaredLength = Number(request.headers['content-length'] ?? 0)
-  if (declaredLength > MAX_BODY_BYTES)
+  if (declaredLength > maxBytes)
     return Promise.reject(new BridgeRequestError(413, 'BODY_TOO_LARGE'))
   return new Promise((resolve, reject) => {
     let bytes = 0
     const chunks: Buffer[] = []
     const onData = (chunk: Buffer): void => {
       bytes += chunk.length
-      if (bytes > MAX_BODY_BYTES) {
+      if (bytes > maxBytes) {
         request.off('data', onData)
         chunks.length = 0
         reject(new BridgeRequestError(413, 'BODY_TOO_LARGE'))
@@ -172,7 +223,7 @@ function readJsonBody(request: IncomingMessage): Promise<unknown> {
     request.on('data', onData)
     request.once('error', reject)
     request.once('end', () => {
-      if (bytes > MAX_BODY_BYTES) return
+      if (bytes > maxBytes) return
       if (bytes === 0) {
         resolve(undefined)
         return
@@ -382,9 +433,12 @@ export class AgentBridgeService {
       if (!hasValidToken(request.headers.authorization, token))
         throw new BridgeRequestError(401, 'UNAUTHORIZED')
       this.requireAvailable(signal)
-      const body = await readJsonBody(request)
-      this.requireAvailable(signal)
       const path = (request.url ?? '').split('?')[0] ?? ''
+      const isNoteWrite =
+        (request.method === 'POST' && path === '/v1/notes') ||
+        (request.method === 'PATCH' && NOTE_PATH.test(path))
+      const body = await readJsonBody(request, isNoteWrite ? MAX_NOTE_BODY_BYTES : MAX_BODY_BYTES)
+      this.requireAvailable(signal)
       const data = await this.dispatch(request.method, path, body, signal)
       this.requireAvailable(signal)
       sendJson(response, 200, data)
@@ -401,8 +455,43 @@ export class AgentBridgeService {
     signal: AbortSignal
   ): Promise<unknown> {
     if (method === 'GET' && path === '/v1/health') return this.health()
-    if (method !== 'POST') throw new BridgeRequestError(404, 'NOT_FOUND')
     const input = body === undefined ? {} : body
+    const note = method === 'PATCH' ? NOTE_PATH.exec(path) : null
+    if (note) {
+      const id = parsePathParameter(entityIdSchema, note[1])
+      this.requireNoteWrite()
+      return this.notifyNoteChanged(
+        this.options.store.updateAgentStudyNote(id, parseInput(studyNotePatchSchema, input))
+      )
+    }
+    if (method !== 'POST') throw new BridgeRequestError(404, 'NOT_FOUND')
+    if (path === '/v1/notes') {
+      this.requireNoteWrite()
+      const { chapterId, taskId, examId, materialId, pinned, reviewState, ...fields } = parseInput(
+        createNoteSchema,
+        input
+      )
+      return this.notifyNoteChanged(
+        this.options.store.createAgentStudyNote({
+          ...fields,
+          ...(chapterId === undefined ? {} : { chapterId }),
+          ...(taskId === undefined ? {} : { taskId }),
+          ...(examId === undefined ? {} : { examId }),
+          ...(materialId === undefined ? {} : { materialId }),
+          ...(pinned === undefined ? {} : { pinned }),
+          ...(reviewState === undefined ? {} : { reviewState })
+        })
+      )
+    }
+    if (path === '/v1/materials/download-batch')
+      return downloadBatchMaterials(this.options, parseInput(batchDownloadSchema, input), signal)
+    const extraction = /^\/v1\/materials\/([^/]+)\/extract$/.exec(path)
+    if (extraction)
+      return this.extractMaterial(
+        parsePathParameter(entityIdSchema, extraction[1]),
+        parseInput(extractSchema, input).force === true,
+        signal
+      )
     if (path === '/v1/refresh/sync') return this.refreshSync(parseInput(syncSchema, input), signal)
     if (path === '/v1/unipus/sync')
       return this.refreshUnipus(parseInput(unipusSyncSchema, input) ?? {}, signal)
@@ -438,6 +527,90 @@ export class AgentBridgeService {
     throw new BridgeRequestError(404, 'NOT_FOUND')
   }
 
+  private requireNoteWrite(): void {
+    const { store } = this.options
+    requireWritableWorkspace(store)
+    if (!store.getSettings().agentNoteWriteEnabled)
+      throw new BridgeRequestError(403, 'AGENT_NOTE_WRITE_DISABLED')
+  }
+
+  private notifyNoteChanged(note: StudyNote): StudyNote {
+    this.options.onStudyNotesChanged?.()
+    return {
+      ...note,
+      title: sanitizeBridgeText(note.title),
+      content: sanitizeBridgeText(note.content),
+      tags: note.tags.map(sanitizeBridgeText)
+    }
+  }
+
+  private async extractMaterial(
+    materialId: string,
+    force: boolean,
+    signal: AbortSignal
+  ): Promise<AgentBridgeExtractResult> {
+    const { store, portal } = this.options
+    const material = store.getMaterial(materialId)
+    if (!material) throw new BridgeRequestError(404, 'MATERIAL_NOT_FOUND')
+    const file = portal.listMaterialLocalFiles().find((entry) => entry.materialId === material.id)
+    const stat = readVerifiedLocalFileStat(file?.savePath)
+    if (!file || !stat) throw new BridgeRequestError(404, 'MATERIAL_NOT_LOCAL')
+    const cache = store.getMaterialTextCache(materialId)
+    if (
+      !force &&
+      cache &&
+      cache.filePath === file.savePath &&
+      cache.fileSize === stat.size &&
+      cache.fileMtimeMs === stat.mtimeMs
+    ) {
+      return {
+        status: 'ok',
+        materialId,
+        format: cache.format,
+        pageCount: cache.pageCount,
+        totalChars: cache.totalChars,
+        cached: true,
+        extractedAt: cache.extractedAt
+      }
+    }
+    const result = await extractDocumentText(file.savePath, { filenameHint: material.name })
+    this.requireAvailable(signal)
+    if (result.status === 'file_not_found') throw new BridgeRequestError(404, 'MATERIAL_NOT_LOCAL')
+    if (result.status === 'ok') {
+      const latest = readVerifiedLocalFileStat(file.savePath)
+      if (!latest) throw new BridgeRequestError(404, 'MATERIAL_NOT_LOCAL')
+      if (latest.size !== result.fileSize || latest.mtimeMs !== result.fileMtimeMs)
+        throw new BridgeRequestError(409, 'MATERIAL_FILE_CHANGED')
+      const extractedAt = new Date().toISOString()
+      if (!store.readOnly)
+        store.upsertMaterialTextCache({
+          ...result,
+          materialId,
+          filePath: file.savePath,
+          extractedAt
+        })
+      return {
+        status: 'ok',
+        materialId,
+        format: result.format,
+        pageCount: result.pageCount,
+        totalChars: result.totalChars,
+        cached: false,
+        extractedAt
+      }
+    }
+    return {
+      status: result.status,
+      materialId,
+      format: 'format' in result ? result.format : null,
+      pageCount: 'pageCount' in result ? result.pageCount : 0,
+      totalChars: 0,
+      cached: false,
+      extractedAt: null,
+      reason: result.reason
+    }
+  }
+
   private health(): AgentBridgeHealth {
     const { version, workspaceId, workspaceMode, store, chaoxing, unipus } = this.options
     const status = chaoxing.getStatus()
@@ -448,6 +621,7 @@ export class AgentBridgeService {
       workspaceId,
       workspaceMode,
       readOnly: store.readOnly,
+      agentNoteWriteEnabled: store.getSettings().agentNoteWriteEnabled,
       authState: status.authState,
       lastSyncAt: status.lastSyncAt,
       lastCompleteSyncAt: status.lastCompleteSyncAt ?? null,

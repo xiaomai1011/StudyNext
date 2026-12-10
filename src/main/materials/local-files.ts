@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { MaterialLocalFile, PortalDownload } from '@shared/types'
 import type { StudyNextStore } from '../storage/store'
@@ -8,15 +8,18 @@ function normalizePathKey(filePath: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
-export function readVerifiedLocalFileSize(savePath: string | null | undefined): number | null {
+export function readVerifiedLocalFileStat(savePath: string | null | undefined) {
   if (!savePath) return null
   try {
-    if (!existsSync(savePath)) return null
     const stats = statSync(savePath)
-    return stats.isFile() ? stats.size : null
+    return stats.isFile() ? stats : null
   } catch {
     return null
   }
+}
+
+export function readVerifiedLocalFileSize(savePath: string | null | undefined): number | null {
+  return readVerifiedLocalFileStat(savePath)?.size ?? null
 }
 
 /**

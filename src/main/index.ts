@@ -572,6 +572,10 @@ async function initialize(): Promise<void> {
   })
 
   agentBridge = new AgentBridgeService({
+    onStudyNotesChanged: () => {
+      if (mainWindow && !mainWindow.isDestroyed())
+        mainWindow.webContents.send(IPC.studyNotesUpdated)
+    },
     dataPath,
     version: appInfo.version,
     workspaceId: appInfo.workspace.id,

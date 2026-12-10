@@ -87,6 +87,7 @@ export const settingsPatchSchema = z
     downloadDirectory: z.string().trim().max(500).optional(),
     autoRefreshMinutes: z.number().int().min(0).max(60).optional(),
     unipusAutoSyncEnabled: z.boolean().optional(),
+    agentNoteWriteEnabled: z.boolean().optional(),
     uiZoom: z.number().min(0.75).max(1.35).optional(),
     scheduleAdjustments: z
       .array(scheduleAdjustmentSchema)
@@ -160,7 +161,7 @@ const studyNoteTag = z.string().trim().min(1, '标签不能为空').max(24, '单
 
 export const studyNoteIdSchema = z.string().trim().min(1).max(120)
 
-export const studyNoteUpsertSchema = z
+const noteFieldsSchema = z
   .object({
     courseId: z.string().trim().min(1).max(120).nullable(),
     chapterId: optionalEntityId,
@@ -168,13 +169,23 @@ export const studyNoteUpsertSchema = z
     examId: optionalEntityId,
     materialId: optionalEntityId,
     title: z.string().trim().min(1, '请输入笔记标题').max(120, '笔记标题不能超过 120 字'),
-    content: z.string().max(100_000, '笔记正文不能超过 100,000 字').default(''),
-    kind: z.enum(['lecture', 'review', 'draft', 'mistake']).default('lecture'),
-    tags: z.array(studyNoteTag).max(12, '单篇笔记最多添加 12 个标签').default([]),
+    content: z.string().max(100_000, '笔记正文不能超过 100,000 字'),
+    kind: z.enum(['lecture', 'review', 'draft', 'mistake']),
+    tags: z.array(studyNoteTag).max(12, '单篇笔记最多添加 12 个标签'),
     pinned: z.boolean().optional(),
     reviewState: z.enum(['none', 'to_review', 'mastered']).optional()
   })
   .strict()
+
+export const studyNoteUpsertSchema = noteFieldsSchema.extend({
+  content: noteFieldsSchema.shape.content.default(''),
+  kind: noteFieldsSchema.shape.kind.default('lecture'),
+  tags: noteFieldsSchema.shape.tags.default([])
+})
+
+export const studyNotePatchSchema = noteFieldsSchema
+  .partial()
+  .refine((fields) => Object.values(fields).some((field) => field !== undefined))
 
 export const studyNoteExportSchema = z
   .object({

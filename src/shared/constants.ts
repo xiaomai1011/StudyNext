@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   downloadDirectory: '',
   autoRefreshMinutes: 5,
   unipusAutoSyncEnabled: false,
+  agentNoteWriteEnabled: false,
   uiZoom: 1,
   scheduleAdjustments: []
 }

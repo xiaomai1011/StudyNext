@@ -1,5 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { COURSE_SCORE_OVERVIEWS_SCHEMA } from './schema'
+import { COURSE_SCORE_OVERVIEWS_SCHEMA, MATERIAL_TEXT_SCHEMA } from './schema'
+
+function ensureColumn(db: DatabaseSync, table: string, name: string, definition: string): void {
+  if (
+    !db
+      .prepare(`PRAGMA table_info(${table})`)
+      .all()
+      .some((column) => column.name === name)
+  ) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`)
+  }
+}
 
 /**
  * Brings an existing database up to the current column set. Every step is
@@ -122,6 +133,7 @@ export function migrateSchema(db: DatabaseSync): void {
       CREATE UNIQUE INDEX idx_points_external
         ON study_points(course_id, source, external_id) WHERE external_id IS NOT NULL;
       ${COURSE_SCORE_OVERVIEWS_SCHEMA}
+      ${MATERIAL_TEXT_SCHEMA}
       CREATE TABLE IF NOT EXISTS task_change_log (
         id TEXT PRIMARY KEY,
         task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -176,4 +188,10 @@ export function migrateSchema(db: DatabaseSync): void {
         updated_at TEXT NOT NULL
       );
     `)
+  ensureColumn(
+    db,
+    'study_notes',
+    'agent_managed',
+    'INTEGER NOT NULL DEFAULT 0 CHECK (agent_managed IN (0, 1))'
+  )
 }

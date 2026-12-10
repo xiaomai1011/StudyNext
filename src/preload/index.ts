@@ -120,6 +120,7 @@ const api: StudyNextApi = {
       }) as Promise<ToggleStudyPointResult>
   },
   notes: {
+    onUpdated: (callback) => subscribe(IPC.studyNotesUpdated, callback),
     list: () => ipcRenderer.invoke(IPC.notesList) as Promise<StudyNote[]>,
     create: (input: StudyNoteUpsertInput) =>
       ipcRenderer.invoke(IPC.notesCreate, input) as Promise<StudyNote>,

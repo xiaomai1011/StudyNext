@@ -19,7 +19,16 @@ import {
 } from '@shared/today-schedule'
 import type { Course, CourseActivityDto, CourseActivityHealthDto, Task } from '@shared/types'
 import { activityCourseFromCourse } from '../main/integrations/chaoxing/activities/course'
-import { readVerifiedLocalFileSize } from '../main/materials/local-files'
+import {
+  matchesMaterialExtension,
+  planBatchMaterialDownload
+} from '../main/materials/batch-download'
+import {
+  extractDocumentText,
+  type ExtractedDocumentPage
+} from '../main/materials/document-extractor'
+import { readVerifiedLocalFileSize, readVerifiedLocalFileStat } from '../main/materials/local-files'
+import type { MaterialTextCache, MaterialTextSearch } from '../main/storage/domain/material-text'
 import {
   AgentBridgeClient,
   type BridgeConnection,
@@ -54,6 +63,9 @@ import {
   EMPTY_UNIPUS_SESSION,
   WorkspaceReadError,
   readActivitySnapshot,
+  readMaterialText,
+  readMaterialTextCaches,
+  readMaterialTextSearch,
   readWorkspaceSessions,
   readWorkspaceSnapshot,
   type WorkspaceSnapshot
@@ -62,6 +74,7 @@ import {
   bridgeMatchesWorkspace,
   buildFreshness,
   sanitizeAgentResult,
+  sanitizeTextForAgent,
   type Freshness
 } from './sanitize'
 import { resolveWorkspace, WorkspaceResolutionError, type ResolvedWorkspace } from './workspace'
@@ -104,6 +117,13 @@ interface ToolContext {
     excludeIgnored: boolean,
     source?: SourceFilter
   ): ReturnType<typeof readActivitySnapshot>
+  materialText(
+    materialId: string,
+    pageStart: number,
+    pageEnd: number
+  ): ReturnType<typeof readMaterialText>
+  materialTextCaches(): MaterialTextCache[]
+  searchMaterialText(options: MaterialTextSearch): ReturnType<typeof readMaterialTextSearch>
   connection(): Promise<BridgeConnection>
   live<T>(
     operation: (client: AgentBridgeClient) => Promise<BridgeResult<T>>
@@ -158,6 +178,18 @@ function createContext(options: ToolOptions, demo: boolean, signal?: AbortSignal
           (!query || (course ? matchesCourse(course, query) : includesText(query, name))),
         excludeIgnored
       )
+    },
+    materialText(materialId, pageStart, pageEnd) {
+      checkWorkspace()
+      return readMaterialText(workspace, materialId, pageStart, pageEnd)
+    },
+    materialTextCaches() {
+      checkWorkspace()
+      return readMaterialTextCaches(workspace)
+    },
+    searchMaterialText(options) {
+      checkWorkspace()
+      return readMaterialTextSearch(workspace, options)
     },
     connection,
     async live(operation) {
@@ -357,6 +389,72 @@ function defineTool<A extends object, R extends object>(
     }
   }
 }
+
+const entityId = z.string().trim().min(1).max(120)
+const batchMaterialSchema = z.strictObject({
+  courseId: entityId.optional(),
+  courseQuery,
+  folderPath: z.string().trim().max(1000).optional(),
+  includeSubfolders: z.boolean().default(true),
+  extensions: z
+    .array(
+      z
+        .string()
+        .trim()
+        .regex(/^\.?[a-z0-9]+$/i)
+        .max(20)
+    )
+    .max(20)
+    .optional(),
+  materialIds: z.array(entityId).max(50).optional(),
+  limit: limit(50, 20),
+  waitTimeoutMs: z.int().min(0).max(60_000).default(15_000)
+})
+const contentSchema = z
+  .strictObject({
+    kind: z.enum(['material', 'task_attachment']).default('material'),
+    materialId: entityId.optional(),
+    taskId: entityId.optional(),
+    attachmentIndex: z.int().min(0).optional(),
+    query: text.optional(),
+    courseQuery,
+    pageStart: z.int().min(1).default(1),
+    pageEnd: z.int().min(1).optional(),
+    maxChars: z.int().min(1000).max(40_000).default(16_000),
+    downloadIfMissing: z.boolean().default(false)
+  })
+  .refine(
+    (args) =>
+      args.kind === 'material' ? args.materialId || args.query : args.taskId || args.query,
+    'Provide a materialId or query, or a taskId or query for an attachment.'
+  )
+  .refine(
+    ({ pageEnd, pageStart }) => pageEnd === undefined || pageEnd >= pageStart,
+    'pageEnd must not precede pageStart.'
+  )
+const materialSearchSchema = z.strictObject({
+  query: text.max(200),
+  courseId: entityId.optional(),
+  courseQuery,
+  materialId: entityId.optional(),
+  limit: limit(50, 15),
+  indexMissing: z.boolean().default(false)
+})
+const upsertNoteSchema = z.strictObject({
+  noteId: entityId.optional(),
+  courseId: entityId.optional(),
+  courseQuery,
+  chapterId: entityId.optional(),
+  taskId: entityId.optional(),
+  examId: entityId.optional(),
+  materialId: entityId.optional(),
+  title: text.max(120),
+  content: z.string().max(100_000),
+  kind: z.enum(['lecture', 'review', 'draft', 'mistake']).default('review'),
+  tags: z.array(text.max(24)).max(12).optional(),
+  pinned: z.boolean().optional(),
+  reviewState: z.enum(['none', 'to_review', 'mastered']).default('to_review')
+})
 
 const tools = [
   defineTool(
@@ -879,6 +977,30 @@ const tools = [
         }
       ]
     }
+  ),
+  defineTool(
+    'studynext_download_course_materials',
+    'Download a bounded batch of course materials, or list verified local files offline.',
+    batchMaterialSchema,
+    downloadCourseMaterials
+  ),
+  defineTool(
+    'studynext_read_material_content',
+    'Read bounded pages of text from a local material or task attachment. No OCR.',
+    contentSchema,
+    readMaterialContent
+  ),
+  defineTool(
+    'studynext_search_material_text',
+    'Search the local material text index, optionally indexing up to ten local files through StudyNext.',
+    materialSearchSchema,
+    searchMaterialContent
+  ),
+  defineTool(
+    'studynext_upsert_study_note',
+    'Create a study note or update an Agent-managed note, if explicitly enabled in StudyNext.',
+    upsertNoteSchema,
+    upsertStudyNote
   )
 ]
 
@@ -1113,13 +1235,20 @@ interface DownloadArgs {
   taskId?: string | undefined
   attachmentIndex?: number | undefined
   query?: string | undefined
+  courseQuery?: string | undefined
   waitTimeoutMs: number
 }
 
-async function downloadFile(args: DownloadArgs, context: ToolContext) {
-  const data = context.snapshot()
+function resolveFile(args: Omit<DownloadArgs, 'waitTimeoutMs'>, data: VisibleSnapshot) {
+  const inCourse = (id: string | null) => {
+    if (!args.courseQuery) return true
+    const course = data.courseById.get(id ?? '')
+    return course !== undefined && matchesCourse(course, args.courseQuery)
+  }
   if (args.kind === 'material') {
-    const materials = data.materials.filter((material) => material.kind !== 'folder')
+    const materials = data.materials.filter(
+      (material) => material.kind !== 'folder' && inCourse(material.courseId)
+    )
     const candidates = byIdOrQuery(materials, args.materialId, args.query, (material) => [
       material.name,
       `${courseName(data, material.courseId) ?? ''} ${material.name}`
@@ -1127,6 +1256,7 @@ async function downloadFile(args: DownloadArgs, context: ToolContext) {
     const material = candidates.length === 1 ? candidates[0] : undefined
     if (!material)
       return {
+        found: false as const,
         status: candidates.length ? 'ambiguous' : 'not_found',
         ...unmatched(
           candidates.map((item) => ({
@@ -1141,17 +1271,19 @@ async function downloadFile(args: DownloadArgs, context: ToolContext) {
       courseName: courseName(data, material.courseId),
       filename: material.name
     }
-    const local = materialLocalFile(data, material)
-    if (local) return { status: 'already_local', ...target, ...local }
-    const result = await context.live((client) =>
-      client.downloadMaterial(material.id, args.waitTimeoutMs)
-    )
-    return { ...target, ...downloadResult(context, result) }
+    return {
+      found: true as const,
+      materialId: material.id,
+      target,
+      local: materialLocalFile(data, material),
+      download: (client: AgentBridgeClient, timeout: number) =>
+        client.downloadMaterial(material.id, timeout)
+    }
   }
 
-  const eligible = args.taskId
-    ? data.tasks
-    : data.tasks.filter((task) => task.attachments.length > 0)
+  const eligible = data.tasks.filter(
+    (task) => inCourse(task.courseId) && (args.taskId || task.attachments.length > 0)
+  )
   const attachmentLabels = (task: Task, name: string): string[] => [
     name,
     `${task.title} ${name}`,
@@ -1169,6 +1301,7 @@ async function downloadFile(args: DownloadArgs, context: ToolContext) {
   const task = tasks.length === 1 ? tasks[0] : undefined
   if (!task)
     return {
+      found: false as const,
       status: tasks.length ? 'ambiguous' : 'not_found',
       ...unmatched(tasks.map((item) => taskRef(data, item)))
     }
@@ -1189,6 +1322,7 @@ async function downloadFile(args: DownloadArgs, context: ToolContext) {
   const attachment = candidates.length === 1 ? candidates[0] : undefined
   if (!attachment)
     return {
+      found: false as const,
       status: candidates.length ? 'ambiguous' : 'not_found',
       taskId: task.id,
       ...unmatched(candidates)
@@ -1200,12 +1334,323 @@ async function downloadFile(args: DownloadArgs, context: ToolContext) {
     courseName: courseName(data, task.courseId),
     filename: attachment.name
   }
-  const local = attachmentLocalFile(data, task, attachmentIndex)
+  return {
+    found: true as const,
+    materialId: undefined,
+    target,
+    local: attachmentLocalFile(data, task, attachmentIndex),
+    download: (client: AgentBridgeClient, timeout: number) =>
+      client.downloadTaskAttachment(task.id, attachmentIndex, timeout)
+  }
+}
+
+async function downloadFile(args: DownloadArgs, context: ToolContext) {
+  const resolved = resolveFile(args, context.snapshot())
+  if (!resolved.found) {
+    const { found: _found, ...failure } = resolved
+    return failure
+  }
+  // Reuse the same target resolution and download path for both tools.
+  const { target, local, download } = resolved
   if (local) return { status: 'already_local', ...target, ...local }
-  const result = await context.live((client) =>
-    client.downloadTaskAttachment(task.id, attachmentIndex, args.waitTimeoutMs)
-  )
+  const result = await context.live((client) => download(client, args.waitTimeoutMs))
   return { ...target, ...downloadResult(context, result) }
+}
+
+function resolveTargetCourse(data: VisibleSnapshot, id?: string, query?: string) {
+  const candidates = query
+    ? data.courses.filter((course) => matchesCourse(course, query))
+    : data.courses.filter((course) => course.id === id)
+  if (id === undefined && query === undefined) return { id: undefined }
+  if (candidates.length === 1 && (!id || candidates[0]?.id === id)) return { id: candidates[0]?.id }
+  return {
+    error: {
+      status: candidates.length > 1 ? 'ambiguous' : 'not_found',
+      ...unmatched((candidates.length > 1 ? candidates : []).map(courseRef))
+    }
+  }
+}
+
+async function downloadCourseMaterials(
+  args: z.infer<typeof batchMaterialSchema>,
+  context: ToolContext
+) {
+  const data = context.snapshot()
+  const course = resolveTargetCourse(data, args.courseId, args.courseQuery)
+  if (course.error) return course.error
+  const { courseQuery: _query, courseId: _id, ...input } = args
+  const materials = (input.materialIds?.length === 0 ? [] : data.materials).filter((material) =>
+    matchesMaterialExtension(material.name, input.extensions)
+  )
+  // Send explicit IDs only when provided; otherwise the live workspace applies the same filters.
+  // Demo rows cannot be downloaded via the normal material source resolver.
+  const online = await context.live((client) =>
+    client.downloadCourseMaterials({ ...input, courseId: course.id })
+  )
+  if (online.ok) return { status: 'ok', ...online.data }
+  const message = reportBridgeFailure(context, online)
+  const localFiles = materials.flatMap((material) => {
+    const file = materialLocalFile(data, material)
+    return file
+      ? [
+          {
+            ...file,
+            materialId: material.id,
+            courseId: material.courseId,
+            downloadId: null,
+            downloadedAt: ''
+          }
+        ]
+      : []
+  })
+  const plan = planBatchMaterialDownload({
+    materials,
+    localFiles,
+    activeDownloads: [],
+    maxItems: input.limit,
+    request: {
+      ...(course.id === undefined ? {} : { courseId: course.id }),
+      ...(input.folderPath === undefined ? {} : { folderPath: input.folderPath }),
+      includeSubfolders: input.includeSubfolders,
+      ...(input.materialIds === undefined ? {} : { materialIds: input.materialIds })
+    }
+  })
+  const byId = new Map(localFiles.map((file) => [file.materialId, file]))
+  return {
+    status: bridgeOffline(online) ? 'bridge_offline' : 'failed',
+    ok: false,
+    errorCode: online.errorCode,
+    message,
+    alreadyLocal: plan.skipped
+      .filter((item) => item.reason === 'already_local')
+      .slice(0, args.limit)
+      .map(({ materialId }) => {
+        const file = byId.get(materialId)!
+        return {
+          status: 'already_local',
+          materialId,
+          filename: file.filename,
+          savePath: file.savePath,
+          fileSize: file.fileSize
+        }
+      }),
+    completed: [],
+    inProgress: [],
+    failed: [],
+    skipped: plan.skipped.filter((item) => item.reason !== 'already_local')
+  }
+}
+
+function cacheMatchesFile(cache: MaterialTextCache, savePath: string): boolean {
+  if (cache.filePath !== savePath) return false
+  const stat = readVerifiedLocalFileStat(savePath)
+  return stat !== null && stat.size === cache.fileSize && stat.mtimeMs === cache.fileMtimeMs
+}
+
+function sliceSafe(text: string, maxChars: number): string {
+  const last = text.charCodeAt(maxChars - 1)
+  return text.slice(
+    0,
+    maxChars < text.length && last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars
+  )
+}
+
+function limitContent(
+  pages: ExtractedDocumentPage[],
+  pageEnd: number,
+  pageCount: number,
+  maxChars: number
+) {
+  let chars = 0
+  let truncated = false
+  let nextPage = pageEnd + 1
+  const limited: ExtractedDocumentPage[] = []
+  for (const page of pages) {
+    const text = sanitizeTextForAgent(page.text)
+    const remaining = maxChars - chars
+    if (text.length <= remaining) {
+      chars += text.length
+      limited.push({ ...page, text })
+      continue
+    }
+    truncated = true
+    // Avoid discarding a page's tail when it would fit as the first page of the next request.
+    if (limited.length > 0) {
+      nextPage = page.pageNumber
+    } else {
+      limited.push({ pageNumber: page.pageNumber, text: sliceSafe(text, remaining) })
+      nextPage = page.pageNumber + 1
+    }
+    break
+  }
+  return {
+    pages: limited,
+    truncated,
+    hasMore: nextPage <= pageCount,
+    nextPageStart: nextPage <= pageCount ? nextPage : null
+  }
+}
+
+async function readMaterialContent(args: z.infer<typeof contentSchema>, context: ToolContext) {
+  const resolved = resolveFile(args, context.snapshot())
+  if (!resolved.found) {
+    const { found: _found, ...failure } = resolved
+    return failure
+  }
+  const { target, materialId } = resolved
+  let savePath = resolved.local?.savePath
+  if (!savePath && args.downloadIfMissing) {
+    const result = await context.live((client) => resolved.download(client, 45_000))
+    const downloaded = downloadResult(context, result)
+    if (
+      'savePath' in downloaded &&
+      downloaded.savePath &&
+      (downloaded.status === 'already_local' || downloaded.status === 'completed')
+    ) {
+      savePath = downloaded.savePath
+    } else {
+      return {
+        ...target,
+        status: 'not_downloaded',
+        download: downloaded,
+        message: '请等待下载完成后重试。'
+      }
+    }
+  }
+  if (!savePath)
+    return {
+      ...target,
+      status: 'not_downloaded',
+      message: '请先下载文件，或设置 downloadIfMissing 后重试。'
+    }
+  const { pageStart, maxChars } = args
+  const requestedEnd = args.pageEnd ?? pageStart + 9
+  const pageEnd = Math.min(requestedEnd, pageStart + 19, Number.MAX_SAFE_INTEGER)
+  const resultFor = (
+    format: string,
+    pageCount: number,
+    totalChars: number,
+    pages: ExtractedDocumentPage[],
+    cached: boolean
+  ) => {
+    const limited = limitContent(pages, pageEnd, pageCount, maxChars)
+    return {
+      ...target,
+      status: 'ok',
+      format,
+      pageCount,
+      totalChars,
+      cached,
+      pageStart,
+      ...limited,
+      truncated: limited.truncated || (requestedEnd > pageEnd && limited.hasMore)
+    }
+  }
+  if (materialId) {
+    const readCache = () => context.materialText(materialId, pageStart, pageEnd)
+    const fromCache = () => {
+      const result = readCache()
+      if (!result || !cacheMatchesFile(result.cache, savePath)) return null
+      const { format, pageCount, totalChars } = result.cache
+      return resultFor(format, pageCount, totalChars, result.pages, true)
+    }
+    const cached = fromCache()
+    if (cached) return cached
+    const live = await context.live((client) => client.extractMaterial(materialId))
+    if (live.ok) {
+      if (live.data.status !== 'ok') return { ...target, ...live.data }
+      const indexed = fromCache()
+      if (indexed) return indexed
+    } else if (!bridgeOffline(live)) {
+      reportBridgeFailure(context, live)
+    }
+  }
+  const extracted = await extractDocumentText(savePath, { filenameHint: target.filename })
+  if (extracted.status !== 'ok') return { ...target, ...extracted, cached: false }
+  return resultFor(
+    extracted.format,
+    extracted.pageCount,
+    extracted.totalChars,
+    extracted.pages.slice(pageStart - 1, pageEnd),
+    false
+  )
+}
+
+async function searchMaterialContent(
+  args: z.infer<typeof materialSearchSchema>,
+  context: ToolContext
+) {
+  const data = context.snapshot()
+  const course = resolveTargetCourse(data, args.courseId, args.courseQuery)
+  if (course.error) return course.error
+  const materials = data.materials.filter(
+    (item) =>
+      item.kind !== 'folder' &&
+      (!course.id || item.courseId === course.id) &&
+      (!args.materialId || item.id === args.materialId)
+  )
+  if (args.materialId && materials.length === 0) return { status: 'not_found', ...unmatched([]) }
+  const local = materials.flatMap((material) => {
+    const file = materialLocalFile(data, material)
+    return file ? [{ id: material.id, path: file.savePath }] : []
+  })
+  const partition = () => {
+    const caches = new Map(context.materialTextCaches().map((cache) => [cache.materialId, cache]))
+    const indexed: string[] = []
+    const unindexed: string[] = []
+    for (const { id, path } of local) {
+      const cache = caches.get(id)
+      const group = cache && cacheMatchesFile(cache, path) ? indexed : unindexed
+      group.push(id)
+    }
+    return { indexed, unindexed }
+  }
+  let coverage = partition()
+  if (args.indexMissing && coverage.unindexed.length) {
+    for (const materialId of coverage.unindexed.slice(0, 10)) {
+      const result = await context.live((client) => client.extractMaterial(materialId))
+      if (!result.ok) {
+        reportBridgeFailure(context, result)
+        if (bridgeOffline(result) || result.errorCode === 'BRIDGE_WORKSPACE_MISMATCH') break
+      }
+    }
+    coverage = partition()
+  }
+  const hits = context.searchMaterialText({
+    query: args.query,
+    materialIds: coverage.indexed,
+    limit: args.limit
+  })
+  return {
+    query: args.query,
+    indexedMaterialsCount: coverage.indexed.length,
+    unindexedLocalMaterialsCount: coverage.unindexed.length,
+    hits
+  }
+}
+
+async function upsertStudyNote(args: z.infer<typeof upsertNoteSchema>, context: ToolContext) {
+  const { noteId, courseId, courseQuery: query, ...fields } = args
+  const course = resolveTargetCourse(context.snapshot(), courseId, query)
+  if (course.error) return course.error
+  const response = await context.live((client) =>
+    client.upsertStudyNote(noteId, {
+      ...fields,
+      ...(course.id === undefined ? {} : { courseId: course.id })
+    })
+  )
+  if (response.ok)
+    return { status: noteId === undefined ? 'created' : 'updated', note: response.data }
+  const messages: Record<string, string> = {
+    AGENT_NOTE_WRITE_DISABLED: '请在 StudyNext 设置中开启「允许本地 Agent 写入笔记」。',
+    AGENT_NOTE_MANUAL_PROTECTED: '该笔记由用户手动创建或已手动编辑，不能由 Agent 覆盖。',
+    WORKSPACE_READ_ONLY: '当前工作区只读，不能写入笔记。',
+    NOTE_NOT_FOUND: '笔记不存在或已被删除。'
+  }
+  throw new ToolError(
+    bridgeOffline(response) ? 'BRIDGE_OFFLINE' : response.errorCode,
+    messages[response.errorCode] ?? reportBridgeFailure(context, response)
+  )
 }
 
 function downloadResult(

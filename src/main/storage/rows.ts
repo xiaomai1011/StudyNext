@@ -236,6 +236,7 @@ export interface StudyNoteRow {
   tags_json: string
   pinned: number
   review_state: string
+  agent_managed?: number
   source: string
   created_at: string
   updated_at: string

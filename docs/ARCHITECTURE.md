@@ -185,25 +185,29 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 
 `src/shared/ipc-error.ts` 定义结构化错误协议。主进程保留 `UserFacingError.code`，并在消息前加 `[SN_ERR:<CODE>] `（末尾为空格），使错误码在 Electron IPC 和 contextBridge 只传递消息时仍可恢复。U校园手动登录确认按 `UNIPUS_BUSY` 分支，不匹配用户可见文案；渲染器展示错误前去掉 Electron 包装与错误码前缀。
 
-### 本机只读 Agent Bridge
+### 本机 Agent Bridge
 
-主进程在 `127.0.0.1` 的临时端口启动 HTTP 服务，并原子写入数据目录的 `agent-bridge.json`。该文件记录协议版本、进程 ID、端口、随机 Bearer 凭据、工作区 ID 与启动时间。退出、切换账号或安装更新前移除属于本次监听的文件。校验 Bearer 凭据前拒绝任何 `Origin`，并要求 `Host` 与实际绑定地址 `127.0.0.1:<port>` 精确一致（忽略大小写与首尾空白）；`Host` 缺失或不匹配返回 403 `HOST_FORBIDDEN`。JSON 请求体上限为 64 KiB。响应中的链接移除查询串与片段。
+主进程在 `127.0.0.1` 的临时端口启动 HTTP 服务，并原子写入数据目录的 `agent-bridge.json`。该文件记录协议版本、进程 ID、端口、随机 Bearer 凭据、工作区 ID 与启动时间。退出、切换账号或安装更新前移除属于本次监听的文件。校验 Bearer 凭据前拒绝任何 `Origin`，并要求 `Host` 与实际绑定地址 `127.0.0.1:<port>` 精确一致（忽略大小写与首尾空白）；`Host` 缺失或不匹配返回 403 `HOST_FORBIDDEN`。JSON 请求体上限为 64 KiB，仅笔记写入路由放宽到 384 KiB。响应中的链接移除查询串与片段。
 
-- `GET /v1/health` 查询应用版本、工作区、登录态和最近同步结果。
+- `GET /v1/health` 查询应用版本、工作区、登录态、最近同步结果和 Agent 笔记写入开关。
 - `POST /v1/refresh/sync` 同步全量数据或重试单课，`POST /v1/refresh/activities` 刷新单课或未忽略课程的活动。
 - `POST /v1/courses/:courseId/score-overview` 核验当前工作区与实时 UID 后读取学习通成绩；只读历史工作区仅返回缓存。
 - `POST /v1/tasks/:taskId/refresh-detail` 刷新作业详情，可选后台补读题干。
 - `POST /v1/materials/:materialId/download` 和 `POST /v1/tasks/:taskId/attachments/:attachmentIndex/download` 复用 Portal 下载队列并返回本地文件状态。
 
+- `POST /v1/materials/download-batch` 校验实时账号后按范围启动有限批量的下载。
+- `POST /v1/materials/:materialId/extract` 只读已核验的已下载文件，按路径、大小及修改时间复用缓存；主进程事务更新分页文本与 FTS5 trigram 索引，短词搜索使用 `instr`。只读工作区不写索引。
+- `POST /v1/notes` 和 `PATCH /v1/notes/:noteId` 要求可写工作区且显式开启 Agent 笔记写入。Agent 只能编辑标记为 Agent 管理的笔记；应用内手动编辑移除此标记。
+
 同步、成绩刷新和作业操作遵循 IPC 共用的实时账号校验。下载只接受当前工作区已知的资料或附件标识；复用任务附件时必须匹配平台对象 ID，不仅凭附件序号。只读历史工作区可查询状态、读取已缓存成绩和复用已存在的下载。
 
 ### 独立 stdio MCP 与 CLI
 
-`src/mcp/` 在 Node.js 22.13+ 中运行。Vite 将它与 Zod、共享领域函数、存储查询和行映射打包成 `out/mcp/studynext-mcp.cjs`。安装版从 `resources/mcp/studynext-mcp.cjs` 运行，运行时只依赖 Node 内置模块。
+`src/mcp/` 在 Node.js 22.13+ 中运行。Vite 将它与 Zod、unpdf、共享领域函数、存储查询和行映射打包成 `out/mcp/studynext-mcp.cjs`。安装版从 `resources/mcp/studynext-mcp.cjs` 运行，运行时只依赖 Node 内置模块。
 
 - `--data-dir` 优先于 `STUDYNEXT_DATA_DIR`，其后使用平台默认目录。每次工具调用只读注册表，先选择已验证的待切换工作区，再查活动账号或只读历史工作区。无匹配工作区时按本机提醒伴侣的顺序回退。待切换账号身份冲突时返回错误。
 - 每次读取新建 `DatabaseSync` 只读连接，使用 `busy_timeout=5000`、`query_only=ON` 和 `trusted_schema=OFF`，并在短读事务结束后关闭。在线读取可见已提交的 WAL 更新，已正常关闭的 WAL 缓存无需重新生成日志文件。只有 WAL 且缺少共享内存文件的异常缓存由桌面端恢复。
-- 实时工具从发现文件取得临时凭据，通过回环 Bridge 交给桌面端执行，只在工作区匹配时发送刷新或下载请求。CLI 和 MCP 共用同一个工具注册表及 Zod 入参校验，stdio 使用 JSON-RPC 2.0 换行分帧，输入帧上限 1 MiB，并发请求上限 16；输出流施加背压时等待排空再继续写入。
+- 实时工具从发现文件取得临时凭据，通过回环 Bridge 交给桌面端执行，只在工作区匹配时发送刷新、下载、索引或笔记写入请求。CLI 和 MCP 共用同一个工具注册表及 Zod 入参校验，stdio 使用 JSON-RPC 2.0 换行分帧，输入帧上限 1 MiB，并发请求上限 16；输出流施加背压时等待排空再继续写入。
 - 查询默认合并学习通、U校园、手动和导入的数据。支持 `source` 的工具可精确筛选 `chaoxing` 或 `unipus`；演示数据只在 `source: "all"` 且 `includeDemo: true` 时返回。`freshness` 包含工作区、Bridge 状态和两平台的同步时间、登录态与警告。未确认截止时间返回 `dueAt: null`，隐藏成绩沿用平台设置，草稿只返回数量和时间。返回前移除 URL 查询串、片段和凭据，校验本地下载路径。
 - `studynext_refresh_data` 默认刷新学习通和已登录或已绑定的 U校园。桌面端通过 `/v1/unipus/sync` 执行只读同步。U校园作业详情读取本地摘要，成绩从 SQLite 缓存读取。
 
@@ -215,7 +219,8 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 - 考试与通知 `studynext_list_exams_and_notices`
 - 本地搜索与笔记 `studynext_search`、`studynext_list_notes`
 - 课堂活动 `studynext_get_activities`
-- 桌面端刷新和已知文件下载 `studynext_refresh_data`、`studynext_download_file`
+- 桌面端刷新和已知文件下载 `studynext_refresh_data`、`studynext_download_file`、`studynext_download_course_materials`
+- 文件文本与笔记写入 `studynext_read_material_content`、`studynext_search_material_text`、`studynext_upsert_study_note`
 
 `studynext_list_courses` 的 `type: "overview"` 和 `type: "materials"` 可读取课程概览和资料列表，`studynext_refresh_data` 的 `scope: "status"` 可读取两平台状态。调用也接受 `studynext_get_today_brief`、`studynext_get_course_overview`、`studynext_list_exams`、`studynext_list_notices`、`studynext_list_materials` 和 `studynext_get_sync_status`。
 

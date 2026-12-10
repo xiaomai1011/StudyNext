@@ -18,6 +18,17 @@ export type BatchMaterialDownloadSkipReason =
   | 'duplicate'
   | 'out_of_scope'
 
+import { extname } from 'node:path'
+
+export function matchesMaterialExtension(
+  filename: string,
+  extensions?: readonly string[]
+): boolean {
+  if (!extensions?.length) return true
+  const extension = extname(filename).toLowerCase().slice(1)
+  return extensions.some((value) => value.trim().replace(/^\./, '').toLowerCase() === extension)
+}
+
 export interface BatchMaterialDownloadRequest {
   /** 只处理该课程；留空/null 表示不按课程过滤。 */
   courseId?: string | null

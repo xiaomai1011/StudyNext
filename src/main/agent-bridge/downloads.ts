@@ -5,7 +5,17 @@ import type { StudyNextStore } from '../storage/store'
 import { UserFacingError } from '../lib/errors'
 import { resolveMaterialDownloadSource } from '../materials/download-source'
 import { readVerifiedLocalFileSize } from '../materials/local-files'
-import type { AgentBridgeDownloadRequest, AgentBridgeDownloadResult } from './types'
+import {
+  matchesMaterialExtension,
+  planBatchMaterialDownload,
+  runBatchMaterialDownloads
+} from '../materials/batch-download'
+import type {
+  AgentBridgeBatchDownloadRequest,
+  AgentBridgeBatchDownloadResult,
+  AgentBridgeDownloadRequest,
+  AgentBridgeDownloadResult
+} from './types'
 import { sanitizeBridgeText } from './redaction'
 
 export interface BridgeDownloadServices {
@@ -32,7 +42,7 @@ function waitForDownload(
   signal: AbortSignal
 ): Promise<PortalDownload> {
   if (started.state !== 'progressing') return Promise.resolve(started)
-  const timeout = Math.min(120_000, Math.max(1000, waitTimeoutMs ?? 45_000))
+  const timeout = Math.min(120_000, Math.max(0, waitTimeoutMs ?? 45_000))
   return new Promise((resolve, reject) => {
     let latest = started
     const cleanup = (): void => {
@@ -122,6 +132,134 @@ export async function downloadMaterial(
     materialId,
     ...downloadResult(await waitForDownload(portal, started, waitTimeoutMs, signal))
   }
+}
+
+export async function downloadBatchMaterials(
+  { store, portal, requireVerifiedActiveAccount }: BridgeDownloadServices,
+  input: AgentBridgeBatchDownloadRequest,
+  signal: AbortSignal
+): Promise<AgentBridgeBatchDownloadResult> {
+  requireWritableWorkspace(store)
+  signal.throwIfAborted()
+  await requireVerifiedActiveAccount(signal)
+  signal.throwIfAborted()
+  if (input.courseId && !store.getCourse(input.courseId)) {
+    throw new UserFacingError('COURSE_NOT_FOUND', '课程不存在')
+  }
+  const localFiles = portal.listMaterialLocalFiles().flatMap((file) => {
+    const fileSize = readVerifiedLocalFileSize(file.savePath)
+    return fileSize === null ? [] : [{ ...file, fileSize }]
+  })
+  const activeDownloads = portal.listDownloads()
+  const plan = planBatchMaterialDownload({
+    materials:
+      input.materialIds?.length === 0
+        ? []
+        : store
+            .listMaterials()
+            .filter((item) => matchesMaterialExtension(item.name, input.extensions)),
+    localFiles,
+    activeDownloads,
+    maxItems: input.limit ?? 20,
+    request: {
+      ...(input.courseId !== undefined ? { courseId: input.courseId } : {}),
+      ...(input.folderPath !== undefined ? { folderPath: input.folderPath } : {}),
+      ...(input.includeSubfolders !== undefined
+        ? { includeSubfolders: input.includeSubfolders }
+        : {}),
+      ...(input.materialIds !== undefined ? { materialIds: input.materialIds } : {})
+    }
+  })
+  const started = new Map<string, PortalDownload>()
+  const result = await runBatchMaterialDownloads(
+    plan,
+    async (material) => {
+      const source = resolveMaterialDownloadSource(store, material.id)
+      const item = await portal.downloadFile(
+        source.url,
+        source.materialName,
+        source.referer,
+        source.materialId
+      )
+      started.set(item.id, item)
+      return item
+    },
+    { signal }
+  )
+  signal.throwIfAborted()
+  const byLocalId = new Map(localFiles.map((file) => [file.materialId, file]))
+  const byActiveMaterial = new Map(
+    activeDownloads
+      .filter((item) => item.state === 'progressing')
+      .map((item) => [item.materialId, item])
+  )
+  const output: AgentBridgeBatchDownloadResult = {
+    ok: true,
+    alreadyLocal: [],
+    completed: [],
+    inProgress: [],
+    failed: result.failed.map((item) => ({
+      ...item,
+      name: sanitizeBridgeText(item.name),
+      error: sanitizeBridgeText(item.error)
+    })),
+    skipped: []
+  }
+  for (const item of result.skipped) {
+    const file = byLocalId.get(item.materialId)
+    const active = byActiveMaterial.get(item.materialId)
+    if (
+      item.reason === 'already_local' &&
+      file &&
+      readVerifiedLocalFileSize(file.savePath) !== null
+    ) {
+      const { materialId, filename, savePath, fileSize } = file
+      output.alreadyLocal.push({
+        status: 'already_local',
+        materialId,
+        filename: sanitizeBridgeText(filename),
+        savePath,
+        fileSize
+      })
+    } else if (item.reason === 'in_progress' && active) {
+      output.inProgress.push({
+        ...downloadResult(active),
+        filename: sanitizeBridgeText(active.filename),
+        materialId: item.materialId,
+        savePath: null
+      })
+    } else {
+      output.skipped.push({ ...item, name: sanitizeBridgeText(item.name) })
+    }
+  }
+  const wait = input.waitTimeoutMs ?? 15_000
+  const settled = await Promise.all(
+    result.started.map(async ({ materialId, downloadId }) => ({
+      materialId,
+      item: await waitForDownload(portal, started.get(downloadId)!, wait, signal)
+    }))
+  )
+  for (const { materialId, item } of settled) {
+    const details = {
+      materialId,
+      ...downloadResult(item),
+      filename: sanitizeBridgeText(item.filename)
+    }
+    const fileSize = readVerifiedLocalFileSize(item.savePath)
+    if (details.status === 'completed' && fileSize !== null && item.savePath) {
+      output.completed.push({ ...details, fileSize, savePath: item.savePath })
+    } else if (details.status === 'in_progress') {
+      output.inProgress.push({ ...details, savePath: null })
+    } else {
+      output.failed.push({
+        materialId,
+        name: details.filename,
+        error: details.error ?? 'MATERIAL_NOT_LOCAL'
+      })
+    }
+  }
+  output.ok = output.failed.length === 0
+  return output
 }
 
 export async function downloadTaskAttachment(

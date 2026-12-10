@@ -12,7 +12,13 @@ import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { StudyNextStore } from '../../src/main/storage/store'
-import { readWorkspaceSessions, readWorkspaceSnapshot } from '../../src/mcp/reader'
+import {
+  readMaterialText,
+  readMaterialTextCaches,
+  readMaterialTextSearch,
+  readWorkspaceSessions,
+  readWorkspaceSnapshot
+} from '../../src/mcp/reader'
 import { resolveDataDir, resolveWorkspace } from '../../src/mcp/workspace'
 
 let directory: string
@@ -239,6 +245,11 @@ describe('MCP read-only SQLite', () => {
     expect(data.ignoredCourseKeys).toEqual([])
     expect(data.studyNotes).toEqual([])
     expect(data.materialLocalFiles).toEqual([])
+    const workspace = resolveWorkspace(directory)
+    expect(readMaterialText(workspace, 'missing', 1, 20)).toBeNull()
+    expect(readMaterialTextCaches(workspace)).toEqual([])
+    expect(readMaterialTextSearch(workspace, { query: '算法', limit: 5 })).toEqual([])
+    expect(readMaterialTextSearch(workspace, { query: '算法资料', limit: 5 })).toEqual([])
     expect(data.taskChangeLog).toEqual([])
     expect(data.scoreOverviews.size).toBe(0)
     expect(data.homeworkDraftByTaskId.size).toBe(0)
@@ -263,6 +274,42 @@ describe('MCP read-only SQLite', () => {
     expect(readFileSync(dbPath)).toEqual(before)
     expect(readFileSync(join(directory, 'account-workspaces.json'), 'utf8')).toBe(saved)
     expect(readdirSync(directory).sort()).toEqual(files)
+  })
+
+  it('reads live text index commits and sanitizes before clipping excerpts', () => {
+    const store = new StudyNextStore(join(directory, primary.filePath))
+    try {
+      writeRegistry({ activeWorkspaceId: primary.id, workspaces: [primary] })
+      const course = store.createImportedCourse('Text scope')
+      store.replaceProviderMaterials(course.id, [
+        { externalId: 'fixture', name: 'note.md', kind: 'file' }
+      ])
+      const materialId = store.listMaterials().find(({ courseId }) => course.id === courseId)!.id
+      const text = 'public searchable content\nAuthorization: Bearer FIXTURE-LONG-PRIVATE-DATA'
+      store.upsertMaterialTextCache({
+        materialId,
+        format: 'text',
+        pageCount: 1,
+        filePath: join(directory, 'note.md'),
+        fileMtimeMs: 12,
+        fileSize: text.length,
+        totalChars: text.length,
+        extractedAt: '2026-12-10T00:00:00.000Z',
+        pages: [{ pageNumber: 1, text }]
+      })
+      const workspace = resolveWorkspace(directory)
+      expect(readMaterialText(workspace, materialId, 1, 1)?.pages).toEqual([
+        { pageNumber: 1, text }
+      ])
+      expect(readMaterialTextSearch(workspace, { query: 'searchable', limit: 5 })).toMatchObject([
+        { materialId, snippet: 'public searchable content' }
+      ])
+      expect(
+        JSON.stringify(readMaterialTextSearch(workspace, { query: 'LONG-PRIVATE', limit: 5 }))
+      ).not.toContain('FIXTURE-LONG-PRIVATE')
+    } finally {
+      store.close()
+    }
   })
 
   it('sees new WAL commits and resolves the active workspace on a later query', () => {
