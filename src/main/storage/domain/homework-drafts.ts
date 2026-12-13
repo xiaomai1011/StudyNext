@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type {
   HomeworkDraftLocalFile,
   HomeworkDraftQuestionAnswer,
+  HomeworkDraftSummary,
   HomeworkSubmissionDraft,
   HomeworkSubmissionDraftUpsertInput
 } from '@shared/types'
@@ -265,4 +266,56 @@ export function markHomeworkDraftTimestamps(
 
 export function clearHomeworkSubmissionDraft(db: DatabaseSync, taskId: string): void {
   db.prepare('DELETE FROM homework_submission_drafts WHERE task_id = ?').run(taskId)
+}
+
+/**
+ * Fast SQLite-only summary of all non-empty homework drafts for list badges.
+ * Avoids touching the filesystem (`statSync`) so bootstrap stays sub-millisecond.
+ */
+export function listHomeworkDraftSummaries(
+  db: DatabaseSync,
+  readOnly: boolean
+): Record<string, HomeworkDraftSummary> {
+  if (readOnly && !hasTable(db, 'homework_submission_drafts')) return {}
+  if (!hasTable(db, 'homework_submission_drafts')) return {}
+  const rows = db
+    .prepare(
+      'SELECT task_id, answers_json, last_staged_at, updated_at FROM homework_submission_drafts'
+    )
+    .all() as Array<
+    Pick<HomeworkSubmissionDraftRow, 'task_id' | 'answers_json' | 'last_staged_at' | 'updated_at'>
+  >
+  const result: Record<string, HomeworkDraftSummary> = {}
+  for (const row of rows) {
+    let textLength = 0
+    let fileCount = 0
+    try {
+      const parsed = JSON.parse(row.answers_json) as unknown
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (!item || typeof item !== 'object') continue
+          const rec = item as Record<string, unknown>
+          if (typeof rec.contentMarkdown === 'string') {
+            textLength += rec.contentMarkdown.trim().length
+          }
+          if (Array.isArray(rec.files)) {
+            fileCount += rec.files.length
+          }
+        }
+      }
+    } catch {
+      // Malformed JSON ignored safely; lastStagedAt still preserved if set.
+    }
+    const hasText = textLength > 0
+    if (!hasText && fileCount === 0 && !row.last_staged_at) continue
+    result[row.task_id] = {
+      taskId: row.task_id,
+      hasText,
+      textLength,
+      fileCount,
+      updatedAt: row.updated_at,
+      lastStagedAt: row.last_staged_at
+    }
+  }
+  return result
 }

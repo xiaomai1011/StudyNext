@@ -60,7 +60,7 @@ export interface QuickStartGuideProps {
 const BEAT_DURATION_MS = 2150
 
 const SCENE_BEATS: Record<QuickStartStepId, readonly [string, string, string, string]> = {
-  connect: ['官方登录', '流式同步', '分批落库', '本机加密'],
+  connect: ['官方登录', '只读同步', '整理到本机', '本机加密'],
   today: ['紧迫 DDL', '课表与导出', '课堂活动监测', '一屏总览'],
   courses: ['切课定位', 'PDF 在线预览', '勾选学习笔记', 'PC 学情统计'],
   homework: ['起草与附件', '一键暂存官方页', '离屏系统提醒', '人工核对提交'],
@@ -176,9 +176,7 @@ function AnimatedConnectFilm({
             }
           >
             <RefreshCw size={11} className={streaming && !secured ? 'qs-spin-slow' : undefined} />
-            <span>
-              {secured ? '同步完成 · 9s' : streaming ? '流式同步 · 并发 4' : '等待会话建立'}
-            </span>
+            <span>{secured ? '同步完成 · 数秒' : streaming ? '只读同步中…' : '等待会话建立'}</span>
           </div>
         </div>
 
@@ -191,7 +189,7 @@ function AnimatedConnectFilm({
             <BrandMark size={24} className="qs-ws-mark" />
             <strong>本机独立工作区</strong>
             <span className={secured ? 'qs-ws-shield is-shimmer' : 'qs-ws-shield'}>
-              <ShieldCheck size={12} /> UID 隔离
+              <ShieldCheck size={12} /> 按账号独立隔离
             </span>
           </div>
           <div className="qs-ws-metrics">
@@ -902,7 +900,7 @@ export function QuickStartGuide({
             <div className="qs-hero-title-row">
               <h1 className="page-title qs-display-title">快速开始 · StudyNext</h1>
               <span className="qs-status-pill">
-                <LogIn size={12} aria-hidden="true" />
+                <i className="qs-status-pill-dot" aria-hidden="true" />
                 需要登录学习通
               </span>
             </div>

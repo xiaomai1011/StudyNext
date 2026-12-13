@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
 import { DEFAULT_SETTINGS } from '@shared/constants'
 import type {
   AppNotice,
@@ -11,6 +12,7 @@ import type {
   CourseScoreOverviewDto,
   DataSource,
   Exam,
+  HomeworkDraftSummary,
   HomeworkSubmissionDraft,
   HomeworkSubmissionDraftUpsertInput,
   Material,
@@ -25,9 +27,8 @@ import type {
   TaskChange,
   TaskUpsertInput
 } from '@shared/types'
-import { SCHEMA } from './schema'
 import { assertWorkspacePath } from './workspace-path'
-import { migrateSchema } from './migrations'
+import { CURRENT_SCHEMA_VERSION, LEGACY_DATA_MIGRATION_VERSION, migrateSchema } from './migrations'
 import * as demoSeed from './demo-seed'
 import * as coursesDomain from './domain/courses'
 import * as scoreOverviewsDomain from './domain/score-overviews'
@@ -51,6 +52,7 @@ export type { NotificationDeliveryFailure } from './mappers'
 export interface StudyNextStoreOptions {
   dataDir?: string
   readOnly?: boolean
+  mustExist?: boolean
   workspaceId?: string
   accountId?: string
 }
@@ -81,20 +83,34 @@ export class StudyNextStore {
     this.accountId = options.accountId ?? null
     this.dataDir = options.dataDir
     this.assertContainedPath()
-    if (filePath !== ':memory:' && !this.readOnly) {
+    const mustExist = options.mustExist === true
+    if (filePath !== ':memory:' && !this.readOnly && !mustExist) {
       mkdirSync(dirname(filePath), { recursive: true })
     }
-    this.db = this.readOnly
-      ? new DatabaseSync(filePath, { readOnly: true })
-      : new DatabaseSync(filePath)
-    this.configureConnection()
-    if (this.readOnly) return
-    if (filePath !== ':memory:') {
-      this.db.exec('PRAGMA journal_mode = WAL;')
+    const databasePath = mustExist && !this.readOnly ? pathToFileURL(filePath) : filePath
+    // SQLite must not create a workspace if it disappears after headless resolution.
+    if (databasePath instanceof URL) databasePath.searchParams.set('mode', 'rw')
+    this.db = new DatabaseSync(databasePath, { readOnly: this.readOnly })
+    try {
+      this.configureConnection()
+      if (this.readOnly) return
+      if (filePath !== ':memory:') {
+        this.enableWal()
+      }
+      this.runInTransaction(() => {
+        const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version)
+        // Even a versioned workspace may be missing tables or columns (e.g. an
+        // older build rewrote it). Check and repair schema without rerunning data fixes.
+        migrateSchema(this.db, version < LEGACY_DATA_MIGRATION_VERSION)
+        if (version < CURRENT_SCHEMA_VERSION) {
+          this.db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION}`)
+        }
+        demoSeed.seedDefaults(this.db, this.tx)
+      })
+    } catch (error) {
+      this.db.close()
+      throw error
     }
-    this.db.exec(SCHEMA)
-    migrateSchema(this.db)
-    demoSeed.seedDefaults(this.db, this.tx)
   }
 
   close(): void {
@@ -111,6 +127,25 @@ export class StudyNextStore {
   private assertContainedPath(): void {
     if (this.dataDir !== undefined && this.filePath !== ':memory:') {
       assertWorkspacePath(this.dataDir, this.filePath)
+    }
+  }
+
+  private enableWal(): void {
+    const deadline = performance.now() + 5000
+    while (true) {
+      try {
+        this.db.exec('PRAGMA journal_mode = WAL;')
+        return
+      } catch (error) {
+        if (
+          !(error instanceof Error && 'errcode' in error && error.errcode === 5) ||
+          performance.now() >= deadline
+        )
+          throw error
+        // Switching a rollback-journal database to WAL may return SQLITE_BUSY
+        // immediately, without invoking SQLite's configured busy handler.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+      }
     }
   }
 
@@ -192,11 +227,11 @@ export class StudyNextStore {
   }
 
   createAgentStudyNote(input: StudyNoteUpsertInput): StudyNote {
-    return notesDomain.createAgentStudyNote(this.db, input)
+    return this.runInTransaction(() => notesDomain.createAgentStudyNote(this.db, input))
   }
 
   updateAgentStudyNote(id: string, input: notesDomain.StudyNotePatchInput): StudyNote {
-    return notesDomain.updateAgentStudyNote(this.db, id, input)
+    return this.runInTransaction(() => notesDomain.updateAgentStudyNote(this.db, id, input))
   }
 
   deleteStudyNote(id: string): void {
@@ -208,6 +243,10 @@ export class StudyNextStore {
     // 重启后已持久化的草稿附件仍可继续上传：从 SQLite 读回时重新登记授权。
     this.homeworkFileRegistry.rememberDraft(draft)
     return draft
+  }
+
+  listHomeworkDraftSummaries(): Record<string, HomeworkDraftSummary> {
+    return homeworkDraftsDomain.listHomeworkDraftSummaries(this.db, this.readOnly)
   }
 
   /**
@@ -257,8 +296,8 @@ export class StudyNextStore {
     return materialsDomain.replaceProviderMaterials(this.db, courseId, items, source)
   }
 
-  listDownloads(limit = 100): PortalDownload[] {
-    return materialsDomain.listDownloads(this.db, limit)
+  listDownloads(limit = 100, includeProgressing = false): PortalDownload[] {
+    return materialsDomain.listDownloads(this.db, limit, includeProgressing)
   }
 
   upsertDownload(item: PortalDownload): void {
@@ -275,6 +314,14 @@ export class StudyNextStore {
 
   listCompletedMaterialDownloads(): PortalDownload[] {
     return materialsDomain.listCompletedMaterialDownloads(this.db)
+  }
+
+  listCompletedMaterialDownloadsForMaterial(materialId: string): PortalDownload[] {
+    return materialsDomain.listCompletedMaterialDownloadsForMaterial(this.db, materialId)
+  }
+
+  getMaterialLocalFile(materialId: string): MaterialLocalFile | null {
+    return materialsDomain.getMaterialLocalFile(this.db, materialId)
   }
 
   listMaterialLocalFiles(): MaterialLocalFile[] {
@@ -468,21 +515,20 @@ export class StudyNextStore {
     return backupDomain.importPersonalBackup(this.db, this.tx, rawJson)
   }
 
-  claimDelivery(input: deliveriesDomain.ClaimDeliveryInput): string | null {
-    return deliveriesDomain.claimDelivery(this.db, input)
+  claimDelivery(input: deliveriesDomain.ClaimDeliveryInput): deliveriesDomain.DeliveryClaim | null {
+    return deliveriesDomain.claimDelivery(this.db, this.tx, input)
   }
 
-  releaseDelivery(key: string): void {
-    deliveriesDomain.releaseDelivery(this.db, key)
+  confirmDelivery(claim: deliveriesDomain.DeliveryClaim, now: Date): boolean {
+    return deliveriesDomain.confirmDelivery(this.db, this.tx, claim, now)
   }
 
-  /**
-   * Persist a failed delivery attempt separately from the delivery claim. The
-   * claim is released so a retry can be claimed again; this row keeps the
-   * failure and its bounded backoff across process exits.
-   */
+  failDeliveryClaim(claim: deliveriesDomain.DeliveryClaim, error: string, now: Date) {
+    return deliveriesDomain.failDeliveryClaim(this.db, this.tx, claim, error, now)
+  }
+
   recordDeliveryFailure(input: deliveriesDomain.RecordDeliveryFailureInput): number {
-    return deliveriesDomain.recordDeliveryFailure(this.db, input)
+    return this.tx(() => deliveriesDomain.recordDeliveryFailure(this.db, input))
   }
 
   getDeliveryFailure(dedupeKey: string): NotificationDeliveryFailure | null {
@@ -493,20 +539,24 @@ export class StudyNextStore {
     return deliveriesDomain.listDueDeliveryFailures(this.db, nowIso, limit)
   }
 
-  nextDeliveryRetryAt(): string | null {
-    return deliveriesDomain.nextDeliveryRetryAt(this.db)
+  listDueDeliveryLeases(now: Date): deliveriesDomain.DeliverySchedule[] {
+    return deliveriesDomain.listDueDeliveryLeases(this.db, now)
+  }
+
+  nextDeliveryRetryAt(now = new Date()): string | null {
+    return deliveriesDomain.nextDeliveryRetryAt(this.db, now)
   }
 
   latestDeliveryError(): string | null {
     return deliveriesDomain.latestDeliveryError(this.db)
   }
 
-  markDeliveryFailureExhausted(dedupeKey: string): void {
-    deliveriesDomain.markDeliveryFailureExhausted(this.db, dedupeKey)
+  markDeliveryFailureExhausted(failure: NotificationDeliveryFailure): void {
+    deliveriesDomain.markDeliveryFailureExhausted(this.db, failure)
   }
 
-  clearDeliveryFailure(dedupeKey: string): void {
-    deliveriesDomain.clearDeliveryFailure(this.db, dedupeKey)
+  clearDeliveredFailure(dedupeKey: string): void {
+    deliveriesDomain.clearDeliveredFailure(this.db, dedupeKey)
   }
 
   hasDelivery(taskId: string, ruleId: string, dueAt: string): boolean {

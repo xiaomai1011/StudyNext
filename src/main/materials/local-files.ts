@@ -1,6 +1,6 @@
-import { statSync } from 'node:fs'
+import { statSync, type Stats } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type { MaterialLocalFile, PortalDownload } from '@shared/types'
+import type { Material, MaterialLocalFile, PortalDownload } from '@shared/types'
 import type { StudyNextStore } from '../storage/store'
 
 function normalizePathKey(filePath: string): string {
@@ -8,14 +8,26 @@ function normalizePathKey(filePath: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
-export function readVerifiedLocalFileStat(savePath: string | null | undefined) {
-  if (!savePath) return null
+type LocalFileProbe =
+  | { status: 'verified'; stats: Stats }
+  | { status: 'missing' }
+  | { status: 'unavailable'; code?: string }
+
+export function probeLocalFile(savePath: string): LocalFileProbe {
   try {
     const stats = statSync(savePath)
-    return stats.isFile() ? stats : null
-  } catch {
-    return null
+    return stats.isFile() ? { status: 'verified', stats } : { status: 'missing' }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 'missing' }
+    return code === undefined ? { status: 'unavailable' } : { status: 'unavailable', code }
   }
+}
+
+export function readVerifiedLocalFileStat(savePath: string | null | undefined): Stats | null {
+  if (!savePath) return null
+  const probe = probeLocalFile(savePath)
+  return probe.status === 'verified' ? probe.stats : null
 }
 
 export function readVerifiedLocalFileSize(savePath: string | null | undefined): number | null {
@@ -34,19 +46,27 @@ export function recordCompletedMaterialLocalFile(
   if (download.state !== 'completed' || !download.materialId || !download.savePath) return null
   const material = store.getMaterial(download.materialId)
   if (!material) return null
-  const diskSize = readVerifiedLocalFileSize(download.savePath)
-  if (diskSize === null) return null
+  return recoverLocalFile(store, material, download, download.savePath)
+}
 
+function recoverLocalFile(
+  store: StudyNextStore,
+  material: Material,
+  download: PortalDownload,
+  savePath: string
+): MaterialLocalFile | null {
+  const diskSize = readVerifiedLocalFileSize(savePath)
+  if (diskSize === null) return null
   const record: MaterialLocalFile = {
     materialId: material.id,
     courseId: material.courseId,
     downloadId: download.id,
     filename: download.filename,
-    savePath: download.savePath,
+    savePath,
     fileSize: diskSize || download.receivedBytes,
     downloadedAt: download.completedAt ?? download.startedAt
   }
-  store.upsertMaterialLocalFile(record)
+  if (!store.readOnly) store.upsertMaterialLocalFile(record)
   return record
 }
 
@@ -65,6 +85,7 @@ export function resolveVerifiedMaterialLocalFiles(
   const materialById = new Map(materials.map((item) => [item.id, item]))
   const verified = new Map<string, MaterialLocalFile>()
   const staleMaterialIds = new Set<string>()
+  const unavailableMaterialIds = new Set<string>()
 
   // 1. Check independent persisted local-file records first
   for (const row of store.listMaterialLocalFiles()) {
@@ -73,38 +94,32 @@ export function resolveVerifiedMaterialLocalFiles(
       staleMaterialIds.add(row.materialId)
       continue
     }
-    const diskSize = readVerifiedLocalFileSize(row.savePath)
-    if (diskSize === null) {
+    const probe = probeLocalFile(row.savePath)
+    if (probe.status === 'missing') {
       staleMaterialIds.add(row.materialId)
-      continue
+    } else if (probe.status === 'unavailable') {
+      unavailableMaterialIds.add(row.materialId)
+    } else {
+      verified.set(row.materialId, { ...row, fileSize: probe.stats.size || row.fileSize })
     }
-    verified.set(row.materialId, {
-      ...row,
-      fileSize: diskSize || row.fileSize
-    })
   }
 
   // 2. Backfill / recover from ALL historical completed material downloads (no 100-row limit)
   for (const dl of store.listCompletedMaterialDownloads()) {
-    if (!dl.materialId || verified.has(dl.materialId)) continue
+    if (
+      !dl.materialId ||
+      verified.has(dl.materialId) ||
+      unavailableMaterialIds.has(dl.materialId)
+    ) {
+      continue
+    }
     const material = materialById.get(dl.materialId)
     if (!material) continue
     const candidatePath = dl.savePath ?? join(defaultDownloadDir, dl.filename)
-    const diskSize = readVerifiedLocalFileSize(candidatePath)
-    if (diskSize === null) continue
-    const recovered: MaterialLocalFile = {
-      materialId: material.id,
-      courseId: material.courseId,
-      downloadId: dl.id,
-      filename: dl.filename,
-      savePath: candidatePath,
-      fileSize: diskSize || dl.receivedBytes,
-      downloadedAt: dl.completedAt ?? dl.startedAt
-    }
-    verified.set(material.id, recovered)
-    staleMaterialIds.delete(material.id)
-    if (!store.readOnly) {
-      store.upsertMaterialLocalFile(recovered)
+    const recovered = recoverLocalFile(store, material, dl, candidatePath)
+    if (recovered) {
+      verified.set(material.id, recovered)
+      staleMaterialIds.delete(material.id)
     }
   }
 
@@ -123,8 +138,22 @@ export function resolveVerifiedMaterialLocalFile(
   defaultDownloadDir: string,
   materialId: string
 ): MaterialLocalFile | null {
-  const all = resolveVerifiedMaterialLocalFiles(store, defaultDownloadDir)
-  return all.find((item) => item.materialId === materialId) ?? null
+  const material = store.getMaterial(materialId)
+  const row = store.getMaterialLocalFile(materialId)
+  if (material) {
+    if (row && material.courseId === row.courseId) {
+      const probe = probeLocalFile(row.savePath)
+      if (probe.status === 'verified') return { ...row, fileSize: probe.stats.size || row.fileSize }
+      if (probe.status === 'unavailable') return null
+    }
+    for (const download of store.listCompletedMaterialDownloadsForMaterial(materialId)) {
+      const path = download.savePath ?? join(defaultDownloadDir, download.filename)
+      const recovered = recoverLocalFile(store, material, download, path)
+      if (recovered) return recovered
+    }
+  }
+  if (row && !store.readOnly) store.deleteMaterialLocalFile(materialId)
+  return null
 }
 
 /**
@@ -140,22 +169,22 @@ export function invalidateMissingDownloadLocalFile(
   missingPath: string
 ): boolean {
   if (store.readOnly || !download.materialId) return false
-  const existing = store
-    .listMaterialLocalFiles()
-    .find((row) => row.materialId === download.materialId)
+  const existing = store.getMaterialLocalFile(download.materialId)
   if (!existing) return false
 
   const matchesDownloadId = existing.downloadId !== null && existing.downloadId === download.id
   const matchesPath =
     Boolean(missingPath) && normalizePathKey(existing.savePath) === normalizePathKey(missingPath)
 
-  // Current index points to a different copy (e.g. newer re-download): keep it if still on disk!
-  if (!matchesDownloadId && !matchesPath && readVerifiedLocalFileSize(existing.savePath) !== null) {
+  if (
+    (!matchesDownloadId && !matchesPath) ||
+    probeLocalFile(existing.savePath).status !== 'missing'
+  ) {
     return false
   }
 
   store.deleteMaterialLocalFile(download.materialId)
   // Re-resolve so another surviving completed copy (if any) can cleanly take over.
-  resolveVerifiedMaterialLocalFiles(store, defaultDownloadDir)
+  resolveVerifiedMaterialLocalFile(store, defaultDownloadDir, download.materialId)
   return true
 }

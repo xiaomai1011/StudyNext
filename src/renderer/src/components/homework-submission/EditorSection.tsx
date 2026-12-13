@@ -17,6 +17,7 @@ export interface EditorSectionProps {
   onNoteMenuOpenChange: (open: boolean) => void
   onApplyNote: (note: StudyNote, mode: 'replace' | 'append') => void
   onContentChange: (value: string) => void
+  onExternalLinkError?: ((message: string) => void) | undefined
 }
 
 export function EditorSection({
@@ -30,7 +31,8 @@ export function EditorSection({
   onEditorViewChange,
   onNoteMenuOpenChange,
   onApplyNote,
-  onContentChange
+  onContentChange,
+  onExternalLinkError
 }: EditorSectionProps): JSX.Element {
   return (
     <section className="hw-editor-card" aria-label="本地作答编辑区">
@@ -95,6 +97,7 @@ export function EditorSection({
             content={contentMarkdown}
             readOnly
             emptyPlaceholder="暂无作答正文，切换到「编辑」即可开始填写。"
+            onExternalLinkError={onExternalLinkError}
           />
         </div>
       )}

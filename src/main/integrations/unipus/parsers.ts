@@ -1,6 +1,10 @@
 import { UNKNOWN_DUE_AT, UNIPUS_EXAM_LIST_URL } from '@shared/constants'
 import { redactDiagnosticText, redactUnipusCredentialText } from '@shared/diagnostics'
-import { isAllowedPortalUrl, isUnipusAuthInterruptionUrl } from '@shared/portal-url'
+import {
+  isAllowedPortalUrl,
+  isUnipusAuthInterruptionUrl,
+  isUnipusLegacyV3CoursewareUrl
+} from '@shared/portal-url'
 import type { CourseScoreOverviewDto, PlatformStatusKind, StudyPointKind } from '@shared/types'
 import { UserFacingError } from '../../lib/errors'
 import type { ProviderMaterialInput } from '../../storage/domain/materials-downloads'
@@ -10,9 +14,19 @@ import type {
 } from '../../storage/domain/notes-notices-exams'
 import { stripTags } from '../chaoxing/parsers/common'
 import {
+  buildUnipusCoursewareUrl,
   isUnipusCourseInstanceId,
+  isUnipusV3CourseInstanceId,
+  NESTED_LINK_VALUE,
+  preferredUnipusCoursewareBaseUrl,
+  sanitizeUnipusCoursewareCallback,
+  SECRET_LINK_KEY,
+  SECRET_LINK_VALUE,
   UNIPUS_CONTENT_ORIGIN,
-  UNIPUS_COURSEWARE_PATH
+  UNIPUS_LEGACY_COURSEWARE_PATH,
+  UNIPUS_RESOURCE_ORIGIN,
+  unipusCoursewareContext,
+  unipusCoursewareShell
 } from './course-routes'
 import type {
   UnipusChapter,
@@ -22,12 +36,9 @@ import type {
   UnipusTask
 } from './types'
 
-const UAI = 'https://uai.unipus.cn'
+const UAI = UNIPUS_RESOURCE_ORIGIN
 const UCONTENT = UNIPUS_CONTENT_ORIGIN
 const NOTICES_URL = `${UAI}/app/notification/myMessage`
-const SECRET_LINK_KEY =
-  /auth|token|jwt|cookie|password|passwd|pwd|ticket|signature|(^|[-_])sign($|[-_])|session|portal_state_persistent|^rt$|ssoid|openid|userid|uid|school|schid|phone|mobile|email|logout/i
-const SECRET_LINK_VALUE = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:bearer|basic)\s/i
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -135,26 +146,44 @@ function cleanLink(value: unknown, base: string): string | null {
     const queryStart = hash.indexOf('?')
     const fragmentQuery =
       queryStart >= 0 ? hash.slice(queryStart + 1) : hash.startsWith('/') ? '' : hash
-    const params = [...url.searchParams, ...new URLSearchParams(fragmentQuery)]
-    if (
-      params.some(
-        ([key, item]) =>
-          SECRET_LINK_KEY.test(key) ||
-          SECRET_LINK_VALUE.test(item) ||
-          /:\/\/|[?&][^=]+=/i.test(item)
-      )
-    )
-      return null
+    const unsafeParam = ([key, item]: [string, string]): boolean =>
+      SECRET_LINK_KEY.test(key) || SECRET_LINK_VALUE.test(item) || NESTED_LINK_VALUE.test(item)
+    if ([...new URLSearchParams(fragmentQuery)].some(unsafeParam)) return null
+    for (const [key, item] of [...url.searchParams]) {
+      if (key === 'sourceCallBackUrl' && unipusCoursewareShell(url)) {
+        if (url.searchParams.getAll(key).length !== 1) return null
+        const safe = sanitizeUnipusCoursewareCallback(item)
+        if (!safe) return null
+        if (safe !== item) url.searchParams.set(key, safe)
+      } else if (unsafeParam([key, item])) return null
+    }
     return url.href
   } catch {
     return null
   }
 }
 
-function learningLink(value: unknown): string | null {
+function learningRoute(value: unknown): {
+  url: string | null
+  launchContext: ReturnType<typeof unipusCoursewareContext>
+} {
+  const empty = { url: null, launchContext: null }
   const link = cleanLink(value, UCONTENT)
-  if (!link || isUnipusAuthInterruptionUrl(link)) return null
-  return [UAI, UCONTENT].includes(new URL(link).origin) ? link : null
+  if (!link || isUnipusAuthInterruptionUrl(link) || isUnipusLegacyV3CoursewareUrl(link))
+    return empty
+  const url = new URL(link)
+  if (unipusCoursewareShell(url)) {
+    const context = unipusCoursewareContext(link)
+    if (!context) return empty
+    const match = /^#\/[^/]+\/courseware(?:\/(.*))?$/.exec(url.hash)
+    if (!match) return empty
+    const path = match[1]
+    const deepLink = path
+      ? buildUnipusCoursewareUrl(context.baseUrl, context.courseInstanceId, path)
+      : null
+    return path && !deepLink ? empty : { url: deepLink, launchContext: context }
+  }
+  return { url: [UAI, UCONTENT].includes(url.origin) ? link : null, launchContext: null }
 }
 
 function resourceDetailUrl(courseResourceId: string): string {
@@ -251,13 +280,13 @@ export function parseUnipusCourses(raw: unknown): UnipusCourse[] {
   return [...courses.values()]
 }
 
-export function parseUnipusContinueStudy(raw: unknown): {
-  url: string | null
-  unitId: string | null
-} {
+export function parseUnipusContinueStudy(raw: unknown) {
   const item = record(record(payload(raw)).continueStudyData)
   const pathUnit = typeof item.path === 'string' ? item.path.split('/', 1)[0] : null
-  return { url: learningLink(item.url), unitId: identifier(item.unitId) ?? identifier(pathUnit) }
+  return {
+    ...learningRoute(item.url),
+    unitId: identifier(item.unitId) ?? identifier(pathUnit)
+  }
 }
 
 function pointKind(value: unknown): StudyPointKind {
@@ -298,7 +327,7 @@ function unitExternalId(courseResourceId: string, unitId: string): string {
 export function parseUnipusChapters(
   raw: unknown,
   courseResourceId: string,
-  continueStudy?: ReturnType<typeof parseUnipusContinueStudy>
+  continueStudy?: Pick<ReturnType<typeof parseUnipusContinueStudy>, 'url' | 'unitId'>
 ): UnipusChapter[] {
   const chapters = new Map<string, UnipusChapter>()
   const units = responseList(raw, 'courseUnitStrategyList')
@@ -352,7 +381,7 @@ export function parseUnipusChapters(
         ratio(unitPoints.filter((point) => point.completed).length, unitPoints.length) ??
         0,
       sourceUrl:
-        learningLink(record(unit.continueStudyData).url ?? unit.url) ??
+        learningRoute(record(unit.continueStudyData).url ?? unit.url).url ??
         (continueStudy?.unitId === unitId ? continueStudy.url : null) ??
         resourceDetailUrl(courseResourceId),
       learningStrategy: {
@@ -540,6 +569,7 @@ interface UnipusContentRoute {
   courseResourceId: string
   courseInstanceId: string
   classId: string | null
+  coursewareBaseUrl?: string | null
 }
 
 interface UnipusCourseContent {
@@ -550,22 +580,26 @@ interface UnipusCourseContent {
 
 export function mergeUnipusCourseContent(
   { outline, courseProgress, unitProgress }: UnipusCourseContent,
-  { courseResourceId, courseInstanceId, classId }: UnipusContentRoute,
+  { courseResourceId, courseInstanceId, classId, coursewareBaseUrl }: UnipusContentRoute,
   strategyChapters: readonly UnipusChapter[],
   onlyUnitId?: string
 ): UnipusChapter[] {
   const chapters = new Map(strategyChapters.map((chapter) => [chapter.externalId, chapter]))
-  const coursewareUrl =
-    classId && isUnipusCourseInstanceId(courseInstanceId)
-      ? new URL(UNIPUS_COURSEWARE_PATH, UCONTENT)
-      : null
-  if (coursewareUrl && classId) {
-    coursewareUrl.searchParams.set('cid', classId)
-    coursewareUrl.searchParams.set('appid', '116')
-  }
-  const coursewarePath = `/${courseInstanceId}/courseware/`
+  const v3 = isUnipusV3CourseInstanceId(courseInstanceId)
+  const observedBase = preferredUnipusCoursewareBaseUrl(
+    courseResourceId,
+    classId,
+    courseInstanceId,
+    coursewareBaseUrl
+  )
+  const coursewareBase =
+    observedBase ??
+    (!v3 && classId
+      ? `${UCONTENT}${UNIPUS_LEGACY_COURSEWARE_PATH}?${new URLSearchParams({ cid: classId, appid: '116' })}`
+      : null)
   const coursewareLink = (path: string): string | null =>
-    coursewareUrl ? learningLink(`${coursewareUrl.href}#${coursewarePath}${path}`) : null
+    coursewareBase ? buildUnipusCoursewareUrl(coursewareBase, courseInstanceId, path) : null
+  const detailUrl = resourceDetailUrl(courseResourceId)
 
   // Aggregate progress can lack the unit path. Ignore ambiguous bare node IDs.
   const idCounts = new Map<string, number>()
@@ -602,7 +636,7 @@ export function mergeUnipusCourseContent(
         pendingCount: 0,
         locked: false,
         chapterId: pointId,
-        sourceUrl: coursewareLink(node.path),
+        sourceUrl: coursewareLink(node.path) ?? (v3 ? detailUrl : null),
         resources: []
       })
       // Unit responses specify actual tasks. An outline alone is not completion evidence.
@@ -636,7 +670,10 @@ export function mergeUnipusCourseContent(
       sortOrder: strategy?.sortOrder ?? index,
       progress: progress ?? strategy?.progress ?? 0,
       sourceUrl:
-        coursewareLink(unitId) ?? strategy?.sourceUrl ?? resourceDetailUrl(courseResourceId),
+        coursewareLink(unitId) ??
+        (strategy?.sourceUrl && !(v3 && isUnipusLegacyV3CoursewareUrl(strategy.sourceUrl))
+          ? strategy.sourceUrl
+          : detailUrl),
       sections,
       hasContentProgress: hasUnitProgress || hasCourseProgress,
       points: points.length > 0 ? points : (strategy?.points ?? [])
@@ -661,9 +698,24 @@ export function parseUnipusContentChapters(
     : [...strategyChapters]
 }
 
+type UnipusPageKind = 'homework' | 'notices'
+
+function homeworkId(item: Record<string, unknown>): string | null {
+  return identifier(item.id ?? item.assignmentId ?? item.workId ?? item.homeworkId)
+}
+
+function noticeId(item: Record<string, unknown>): string | null {
+  return identifier(item.messageId ?? item.notificationId ?? item.id)
+}
+
+export function unipusPageItemId(value: unknown, kind: UnipusPageKind): string | null {
+  const item = record(value)
+  return kind === 'homework' ? homeworkId(item) : noticeId(item)
+}
+
 export function parseUnipusPage(
   raw: unknown,
-  kind: 'homework' | 'notices'
+  kind: UnipusPageKind
 ): { items: readonly unknown[]; total: number | null } {
   const inner = record(payload(raw))
   const root = record(raw)
@@ -704,7 +756,7 @@ function homeworkTask(
   platform: string,
   status: UnipusHomeworkPage['status'] | null
 ): UnipusTask | null {
-  const id = identifier(item.id ?? item.assignmentId ?? item.workId ?? item.homeworkId)
+  const id = homeworkId(item)
   const title = text(item.name ?? item.workName ?? item.title ?? item.homeworkName, 160)
   if (!id || !title) return null
   const schoolCourseId = identifier(item.schCourseId ?? item.courseId)
@@ -823,7 +875,7 @@ export function parseUnipusNotices(
 ): ProviderNoticeInput[] {
   return items.flatMap((value) => {
     const item = record(value)
-    const id = identifier(item.messageId ?? item.notificationId ?? item.id)
+    const id = noticeId(item)
     const title = text(item.name ?? item.title, 160)
     if (!id || !title) return []
     const courseName = text(item.courseName, 160)

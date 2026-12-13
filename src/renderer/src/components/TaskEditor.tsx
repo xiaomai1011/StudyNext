@@ -15,6 +15,8 @@ import {
   TASK_KIND_LABEL
 } from '@shared/constants'
 import { normalizeReminderOffsets, toDateTimeLocalValue } from '@shared/domain'
+import { isPlatformTask } from '@shared/task-state'
+import { getTaskEditorDueAt, getTaskEditorInitialDueLocal } from '../lib/task-editor-due'
 import type { NoticeTaskDraft } from '@shared/notes'
 import { Modal } from './Modal'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -58,13 +60,13 @@ export function TaskEditor({
   )
   const [kind, setKind] = useState<TaskKind>(task?.kind ?? initialDraft?.kind ?? 'homework')
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? 'todo')
-  const [dueLocal, setDueLocal] = useState(
-    task
-      ? toDateTimeLocalValue(task.dueAt)
-      : initialDraft
-        ? toDateTimeLocalValue(initialDraft.dueAt)
-        : defaultDueValue()
+  const originalDueAt = task?.dueAt ?? initialDraft?.dueAt
+  const [dueLocal, setDueLocal] = useState(() =>
+    originalDueAt === undefined ? defaultDueValue() : getTaskEditorInitialDueLocal(originalDueAt)
   )
+  const [dueEdited, setDueEdited] = useState(false)
+  const [showDueInput, setShowDueInput] = useState(() => Boolean(dueLocal))
+  const platformTask = task !== null && isPlatformTask(task)
   const [offsets, setOffsets] = useState<number[]>(() =>
     normalizeReminderOffsets(
       task
@@ -77,7 +79,17 @@ export function TaskEditor({
   const [busy, setBusy] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [initialSnapshot] = useState(() =>
-    JSON.stringify({ title, description, courseId, priority, kind, status, dueLocal, offsets })
+    JSON.stringify({
+      title,
+      description,
+      courseId,
+      priority,
+      kind,
+      status,
+      dueLocal,
+      dueEdited,
+      offsets
+    })
   )
   const currentSnapshot = JSON.stringify({
     title,
@@ -87,6 +99,7 @@ export function TaskEditor({
     kind,
     status,
     dueLocal,
+    dueEdited,
     offsets
   })
   const dirty = currentSnapshot !== initialSnapshot
@@ -131,8 +144,8 @@ export function TaskEditor({
       setError('请填写任务标题')
       return
     }
-    const dueDate = new Date(dueLocal)
-    if (!dueLocal || !Number.isFinite(dueDate.getTime())) {
+    const dueAt = getTaskEditorDueAt(originalDueAt, dueLocal, dueEdited)
+    if (dueAt === null) {
       setError('请选择有效的截止时间')
       return
     }
@@ -142,9 +155,9 @@ export function TaskEditor({
       courseId: courseId || null,
       priority,
       kind,
-      dueAt: dueDate.toISOString(),
+      dueAt,
       reminderOffsets: normalizeReminderOffsets(offsets),
-      status
+      ...(platformTask ? {} : { status })
     }
     setBusy(true)
     setError(null)
@@ -210,16 +223,28 @@ export function TaskEditor({
               </select>
             </label>
 
-            <label className="field">
-              <span className="field-label">截止时间</span>
-              <input
-                className="input"
-                type="datetime-local"
-                value={dueLocal}
-                onChange={(event) => setDueLocal(event.target.value)}
-              />
-              <span className="field-hint">按本机时区保存，修改时间会重新计算提醒。</span>
-            </label>
+            {showDueInput ? (
+              <label className="field">
+                <span className="field-label">截止时间</span>
+                <input
+                  className="input"
+                  type="datetime-local"
+                  value={dueLocal}
+                  onChange={(event) => {
+                    setDueLocal(event.target.value)
+                    setDueEdited(true)
+                  }}
+                />
+                <span className="field-hint">按本机时区保存，修改时间会重新计算提醒。</span>
+              </label>
+            ) : (
+              <div className="field">
+                <span className="field-label">截止时间待确认</span>
+                <button type="button" className="btn small" onClick={() => setShowDueInput(true)}>
+                  设置具体时间
+                </button>
+              </div>
+            )}
 
             <label className="field">
               <span className="field-label">优先级</span>
@@ -252,11 +277,11 @@ export function TaskEditor({
             </label>
 
             {task ? (
-              task.source === 'chaoxing' ? (
+              platformTask ? (
                 <div className="field">
                   <span className="field-label">完成状态</span>
                   <div className="field-hint" style={{ marginTop: 8, lineHeight: 1.6 }}>
-                    由学习通平台同步，本地不能修改完成状态。
+                    由{task.source === 'unipus' ? 'U校园' : '学习通'}同步，本地不能修改完成状态。
                   </div>
                 </div>
               ) : (

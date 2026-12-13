@@ -3,11 +3,11 @@ import type { StudyNextStore } from '../storage/store'
 import {
   findDueReminderCandidates,
   findNextReminderAt,
-  reminderCandidateFromFailure,
+  reminderCandidateFromSchedule,
   reminderCandidateKey,
   type ReminderCandidate
 } from './scheduler'
-import { decideDeliveryRetry, earliestIso } from './retry-policy'
+import { earliestIso } from './retry-policy'
 
 const HEADLESS_CATCH_UP_MS = 30 * 60_000
 const HEADLESS_LATE_WINDOW_MS = 30 * 60_000
@@ -51,15 +51,14 @@ function eventFor(
 /**
  * Headless reminder check used by the Windows Scheduled Task.
  *
- * It processes normal due reminders and persisted retry entries. A delivery
- * failure is written to `notification_delivery_failures` before the claim is
- * released, so the next trigger can be positioned even when no other reminder
- * exists and the process exits immediately afterwards.
+ * It processes normal reminders, persisted retries and expired claims.
+ * Failure backoff is persisted in the same transaction that releases the lease.
  */
 export async function runHeadlessReminderCheck(
   options: HeadlessReminderOptions
 ): Promise<HeadlessReminderResult> {
-  const now = options.now ?? new Date()
+  const clock = (): Date => options.now ?? new Date()
+  const now = clock()
   const nowIso = now.toISOString()
   const settings = options.store.getSettings()
   const result: HeadlessReminderResult = {
@@ -75,7 +74,7 @@ export async function runHeadlessReminderCheck(
   const tasks = options.store.listTasks()
   const tasksById = new Map(tasks.map((task) => [task.id, task]))
   if (!settings.notificationsEnabled) {
-    result.nextReminderAt = options.store.nextDeliveryRetryAt()
+    result.nextReminderAt = options.store.nextDeliveryRetryAt(now)
     return result
   }
 
@@ -91,7 +90,7 @@ export async function runHeadlessReminderCheck(
     if (options.store.hasDelivery(candidate.task.id, candidate.ruleId, candidate.dueAt)) {
       // A completed delivery wins over a stale failure left by an interrupted
       // process. Clear it only when we have proof that the notification landed.
-      if (failure) options.store.clearDeliveryFailure(key)
+      if (failure) options.store.clearDeliveredFailure(key)
       continue
     }
     if (failure?.nextRetryAt === null) continue
@@ -105,58 +104,52 @@ export async function runHeadlessReminderCheck(
   for (const failure of options.store.listDueDeliveryFailures(nowIso)) {
     const key = failure.dedupeKey
     if (candidates.has(key)) continue
-    const candidate = reminderCandidateFromFailure(failure, tasksById, now)
+    const candidate = reminderCandidateFromSchedule(failure, tasksById, now)
     if (!candidate) {
-      options.store.markDeliveryFailureExhausted(key)
+      options.store.markDeliveryFailureExhausted(failure)
       result.retriesExhausted += 1
       continue
     }
     candidates.set(key, candidate)
   }
 
+  for (const lease of options.store.listDueDeliveryLeases(now)) {
+    if (candidates.has(lease.dedupeKey)) continue
+    const candidate = reminderCandidateFromSchedule(lease, tasksById, now)
+    if (candidate) candidates.set(lease.dedupeKey, candidate)
+  }
+
   result.candidates = candidates.size
-  for (const [key, candidate] of candidates) {
+  for (const candidate of candidates.values()) {
+    const firedAt = clock()
     const claim = options.store.claimDelivery({
       taskId: candidate.task.id,
       ruleId: candidate.ruleId,
       dueAt: candidate.dueAt,
-      scheduledFor: candidate.scheduledFor
+      scheduledFor: candidate.scheduledFor,
+      offsetMinutes: candidate.offsetMinutes,
+      now: firedAt
     })
     if (!claim) continue
+    const event = eventFor(candidate, options.store, firedAt.toISOString())
     try {
-      await options.notify(eventFor(candidate, options.store, nowIso), candidate.task)
-      options.store.clearDeliveryFailure(key)
-      result.delivered += 1
+      await options.notify(event, candidate.task)
     } catch (error) {
-      // Release the claim first: the retry row is the durable record, and the
-      // next process must be able to claim this notification again.
-      options.store.releaseDelivery(claim)
-      const attemptCount = (options.store.getDeliveryFailure(key)?.attemptCount ?? 0) + 1
-      const retry = decideDeliveryRetry({
-        attemptCount,
-        dueAt: candidate.dueAt,
-        now
-      })
-      options.store.recordDeliveryFailure({
-        dedupeKey: key,
-        taskId: candidate.task.id,
-        ruleId: candidate.ruleId,
-        dueAt: candidate.dueAt,
-        scheduledFor: candidate.scheduledFor,
-        error: error instanceof Error ? error.message : String(error),
-        at: nowIso,
-        nextRetryAt: retry.nextRetryAt
-      })
-      if (retry.nextRetryAt) result.retriesScheduled += 1
-      else result.retriesExhausted += 1
+      const message = error instanceof Error ? error.message : String(error)
+      const retry = options.store.failDeliveryClaim(claim, message, clock())
+      if (retry?.nextRetryAt) result.retriesScheduled += 1
+      else if (retry) result.retriesExhausted += 1
       result.failed += 1
-      result.errors.push(error instanceof Error ? error.message : String(error))
+      result.errors.push(message)
+      continue
     }
+    if (options.store.confirmDelivery(claim, clock())) result.delivered += 1
   }
 
+  const settledAt = clock()
   result.nextReminderAt = earliestIso([
-    findNextReminderAt(tasks, now),
-    options.store.nextDeliveryRetryAt()
+    findNextReminderAt(options.store.listTasks(), settledAt),
+    options.store.nextDeliveryRetryAt(settledAt)
   ])
   return result
 }

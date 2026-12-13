@@ -54,6 +54,7 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 - Portal 使用 `session.fromPartition('persist:studynext-portal')` 的持久分区；`WebContentsView` 配置 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false`、`webviewTag: false`，不注入 preload，不暴露 `window.studynext`，打包构建默认关闭 `devTools`（`!app.isPackaged`）。
 - 只允许 HTTPS 的 `chaoxing.com` / `xuexitong.com` 及其子域；校园 SSO 必须由用户显式加入 `trustedSsoDomains`，仍要求 HTTPS、443 端口、无 userinfo、精确域名或子域匹配。
 - 导航日志只记录 `safeDisplayUrl()` 处理后的地址：去掉 query、hash、userinfo；不记录 Cookie、Token、账号、密码或表单内容。
+- `studentstudy` 的 PPT、PDF 和视频预览在隔离子框架中加载。官方资源的 HTTP 请求在分区内升级为 HTTPS，CDN 保留预览页的 Referer，未授权的子框架跳转只记录拦截，不改变课程页状态。
 - 主进程通过 `PortalSessionHttpClient` 发请求：优先 `session.fetch`（`credentials:'include'`），失败回退 `net.request({ session, useSessionCookies: true })`；请求前做 URL 白名单校验，只统计 Cookie 域数量，不读取值。
 - 不同 `chaoxing.com` 子域的 Cookie 作用域由 Chromium 管理；不手工拼 Cookie，不复制到 `defaultSession`。
 - 账号密码和扫码均在 `LoginDialog` 内的学习通官方页面完成。`chaoxing:complete-web-login` 通过受保护的个人空间核验实时 UID，加载该 UID 的 SQLite 工作区。白名单域名的 Session Cookie 在隔离分区内按最多 14 天持久化，打包版启用 Cookie 加密。
@@ -94,7 +95,7 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 - 用户手动修改字段记录在 `manualFields`，后续导入保留；截止时间变化记录 `deadlineChanges` 并清理旧通知投递。
 - 本地完成状态不被平台返回值覆盖；数据来源严格区分 `manual / import / chaoxing / demo`。
 - 同步状态五态：`not_configured / syncing / success / partial / failure`；`partial` 表示部分课程或部分作业详情失败，已成功部分照常落库。
-- `lastCompleteSyncAt` 只在完整成功时更新。
+- `lastCompleteSyncAt` 只在完整成功时更新；课程超过每轮 60 门上限时按部分成功处理，不推进该时间。课堂活动遇到 HTTP 429 或会话过期时停止后续扫描。
 - 作业详情按题干节点或元数据后的编号文本提取 `promptSummary`，跳过已标记的答案区和输入控件。后台探测可补充题干，摘要最长 2,000 字符，未读到题干时保留缓存。桌面 IPC 与 Agent Bridge 在拉取成绩前校验实时 UID 与活动工作区。只有在工作区未切换时，才把成功和部分可用的成绩概览按课程写入 SQLite。只读历史工作区只显示缓存，不请求平台成绩。
 
 ## 4. 认证状态机
@@ -149,6 +150,7 @@ StudyNext 的学习通集成是**用户本人 Web Session 的只读兼容层**�
 
 - 资料列表来自 `coursedata/stu-datalist`，下载地址来自 `coursedata/downloadData` 或页面提供的 `toOpen(...)` 参数。
 - 主进程使用 Portal 会话（`session` + `useSessionCookies: true`）流式下载到 `Downloads\StudyNext`；支持进度、取消、失败重试、打开、定位、单条历史删除（不删除实际文件）。
+- 内嵌预览页可将有明确下载特征的官方 CDN 链接交给下载队列；应用从 URL、预览页 `Referer` 或响应的 `Content-Disposition` 解析文件名，不放行 CDN 顶层浏览。网络下载共用两个传输槽位，独占创建 `.part` 文件并以不覆盖已有文件的方式发布。
 - `downloads` 表记录 `id, filename, url, state, received_bytes, total_bytes, started_at, completed_at, save_path, failure_reason, material_id, attachment_task_id, attachment_object_id, attachment_file_name, attachment_index`；`material_local_files` 记录本地核验。
 - 下载失败原因经 `src/shared/download-error.ts` 分类并脱敏后持久化至 `downloads.failure_reason`（重试或下载成功后自动清空），在下载队列 UI 如实展示（如登录过期、文件失效、网络中断、磁盘写入失败等）；断点续传、批量下载全部资料、真实多页资料验证仍未完成。
 

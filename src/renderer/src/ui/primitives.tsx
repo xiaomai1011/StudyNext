@@ -96,8 +96,15 @@ export function TaskCheckMark() {
   )
 }
 
+/**
+ * 13px DDL 燃尽环只在「紧急」时渲染。
+ *
+ * 调用方（`ddlBurnDown` / `examCountdown`）传入的 `burn` 已限定在 24 小时以内，
+ * 这里进一步只保留真正紧急的 warm / hot 档（剩余 ≤ 12 小时），避免 12–24 小时
+ * 区间的远期截止在列表里堆叠一串装饰性圆环；紧急项仍保留高对比度环。
+ */
 export function DdlBurnLine({ burn }: { burn: DdlBurnDown | null }) {
-  if (!burn) return null
+  if (!burn || burn.tone === 'cool') return null
   const clamped = Math.max(0.06, Math.min(1, burn.ratio))
   return (
     <svg className={`ddl-ring is-${burn.tone}`} viewBox="0 0 16 16" fill="none" aria-hidden="true">

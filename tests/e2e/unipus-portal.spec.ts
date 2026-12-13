@@ -84,15 +84,16 @@ test('未接入 U校园 时主界面无任何 U校园 痕迹，接入入口在�
   }
 })
 
-test('a strategy-only U校园 chapter opens its official page, then shows the captured outline and progress', async () => {
+test('U校园 5.0 repairs saved legacy routes and opens observed iPublish sections', async () => {
   const resourceId = '20001375668'
   const resourcePage = `https://uai.unipus.cn/app/cmgt/resource-detail/${resourceId}`
   const textbookOrigin = 'https://ucontent.unipus.cn'
-  const textbookPath = '/_explorationpc_default/pc.html'
-  const instanceId = 'fixture-chapter-textbook'
+  const textbookPath = '/_ipublishpc_default/pc.html'
+  const instanceId = 'course-v3:fixture-chapter-textbook'
   const classId = '9'
   const unitId = 'u1'
-  const textbookPage = `${textbookOrigin}${textbookPath}?cid=${classId}&appid=116#/${instanceId}/courseware/${unitId}`
+  const textbookPage = `${textbookOrigin}${textbookPath}?cid=${classId}&theme=3264FA&aitutorialId=1&source=cloud&courseResourceId=${resourceId}#/${instanceId}/courseware/${unitId}`
+  const obsoletePage = textbookPage.replace(textbookPath, '/_explorationpc_default/pc.html')
   const externalUrl = 'https://outside.invalid/unipus-redirect'
   const courseName = '数字教材 E2E'
   const unitTitle = 'Unit 1'
@@ -114,7 +115,13 @@ test('a strategy-only U校园 chapter opens its official page, then shows the ca
           name: courseName,
           teacher: '',
           sourceUrl: resourcePage,
-          clazzId: classId
+          clazzId: classId,
+          learningProgress: {
+            finishedPoints: null,
+            totalPoints: null,
+            continueStudyUrl: obsoletePage,
+            courseInstanceId: instanceId
+          }
         },
         'unipus'
       )
@@ -124,7 +131,7 @@ test('a strategy-only U校园 chapter opens its official page, then shows the ca
         title: unitTitle,
         sortOrder: 0,
         progress: 0,
-        sourceUrl: resourcePage,
+        sourceUrl: obsoletePage,
         learningStrategy: {
           caption: null,
           requirement: 'required',
@@ -149,8 +156,8 @@ test('a strategy-only U校园 chapter opens its official page, then shows the ca
         const bootstrap = new Promise<void>((resolve) => {
           finishBootstrap = resolve
         })
-        const outlineUrl = `${args.textbookOrigin}/course/api/course/${args.instanceId}/default`
-        const progressUrl = `${args.textbookOrigin}/course/api/v2/course_progress/${args.instanceId}/${args.unitId}/fixture-account/default/`
+        const outlineUrl = `${args.textbookOrigin}/course/api/course/${args.instanceId}/default?source=cloud`
+        const progressUrl = `${args.textbookOrigin}/course/api/v2/course_progress/${args.instanceId}/${args.unitId}/fixture-account/default/?version=5`
         const html = (body: string) =>
           new Response(`<!doctype html>${body}`, {
             headers: { 'Content-Type': 'text/html;charset=utf-8' }
@@ -211,9 +218,8 @@ test('a strategy-only U校园 chapter opens its official page, then shows the ca
             )
           }
           if (url.origin === args.textbookOrigin && url.pathname === args.textbookPath) {
-            return html(
-              `<title>Textbook fixture</title>${popupButton('external', args.externalUrl)}`
-            )
+            return html(`<title>Textbook fixture</title>${popupButton('external', args.externalUrl)}
+              <button id="fetch-outline" onclick="fetch(${JSON.stringify(outlineUrl).replace(/"/g, '&quot;')})">Load outline</button>`)
           }
           return new Response(null, { status: 404 })
         })
@@ -308,7 +314,7 @@ test('a strategy-only U校园 chapter opens its official page, then shows the ca
     await expect(hint).toBeVisible()
 
     const portal = page.locator('.studio-portal')
-    await hint.click()
+    await page.getByRole('button', { name: '继续学习', exact: true }).click()
     await expect(portal).toBeVisible()
     await expectEmbedded(resourcePage, 'Resource fixture')
     // Let the simulated SPA finish bootstrapping after its document commits, then
@@ -336,6 +342,17 @@ test('a strategy-only U校园 chapter opens its official page, then shows the ca
     await clickOfficialButton('textbook')
     await expectEmbedded(textbookPage, 'Textbook fixture', viewId)
     await expect(portal.locator('.omnibox-pill.danger')).toHaveCount(0)
+    await clickOfficialButton('fetch-outline')
+    await expect
+      .poll(async () =>
+        page.evaluate(async () =>
+          (await (window as LoginFixtureWindow).studynext.bootstrap()).courses.some(
+            (course) =>
+              Object.keys(course.learningProgress?.courseResourceCoursewareUrls ?? {}).length > 0
+          )
+        )
+      )
+      .toBe(true)
 
     await clickOfficialButton('external')
     await expect(portal.getByText('已拦截', { exact: true })).toBeVisible()

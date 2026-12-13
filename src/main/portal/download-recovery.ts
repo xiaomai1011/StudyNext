@@ -1,9 +1,14 @@
-import { existsSync, unlinkSync } from 'node:fs'
+import { unlinkSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { PortalDownload } from '@shared/types'
+
+export function partialDownloadPath(directory: string, id: string): string {
+  return join(directory, `.studynext-${id}.part`)
+}
 
 export interface DownloadRecoveryStore {
   readonly readOnly: boolean
-  listDownloads(): PortalDownload[]
+  listDownloads(limit?: number, includeProgressing?: boolean): PortalDownload[]
   upsertDownload(item: PortalDownload): void
 }
 
@@ -20,11 +25,12 @@ export function recoverDownloads(
   now = new Date().toISOString()
 ): Map<string, PortalDownload> {
   const downloads = new Map<string, PortalDownload>()
-  for (const item of store.listDownloads()) {
+  // Queued and active downloads may outnumber the recent-history limit.
+  for (const item of store.listDownloads(undefined, true)) {
     const stale = item.state === 'progressing'
-    if (stale && !store.readOnly && item.savePath && existsSync(item.savePath)) {
+    if (stale && !store.readOnly && item.savePath && !/[\\/]/.test(item.id)) {
       try {
-        unlinkSync(item.savePath)
+        unlinkSync(partialDownloadPath(dirname(item.savePath), item.id))
       } catch {
         // Best-effort cleanup of an unfinished file; the record still becomes
         // interrupted so the UI does not claim a completed download.

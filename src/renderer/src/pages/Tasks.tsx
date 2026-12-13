@@ -6,8 +6,11 @@ import {
   Bell,
   CalendarDays,
   Clock3,
+  Download,
   ExternalLink,
+  FolderOpen,
   MessageSquareText,
+  NotebookPen,
   Paperclip,
   Pencil,
   Plus,
@@ -20,6 +23,10 @@ import type {
   ChaoxingSessionStatus,
   Course,
   Exam,
+  HomeworkDraftSummary,
+  Material,
+  MaterialLocalFile,
+  PortalDownload,
   SyncStatus,
   Task,
   TaskPriority
@@ -35,10 +42,12 @@ import {
 } from '@shared/sync-feedback'
 import {
   canArchiveOverdueTask,
+  formatDraftSummaryLabel,
   getTaskPortalAction,
   getTaskScoreView,
   getTaskStatusView,
   isPlatformTask,
+  isTaskActionable,
   isTaskClosedOrArchived
 } from '@shared/task-state'
 import {
@@ -64,20 +73,30 @@ import { Records } from './Records'
 import { Exams } from './Exams'
 import { Badge, Button, DdlBurnLine, EmptyState, TaskCheckMark } from '../ui/primitives'
 import { platformStatusTone } from '../ui/status'
+import { DownloadQueue } from '../components/DownloadQueue'
 import { SourceFilterPills, SourcePill } from '../components/SourceBadges'
 import {
   DEFAULT_SOURCE_FILTER,
   filterBySource,
-  shouldShowSourceFilter,
-  type SourceFilter
+  shouldShowSourceFilter
 } from '../lib/platform-filter'
+
+import {
+  overdueTaskFilterSession,
+  readTaskFilterSession,
+  saveTaskFilterSession
+} from '../lib/task-filter-session'
 
 type SortMode = TaskSortMode
 type TaskFilter = TaskStatusFilter
-export type TasksHubView = 'list' | 'records' | 'exams'
+export type TasksHubView = 'list' | 'records' | 'exams' | 'downloads'
 
 interface TasksProps {
+  workspaceId: string
+  openOverdue?: boolean
+  onOverdueHandled?: () => void
   tasks: Task[]
+  homeworkDraftSummaries?: Readonly<Record<string, HomeworkDraftSummary>> | undefined
   courses: Course[]
   exams?: Exam[]
   authenticated?: boolean
@@ -95,6 +114,7 @@ interface TasksProps {
   onCreate: () => void
   onOpen: (task: Task) => void
   onOpenInPortal?: (task: Task) => void
+  onOpenSubmissionWorkbench?: ((task: Task) => void) | undefined
   onOpenCourse?: (course: Course) => void
   onOpenExamReviewNote?: ((exam: Exam, course: Course | null) => void) | undefined
   noteCountByExamId?: ReadonlyMap<string, number> | undefined
@@ -105,10 +125,28 @@ interface TasksProps {
   onToggle: (task: Task) => void
   onArchive?: ((task: Task, archived: boolean) => void) | undefined
   onDelete: (task: Task) => void
+  /** 统一下载管理：作业页内置的整页下载队列。 */
+  downloads: PortalDownload[]
+  materialLocalFiles: readonly MaterialLocalFile[]
+  materials: readonly Material[]
+  downloadDirectory: string | null
+  onLocateMaterial: (courseId: string, materialId: string) => void
+  onRetryAllFailedDownloads: (courseId: string | null, failedDownloads: PortalDownload[]) => void
+  onOpenDownload: (download: PortalDownload) => void
+  onRevealDownload: (download: PortalDownload) => void
+  onCancelDownload: (download: PortalDownload) => void
+  onRetryDownload: (download: PortalDownload) => void
+  onDeleteDownload: (download: PortalDownload) => void
+  onClearDownloads: () => void
+  onOpenDownloadDirectory: () => void
 }
 
 export function Tasks({
+  workspaceId,
+  openOverdue = false,
+  onOverdueHandled,
   tasks,
+  homeworkDraftSummaries,
   courses,
   exams = [],
   authenticated = false,
@@ -126,6 +164,7 @@ export function Tasks({
   onCreate,
   onOpen,
   onOpenInPortal,
+  onOpenSubmissionWorkbench,
   onOpenCourse,
   onOpenExamReviewNote,
   noteCountByExamId,
@@ -135,16 +174,43 @@ export function Tasks({
   onEdit,
   onToggle,
   onArchive,
-  onDelete
+  onDelete,
+  downloads,
+  materialLocalFiles,
+  materials,
+  downloadDirectory,
+  onLocateMaterial,
+  onRetryAllFailedDownloads,
+  onOpenDownload,
+  onRevealDownload,
+  onCancelDownload,
+  onRetryDownload,
+  onDeleteDownload,
+  onClearDownloads,
+  onOpenDownloadDirectory
 }: TasksProps) {
   const [hubView, setHubView] = useState<TasksHubView>(initialView)
   const [query, setQuery] = useState('')
-  const [status, setStatus] = useState<TaskFilter>('all')
-  const [deadlineFilter, setDeadlineFilter] = useState<TaskDeadlineFilter>('all')
-  const [courseId, setCourseId] = useState('all')
-  const [priority, setPriority] = useState<TaskPriority | 'all'>('all')
-  const [sortMode, setSortMode] = useState<SortMode>('due')
-  const [sourceFilter, setSourceFilter] = useState<SourceFilter>(DEFAULT_SOURCE_FILTER)
+  const [initialFilters] = useState(() =>
+    openOverdue ? overdueTaskFilterSession() : readTaskFilterSession(workspaceId)
+  )
+  const [status, setStatus] = useState(initialFilters.status)
+  const [deadlineFilter, setDeadlineFilter] = useState(initialFilters.deadline)
+  const [courseId, setCourseId] = useState(initialFilters.courseId)
+  const [priority, setPriority] = useState(initialFilters.priority)
+  const [sortMode, setSortMode] = useState<SortMode>(initialFilters.sortMode)
+  const [sourceFilter, setSourceFilter] = useState(initialFilters.source)
+
+  useEffect(() => {
+    saveTaskFilterSession(workspaceId, {
+      status,
+      deadline: deadlineFilter,
+      courseId,
+      priority,
+      sortMode,
+      source: sourceFilter
+    })
+  }, [workspaceId, status, deadlineFilter, courseId, priority, sortMode, sourceFilter])
   const now = useMinuteClock()
 
   useEffect(() => {
@@ -165,7 +231,30 @@ export function Tasks({
     onFocusHandled?.()
   }, [focusCourseId, onFocusHandled])
 
+  useEffect(() => {
+    if (!openOverdue) return
+    const filters = overdueTaskFilterSession()
+    setHubView('list')
+    setQuery('')
+    setStatus(filters.status)
+    setDeadlineFilter(filters.deadline)
+    setCourseId(filters.courseId)
+    setPriority(filters.priority)
+    setSortMode(filters.sortMode)
+    setSourceFilter(filters.source)
+    onOverdueHandled?.()
+  }, [openOverdue, onOverdueHandled])
+
   const courseById = useMemo(() => new Map(courses.map((course) => [course.id, course])), [courses])
+  const activeDownloadCount = useMemo(
+    () => downloads.filter((item) => item.state === 'progressing').length,
+    [downloads]
+  )
+  const failedDownloadCount = useMemo(
+    () =>
+      downloads.filter((item) => item.state === 'interrupted' || item.state === 'cancelled').length,
+    [downloads]
+  )
   const duplicateCourseNames = useMemo(() => {
     const seen = new Map<string, number>()
     for (const course of courses) {
@@ -197,7 +286,7 @@ export function Tasks({
     [workflowSummary]
   )
   const overdueCount = workflowSummary.overdueActionable
-  const nextTask = workflowSummary.nextUrgentTask
+  const nextTask = deadlineFilter === 'overdue' ? null : workflowSummary.nextUrgentTask
   const nextCourse = nextTask?.courseId ? courseById.get(nextTask.courseId) : null
   const nextOverdue = nextTask ? isTaskActionableOverdue(nextTask, now) : false
   const nextDueLabel = nextTask ? formatDueAt(nextTask.dueAt) : ''
@@ -273,8 +362,10 @@ export function Tasks({
     const pendingReview = task.platformStatusKind === 'pending_review'
     const showTaskCheck = statusView.canToggleLocal
     const platform = isPlatformTask(task)
+    const actionable = isTaskActionable(task)
+    const draftSummary = actionable ? homeworkDraftSummaries?.[task.id] : undefined
     const hasStatusBadges = Boolean(
-      platformLabel || closedOrArchived || (showLocalPill && platform)
+      platformLabel || closedOrArchived || (showLocalPill && platform) || draftSummary
     )
     const scoreView = getTaskScoreView(task)
     const feedbackPreview = task.teacherFeedback?.trim() ?? ''
@@ -389,6 +480,31 @@ export function Tasks({
           )}
         </span>
         <span className="b2-task-status">
+          {draftSummary ? (
+            onOpenSubmissionWorkbench ? (
+              <button
+                type="button"
+                className={`draft-stage-pill${draftSummary.lastStagedAt ? ' is-staged' : ''}`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onOpenSubmissionWorkbench(task)
+                }}
+                title={
+                  draftSummary.lastStagedAt
+                    ? '已填入提交区，点击打开作业准备区继续核对或提交'
+                    : '本地已有未提交草稿，点击打开作业准备区继续编辑'
+                }
+              >
+                <NotebookPen size={11} aria-hidden="true" />
+                <span>{formatDraftSummaryLabel(draftSummary)}</span>
+              </button>
+            ) : (
+              <span className={`draft-stage-pill${draftSummary.lastStagedAt ? ' is-staged' : ''}`}>
+                <NotebookPen size={11} aria-hidden="true" />
+                <span>{formatDraftSummaryLabel(draftSummary)}</span>
+              </span>
+            )
+          ) : null}
           {platformLabel ? (
             <Badge
               tone={platformStatusTone(platformClass ?? 'unknown')}
@@ -465,13 +581,11 @@ export function Tasks({
             type="button"
             className="task-row-action danger"
             onClick={() => onDelete(task)}
-            disabled={task.source === 'chaoxing'}
+            disabled={isPlatformTask(task)}
             title={
-              task.source === 'chaoxing'
-                ? '平台任务不能本地删除，请在平台处理或保留记录'
-                : '删除任务'
+              isPlatformTask(task) ? '平台任务不能本地删除，请在平台处理或保留记录' : '删除任务'
             }
-            aria-label={task.source === 'chaoxing' ? '平台任务不能本地删除' : '删除任务'}
+            aria-label={isPlatformTask(task) ? '平台任务不能本地删除' : '删除任务'}
           >
             <Trash2 />
           </button>
@@ -520,7 +634,7 @@ export function Tasks({
   return (
     <div
       className={
-        hubView === 'records' || hubView === 'exams'
+        hubView === 'records' || hubView === 'exams' || hubView === 'downloads'
           ? 'studio-page studio-records-wrap'
           : 'studio-page tasks-page b2-tasks-page'
       }
@@ -555,6 +669,28 @@ export function Tasks({
               onClick={() => setHubView('exams')}
             >
               考试安排{exams.length > 0 ? ` (${exams.length})` : ''}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={hubView === 'downloads'}
+              className={hubView === 'downloads' ? 'active' : ''}
+              onClick={() => setHubView('downloads')}
+            >
+              <Download size={13} aria-hidden="true" />
+              <span>下载管理</span>
+              {activeDownloadCount > 0 ? (
+                <span className="tasks-downloads-tab-badge is-active">
+                  {activeDownloadCount} 进行中
+                </span>
+              ) : failedDownloadCount > 0 ? (
+                <>
+                  <span className="tasks-downloads-tab-count">({downloads.length})</span>
+                  <span className="tasks-downloads-tab-dot" aria-hidden="true" />
+                </>
+              ) : downloads.length > 0 ? (
+                <span className="tasks-downloads-tab-count">({downloads.length})</span>
+              ) : null}
             </button>
           </div>
           {hubView === 'list' && overdueCount > 0 ? (
@@ -594,6 +730,13 @@ export function Tasks({
             ) : null}
             <Button variant="primary" size="sm" onClick={onCreate}>
               <Plus size={14} /> 新建任务
+            </Button>
+          </div>
+        ) : null}
+        {hubView === 'downloads' ? (
+          <div className="header-actions">
+            <Button variant="secondary" size="sm" onClick={onOpenDownloadDirectory}>
+              <FolderOpen size={13} /> 打开下载文件夹
             </Button>
           </div>
         ) : null}
@@ -674,6 +817,24 @@ export function Tasks({
           onOpenCourse={(course) => onOpenCourse?.(course)}
           onOpenExamReviewNote={onOpenExamReviewNote}
         />
+      ) : hubView === 'downloads' ? (
+        <div className="studio-downloads-page-card">
+          <DownloadQueue
+            downloads={downloads}
+            localFiles={materialLocalFiles}
+            courses={courses}
+            materials={materials}
+            downloadDirectory={downloadDirectory}
+            onLocateMaterial={onLocateMaterial}
+            onRetryAllFailed={onRetryAllFailedDownloads}
+            onOpen={onOpenDownload}
+            onReveal={onRevealDownload}
+            onCancel={onCancelDownload}
+            onRetry={onRetryDownload}
+            onDelete={onDeleteDownload}
+            onClear={onClearDownloads}
+          />
+        </div>
       ) : (
         <>
           {nextTask ? (

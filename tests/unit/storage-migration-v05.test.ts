@@ -2,7 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { Worker } from 'node:worker_threads'
+import { build } from 'vite'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CURRENT_SCHEMA_VERSION } from '../../src/main/storage/migrations'
 import { StudyNextStore } from '../../src/main/storage/store'
 
 const tempDirs: string[] = []
@@ -34,6 +37,133 @@ afterEach(() => {
 })
 
 describe('v0.5 之前数据库的存储迁移', () => {
+  it('initializes fresh and legacy databases with concurrent writable opens', async () => {
+    // Bundle the real store (including @shared aliases) in memory for the workers.
+    const result = await build({
+      configFile: false,
+      resolve: { alias: { '@shared': join(process.cwd(), 'src/shared') } },
+      build: {
+        write: false,
+        ssr: 'src/main/storage/store.ts',
+        rollupOptions: { output: { format: 'cjs' } }
+      },
+      logLevel: 'silent'
+    })
+    if (Array.isArray(result) || !('output' in result)) throw new Error('Expected store bundle')
+    const bundle = result.output.find((entry) => entry.type === 'chunk')
+    if (!bundle) throw new Error('Missing store bundle')
+    const source = `${bundle.code}
+      const { parentPort, workerData } = require('node:worker_threads')
+      const { DatabaseSync } = require('node:sqlite')
+      const ready = new Int32Array(workerData.barrier)
+      const exec = DatabaseSync.prototype.exec
+      let reachedWal = false
+      DatabaseSync.prototype.exec = function (sql) {
+        if (sql === 'PRAGMA journal_mode = WAL;' && !reachedWal) {
+          reachedWal = true
+          Atomics.add(ready, 0, 1)
+          Atomics.notify(ready, 0)
+          if (Atomics.wait(ready, 0, 1, 5000) === 'timed-out') throw new Error('Missing contender')
+        }
+        return exec.call(this, sql)
+      }
+      const store = new exports.StudyNextStore(workerData.file)
+      const version = store.db.prepare('PRAGMA user_version').get().user_version
+      store.close()
+      parentPort.postMessage(version)
+    `
+    const fresh = tempDatabase()
+    const legacy = tempDatabase()
+    new StudyNextStore(legacy).close()
+    const raw = new DatabaseSync(legacy)
+    try {
+      raw.exec(`
+        PRAGMA user_version = 0;
+        ALTER TABLE downloads DROP COLUMN failure_reason;
+        DROP INDEX idx_chapters_external;
+        CREATE UNIQUE INDEX idx_chapters_external
+          ON course_chapters(source, external_id) WHERE external_id IS NOT NULL;
+        DROP INDEX idx_points_external;
+      `)
+    } finally {
+      raw.close()
+    }
+    for (const file of [fresh, legacy]) {
+      const barrier = new SharedArrayBuffer(4)
+      const workers = [0, 1].map(
+        () => new Worker(source, { eval: true, workerData: { file, barrier } })
+      )
+      try {
+        const versions = await Promise.all(
+          workers.map(
+            (worker) =>
+              new Promise<unknown>((resolve, reject) => {
+                worker.once('message', resolve)
+                worker.once('error', reject)
+              })
+          )
+        )
+        expect(versions).toEqual([CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION])
+      } finally {
+        await Promise.all(workers.map((worker) => worker.terminate()))
+      }
+      const db = new DatabaseSync(file, { readOnly: true })
+      try {
+        expect(columnNames(db, 'downloads')).toContain('failure_reason')
+        for (const index of ['idx_chapters_external', 'idx_points_external']) {
+          expect(
+            db
+              .prepare(`PRAGMA index_info(${index})`)
+              .all()
+              .map((row) => row.name)
+          ).toEqual(['course_id', 'source', 'external_id'])
+        }
+        const schema = db.prepare('PRAGMA schema_version').get()
+        const reopened = new StudyNextStore(file)
+        try {
+          // SQLite increments schema_version on DROP/CREATE even if the final index SQL matches.
+          expect(reopened.db.prepare('PRAGMA schema_version').get()).toEqual(schema)
+        } finally {
+          reopened.close()
+        }
+      } finally {
+        db.close()
+      }
+    }
+  }, 15_000)
+
+  it('rolls back schema changes and the version stamp when writable startup fails', () => {
+    const file = tempDatabase()
+    new StudyNextStore(file).close()
+    const raw = new DatabaseSync(file)
+    try {
+      raw.exec(`
+        PRAGMA user_version = 0;
+        ALTER TABLE downloads DROP COLUMN failure_reason;
+        CREATE TRIGGER reject_builtin_update BEFORE UPDATE ON official_entries BEGIN
+          SELECT RAISE(ABORT, 'startup failed');
+        END;
+      `)
+
+      expect(() => new StudyNextStore(file)).toThrow('startup failed')
+      expect(raw.prepare('PRAGMA user_version').get()?.user_version).toBe(0)
+      expect(columnNames(raw, 'downloads')).not.toContain('failure_reason')
+
+      raw.exec('DROP TRIGGER reject_builtin_update')
+      const recovered = new StudyNextStore(file)
+      try {
+        expect(recovered.db.prepare('PRAGMA user_version').get()?.user_version).toBe(
+          CURRENT_SCHEMA_VERSION
+        )
+        expect(columnNames(recovered.db, 'downloads')).toContain('failure_reason')
+      } finally {
+        recovered.close()
+      }
+    } finally {
+      raw.close()
+    }
+  })
+
   it('自动补齐 downloads 与 materials 的新列且不丢失历史行', () => {
     const file = tempDatabase()
     const seeded = new StudyNextStore(file)

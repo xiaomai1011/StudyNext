@@ -20,7 +20,7 @@ export interface UseActivitiesAndScoresResult {
   handleRefreshActivities: (courseKey?: string) => Promise<void>
   handleToggleCourseActivityIgnored: (courseKey: string, ignored: boolean) => Promise<void>
   handleRefreshCourseScore: (course: Course) => Promise<void>
-  handleExportScheduleIcs: (courseId?: string | null) => Promise<void>
+  handleExportScheduleIcs: (semester?: string | null) => Promise<void>
 }
 
 function isNewerOverview(
@@ -150,15 +150,16 @@ export function useActivitiesAndScores({
   )
 
   const handleExportScheduleIcs = useCallback(
-    async (courseId?: string | null): Promise<void> => {
+    async (semester: string | null = null): Promise<void> => {
       if (!api.schedule?.exportIcs) return
+      const scope = !semester || semester === 'all' ? '全部学期' : semester
       try {
         const result = await api.schedule.exportIcs({
-          ...(courseId !== undefined ? { courseId } : {}),
+          semester,
           reminderMinutes: 30
         })
         if (result.eventCount === 0) {
-          notify('info', '当前课表缺少开学日期或排课记录，暂无法导出 .ics 日历')
+          notify('info', `「${scope}」缺少开学日期或排课记录，暂无法导出 .ics 日历`)
           return
         }
         if (!result.saved) return
@@ -166,7 +167,10 @@ export function useActivitiesAndScores({
           result.skippedCourses.length > 0
             ? `（${result.skippedCourses.length} 门课缺少开学日期已跳过）`
             : ''
-        notify('success', `已导出 ${result.eventCount} 节课程日程到 .ics 文件${skipNote}`)
+        notify(
+          'success',
+          `已将「${scope}」的 ${result.eventCount} 节课程日程导出为 .ics 文件${skipNote}`
+        )
       } catch (error) {
         notify('error', errorMessage(error))
       }

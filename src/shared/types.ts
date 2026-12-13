@@ -174,6 +174,7 @@ export interface UnipusWebLoginResult {
 }
 
 export interface UnipusLoginDetectedEvent {
+  source?: 'view'
   outcome: 'authenticated' | 'error'
   status: UnipusSessionStatus
   accountBound: boolean
@@ -211,6 +212,8 @@ export interface CourseLearningProgress {
   courseInstanceId?: string | null
   /** Resource-detail ID to textbook instance ID, including additional textbooks. */
   courseResourceInstances?: Readonly<Record<string, string>>
+  /** Sanitized courseware launch parameters, indexed by course resource. */
+  courseResourceCoursewareUrls?: Readonly<Record<string, string>>
 }
 
 export interface Course {
@@ -610,6 +613,12 @@ export interface DiagnosticExportResult {
   bytes: number
 }
 
+export interface ScheduleIcsExportOptions {
+  courseId?: string | null
+  semester?: string | null
+  reminderMinutes?: number | null
+}
+
 export interface ScheduleIcsExportResult {
   saved: boolean
   filePath: string | null
@@ -866,6 +875,15 @@ export interface SystemReminderStatus {
   needsReregister: boolean
 }
 
+export interface HomeworkDraftSummary {
+  taskId: string
+  hasText: boolean
+  textLength: number
+  fileCount: number
+  updatedAt: string
+  lastStagedAt: string | null
+}
+
 export interface BootstrapData {
   courses: Course[]
   chapters: Chapter[]
@@ -875,6 +893,7 @@ export interface BootstrapData {
   exams: Exam[]
   materials: Material[]
   studyNotes: StudyNote[]
+  homeworkDraftSummaries?: Record<string, HomeworkDraftSummary>
   settings: AppSettings
   notices: AppNotice[]
   syncStatus: SyncStatus
@@ -1105,10 +1124,7 @@ export interface StudyNextApi {
     openSystemSettings: () => Promise<boolean>
   }
   schedule: {
-    exportIcs: (options?: {
-      courseId?: string | null
-      reminderMinutes?: number | null
-    }) => Promise<ScheduleIcsExportResult>
+    exportIcs: (options?: ScheduleIcsExportOptions) => Promise<ScheduleIcsExportResult>
   }
   activities: {
     list: (courseKey?: string) => Promise<CourseActivitiesSnapshot>

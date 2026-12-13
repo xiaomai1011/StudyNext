@@ -74,6 +74,7 @@ export type UnipusCourseContentRequest = { courseInstanceId: string } & (
 
 export type UnipusCourseContentObservation = UnipusCourseContentRequest & {
   courseResourceId?: string | null
+  coursewareBaseUrl?: string | null
   classId?: string
   payload: unknown
 }

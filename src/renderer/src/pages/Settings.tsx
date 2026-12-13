@@ -126,12 +126,14 @@ export function Settings({
     return () => observer.disconnect()
   }, [activeId])
 
-  const update = async (patch: Partial<AppSettings>, message?: string): Promise<void> => {
+  const update = async (patch: Partial<AppSettings>, message?: string): Promise<boolean> => {
     try {
       await onUpdateSettings(patch)
       if (message) notify('success', message)
+      return true
     } catch (error) {
       notify('error', errorMessage(error))
+      return false
     }
   }
 
@@ -170,7 +172,12 @@ export function Settings({
         </nav>
         <div className="settings-content">
           <AppearanceSection settings={settings} update={update} />
-          <BehaviorSection settings={settings} update={update} notify={notify} />
+          <BehaviorSection
+            settings={settings}
+            update={update}
+            notify={notify}
+            readOnly={appInfo.workspace.mode === 'readonly'}
+          />
           <RemindersSection
             settings={settings}
             appInfo={appInfo}

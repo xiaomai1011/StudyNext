@@ -7,12 +7,14 @@ import {
   Clock3,
   ExternalLink,
   FileText,
+  NotebookPen,
   Plus
 } from 'lucide-react'
 import { TASK_KIND_LABEL } from '@shared/constants'
 import { dueBucket, formatRemainingCompact } from '@shared/domain'
 import {
   canArchiveOverdueTask,
+  formatDraftSummaryLabel,
   getTaskPortalAction,
   getTaskScoreView,
   getTaskStatusView,
@@ -30,12 +32,14 @@ import type { CourseTasksTabProps } from './types'
 export function CourseTasksTab({
   course,
   tasks,
+  homeworkDraftSummaries,
   readOnly = false,
   taskFilter,
   onTaskFilterChange,
   onCreateTaskForCourse,
   onOpenTask,
   onOpenTaskInPortal,
+  onOpenSubmissionWorkbench,
   onToggleTask,
   onArchiveTask
 }: CourseTasksTabProps): JSX.Element {
@@ -149,6 +153,7 @@ export function CourseTasksTab({
             const showPortalAction = isPlatformTask(task) || portalAction.target !== null
             const bucket = dueBucket(task, now)
             const actionable = isTaskActionable(task)
+            const draftSummary = actionable ? homeworkDraftSummaries?.[task.id] : undefined
             const closedOrArchived = isTaskClosedOrArchived(task)
             const canArchive = canArchiveOverdueTask(task, now)
             const platformCompleted =
@@ -221,6 +226,33 @@ export function CourseTasksTab({
                     <Badge tone="neutral" className="b2-archived-badge">
                       {statusView.closedLabel}
                     </Badge>
+                  ) : null}
+                  {actionable && draftSummary ? (
+                    onOpenSubmissionWorkbench ? (
+                      <button
+                        type="button"
+                        className={`draft-stage-pill${draftSummary.lastStagedAt ? ' is-staged' : ''}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onOpenSubmissionWorkbench(task)
+                        }}
+                        title={
+                          draftSummary.lastStagedAt
+                            ? '已填入提交区，点击打开作业准备区继续核对或提交'
+                            : '本地已有未提交草稿，点击打开作业准备区继续编辑'
+                        }
+                      >
+                        <NotebookPen size={11} aria-hidden="true" />
+                        <span>{formatDraftSummaryLabel(draftSummary)}</span>
+                      </button>
+                    ) : (
+                      <span
+                        className={`draft-stage-pill${draftSummary.lastStagedAt ? ' is-staged' : ''}`}
+                      >
+                        <NotebookPen size={11} aria-hidden="true" />
+                        <span>{formatDraftSummaryLabel(draftSummary)}</span>
+                      </span>
+                    )
                   ) : null}
                   {actionable ? (
                     <span className={`studio-due-pill ${bucket}`}>

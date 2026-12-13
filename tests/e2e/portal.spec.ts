@@ -197,6 +197,83 @@ test('第三方网页运行在隔离 WebContentsView 中且无法访问 Electron
   expect(finalUrl).toBe(portalUrl)
 })
 
+test('studentstudy 保持主页面并加载 CDN 预览，只拦截未授权子框架', async () => {
+  const root = `https://${PORTAL_HOST}`
+  const lesson = `${root}/mycourse/studentstudy`
+  const moduleUrl = `${root}/ananas/modules/pdf/index.html`
+  const cdn = 'https://preview.cldisk.com/fixture'
+  await app.evaluate(
+    ({ session }, args) => {
+      const partition = session.fromPartition('persist:studynext-portal')
+      const html = (content: string) =>
+        new Response(content, { headers: { 'Content-Type': 'text/html' } })
+      partition.protocol.handle('https', (request) => {
+        const url = new URL(request.url)
+        if (url.href === args.lesson) {
+          return html(
+            `<title>studentstudy fixture</title><iframe src="${args.moduleUrl}"></iframe>`
+          )
+        }
+        if (url.href === args.moduleUrl) {
+          return html(
+            `<iframe src="${args.root}/preview-redirect"></iframe><iframe src="${args.root}/blocked-redirect"></iframe>`
+          )
+        }
+        if (url.pathname === '/preview-redirect') return Response.redirect(args.cdn)
+        if (url.pathname === '/blocked-redirect')
+          return Response.redirect('https://outside.invalid/fixture')
+        if (url.href === args.cdn) return html('<h1>Fixture preview loaded</h1>')
+        return new Response(null, { status: 404 })
+      })
+    },
+    { lesson, root, moduleUrl, cdn }
+  )
+  try {
+    await page.evaluate(async (url) => {
+      const api = (window as unknown as { studynext: StudyNextApi }).studynext
+      const entry = await api.entries.create({
+        label: '预览测试',
+        description: '',
+        url,
+        kind: 'custom'
+      })
+      await api.portal.open(entry.id)
+    }, lesson)
+    await expect
+      .poll(() =>
+        app.evaluate(async ({ BrowserWindow }, cdn) => {
+          const view = BrowserWindow.getAllWindows()[0]?.contentView.children.find(
+            (child) => 'webContents' in child
+          ) as WebContentsView | undefined
+          const frame = view?.webContents.mainFrame.framesInSubtree.find(
+            (frame) => frame.url === cdn
+          )
+          return {
+            lesson: view?.webContents.getURL(),
+            rendered: frame ? await frame.executeJavaScript('document.body.innerText') : null
+          }
+        }, cdn)
+      )
+      .toEqual({ lesson, rendered: 'Fixture preview loaded' })
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          (window as unknown as { studynext: StudyNextApi }).studynext.portal.state()
+        )
+      )
+      .toMatchObject({
+        state: 'ready',
+        navigationLog: expect.arrayContaining([
+          expect.objectContaining({ action: 'blocked', reason: '子框架跳转目标不在允许范围内' })
+        ])
+      })
+  } finally {
+    await app.evaluate(({ session }) =>
+      session.fromPartition('persist:studynext-portal').protocol.unhandle('https')
+    )
+  }
+})
+
 test('Portal 打开时 Escape 严格按上层叠层优先级逐层关闭', async () => {
   await page.evaluate(async (url) => {
     const api = (window as unknown as { studynext: StudyNextApi }).studynext

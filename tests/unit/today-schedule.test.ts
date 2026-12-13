@@ -119,6 +119,32 @@ function makeNotice(overrides: Partial<AppNotice> = {}): AppNotice {
 }
 
 describe('today-schedule', () => {
+  it.each([
+    ['2026-03-02', '1'],
+    ['2026-03-09', '2'],
+    ['2026-03-16', '3']
+  ])('matches the agenda date, Monday, and teaching week on %s', (day, week) => {
+    const date = new Date(`${day}T00:00:00`)
+    const course = makeCourse({
+      semesterStart: '2026-03-02',
+      schedule: ['1', '2', '3'].map((weeks) => ({
+        id: weeks,
+        weekday: 1,
+        startTime: '08:20',
+        endTime: '10:00',
+        location: 'A101',
+        weeks
+      }))
+    })
+
+    expect(date.getDay()).toBe(1)
+    const active = selectCoursesActiveAt([course], date)
+    expect(active).toEqual([course])
+    const agenda = buildDayAgenda(date, active, new Map(), new Map(), [], date)
+    expect(agenda.dateKey).toBe(day)
+    expect(agenda.sessions.map(({ session }) => session.id)).toEqual([week])
+  })
+
   it('computes live, single immediate next, later, and done states with per-course pending counts', () => {
     const c1 = makeCourse({
       id: 'c1',
@@ -709,13 +735,13 @@ describe('today-schedule', () => {
     })
 
     // Week 12 Wednesday (even): only even session appears
-    const week12Wed = new Date('2026-11-25T09:00:00+08:00')
+    const week12Wed = new Date('2026-11-25T09:00:00')
     expect(getSessionsForDate([oddEvenCourse], week12Wed).map((s) => s.session.id)).toEqual([
       's-even'
     ])
 
     // Week 13 Wednesday (odd): only odd session appears
-    const week13Wed = new Date('2026-12-02T09:00:00+08:00')
+    const week13Wed = new Date('2026-12-02T09:00:00')
     expect(getSessionsForDate([oddEvenCourse], week13Wed).map((s) => s.session.id)).toEqual([
       's-odd'
     ])
@@ -744,7 +770,7 @@ describe('today-schedule', () => {
     expect(holidayAgenda.sessions).toEqual([])
     expect(holidayAgenda.adjustment?.kind).toBe('holiday')
 
-    const saturdaySwap = new Date('2026-11-28T09:00:00+08:00')
+    const saturdaySwap = new Date('2026-11-28T09:00:00')
     const swapAgenda = buildDayAgenda(
       saturdaySwap,
       [oddEvenCourse],

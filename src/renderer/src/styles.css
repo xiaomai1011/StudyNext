@@ -137,7 +137,16 @@
 }
 
 html[data-theme='dark'] {
-  --bg-subtle: #0f1218;
+  --bg-subtle: var(--ds-bg-subtle);
+  color-scheme: dark;
+}
+
+/* 模态框打开时 modal-focus.ts 会给 #root 加 inert。Chromium 会把 `appearance: button`
+   的元素在 inert 状态下涂成原生浅灰按钮底色，深色模式下非常突兀，这里统一去原生外观。 */
+#root[inert] button,
+#root[inert] input:where([type='button'], [type='reset'], [type='submit']) {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 * {
@@ -1922,31 +1931,9 @@ button:disabled {
   text-underline-offset: 3px;
 }
 
-html[data-theme='dark'] {
-  --bg: #131416;
-  --bg-soft: #18191b;
-  --surface: #1b1d1f;
-  --surface-muted: #202225;
-  --surface-hover: #26292c;
-  --border: #2d3033;
-  --border-strong: #3c4044;
-  --text: #e8e8e3;
-  --text-soft: #a9aeb1;
-  --text-faint: #7c8286;
-  --accent: #74a6c2;
-  --accent-strong: #8dbad2;
-  --accent-soft: #1e2c34;
-  --teal: #62b39a;
-  --teal-soft: #1b2d27;
-  --warning: #d2a35f;
-  --warning-soft: #2e271b;
-  --danger: #d98d84;
-  --danger-soft: #2f211f;
-  --success: #7cb99b;
-  --success-soft: #1c2b23;
-  --shadow-sm: 0 1px 0 rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.28);
-}
+/* 旧版深色硬编码调色板已删除：深色下这些变量统一由 redesign.css 的 `:root`
+   映射到 `--ds-*` token，避免与 studio / craft-delight 出现“分裂调色板”
+   （例如 danger 旧值 #d98d84 与 --ds-danger 不一致）。 */
 
 .titlebar {
   min-height: var(--titlebar-height);

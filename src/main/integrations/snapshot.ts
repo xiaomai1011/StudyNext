@@ -102,6 +102,7 @@ export function parseStudySnapshot(content: string): ParsedSnapshot {
   const root = isRecord(raw.data) ? raw.data : raw
   const warnings: string[] = []
   const courses: ParsedSnapshotCourse[] = []
+  const rawByCourse = new Map<ParsedSnapshotCourse, UnknownRecord>()
   const courseByExternal = new Map<string, ParsedSnapshotCourse>()
   const courseByName = new Map<string, ParsedSnapshotCourse>()
   const courseByRawId = new Map<string, ParsedSnapshotCourse>()
@@ -130,6 +131,7 @@ export function parseStudySnapshot(content: string): ParsedSnapshot {
       chapters: []
     }
     courses.push(course)
+    rawByCourse.set(course, item)
     courseByExternal.set(externalId, course)
     courseByName.set(name.trim().toLowerCase(), course)
     const rawId = firstString(item.id, item.courseId)
@@ -176,8 +178,8 @@ export function parseStudySnapshot(content: string): ParsedSnapshot {
   }
 
   // Nested tasks are collected after top-level tasks so explicit top-level data wins.
-  for (const course of courses) {
-    for (const task of tasksFromRaw(root, course, warnings)) {
+  for (const [course, rawCourse] of rawByCourse) {
+    for (const task of tasksFromRaw(rawCourse, warnings)) {
       task.courseExternalId = course.externalId
       task.courseName = course.name
       task.externalId = courseTaskExternalId(course, task.externalId)
@@ -197,19 +199,7 @@ export function parseStudySnapshot(content: string): ParsedSnapshot {
   }
 }
 
-function tasksFromRaw(
-  root: UnknownRecord,
-  course: ParsedSnapshotCourse,
-  warnings: string[]
-): ParsedSnapshotTask[] {
-  const rawCourse = asArray(root.courses).find((item) => {
-    if (!isRecord(item)) return false
-    const externalId = firstString(item.id, item.courseId, item.externalId)
-    if (externalId && externalId === course.externalId) return true
-    const name = firstString(item.name, item.title, item.courseName)
-    return name?.trim().toLowerCase() === course.name.trim().toLowerCase()
-  })
-  if (!isRecord(rawCourse)) return []
+function tasksFromRaw(rawCourse: UnknownRecord, warnings: string[]): ParsedSnapshotTask[] {
   const result: ParsedSnapshotTask[] = []
   for (const [index, item] of asArray(rawCourse.homeworks ?? rawCourse.assignments).entries()) {
     const task = parseTask(item, index, 'homework', warnings)
@@ -351,9 +341,9 @@ function addParsedTask(
 }
 
 function courseTaskExternalId(course: ParsedSnapshotCourse, externalId: string): string {
-  return externalId.startsWith(`${course.externalId}:`)
-    ? externalId
-    : `${course.externalId}:${externalId}`
+  // Escape the escape marker too, so literal %3A and : remain distinct IDs.
+  const escapeSegment = (id: string): string => id.replaceAll('%', '%25').replaceAll(':', '%3A')
+  return `${escapeSegment(course.externalId)}:${escapeSegment(externalId)}`
 }
 
 function resolveCourse(

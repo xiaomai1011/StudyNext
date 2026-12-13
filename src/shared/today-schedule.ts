@@ -6,6 +6,7 @@ import {
   formatRemainingCompact,
   isDueAtUnknown,
   isSameLocalDay,
+  parseCivilDateUtcMs,
   startOfLocalDay,
   weekInSchedule
 } from './domain'
@@ -154,8 +155,7 @@ export function formatMinutesSpan(minutes: number): string {
 }
 
 function hasValidSemesterStart(course: Course): boolean {
-  if (!course.semesterStart) return false
-  return Number.isFinite(Date.parse(`${course.semesterStart}T00:00:00+08:00`))
+  return parseCivilDateUtcMs(course.semesterStart) !== null
 }
 
 /**
@@ -195,19 +195,17 @@ export function resolveDefaultCalendarSemesterKey(
   courses: readonly Course[],
   now = new Date()
 ): string | null {
-  const activeDated = courses.filter(
-    (course) => hasValidSemesterStart(course) && isCourseActiveAt(course, now)
-  )
-  if (activeDated.length > 0) {
-    const counts = new Map<string, { count: number; latestStart: number }>()
-    for (const course of activeDated) {
-      const key = getCourseSemester(course)
-      const startMs = Date.parse(`${course.semesterStart}T00:00:00+08:00`)
-      const current = counts.get(key) ?? { count: 0, latestStart: startMs }
-      current.count += 1
-      if (startMs > current.latestStart) current.latestStart = startMs
-      counts.set(key, current)
-    }
+  const counts = new Map<string, { count: number; latestStart: number }>()
+  for (const course of courses) {
+    const startMs = parseCivilDateUtcMs(course.semesterStart)
+    if (startMs === null || !isCourseActiveAt(course, now)) continue
+    const key = getCourseSemester(course)
+    const current = counts.get(key) ?? { count: 0, latestStart: startMs }
+    current.count += 1
+    if (startMs > current.latestStart) current.latestStart = startMs
+    counts.set(key, current)
+  }
+  if (counts.size > 0) {
     return (
       [...counts.entries()].sort(
         (a, b) => b[1].count - a[1].count || b[1].latestStart - a[1].latestStart
@@ -773,4 +771,64 @@ export function partitionTimelineTasks(
 /** Helper to check if a task on a calendar day is an actionable overdue deadline. */
 export function isCalendarTaskOverdue(task: Task, now = new Date()): boolean {
   return isTaskActionable(task) && dueBucket(task, now) === 'overdue'
+}
+
+export interface TaskClassConflict {
+  courseId: string
+  courseName: string
+  courseColor: string
+  startTime: string
+  endTime: string
+  kind: 'during_class' | 'right_after_class'
+}
+
+const POST_CLASS_BUFFER_MINUTES = 15
+
+/**
+ * Checks whether an actionable task's due time falls inside a scheduled class
+ * on the same local day or within 15 minutes after that class ends.
+ */
+export function findTaskClassConflict(
+  task: Pick<Task, 'dueAt' | 'status' | 'platformStatusKind' | 'submissionClosed' | 'archivedAt'>,
+  courses: readonly Course[],
+  adjustments?: readonly ScheduleAdjustment[]
+): TaskClassConflict | null {
+  if (!isTaskActionable(task) || isDueAtUnknown(task.dueAt)) return null
+  const due = new Date(task.dueAt)
+  if (!Number.isFinite(due.getTime())) return null
+  const dueMinutes = due.getHours() * 60 + due.getMinutes()
+  const daySessions = getSessionsForDate(courses, due, adjustments)
+  let afterClassMatch: TaskClassConflict | null = null
+
+  for (const { course, session } of daySessions) {
+    const startMin = parseTimeToMinutes(session.startTime)
+    const endMin = parseTimeToMinutes(session.endTime)
+    if (endMin <= startMin) continue
+    if (dueMinutes >= startMin && dueMinutes <= endMin) {
+      return {
+        courseId: course.id,
+        courseName: course.name,
+        courseColor: course.color,
+        startTime: session.startTime,
+        endTime: session.endTime,
+        kind: 'during_class'
+      }
+    }
+    if (
+      !afterClassMatch &&
+      dueMinutes > endMin &&
+      dueMinutes <= endMin + POST_CLASS_BUFFER_MINUTES
+    ) {
+      afterClassMatch = {
+        courseId: course.id,
+        courseName: course.name,
+        courseColor: course.color,
+        startTime: session.startTime,
+        endTime: session.endTime,
+        kind: 'right_after_class'
+      }
+    }
+  }
+
+  return afterClassMatch
 }

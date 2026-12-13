@@ -113,6 +113,11 @@ export interface ChaoxingCourseBundle {
   schedule: CourseSession[]
 }
 
+export interface CourseListResult {
+  courses: ChaoxingCourseBundle[]
+  observedCourseCount: number
+}
+
 export interface ChaoxingTaskRecord {
   externalId: string
   title: string

@@ -86,6 +86,7 @@ describe('Unipus HTTPS client', () => {
       )
       await expect(new UnipusClient(fetch).refreshJwt('fixture-rt', signal)).resolves.toEqual({
         ...result,
+        status: 'ok',
         jwtExpire: 2_000_000_000_000
       })
       expect(fetch).toHaveBeenCalledExactlyOnceWith(
@@ -104,36 +105,57 @@ describe('Unipus HTTPS client', () => {
   )
 
   it.each([
-    ['HTTP failure', () => new Response(null, { status: 401 })],
+    ['HTTP auth rejection', () => new Response(null, { status: 401 }), 'rejected'],
+    ['HTTP server failure', () => new Response(null, { status: 503 }), 'retryable'],
     [
-      'login redirect',
-      () => new Response(null, { status: 307, headers: { Location: '/sso/login' } })
+      'explicit rejection in HTTP 400',
+      () => Response.json({ code: 'token_invalid' }, { status: 400 }),
+      'rejected'
     ],
-    [
-      'cross-host redirect',
-      () => new Response(null, { status: 307, headers: { Location: 'https://fixture.invalid/' } })
-    ],
-    ['missing JWT', () => Response.json({ rs: { rt: 'fixture-rt' } })],
-    ['invalid JWT', () => Response.json({ jwt: 'not-a-jwt' })],
+    ['non-auth JSON error', () => Response.json({ code: 'busy', success: false }), 'retryable'],
+    ['missing JWT', () => Response.json({ rs: { rt: 'fixture-rt' } }), 'retryable'],
+    ['invalid JWT', () => Response.json({ jwt: 'not-a-jwt' }), 'retryable'],
     [
       'authentication failure with a JWT',
-      () => Response.json({ rs: { jwt: 'old.jwt.signature', code: 'token_expired' } })
-    ],
-    [
-      'CAPTCHA challenge with a JWT',
-      () => Response.json({ data: { jwt: 'old.jwt.signature', message: 'Geetest required' } })
+      () => Response.json({ rs: { jwt: 'old.jwt.signature', code: 'token_expired' } }),
+      'rejected'
     ],
     [
       'transport failure',
       () => {
         throw new Error('rt=fixture-secret')
-      }
+      },
+      'retryable'
     ]
-  ] as const)('does not return credentials on %s or retry the refresh', async (_label, respond) => {
-    const fetch = vi.fn<UnipusFetch>(async () => respond())
-    await expect(new UnipusClient(fetch).refreshJwt('fixture-rt', signal)).resolves.toBeNull()
-    expect(fetch).toHaveBeenCalledOnce()
-  })
+  ] as const)(
+    'classifies %s without returning credentials or retrying',
+    async (_label, respond, status) => {
+      const fetch = vi.fn<UnipusFetch>(async () => respond())
+      await expect(new UnipusClient(fetch).refreshJwt('fixture-rt', signal)).resolves.toEqual({
+        status
+      })
+      expect(fetch).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each([
+    () => new Response(null, { status: 307, headers: { Location: '/sso/login' } }),
+    () => new Response(null, { status: 307, headers: { Location: 'https://fixture.invalid/' } }),
+    () => Response.json({ error: { message: 'Geetest required' } }, { status: 403 }),
+    () => Response.json({ data: { jwt: 'old.jwt.signature', event: 'kick-v2' } }),
+    () => {
+      throw new Error('Redirect was cancelled')
+    }
+  ])(
+    'reports interactive refresh failures without following redirects or returning credentials',
+    async (respond) => {
+      const fetch = vi.fn<UnipusFetch>(async () => respond())
+      await expect(new UnipusClient(fetch).refreshJwt('fixture-rt', signal)).resolves.toEqual({
+        status: 'interactive'
+      })
+      expect(fetch).toHaveBeenCalledOnce()
+    }
+  )
 
   it('bounds the refresh request to 15 seconds and honors caller cancellation', async () => {
     const deadline = new AbortController()
@@ -149,7 +171,7 @@ describe('Unipus HTTPS client', () => {
       const timedOut = client.refreshJwt('fixture-rt', signal)
       expect(timeout).toHaveBeenCalledExactlyOnceWith(15_000)
       deadline.abort()
-      await expect(timedOut).resolves.toBeNull()
+      await expect(timedOut).resolves.toEqual({ status: 'retryable' })
 
       timeout.mockReturnValue(new AbortController().signal)
       const caller = new AbortController()
@@ -221,6 +243,13 @@ describe('Unipus HTTPS client', () => {
       message: expect.not.stringContaining('fixture')
     })
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not treat a non-auth check response as an expired session', async () => {
+    const fetch = vi.fn<UnipusFetch>(async () => Response.json({ code: 'busy', success: false }))
+    await expect(new UnipusClient(fetch).check(auth, signal)).rejects.toMatchObject({
+      code: 'UNIPUS_RESPONSE'
+    })
   })
 
   it('classifies Electron manual redirects and redacts other network errors', async () => {

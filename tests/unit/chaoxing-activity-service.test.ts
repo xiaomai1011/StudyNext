@@ -208,7 +208,7 @@ describe('ChaoxingActivityService', () => {
     const { service, repository } = createService((request) => {
       if (request.url.includes('/student/activelist')) return listResponse()
       if (request.url.includes('/getPPTActiveInfo')) return detailResponse()
-      if (request.url.includes('/signStat/getActiveList')) return json({}, 403)
+      if (request.url.includes('/signStat/getActiveList')) return json({}, 500)
       throw new Error(`unexpected URL ${request.url}`)
     })
 
@@ -221,6 +221,59 @@ describe('ChaoxingActivityService', () => {
     expect(result.warnings.join(' ')).toContain('个人签到历史读取失败')
     expect(repository.countByCourse(course.courseKey)).toBe(1)
   })
+
+  it.each([
+    { stage: 'list', httpStatus: 429, code: 'RATE_LIMITED', hasPrior: false },
+    { stage: 'list', httpStatus: 401, code: 'EXPIRED', hasPrior: false },
+    { stage: 'history', httpStatus: 429, code: 'RATE_LIMITED', hasPrior: true },
+    { stage: 'history', httpStatus: 401, code: 'EXPIRED', hasPrior: true },
+    { stage: 'history', httpStatus: 403, code: 'BLOCKED', hasPrior: true }
+  ])(
+    'stops refreshAll on $code from $stage without scanning later courses',
+    async ({ stage, httpStatus, code, hasPrior }) => {
+      const otherCourse = (courseId: string): CourseActivityCourse => ({
+        ...course,
+        courseId,
+        courseKey: `${courseId}:${course.clazzId}`
+      })
+      const prior = otherCourse('200003000')
+      const unattempted = [otherCourse('200003002'), otherCourse('200003003')]
+      const { service, repository, session } = createService(({ url }) => {
+        const route = new URL(url)
+        const isHistory = route.pathname.endsWith('/signStat/getActiveList')
+        if (
+          route.searchParams.get('courseId') === course.courseId &&
+          isHistory === (stage === 'history')
+        ) {
+          return json({}, httpStatus)
+        }
+        return isHistory ? historyResponse() : listResponse()
+      })
+      const result = await service.refreshAll(
+        [...(hasPrior ? [prior] : []), course, ...unattempted],
+        {
+          includeHistory: true,
+          puid: '900001234',
+          detailLimitPerCourse: 0
+        }
+      )
+      expect(result.errors).toEqual([
+        { courseKey: course.courseKey, code, message: expect.any(String) }
+      ])
+      expect(result.results.map(({ status }) => status)).toEqual(
+        hasPrior ? ['ok', 'unavailable'] : ['unavailable']
+      )
+      expect(result.activities.map(({ courseKey }) => courseKey)).toEqual(
+        hasPrior ? [prior.courseKey] : []
+      )
+      expect(session.requests.map(({ url }) => new URL(url).searchParams.get('courseId'))).toEqual(
+        hasPrior
+          ? [prior.courseId, prior.courseId, course.courseId, course.courseId]
+          : [course.courseId]
+      )
+      for (const later of unattempted) expect(repository.getScan(later.courseKey)).toBeNull()
+    }
+  )
 
   it('does not fetch details for non-attendance activity types', async () => {
     const { service, session } = createService((request) => {
@@ -372,7 +425,7 @@ describe('ChaoxingActivityService ignore and scan health', () => {
       throw new Error(`unexpected URL ${request.url}`)
     })
 
-    await service.refreshCourses([course, ignoredCourse], { detailLimitPerCourse: 0 })
+    await service.refreshCourses([ignoredCourse, course], { detailLimitPerCourse: 0 })
     const health = service.getScanHealth([course.courseKey, ignoredCourse.courseKey])
     expect(health).toMatchObject({
       totalScannedCourses: 2,

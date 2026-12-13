@@ -7,26 +7,40 @@ import {
   type ScheduleWeekday
 } from '@shared/schedule-rules'
 import type { ToastKind } from '../../components/ToastStack'
-import { SCHEDULE_WEEKDAY_LABELS, SCHEDULE_WEEKDAY_OPTIONS, type SettingsUpdater } from './helpers'
+import {
+  persistScheduleAdjustments,
+  SCHEDULE_WEEKDAY_LABELS,
+  SCHEDULE_WEEKDAY_OPTIONS,
+  type SettingsUpdater
+} from './helpers'
 
 export interface BehaviorSectionProps {
   settings: AppSettings
+  readOnly: boolean
   update: SettingsUpdater
   notify: (kind: ToastKind, message: string) => void
 }
 
 /** 「应用行为」分区：托盘、开机启动、通知、补发、每周起始日与课表调休规则。 */
-export function BehaviorSection({ settings, update, notify }: BehaviorSectionProps): JSX.Element {
+export function BehaviorSection({
+  settings,
+  update,
+  notify,
+  readOnly
+}: BehaviorSectionProps): JSX.Element {
   const [adjustmentDate, setAdjustmentDate] = useState('')
   const [adjustmentKind, setAdjustmentKind] = useState<ScheduleAdjustmentKind>('holiday')
   const [adjustmentWeekday, setAdjustmentWeekday] = useState<ScheduleWeekday>(1)
   const [adjustmentSourceWeek, setAdjustmentSourceWeek] = useState('')
   const [adjustmentLabel, setAdjustmentLabel] = useState('')
+  const [savingAdjustment, setSavingAdjustment] = useState(false)
+  const adjustmentDisabled = readOnly || savingAdjustment
 
   const scheduleAdjustments = settings.scheduleAdjustments ?? []
 
   const addScheduleAdjustment = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
+    if (adjustmentDisabled) return
     const label = adjustmentLabel.trim()
     if (!adjustmentDate) {
       notify('info', '请先选择调休或放假日期')
@@ -56,15 +70,27 @@ export function BehaviorSection({ settings, update, notify }: BehaviorSectionPro
       ...scheduleAdjustments.filter((item) => item.date !== validated.date),
       validated
     ].sort((a, b) => a.date.localeCompare(b.date))
-    await update({ scheduleAdjustments: next }, '已保存课表调休规则')
-    setAdjustmentDate('')
-    setAdjustmentSourceWeek('')
-    setAdjustmentLabel('')
+    setSavingAdjustment(true)
+    try {
+      await persistScheduleAdjustments(update, next, '已保存课表调休规则', () => {
+        setAdjustmentDate('')
+        setAdjustmentSourceWeek('')
+        setAdjustmentLabel('')
+      })
+    } finally {
+      setSavingAdjustment(false)
+    }
   }
 
   const removeScheduleAdjustment = async (id: string): Promise<void> => {
+    if (adjustmentDisabled) return
     const remaining = scheduleAdjustments.filter((item) => item.id !== id)
-    await update({ scheduleAdjustments: remaining }, '已删除课表调休规则')
+    setSavingAdjustment(true)
+    try {
+      await update({ scheduleAdjustments: remaining }, '已删除课表调休规则')
+    } finally {
+      setSavingAdjustment(false)
+    }
   }
 
   return (
@@ -186,6 +212,7 @@ export function BehaviorSection({ settings, update, notify }: BehaviorSectionPro
                   <button
                     type="button"
                     className="schedule-adjust-remove"
+                    disabled={adjustmentDisabled}
                     aria-label={`删除规则 ${item.label}`}
                     onClick={() => void removeScheduleAdjustment(item.id)}
                   >
@@ -205,12 +232,14 @@ export function BehaviorSection({ settings, update, notify }: BehaviorSectionPro
               type="date"
               className="schedule-adjust-input"
               aria-label="调休或放假日期"
+              disabled={adjustmentDisabled}
               value={adjustmentDate}
               onChange={(event) => setAdjustmentDate(event.target.value)}
             />
             <select
               className="select schedule-adjust-select"
               aria-label="规则类型"
+              disabled={adjustmentDisabled}
               value={adjustmentKind}
               onChange={(event) =>
                 setAdjustmentKind(event.target.value === 'swap' ? 'swap' : 'holiday')
@@ -224,6 +253,7 @@ export function BehaviorSection({ settings, update, notify }: BehaviorSectionPro
                 <select
                   className="select schedule-adjust-select"
                   aria-label="按星期几课表"
+                  disabled={adjustmentDisabled}
                   value={adjustmentWeekday}
                   onChange={(event) => {
                     const next = Number(event.target.value)
@@ -243,6 +273,7 @@ export function BehaviorSection({ settings, update, notify }: BehaviorSectionPro
                   className="schedule-adjust-input schedule-adjust-week-input"
                   placeholder="周次(可选)"
                   aria-label="指定教学周(可选)"
+                  disabled={adjustmentDisabled}
                   value={adjustmentSourceWeek}
                   onChange={(event) => setAdjustmentSourceWeek(event.target.value)}
                 />
@@ -254,10 +285,11 @@ export function BehaviorSection({ settings, update, notify }: BehaviorSectionPro
               className="schedule-adjust-input schedule-adjust-label-input"
               placeholder="如：国庆放假 / 调休补周五课"
               aria-label="调休说明"
+              disabled={adjustmentDisabled}
               value={adjustmentLabel}
               onChange={(event) => setAdjustmentLabel(event.target.value)}
             />
-            <button type="submit" className="btn small">
+            <button type="submit" className="btn small" disabled={adjustmentDisabled}>
               <Plus size={13} /> 添加规则
             </button>
           </form>

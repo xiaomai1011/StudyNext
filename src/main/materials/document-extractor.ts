@@ -312,7 +312,8 @@ async function extract(
   bytes: Buffer,
   format: DocumentFormat,
   maxPages: number,
-  maxExtractedChars: number
+  maxExtractedChars: number,
+  signal: AbortSignal | undefined
 ): Promise<string[]> {
   let total = 0
   const consume = (chars: number): void => {
@@ -331,10 +332,14 @@ async function extract(
     try {
       if (pdf.numPages > maxPages) throw new ExtractionLimitError('PDF 超出文本提取页数限制。')
       const pages: string[] = []
+      signal?.throwIfAborted()
       for (let p = 1; p <= pdf.numPages; p++) {
+        signal?.throwIfAborted()
         const page = await pdf.getPage(p)
         try {
+          signal?.throwIfAborted()
           const { items } = await page.getTextContent()
+          signal?.throwIfAborted()
           const parts: string[] = []
           for (const item of items) {
             if (!('str' in item)) continue
@@ -390,8 +395,15 @@ async function extract(
 
 export async function extractDocumentText(
   filePath: string,
-  options?: { filenameHint?: string; maxPages?: number; maxExtractedChars?: number }
+  options?: {
+    filenameHint?: string
+    maxPages?: number
+    maxExtractedChars?: number
+    signal?: AbortSignal
+  }
 ): Promise<ExtractedDocumentResult> {
+  const signal = options?.signal
+  signal?.throwIfAborted()
   const format =
     formatFor(options?.filenameHint ?? filePath) ??
     (options?.filenameHint && !extname(options.filenameHint) ? formatFor(filePath) : null)
@@ -403,6 +415,7 @@ export async function extractDocumentText(
     let fileMtimeMs: number
     try {
       const stat = await file.stat()
+      signal?.throwIfAborted()
       if (!stat.isFile()) return { status: 'file_not_found', reason: '未找到本地文件。' }
       fileSize = stat.size
       fileMtimeMs = stat.mtimeMs
@@ -412,24 +425,29 @@ export async function extractDocumentText(
       bytes = Buffer.alloc(fileSize)
       let position = 0
       while (position < fileSize) {
-        const { bytesRead } = await file.read(bytes, position, fileSize - position, position)
+        signal?.throwIfAborted()
+        const length = Math.min(MIB, fileSize - position)
+        const { bytesRead } = await file.read(bytes, position, length, position)
         check(bytesRead > 0)
         position += bytesRead
       }
+      signal?.throwIfAborted()
       const after = await file.stat()
       check(after.size === fileSize && after.mtimeMs === fileMtimeMs)
     } finally {
       await file.close()
     }
 
-    const pages = (
-      await extract(
-        bytes,
-        format,
-        extractionLimit(options?.maxPages, MAX_PDF_PAGES),
-        extractionLimit(options?.maxExtractedChars, MAX_EXTRACTED_CHARS)
-      )
-    ).map((text, index) => ({ pageNumber: index + 1, text }))
+    signal?.throwIfAborted()
+    const extracted = await extract(
+      bytes,
+      format,
+      extractionLimit(options?.maxPages, MAX_PDF_PAGES),
+      extractionLimit(options?.maxExtractedChars, MAX_EXTRACTED_CHARS),
+      signal
+    )
+    signal?.throwIfAborted()
+    const pages = extracted.map((text, index) => ({ pageNumber: index + 1, text }))
     const metadata = { format, pageCount: pages.length, fileSize, fileMtimeMs }
     if (!pages.some(({ text }) => text.trim())) {
       return { ...metadata, status: 'empty_text', reason: '文件没有可提取的文本层。' }
@@ -441,6 +459,7 @@ export async function extractDocumentText(
       totalChars: pages.reduce((total, page) => total + page.text.length, 0)
     }
   } catch (error) {
+    signal?.throwIfAborted()
     if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) {
       return { status: 'file_not_found', reason: '未找到本地文件。' }
     }

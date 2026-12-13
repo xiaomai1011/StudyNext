@@ -106,10 +106,6 @@ CREATE TABLE IF NOT EXISTS study_points (
 );
 
 CREATE INDEX IF NOT EXISTS idx_points_chapter ON study_points(chapter_id, sort_order);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_chapters_external
-  ON course_chapters(course_id, source, external_id) WHERE external_id IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_points_external
-  ON study_points(course_id, source, external_id) WHERE external_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
@@ -259,7 +255,10 @@ CREATE TABLE IF NOT EXISTS notification_deliveries (
   rule_id TEXT NOT NULL REFERENCES task_reminders(id) ON DELETE CASCADE,
   due_at TEXT NOT NULL,
   scheduled_for TEXT NOT NULL,
-  delivered_at TEXT NOT NULL
+  delivered_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'delivered',
+  claim_token TEXT,
+  lease_expires_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_task ON notification_deliveries(task_id);
 

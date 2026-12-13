@@ -1,10 +1,11 @@
 const { createHash } = require('node:crypto')
-const { existsSync, readFileSync, statSync } = require('node:fs')
+const { closeSync, existsSync, openSync, readFileSync, readSync, statSync } = require('node:fs')
 const { join } = require('node:path')
 const { gunzipSync } = require('node:zlib')
 const { blake2b } = require('@noble/hashes/blake2.js')
 
 const MANIFEST_NAME = 'release-manifest.json'
+const READ_CHUNK_SIZE = 1024 * 1024
 
 function releasePaths(releaseDir, version) {
   return {
@@ -16,7 +17,18 @@ function releasePaths(releaseDir, version) {
 }
 
 function sha256File(path) {
-  return createHash('sha256').update(readFileSync(path)).digest('hex').toUpperCase()
+  const buffer = Buffer.alloc(READ_CHUNK_SIZE)
+  const hash = createHash('sha256')
+  const fd = openSync(path, 'r')
+  try {
+    let length
+    while ((length = readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(buffer.subarray(0, length))
+    }
+    return hash.digest('hex').toUpperCase()
+  } finally {
+    closeSync(fd)
+  }
 }
 
 function fileInfo(path) {
@@ -30,12 +42,15 @@ function fileInfo(path) {
 
 function isMz(path) {
   if (!existsSync(path)) return false
-  const header = readFileSync(path)
-  return header.length >= 2 && header[0] === 0x4d && header[1] === 0x5a
-}
-
-function blockChecksum(chunk) {
-  return Buffer.from(blake2b(chunk, { dkLen: 18 })).toString('base64')
+  const header = Buffer.alloc(2)
+  const fd = openSync(path, 'r')
+  try {
+    return (
+      readSync(fd, header, 0, header.length, 0) === 2 && header[0] === 0x4d && header[1] === 0x5a
+    )
+  } finally {
+    closeSync(fd)
+  }
 }
 
 function inspectBlockmap(installerPath, blockmapPath) {
@@ -68,32 +83,48 @@ function inspectBlockmap(installerPath, blockmapPath) {
     return { ok: false, detail: 'blockmap 的 sizes/checksums 数量不一致' }
   }
 
-  const installer = readFileSync(installerPath)
+  const installerSize = statSync(installerPath).size
+  let buffer = Buffer.alloc(0)
   let offset = 0
   let minBlock = Number.POSITIVE_INFINITY
   let maxBlock = 0
-  for (let index = 0; index < file.sizes.length; index += 1) {
-    const size = file.sizes[index]
-    const checksum = file.checksums[index]
-    if (!Number.isSafeInteger(size) || size <= 0) {
-      return { ok: false, detail: `block ${index} 的 size 不是正整数` }
+  const fd = openSync(installerPath, 'r')
+  try {
+    for (let index = 0; index < file.sizes.length; index += 1) {
+      const size = file.sizes[index]
+      const checksum = file.checksums[index]
+      if (!Number.isSafeInteger(size) || size <= 0) {
+        return { ok: false, detail: `block ${index} 的 size 不是正整数` }
+      }
+      if (typeof checksum !== 'string' || checksum.length !== 24) {
+        return { ok: false, detail: `block ${index} 的 checksum 不是 24 字符串` }
+      }
+      if (size > installerSize - offset) {
+        return { ok: false, detail: `block ${index} 超出安装包范围` }
+      }
+      const capacity = Math.min(size, READ_CHUNK_SIZE)
+      if (buffer.length < capacity) buffer = Buffer.alloc(capacity)
+      const hash = blake2b.create({ dkLen: 18 })
+      let remaining = size
+      while (remaining > 0) {
+        const length = readSync(fd, buffer, 0, Math.min(remaining, buffer.length), null)
+        if (length === 0) return { ok: false, detail: `block ${index} 超出安装包范围` }
+        hash.update(buffer.subarray(0, length))
+        remaining -= length
+      }
+      const actual = Buffer.from(hash.digest()).toString('base64')
+      if (actual !== checksum) {
+        return { ok: false, detail: `block ${index} 校验和不匹配` }
+      }
+      minBlock = Math.min(minBlock, size)
+      maxBlock = Math.max(maxBlock, size)
+      offset += size
     }
-    if (typeof checksum !== 'string' || checksum.length !== 24) {
-      return { ok: false, detail: `block ${index} 的 checksum 不是 24 字符串` }
-    }
-    if (offset + size > installer.length) {
-      return { ok: false, detail: `block ${index} 超出安装包范围` }
-    }
-    const actual = blockChecksum(installer.subarray(offset, offset + size))
-    if (actual !== checksum) {
-      return { ok: false, detail: `block ${index} 校验和不匹配` }
-    }
-    minBlock = Math.min(minBlock, size)
-    maxBlock = Math.max(maxBlock, size)
-    offset += size
+  } finally {
+    closeSync(fd)
   }
-  if (offset !== installer.length) {
-    return { ok: false, detail: `blockmap 覆盖 ${offset} 字节，安装包为 ${installer.length} 字节` }
+  if (offset !== installerSize) {
+    return { ok: false, detail: `blockmap 覆盖 ${offset} 字节，安装包为 ${installerSize} 字节` }
   }
   return {
     ok: true,

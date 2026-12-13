@@ -29,7 +29,7 @@ import {
   type StudyResumeMap
 } from '@shared/course-workflow'
 import { countFailedDownloads, filterCourseMaterials } from '@shared/materials'
-import { normalizePortalTargetUrl } from '@shared/portal-url'
+import { resolveUnipusPortalTargetUrl } from '@shared/portal-url'
 import { getCourseSemester } from '@shared/semesters'
 import { getCourseProgress } from '@shared/study-progress'
 import { isTaskActionable } from '@shared/task-state'
@@ -110,8 +110,10 @@ export function CourseWorkspace({
   chapters,
   points,
   tasks,
+  homeworkDraftSummaries,
   materials,
   studyNotes = [],
+  noteDrafts,
   exams,
   notices,
   downloads,
@@ -147,8 +149,10 @@ export function CourseWorkspace({
   onTogglePoint,
   onOpenChapter,
   onOpenResource,
+  onChapterIntentInvalidate,
   onOpenTask,
   onOpenTaskInPortal,
+  onOpenSubmissionWorkbench,
   onToggleTask,
   onArchiveTask,
   onCreateTaskForCourse,
@@ -305,6 +309,14 @@ export function CourseWorkspace({
     setChapterFilter('all')
     setTaskFilter('all')
   }, [activeCourse?.id])
+
+  const onChapterIntentInvalidateRef = useRef(onChapterIntentInvalidate)
+  onChapterIntentInvalidateRef.current = onChapterIntentInvalidate
+
+  // 切换页签或课程时作废在途的章节附件预览请求，避免慢请求随后弹出过期预览。
+  useEffect(() => {
+    onChapterIntentInvalidateRef.current?.()
+  }, [activeTab, activeCourse?.id])
 
   const onRefreshLocalFilesRef = useRef(onRefreshLocalFiles)
   onRefreshLocalFilesRef.current = onRefreshLocalFiles
@@ -481,8 +493,10 @@ export function CourseWorkspace({
   const isUnipusCourse = activeCourse?.source === 'unipus'
   const officialUrl = activeCourse
     ? isUnipusCourse
-      ? (normalizePortalTargetUrl(activeCourse.learningProgress?.continueStudyUrl) ??
-        getCourseOfficialUrl(activeCourse))
+      ? (resolveUnipusPortalTargetUrl(
+          activeCourse.learningProgress?.continueStudyUrl,
+          activeCourse.sourceUrl
+        ) ?? getCourseOfficialUrl(activeCourse))
       : getCourseOfficialUrl(activeCourse)
     : null
   const textbookProgress = isUnipusCourse ? (activeCourse?.learningProgress ?? null) : null
@@ -839,7 +853,7 @@ export function CourseWorkspace({
               </div>
             ) : null}
 
-            {activeResumeTarget ? (
+            {activeTab !== 'notes' && activeResumeTarget ? (
               <CourseResumeBanner
                 course={activeCourse}
                 resumeTarget={activeResumeTarget}
@@ -894,12 +908,14 @@ export function CourseWorkspace({
                 <CourseTasksTab
                   course={activeCourse}
                   tasks={courseTasks}
+                  homeworkDraftSummaries={homeworkDraftSummaries}
                   readOnly={readOnly}
                   taskFilter={taskFilter}
                   onTaskFilterChange={setTaskFilter}
                   onCreateTaskForCourse={onCreateTaskForCourse}
                   onOpenTask={onOpenTask}
                   onOpenTaskInPortal={onOpenTaskInPortal}
+                  onOpenSubmissionWorkbench={onOpenSubmissionWorkbench}
                   onToggleTask={onToggleTask}
                   onArchiveTask={onArchiveTask}
                 />
@@ -963,6 +979,8 @@ export function CourseWorkspace({
                 onDeleteNote &&
                 onExportNoteMarkdown ? (
                 <CourseNotebook
+                  key={activeCourse.id}
+                  dirtyDrafts={noteDrafts}
                   course={activeCourse}
                   chapters={courseChapters}
                   tasks={courseTasks}

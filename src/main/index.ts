@@ -41,7 +41,7 @@ import { earliestIso } from './notifications/retry-policy'
 import { resolveCompanionReminderExecutable } from './notifications/companion'
 import { runHeadlessReminderCheck } from './notifications/headless'
 import { readCurrentUserSid, SystemReminderService } from './notifications/system-reminder'
-import { openStartupWorkspace } from './startup-workspace'
+import { openHeadlessReminderWorkspace, openStartupWorkspace } from './startup-workspace'
 import { SyncService } from './integrations/sync'
 import { UnipusClient } from './integrations/unipus/client'
 import { UnipusSessionService } from './integrations/unipus/service'
@@ -130,9 +130,8 @@ function createSystemReminderService(dataDir: string): SystemReminderService {
 
 async function runHeadlessReminderProcess(): Promise<void> {
   const dataPath = app.getPath('userData')
-  const context = openStartupWorkspace(dataPath)
-  if (context.store.readOnly) {
-    context.store.close()
+  const context = openHeadlessReminderWorkspace(dataPath)
+  if (!context) {
     app.exit(0)
     return
   }
@@ -242,26 +241,39 @@ function showHeadlessReminderNotification(event: ReminderFiredEvent): Promise<No
       iconPath: pathToFileURL(resourcePath('icon.png')).toString()
     })
   })
+  return showAndWaitForNotification(notification)
+}
+
+function showAndWaitForNotification(
+  notification: Notification,
+  signal?: AbortSignal
+): Promise<Notification> {
   return new Promise((resolve, reject) => {
-    let settled = false
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      reject(new Error('系统通知未在预期时间内显示'))
-    }, 4_000)
-    notification.once('show', () => {
-      if (settled) return
-      settled = true
+    if (signal?.aborted) {
+      reject(new Error('系统通知等待已取消'))
+      return
+    }
+    const settle = (error?: unknown): void => {
       clearTimeout(timer)
-      resolve(notification)
-    })
-    notification.once('failed', (_event, error) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      reject(new Error(error || '系统通知创建失败'))
-    })
-    notification.show()
+      notification.removeListener('show', onShow)
+      notification.removeListener('failed', onFailed)
+      signal?.removeEventListener('abort', onAbort)
+      if (error === undefined) resolve(notification)
+      else reject(error)
+    }
+    const onShow = (): void => settle()
+    const onAbort = (): void => settle(new Error('系统通知等待已取消'))
+    const onFailed = (_event: Electron.Event, error: string): void =>
+      settle(new Error(error || '系统通知创建失败'))
+    const timer = setTimeout(() => settle(new Error('系统通知未在预期时间内显示')), 4_000)
+    notification.once('show', onShow)
+    notification.once('failed', onFailed)
+    signal?.addEventListener('abort', onAbort, { once: true })
+    try {
+      notification.show()
+    } catch (error) {
+      settle(error instanceof Error ? error : new Error(String(error)))
+    }
   })
 }
 
@@ -400,7 +412,7 @@ async function initialize(): Promise<void> {
   }
   const processScheduler = createNotificationScheduler({
     store,
-    notify: (event) => showReminderNotification(event),
+    notify: showReminderNotification,
     onSchedulerEvent: (event) => {
       mainWindow?.webContents.send('event:reminder', event)
     },
@@ -452,6 +464,7 @@ async function initialize(): Promise<void> {
     unipus.ingestObservedCourseContent(observation)
   )
   portal.setUnipusAuthInterruptedHandler(() => unipus.expireSession())
+  portal.setUnipusViewSessionReadyHandler((kind) => unipus.handleViewSessionReady(kind))
   portal.setUnipusLoginDetectedHandler(
     () => {
       void unipus.handleAutoLoginDetected().catch(() => undefined)
@@ -989,7 +1002,10 @@ function applySettings(settings: AppSettings): void {
   refreshTrayMenu()
 }
 
-function showReminderNotification(event: ReminderFiredEvent): void {
+async function showReminderNotification(
+  event: ReminderFiredEvent,
+  signal: AbortSignal
+): Promise<void> {
   if (!shouldShowOsReminderNotification() || !Notification.isSupported()) {
     // The scheduler still emits the in-app reminder event; only the OS-level
     // notification is unavailable on this platform/session.
@@ -1013,7 +1029,7 @@ function showReminderNotification(event: ReminderFiredEvent): void {
     sendNavigate('tasks')
     mainWindow?.webContents.send('event:focus-task', event.taskId)
   })
-  notification.show()
+  await showAndWaitForNotification(notification, signal)
 }
 
 function showTestNotification(): void {

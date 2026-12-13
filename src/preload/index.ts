@@ -37,6 +37,7 @@ import type {
   PortalSubmitEvent,
   PortalUploadEvent,
   ReminderFiredEvent,
+  ScheduleIcsExportOptions,
   ScheduleIcsExportResult,
   SnapshotImportResult,
   StudyNextApi,
@@ -144,7 +145,7 @@ const api: StudyNextApi = {
       ipcRenderer.invoke(IPC.notificationsOpenSystemSettings) as Promise<boolean>
   },
   schedule: {
-    exportIcs: (options?: { courseId?: string | null; reminderMinutes?: number | null }) =>
+    exportIcs: (options?: ScheduleIcsExportOptions) =>
       ipcRenderer.invoke(IPC.scheduleExportIcs, options) as Promise<ScheduleIcsExportResult>
   },
   activities: {

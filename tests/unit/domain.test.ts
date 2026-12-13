@@ -8,6 +8,7 @@ import {
   isPlatformTaskSubmitted,
   isSyncStale,
   normalizeReminderOffsets,
+  semesterWeekOf,
   sortTasksByDue
 } from '@shared/domain'
 import type { Task } from '@shared/types'
@@ -67,11 +68,15 @@ describe('任务领域逻辑', () => {
   })
 
   it('将任务归入逾期、今天、三天内、以后与已完成', () => {
-    expect(dueBucket(task({ dueAt: '2026-11-11T11:00:00+08:00' }), NOW)).toBe('overdue')
-    expect(dueBucket(task({ dueAt: '2026-11-11T20:00:00+08:00' }), NOW)).toBe('today')
-    expect(dueBucket(task({ dueAt: '2026-11-13T20:00:00+08:00' }), NOW)).toBe('soon')
-    expect(dueBucket(task({ dueAt: '2026-11-30T20:00:00+08:00' }), NOW)).toBe('upcoming')
-    expect(dueBucket(task({ status: 'done' }), NOW)).toBe('done')
+    const now = new Date(2026, 10, 11, 12)
+    const bucketFor = (day: number, hour: number) =>
+      dueBucket(task({ dueAt: new Date(2026, 10, day, hour).toISOString() }), now)
+
+    expect(bucketFor(11, 11)).toBe('overdue')
+    expect(bucketFor(11, 20)).toBe('today')
+    expect(bucketFor(13, 20)).toBe('soon')
+    expect(bucketFor(30, 20)).toBe('upcoming')
+    expect(dueBucket(task({ status: 'done' }), now)).toBe('done')
   })
 
   it('按关键词、课程、状态与优先级组合筛选', () => {
@@ -87,14 +92,15 @@ describe('任务领域逻辑', () => {
   })
 
   it('计算待办、逾期、今日截止与完成率统计', () => {
+    const now = new Date(2026, 10, 11, 12)
     const stats = computeTaskStats(
       [
-        task({ dueAt: '2026-11-11T09:00:00+08:00' }),
-        task({ dueAt: '2026-11-11T21:00:00+08:00' }),
-        task({ dueAt: '2026-11-13T21:00:00+08:00' }),
-        task({ status: 'done', completedAt: NOW.toISOString() })
+        task({ dueAt: new Date(2026, 10, 11, 9).toISOString() }),
+        task({ dueAt: new Date(2026, 10, 11, 21).toISOString() }),
+        task({ dueAt: new Date(2026, 10, 13, 21).toISOString() }),
+        task({ status: 'done', completedAt: now.toISOString() })
       ],
-      NOW
+      now
     )
     expect(stats.total).toBe(4)
     expect(stats.open).toBe(3)
@@ -115,6 +121,28 @@ describe('任务领域逻辑', () => {
     expect(formatRemainingCompact('2026-11-11T13:20:00+08:00', NOW)).toBe('1 小时 20 分钟后截止')
     expect(formatRemainingCompact('2026-11-11T10:00:00+08:00', NOW)).toBe('已逾期 2 小时')
     expect(formatRemainingCompact('2026-11-13T14:00:00+08:00', NOW)).toBe('2 天 2 小时后截止')
+  })
+})
+
+describe('semesterWeekOf', () => {
+  it.each([
+    ['2026-03-01', 0],
+    ['2026-03-02', 1],
+    ['2026-03-08', 1],
+    ['2026-03-09', 2],
+    ['2026-03-16', 3]
+  ])('uses the local civil date %s, including across spring DST', (day, week) => {
+    expect(semesterWeekOf(new Date(`${day}T00:00:00`), '2026-03-02')).toBe(week)
+    expect(semesterWeekOf(new Date(`${day}T12:00:00`), '2026-03-02')).toBe(week)
+  })
+
+  it('rejects malformed and rolled-over start dates and invalid Date inputs', () => {
+    const date = new Date(2026, 2, 2)
+    for (const start of [null, '2026-3-02', '2026-02-29', '2026-04-31', '2026-03-02\n']) {
+      expect(semesterWeekOf(date, start)).toBeNull()
+    }
+    expect(semesterWeekOf(new Date(NaN), '2026-03-02')).toBeNull()
+    expect(semesterWeekOf(new Date(2024, 1, 29), '2024-02-29')).toBe(1)
   })
 })
 

@@ -1,5 +1,5 @@
 import type { Course } from './types'
-import { semesterWeekOf } from './domain'
+import { parseCivilDateUtcMs, semesterWeekOf } from './domain'
 
 export const UNKNOWN_SEMESTER = '学期未标注'
 
@@ -24,9 +24,7 @@ export function getCourseSemester(course: Course): string {
 }
 
 function validStart(value: string | null | undefined): string | null {
-  if (!value) return null
-  const parsed = Date.parse(`${value}T00:00:00+08:00`)
-  return Number.isFinite(parsed) ? value : null
+  return value && parseCivilDateUtcMs(value) !== null ? value : null
 }
 
 /**
@@ -70,13 +68,13 @@ export function listSemesterOptions(courses: Course[]): SemesterOption[] {
  */
 export function preferredSemesterKey(courses: Course[]): string | null {
   const options = listSemesterOptions(courses)
-  const dated = options.filter((option) => option.semesterStart !== null)
+  const dated = options.filter(
+    (option): option is SemesterOption & { semesterStart: string } => option.semesterStart !== null
+  )
   if (dated.length > 0) {
-    return [...dated].sort((a, b) => {
-      const aTime = Date.parse(`${a.semesterStart}T00:00:00+08:00`)
-      const bTime = Date.parse(`${b.semesterStart}T00:00:00+08:00`)
-      return bTime - aTime || b.count - a.count
-    })[0]!.key
+    return dated.sort(
+      (a, b) => b.semesterStart.localeCompare(a.semesterStart) || b.count - a.count
+    )[0]!.key
   }
   return options.length === 1 ? options[0]!.key : null
 }

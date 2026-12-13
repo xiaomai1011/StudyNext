@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,13 +31,15 @@ interface ReleaseManifest {
 const VERSION = '0.5.0'
 const roots: string[] = []
 
-function makeBlockmap(installer: Buffer): Buffer {
-  const checksum = Buffer.from(blake2b(installer, { dkLen: 18 })).toString('base64')
+function makeBlockmap(...blocks: Buffer[]): Buffer {
+  const checksums = blocks.map((block) =>
+    Buffer.from(blake2b(block, { dkLen: 18 })).toString('base64')
+  )
   return gzipSync(
     Buffer.from(
       JSON.stringify({
         version: '2',
-        files: [{ name: 'file', offset: 0, checksums: [checksum], sizes: [installer.length] }]
+        files: [{ name: 'file', offset: 0, checksums, sizes: blocks.map((block) => block.length) }]
       })
     )
   )
@@ -77,6 +80,27 @@ describe('release-integrity build manifest', () => {
   it('accepts a complete release with a matching build-time manifest', () => {
     const root = makeReleaseDir()
     const manifest = integrity.createReleaseManifest(root, VERSION)
+    expect(check(root, manifest).ok).toBe(true)
+  })
+
+  it.each(['', 'M'])('rejects a short MZ header (%j)', (header) => {
+    const root = makeReleaseDir()
+    writeFileSync(join(root, `StudyNext-Setup-${VERSION}.exe`), header)
+    expect(check(root, null).checks).toContainEqual(
+      expect.objectContaining({ label: 'installer has MZ header', ok: false })
+    )
+  })
+
+  it('hashes consecutive blocks across read-chunk boundaries', () => {
+    const root = makeReleaseDir()
+    const blocks = [Buffer.from('MZ'), Buffer.alloc(1024 * 1024 + 13, 0x41), Buffer.from('tail')]
+    const installer = Buffer.concat(blocks)
+    writeFileSync(join(root, `StudyNext-Setup-${VERSION}.exe`), installer)
+    writeFileSync(join(root, `StudyNext-Setup-${VERSION}.exe.blockmap`), makeBlockmap(...blocks))
+    const manifest = integrity.createReleaseManifest(root, VERSION)
+    expect(manifest.installer.sha256).toBe(
+      createHash('sha256').update(installer).digest('hex').toUpperCase()
+    )
     expect(check(root, manifest).ok).toBe(true)
   })
 

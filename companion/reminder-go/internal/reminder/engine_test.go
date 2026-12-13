@@ -36,7 +36,7 @@ func (fn notifierFunc) Notify(ctx context.Context, reminder toast.Reminder) erro
 	return fn(ctx, reminder)
 }
 
-func fixture(t *testing.T) (*Store, string) {
+func legacyFixturePath(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "study & next.sqlite")
 	db, err := sql.Open("sqlite", path)
@@ -50,6 +50,12 @@ func fixture(t *testing.T) (*Store, string) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return path
+}
+
+func fixture(t *testing.T) (*Store, string) {
+	t.Helper()
+	path := legacyFixturePath(t)
 	store, err := OpenStore(t.Context(), path, false)
 	if err != nil {
 		t.Fatal(err)
@@ -222,6 +228,105 @@ func TestNotificationSetting(t *testing.T) {
 	execFixture(t, store, "UPDATE settings SET value = 'invalid JSON'")
 	if result := check(t, store, Options{Now: testNow, Preview: true}); !result.NotificationsEnabled {
 		t.Fatalf("invalid JSON must use the default setting: %+v", result)
+	}
+}
+
+func TestLegacyDeliveryIsPreservedByPreviewAndMigration(t *testing.T) {
+	path := legacyFixturePath(t)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := &Store{db: db}
+	addTask(t, legacy, "task", "2026-11-22T10:30:00.000Z", 60)
+	execFixture(t, legacy, `INSERT INTO notification_deliveries VALUES
+		('task:task-rule:2026-11-22T10:30:00.000Z', 'task', 'task-rule', '2026-11-22T10:30:00.000Z',
+		'2026-11-22T09:30:00.000Z', '2026-11-22T09:30:00.000Z')`)
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	preview, err := OpenStore(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer preview.Close()
+	missing, err := missingLeaseColumns(ctx, preview.db)
+	if len(missing) != 3 || err != nil {
+		t.Fatalf("preview altered the legacy schema: %v, %v", missing, err)
+	}
+	if result := check(t, preview, Options{Now: testNow, Preview: true}); result.Candidates != 0 {
+		t.Fatalf("preview replayed a legacy delivery: %+v", result)
+	}
+
+	writable, err := OpenStore(ctx, path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writable.Close()
+	var status string
+	if err := writable.db.QueryRow("SELECT status FROM notification_deliveries").Scan(&status); err != nil || status != "delivered" {
+		t.Fatalf("migration did not preserve delivery: %s, %v", status, err)
+	}
+}
+
+func TestRecoversExpiredLeaseOutsideCatchUpWindow(t *testing.T) {
+	store, path := fixture(t)
+	addTask(t, store, "task", "2026-11-22T10:30:00.000Z", 60)
+	ctx := t.Context()
+	candidates, _, _, err := collect(ctx, store, testNow, false)
+	if err != nil || len(candidates) != 1 {
+		t.Fatalf("initial candidates: %v, %v", candidates, err)
+	}
+	c := candidates[0]
+	claim, err := store.claim(ctx, c, testNow)
+	if err != nil || claim == nil {
+		t.Fatalf("initial claim: %v, %v", claim, err)
+	}
+
+	other, err := OpenStore(ctx, path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if duplicate, err := other.claim(ctx, c, testNow); duplicate != nil || err != nil {
+		t.Fatalf("second worker claimed an active lease: %v, %v", duplicate, err)
+	}
+	result := check(t, other, Options{Now: testNow, Notifier: notifierFunc(func(context.Context, toast.Reminder) error {
+		t.Error("an unexpired lease must block delivery")
+		return nil
+	})})
+	if result.Delivered != 0 {
+		t.Fatalf("active lease did not block delivery: %+v", result)
+	}
+	expiry := testNow.Add(deliveryLease)
+	assertNext(t, result, isoTime(expiry))
+
+	var calls int
+	result = check(t, other, Options{Now: expiry, Notifier: notifierFunc(func(context.Context, toast.Reminder) error {
+		calls++
+		if confirmed, err := store.confirm(ctx, claim, expiry); confirmed || err != nil {
+			t.Errorf("stale owner confirmed the new claim: %v, %v", confirmed, err)
+		}
+		if recorded, _, err := store.recordFailure(ctx, c, claim, errors.New("stale failure"), expiry); recorded || err != nil {
+			t.Errorf("stale owner released the new claim: %v, %v", recorded, err)
+		}
+		return nil
+	})})
+	if result.Delivered != 1 || result.Candidates != 1 || calls != 1 {
+		t.Fatalf("lease was not recovered: %+v, notifications: %d", result, calls)
+	}
+	assertNext(t, result, "")
+
+	var status, deliveredAt string
+	var token, lease sql.NullString
+	if err := other.db.QueryRow(`SELECT status, delivered_at, claim_token, lease_expires_at
+		FROM notification_deliveries WHERE dedupe_key = ?`, c.key).Scan(&status, &deliveredAt, &token, &lease); err != nil {
+		t.Fatal(err)
+	}
+	if status != "delivered" || deliveredAt != isoTime(expiry) || token.Valid || lease.Valid {
+		t.Fatalf("unexpected confirmed lease: %s %s %v %v", status, deliveredAt, token, lease)
 	}
 }
 

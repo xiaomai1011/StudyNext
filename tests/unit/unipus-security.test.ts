@@ -57,7 +57,7 @@ function windowFixture() {
   createBrowserWindow.mockClear()
   fromPartition.mockClear()
   const cookies = {
-    get: vi.fn(async () => []),
+    get: vi.fn<() => Promise<Partial<Electron.Cookie>[]>>().mockResolvedValue([]),
     set: vi
       .fn<(cookie: Electron.CookiesSetDetails) => Promise<void>>()
       .mockResolvedValue(undefined),
@@ -65,6 +65,18 @@ function windowFixture() {
   }
   const portalSession = Object.assign(new EventEmitter(), {
     cookies,
+    webRequest: {
+      onBeforeRequest:
+        vi.fn<
+          (
+            filter: Electron.WebRequestFilter,
+            listener: (
+              details: { url: string },
+              callback: (response: Electron.CallbackResponse) => void
+            ) => void
+          ) => void
+        >()
+    },
     isPersistent: vi.fn(() => true),
     setPermissionRequestHandler: vi.fn(),
     setPermissionCheckHandler: vi.fn(),
@@ -161,7 +173,13 @@ describe('Unipus portal security', () => {
   it('permits the textbook subframes without relaxing top-level navigation', () => {
     const { controller, contents } = windowFixture()
     const blocked = vi.fn()
-    controller.guardNavigation(contents as unknown as Electron.WebContents, 'view', blocked)
+    const subframeBlocked = vi.fn()
+    controller.guardNavigation(
+      contents as unknown as Electron.WebContents,
+      'view',
+      blocked,
+      subframeBlocked
+    )
     const internalFrames = ['about:blank', 'about:srcdoc', `blob:${textbookOrigin}/fixture`]
     for (const eventName of ['will-frame-navigate', 'will-redirect']) {
       for (const url of internalFrames) {
@@ -184,6 +202,52 @@ describe('Unipus portal security', () => {
       }
     }
     expect(blocked).toHaveBeenCalledTimes(internalFrames.length * 2)
+    expect(subframeBlocked).toHaveBeenCalledTimes(10)
+  })
+
+  it('upgrades Unipus resources in its partition and never replaces the page for subframes', () => {
+    const { controller, window, contents, portalSession } = windowFixture()
+    controller.configureSession()
+    controller.configureSession()
+    const beforeRequest = portalSession.webRequest.onBeforeRequest
+    expect(beforeRequest).toHaveBeenCalledOnce()
+    expect(beforeRequest.mock.lastCall?.[0]).toEqual({
+      urls: ['http://*.unipus.cn/*', 'http://unipus.cn/*']
+    })
+    const listener = beforeRequest.mock.lastCall?.[1]
+    if (!listener) throw new Error('Missing request listener')
+    const results = new Map([
+      [
+        'http://ucontent.unipus.cn:80/image.png',
+        { redirectURL: 'https://ucontent.unipus.cn/image.png' }
+      ],
+      ['http://unipus.cn/root', { redirectURL: 'https://unipus.cn/root' }],
+      ['http://ucontent.unipus.cn:81/image.png', {}],
+      ['http://user@ucontent.unipus.cn/image.png', {}],
+      ['http://insecure-unipus.cn/image.png', {}]
+    ])
+    for (const [url, expected] of results) {
+      const callback = vi.fn()
+      listener({ url }, callback)
+      expect(callback).toHaveBeenCalledExactlyOnceWith(expected)
+    }
+    const blocked = vi.fn()
+    const subframeBlocked = vi.fn()
+    controller.guardNavigation(
+      contents as unknown as Electron.WebContents,
+      'view',
+      blocked,
+      subframeBlocked
+    )
+    const url = 'http://ucontent.unipus.cn/courseware'
+    const preventDefault = vi.fn()
+    contents.emit('will-frame-navigate', { isMainFrame: false, url, preventDefault })
+    expect(subframeBlocked).toHaveBeenCalledExactlyOnceWith(url)
+    expect(window.loadURL).not.toHaveBeenCalled()
+    contents.emit('will-redirect', { isMainFrame: true, url, preventDefault })
+    expect(window.loadURL).toHaveBeenCalledExactlyOnceWith('https://ucontent.unipus.cn/courseware')
+    expect(preventDefault).toHaveBeenCalledTimes(2)
+    expect(blocked).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -267,6 +331,7 @@ describe('Unipus portal security', () => {
       const parent = windowFixture()
       const child = windowFixture()
       parent.controller.guardNavigation(parent.contents as unknown as Electron.WebContents, 'view')
+      const originalDestroyedListeners = parent.contents.listenerCount('destroyed')
       parent.contents.emit('did-create-window', child.window)
       vi.advanceTimersByTime(2999)
       expect(child.window.isDestroyed()).toBe(false)
@@ -276,7 +341,9 @@ describe('Unipus portal security', () => {
       if (on === 'controller') parent.controller.destroy()
       expect(child.window.isDestroyed()).toBe(true)
       expect(parent.window.loadURL).not.toHaveBeenCalled()
-      expect(parent.contents.listenerCount('destroyed')).toBe(0)
+      expect(parent.contents.listenerCount('destroyed')).toBe(
+        on === 'opener' ? 0 : originalDestroyedListeners
+      )
       expect(vi.getTimerCount()).toBe(0)
     }
   )
@@ -322,6 +389,7 @@ describe('Unipus portal security', () => {
         kind: 'outline',
         courseInstanceId: instanceId,
         courseResourceId: 'fixture-book',
+        coursewareBaseUrl: null,
         payload: body
       })
     )
@@ -336,8 +404,9 @@ describe('Unipus portal security', () => {
     const { controller, contents, window, cdp } = windowFixture()
     const observed = vi.fn()
     controller.setCourseContentObservedHandler(observed)
+    const coursewareBaseUrl = `${textbookOrigin}/_ipublishpc_default/pc.html?cid=9&theme=3264FA&courseResourceId=fixture-book`
     await window.loadURL(
-      `${textbookOrigin}/_explorationpc_default/pc.html?cid=9&appid=116#/${instanceId}/courseware/u5`
+      `${coursewareBaseUrl}&token=fixture-not-stored#/${instanceId}/courseware/u5`
     )
     controller.observeVisibleCourseContent(contents as unknown as Electron.WebContents)
     const body = { code: 0, rt: { leafs: {} } }
@@ -345,15 +414,16 @@ describe('Unipus portal security', () => {
       body: Buffer.from(JSON.stringify(body)).toString('base64'),
       base64Encoded: true
     })
-    finishResponse(cdp, 'course', courseProgressUrl)
-    finishResponse(cdp, 'unit', unitProgressUrl)
+    finishResponse(cdp, 'course', courseProgressUrl + '?version=5')
+    finishResponse(cdp, 'unit', unitProgressUrl + '?source=cloud')
     await vi.waitFor(() =>
       expect(observed.mock.calls).toEqual([
         [
           {
             kind: 'course_progress',
             courseInstanceId: instanceId,
-            courseResourceId: null,
+            courseResourceId: 'fixture-book',
+            coursewareBaseUrl,
             openId: 'fixture@account',
             classId: '9',
             payload: body
@@ -363,7 +433,8 @@ describe('Unipus portal security', () => {
           {
             kind: 'unit_progress',
             courseInstanceId: instanceId,
-            courseResourceId: null,
+            courseResourceId: 'fixture-book',
+            coursewareBaseUrl,
             openId: 'fixture@account',
             unitId: 'u5',
             classId: '9',
@@ -386,6 +457,8 @@ describe('Unipus portal security', () => {
       outlineUrl.replace('https:', 'http:'),
       outlineUrl.replace('https://', 'https://fixture@'),
       outlineUrl + '?jwt=fixture',
+      outlineUrl + '?api_secret=fixture',
+      unitProgressUrl + '?cookie=fixture',
       `${textbookOrigin}/course/api/result`,
       `${progressUrl}/not%2Fa%2Funit/account/default/`,
       courseProgressUrl.slice(0, -1)
@@ -506,11 +579,91 @@ describe('Unipus portal security', () => {
     await vi.advanceTimersByTimeAsync(1600)
     expect(onDetected).toHaveBeenCalledOnce()
 
-    // Only the embedded browsing view treats SSO as an interruption.
-    controller.guardNavigation(contents as unknown as Electron.WebContents, 'view')
-    navigateInPage(UNIPUS_LOGIN_URL)
-    expect(onInterrupted).toHaveBeenCalledOnce()
     window.destroy()
+  })
+
+  it.each([
+    'https://uai.unipus.cn/app/kickout',
+    'https://geetest.unipus.cn/',
+    'https://uai.unipus.cn/app/logout',
+    'https://uai.unipus.cn/app?logout=TrUe',
+    'https://uai.unipus.cn/app#/courses?logout=true&other=1',
+    'https://uai.unipus.cn/app#/security-challenge.html'
+  ])('immediately reports hard interruptions at %s', async (url) => {
+    vi.useFakeTimers()
+    const { controller, contents, window } = windowFixture()
+    const onInterrupted = vi.fn()
+    controller.setAuthInterruptedHandler(onInterrupted)
+    controller.guardNavigation(contents as unknown as Electron.WebContents, 'view')
+    await window.loadURL(UNIPUS_LOGIN_URL)
+    expect(onInterrupted).not.toHaveBeenCalled()
+
+    contents.emit('will-frame-navigate', { url, isMainFrame: true, preventDefault: vi.fn() })
+    expect(onInterrupted).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+    window.destroy()
+  })
+
+  it.each(['navigation', 'in-page'] as const)(
+    'allows a brief cross-subdomain SSO bounce and reports the ready view on %s',
+    async (returnType) => {
+      vi.useFakeTimers()
+      const { controller, contents, window, navigateInPage } = windowFixture()
+      const onInterrupted = vi.fn()
+      const onReady = vi.fn()
+      controller.setAuthInterruptedHandler(onInterrupted)
+      controller.setViewSessionReadyHandler(onReady)
+      controller.guardNavigation(contents as unknown as Electron.WebContents, 'view')
+      const course = 'https://uai.unipus.cn/app/cmgt/resource-detail/123'
+      const login = `https://sso.unipus.cn/sso/login?service=${encodeURIComponent(course)}`
+      await window.loadURL(course)
+      contents.emit('will-redirect', { url: login, isMainFrame: true, preventDefault: vi.fn() })
+      await window.loadURL(login)
+      await vi.advanceTimersByTimeAsync(800)
+      expect(onInterrupted).not.toHaveBeenCalled()
+      expect(onReady).not.toHaveBeenCalled()
+
+      contents.emit('will-redirect', { url: course, isMainFrame: true, preventDefault: vi.fn() })
+      expect(onReady).not.toHaveBeenCalled()
+      if (returnType === 'in-page') navigateInPage(course)
+      else await window.loadURL(course)
+      expect(onReady).toHaveBeenCalledExactlyOnceWith('auth_context')
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(2500)
+      expect(onInterrupted).not.toHaveBeenCalled()
+      window.destroy()
+    }
+  )
+
+  it.each([
+    [ucloud, 'auth_context'],
+    ['https://ucontent.unipus.cn/_ipublishpc_default/pc.html?cid=9#/book/courseware/u5', 'content']
+  ])('reports one settled interruption, then readiness at %s', async (landing, kind) => {
+    vi.useFakeTimers()
+    const { controller, contents, window, navigateInPage } = windowFixture()
+    const onInterrupted = vi.fn()
+    const onReady = vi.fn()
+    controller.setAuthInterruptedHandler(onInterrupted)
+    controller.setViewSessionReadyHandler(onReady)
+    controller.guardNavigation(contents as unknown as Electron.WebContents, 'view')
+    const login = 'https://sso.unipus.cn/sso/login'
+    await window.loadURL(login)
+    await vi.advanceTimersByTimeAsync(2499)
+    expect(onInterrupted).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(onInterrupted).toHaveBeenCalledOnce()
+    navigateInPage(`${login}#login`)
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(onInterrupted).toHaveBeenCalledOnce()
+    expect(onReady).not.toHaveBeenCalled()
+
+    await window.loadURL(landing)
+    expect(onReady).toHaveBeenCalledExactlyOnceWith(kind)
+    await window.loadURL(login)
+    window.destroy()
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(onInterrupted).toHaveBeenCalledOnce()
   })
 
   it('clears polling and discards a pending snapshot when the window is destroyed', async () => {
@@ -534,6 +687,36 @@ describe('Unipus portal security', () => {
     finishRead({ url: ucloud, token: fixtureJwt({ sub: 'account-1', schId: 32 }) })
     await vi.advanceTimersByTimeAsync(800)
     expect(onDetected).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'https://fixture.invalid/captcha',
+    'https://fixture.invalid/?logout=true',
+    'https://api.geetest.com/'
+  ])('blocks %s without expiring the view session', async (url) => {
+    vi.useFakeTimers()
+    const { controller, contents, window } = windowFixture()
+    const interrupted = vi.fn()
+    const preventDefault = vi.fn()
+    controller.setAuthInterruptedHandler(interrupted)
+    controller.guardNavigation(contents as unknown as Electron.WebContents, 'view')
+    contents.emit('will-redirect', { url, isMainFrame: true, preventDefault })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(2_500)
+    expect(interrupted).not.toHaveBeenCalled()
+    window.destroy()
+  })
+
+  it('does not use a cookie as proof of the embedded view identity', async () => {
+    const { controller, contents, snapshot, portalSession, window } = windowFixture()
+    await window.loadURL(ucloud)
+    snapshot.mockResolvedValue({ url: ucloud })
+    portalSession.cookies.get.mockResolvedValue([{ value: fixtureJwt({ sub: 'account-1' }) }])
+    await expect(
+      controller.readAuthContext('view', contents as unknown as Electron.WebContents, '32')
+    ).resolves.toBeNull()
+    expect(portalSession.cookies.get).not.toHaveBeenCalled()
+    window.destroy()
   })
 
   it('polls for refreshed official portal storage and destroys the sandboxed window on success', async () => {
@@ -565,10 +748,13 @@ describe('Unipus portal security', () => {
     expect(handlePopup?.({ url: work } as Electron.HandlerDetails)).toEqual({ action: 'deny' })
     await vi.advanceTimersByTimeAsync(400)
     await expect(checking).resolves.toMatchObject({
-      authorization: jwt,
-      schoolId: '32',
-      refreshToken: 'fixture-rotated-rt',
-      refreshTokenExpire: now + 86_400_000
+      status: 'ok',
+      auth: {
+        authorization: jwt,
+        schoolId: '32',
+        refreshToken: 'fixture-rotated-rt',
+        refreshTokenExpire: now + 86_400_000
+      }
     })
     expect(snapshot).toHaveBeenCalledTimes(2)
     expect(window.isDestroyed()).toBe(true)
@@ -577,24 +763,50 @@ describe('Unipus portal security', () => {
   })
 
   it.each([
-    UNIPUS_LOGIN_URL,
-    'https://sso.unipus.cn/sso/login',
-    work,
-    'https://ucloud.unipus.cn/portal#/do/42',
-    'http://ucloud.unipus.cn/portal',
-    'https://fixture.invalid/portal'
-  ])('blocks hidden main-frame redirects to %s without reading storage', async (url) => {
+    [UNIPUS_LOGIN_URL, 'interactive'],
+    ['https://sso.unipus.cn/sso/login', 'interactive'],
+    ['https://ucloud.unipus.cn/portal#/captcha', 'interactive'],
+    [work, 'retryable'],
+    ['https://ucloud.unipus.cn/portal#/do/42', 'retryable'],
+    ['http://ucloud.unipus.cn/portal', 'retryable'],
+    ['https://fixture.invalid/captcha', 'retryable']
+  ])('blocks hidden main-frame redirects to %s without reading storage', async (url, status) => {
     vi.useFakeTimers()
     const { controller, window, contents, snapshot } = windowFixture()
     const checking = controller.restoreUnipusSessionViaPortal('32')
     const preventDefault = vi.fn()
     contents.emit('will-redirect', { url, isMainFrame: true, preventDefault })
     expect(preventDefault).toHaveBeenCalledOnce()
-    await expect(checking).resolves.toBeNull()
+    await expect(checking).resolves.toEqual({ status })
     expect(window.isDestroyed()).toBe(true)
     expect(snapshot).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it.each(['subframe', 'download', 'load-error'] as const)(
+    'treats an interrupted hidden restore (%s) as retryable',
+    async (reason) => {
+      const { controller, contents, window, portalSession } = windowFixture()
+      if (reason === 'load-error') window.loadURL.mockRejectedValueOnce(new Error('ERR_FAILED'))
+      const restore = controller.restoreUnipusSessionViaPortal('32')
+      await expect(controller.restoreUnipusSessionViaPortal('32')).resolves.toEqual({
+        status: 'retryable'
+      })
+      const preventDefault = vi.fn()
+      if (reason === 'subframe') {
+        contents.emit('will-redirect', {
+          url: 'https://fixture.invalid/frame',
+          isMainFrame: false,
+          preventDefault
+        })
+      } else if (reason === 'download') {
+        portalSession.emit('will-download', { preventDefault }, {}, contents)
+      }
+      if (reason !== 'load-error') expect(preventDefault).toHaveBeenCalledOnce()
+      await expect(restore).resolves.toEqual({ status: 'retryable' })
+      expect(window.isDestroyed()).toBe(true)
+    }
+  )
 
   it('discards a stale RT if the SPA navigates in-page to sign-in', async () => {
     vi.useFakeTimers()
@@ -607,7 +819,7 @@ describe('Unipus portal security', () => {
     await vi.advanceTimersByTimeAsync(400)
     expect(window.isDestroyed()).toBe(false)
     navigateInPage(UNIPUS_LOGIN_URL)
-    await expect(checking).resolves.toBeNull()
+    await expect(checking).resolves.toEqual({ status: 'interactive' })
     expect(window.isDestroyed()).toBe(true)
   })
 
@@ -620,7 +832,7 @@ describe('Unipus portal security', () => {
     })
     const checking = controller.restoreUnipusSessionViaPortal('32')
     await vi.advanceTimersByTimeAsync(400)
-    await expect(checking).resolves.toBeNull()
+    await expect(checking).resolves.toEqual({ status: 'retryable' })
     expect(window.isDestroyed()).toBe(true)
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -642,12 +854,7 @@ describe('Unipus portal security', () => {
       await vi.advanceTimersByTimeAsync(7999)
       expect(window.isDestroyed()).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
-      if (stalled) await expect(checking).resolves.toBeNull()
-      else
-        await expect(checking).resolves.toMatchObject({
-          jwtExpire: 1000,
-          refreshToken: 'fixture-rt'
-        })
+      await expect(checking).resolves.toEqual({ status: 'retryable' })
       expect(window.isDestroyed()).toBe(true)
       expect(vi.getTimerCount()).toBe(0)
     }
@@ -668,10 +875,14 @@ describe('Unipus portal security', () => {
   it('does not open a hidden portal during visible sign-in or without persistent storage', async () => {
     const { controller, window, portalSession } = windowFixture()
     portalSession.isPersistent.mockReturnValueOnce(false)
-    await expect(controller.restoreUnipusSessionViaPortal('32')).resolves.toBeNull()
+    await expect(controller.restoreUnipusSessionViaPortal('32')).resolves.toEqual({
+      status: 'retryable'
+    })
     expect(createBrowserWindow).not.toHaveBeenCalled()
     await controller.openLoginWindow('32')
-    await expect(controller.restoreUnipusSessionViaPortal('32')).resolves.toBeNull()
+    await expect(controller.restoreUnipusSessionViaPortal('32')).resolves.toEqual({
+      status: 'retryable'
+    })
     expect(window.loadURL).toHaveBeenCalledExactlyOnceWith(UNIPUS_LOGIN_URL)
     controller.destroy()
   })
@@ -687,6 +898,7 @@ describe('Unipus portal security', () => {
       })
     )
     const writing = controller.syncUnipusJwtCookie(jwt, expiry)
+    await Promise.resolve()
     expect(portalSession.cookies.set).toHaveBeenCalledExactlyOnceWith({
       url: ucloud,
       domain: '.unipus.cn',
@@ -698,13 +910,26 @@ describe('Unipus portal security', () => {
     })
     const clearing = controller.clearSession(vi.fn())
     expect(portalSession.clearStorageData).not.toHaveBeenCalled()
-    await expect(controller.restoreUnipusSessionViaPortal('32')).resolves.toBeNull()
+    await expect(controller.restoreUnipusSessionViaPortal('32')).resolves.toEqual({
+      status: 'retryable'
+    })
     await controller.syncUnipusJwtCookie(jwt, expiry)
     expect(portalSession.cookies.set).toHaveBeenCalledOnce()
     finishWrite()
     await Promise.all([writing, clearing])
     expect(portalSession.cookies.flushStore).toHaveBeenCalledTimes(2)
     expect(portalSession.clearStorageData).toHaveBeenCalledOnce()
+  })
+
+  it('preserves a matching or newer shared JWT cookie', async () => {
+    const { controller, portalSession } = windowFixture()
+    const expiry = Date.now() + 3600_000
+    const older = fixtureJwt({ sub: 'account-1', exp: expiry / 1000 })
+    const newer = fixtureJwt({ sub: 'account-1', exp: (expiry + 60_000) / 1000 })
+    portalSession.cookies.get.mockResolvedValue([{ domain: '.unipus.cn', path: '/', value: newer }])
+    await controller.syncUnipusJwtCookie(older, expiry)
+    await controller.syncUnipusJwtCookie(newer, expiry + 60_000)
+    expect(portalSession.cookies.set).not.toHaveBeenCalled()
   })
 
   it('redacts opaque refresh credentials from diagnostics, Bridge and MCP output', () => {

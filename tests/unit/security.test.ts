@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buildPortalSecurityState,
   buildPortalWebPreferences,
+  extractPortalDownloadFilename,
+  isAllowedChaoxingSubframeUrl,
   isAllowedPortalUrl,
   isPortalNavigationAllowed,
   isTrustedSsoUrl,
+  resolveChaoxingPortalDownloadHandoffUrl,
   safeDisplayUrl,
   upgradePortalHttpUrl
 } from '../../src/main/portal/security'
@@ -88,6 +91,98 @@ describe('官方页面隔离层', () => {
       isPortalNavigationAllowed('https://sso.example.edu.cn/cas/login', ['sso.example.edu.cn'])
     ).toBe(true)
     expect(isPortalNavigationAllowed('https://i.chaoxing.com/', ['sso.example.edu.cn'])).toBe(true)
+  })
+})
+
+describe('Chaoxing Portal download handoff', () => {
+  it.each([
+    'https://d0.cldisk.com/download/abc?at_=1&ak_=2&fn=完整学号-姓名-实验7.docx',
+    'http://d0.cldisk.com/download/abc?fn=test.zip',
+    'https://s3.cldisk.com/sv-w7/doc/abc/lecture.pdf',
+    'https://cldisk.com/FILE/DOWNLOAD/abc',
+    'https://cldisk.com/ananas/file/download',
+    'https://cldisk.com/abc?attname=test.docx',
+    'https://cldisk.com/abc?at_=1&ak_=2'
+  ])('hands off %s without allowing top-level navigation', (url) => {
+    expect(resolveChaoxingPortalDownloadHandoffUrl(url)).toBe(
+      new URL(url.replace(/^http:/, 'https:')).href
+    )
+    expect(isPortalNavigationAllowed(url, ['cldisk.com'])).toBe(false)
+  })
+
+  it.each([
+    'https://media.cldisk.com/preview',
+    'https://media.cldisk.com/preview?at_=1',
+    'https://media.cldisk.com/preview.html',
+    'https://evil.com/download/a.docx',
+    'https://d0.cldisk.com.evil.com/download/a.docx',
+    'https://d0..cldisk.com/download/a.docx',
+    'https://user@d0.cldisk.com/download/a.docx',
+    'https://d0.cldisk.com:8443/download/a.docx',
+    'javascript:alert(1)',
+    'file:///download/a.docx',
+    'data:text/plain,test'
+  ])('does not hand off %s', (url) => {
+    expect(resolveChaoxingPortalDownloadHandoffUrl(url)).toBeNull()
+  })
+
+  it('does not allow CDN host variants to navigate even with a trusted SSO setting', () => {
+    for (const hostname of ['d0..cldisk.com', 'media.cldisk.com.']) {
+      const url = `https://${hostname}/download/a.docx`
+      expect(resolveChaoxingPortalDownloadHandoffUrl(url)).toBeNull()
+      expect(isPortalNavigationAllowed(url, ['cldisk.com', 'cldisk.com.'])).toBe(false)
+    }
+  })
+
+  it('prefers URL filename or disposition, then preview referer, then a path filename', () => {
+    const cdn = 'https://d0.cldisk.com/download/abc'
+    const preview =
+      'https://mooc1.chaoxing.com/mooc-ans/ueditorupload/read?objectId=fixture&fileOriName=完整学号-姓名-实验7.docx'
+    const disposition = encodeURIComponent("attachment; filename*=UTF-8''%E5%AE%9E%E9%AA%8C7.docx")
+    expect(extractPortalDownloadFilename(`${cdn}?fn=实验7.docx&filename=other.zip`, preview)).toBe(
+      '实验7.docx'
+    )
+    expect(extractPortalDownloadFilename(`${cdn}?attname=test.zip`, preview)).toBe('test.zip')
+    expect(
+      extractPortalDownloadFilename(`${cdn}?response-content-disposition=${disposition}`, preview)
+    ).toBe('实验7.docx')
+    expect(extractPortalDownloadFilename(cdn, preview)).toBe('完整学号-姓名-实验7.docx')
+    expect(extractPortalDownloadFilename(`${cdn}/lecture%20notes.pdf`)).toBe('lecture notes.pdf')
+    expect(extractPortalDownloadFilename(cdn, 'invalid referer')).toBe('download')
+  })
+})
+
+describe('Chaoxing subframe allowlist', () => {
+  const trusted = ['sso.example.edu.cn', 'unipus.cn']
+  it.each([
+    'about:blank',
+    'about:srcdoc',
+    'https://mooc1.chaoxing.com/ananas/modules/pdf/',
+    'https://sso.example.edu.cn/authserver/index',
+    'https://cldisk.com/file',
+    'https://a-1.cldisk.com:443/file',
+    'blob:https://a.cldisk.com/file',
+    'blob:https://www.xuexitong.com/file'
+  ])('permits %s only where applicable', (url) => {
+    expect(isAllowedChaoxingSubframeUrl(url, trusted)).toBe(true)
+    if (url.includes('cldisk.com')) expect(isPortalNavigationAllowed(url, trusted)).toBe(false)
+  })
+  it.each([
+    'blob:about:blank',
+    'blob:blob:https://cldisk.com/file',
+    'blob:http://cldisk.com/file',
+    'http://mooc1.chaoxing.com/ananas/modules/video/',
+    'javascript:alert(1)',
+    'data:text/html,ignored',
+    'https://cldisk.com:444/file',
+    'https://fixture@cldisk.com/file',
+    'https://cldisk.com.evil.example/file',
+    'https://a..cldisk.com/file',
+    'https://-cdn.cldisk.com/file',
+    'https://ucontent.unipus.cn/file',
+    'blob:https://ucontent.unipus.cn/file'
+  ])('blocks %s', (url) => {
+    expect(isAllowedChaoxingSubframeUrl(url, trusted)).toBe(false)
   })
 })
 

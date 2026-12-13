@@ -60,9 +60,11 @@ export interface PendingAccountSwitch {
   workspaceId: string
   platformUid: string
   requestedAt: string
+  switchId?: string
 }
 
 const REGISTRY_FILE = 'account-workspaces.json'
+const REGISTRY_LOCK_FILE = 'account-workspaces.lock.sqlite'
 const WORKSPACES_DIR = 'workspaces'
 const MIGRATION_TABLES = [
   'courses',
@@ -96,16 +98,27 @@ export function resolveVerifiedStartupAccount(
   const pending = workspaces.getPendingSwitch()
   if (!pending) return workspaces.getActiveVerifiedAccount()
 
-  const workspace = workspaces
-    .list()
-    .find(
+  const workspace = pendingWorkspace(workspaces.list(), pending)
+  return workspace ? workspaceAccount(workspace) : null
+}
+
+function pendingWorkspace(
+  workspaces: WorkspaceRecord[],
+  pending: PendingAccountSwitch
+): WorkspaceRecord | null {
+  return (
+    workspaces.find(
       (item) =>
         item.id === pending.workspaceId &&
         item.accountId === pending.accountId &&
         item.platformUid === pending.platformUid &&
         item.status === 'active'
-    )
-  return workspace ? workspaceAccount(workspace) : null
+    ) ?? null
+  )
+}
+
+function activeWorkspace(registry: WorkspaceRegistry): WorkspaceRecord | null {
+  return registry.workspaces.find((item) => item.id === registry.activeWorkspaceId) ?? null
 }
 
 function workspaceAccount(workspace: WorkspaceRecord): WorkspaceAccount | null {
@@ -137,7 +150,7 @@ export function backupSqliteDatabase(sourcePath: string, destinationPath: string
   if (!existsSync(source)) throw new Error(`数据库不存在：${source}`)
   if (existsSync(destination)) throw new Error(`备份目标已存在：${destination}`)
   mkdirSync(dirname(destination), { recursive: true })
-  const db = new DatabaseSync(source)
+  const db = new DatabaseSync(source, { readOnly: true })
   try {
     db.exec('PRAGMA busy_timeout = 5000;')
     db.exec(`VACUUM INTO ${quoteSqlString(destination)}`)
@@ -146,33 +159,44 @@ export function backupSqliteDatabase(sourcePath: string, destinationPath: string
   }
 }
 
+class InvalidWorkspaceDatabaseError extends Error {}
+
 export function verifySqliteDatabase(filePath: string): WorkspaceBackupResult {
   const path = resolve(filePath)
-  const db = new DatabaseSync(path, { readOnly: true })
+  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 })
   try {
     const integrityRow = db.prepare('PRAGMA integrity_check').get() as
       | { integrity_check?: string }
       | undefined
     const integrity = String(integrityRow?.integrity_check ?? 'unknown')
-    if (integrity !== 'ok') throw new Error(`SQLite 完整性检查失败：${integrity}`)
+    if (integrity !== 'ok') {
+      throw new InvalidWorkspaceDatabaseError(`SQLite 完整性检查失败：${integrity}`)
+    }
     const foreignKeys = db.prepare('PRAGMA foreign_key_check').all()
     if (foreignKeys.length > 0) {
-      throw new Error(`SQLite 外键检查失败：${foreignKeys.length} 条异常引用`)
+      throw new InvalidWorkspaceDatabaseError(
+        `SQLite 外键检查失败：${foreignKeys.length} 条异常引用`
+      )
     }
     const tables: Record<string, number> = {}
+    const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
     for (const table of MIGRATION_TABLES) {
-      try {
-        const row = db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as
-          | { count?: number | bigint }
-          | undefined
-        tables[table] = Number(row?.count ?? 0)
-      } catch (error) {
-        // A missing table must never be reported as a valid zero count. That
-        // would let a partially copied database pass migration verification.
-        throw new Error(`数据库缺少可校验的数据表 ${table}：${String(error)}`)
+      if (!hasTable.get(table)) {
+        throw new InvalidWorkspaceDatabaseError(`数据库缺少可校验的数据表 ${table}`)
       }
+      tables[table] = Number(db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()?.count)
     }
     return { path, bytes: statSync(path).size, integrity, tables }
+  } catch (error) {
+    if (error instanceof Error && 'errcode' in error && typeof error.errcode === 'number') {
+      const primaryCode = error.errcode & 0xff
+      // SQLITE_CORRUPT or SQLITE_NOTADB. Leave busy/permission/I/O errors alone:
+      // they do not establish that a destination can safely be removed.
+      if (primaryCode === 11 || primaryCode === 26) {
+        throw new InvalidWorkspaceDatabaseError(error.message, { cause: error })
+      }
+    }
+    throw error
   } finally {
     db.close()
   }
@@ -209,9 +233,21 @@ export class WorkspaceManager {
     this.dataDir = resolve(dataDir)
     this.registryPath = join(this.dataDir, REGISTRY_FILE)
     this.workspacesDir = join(this.dataDir, WORKSPACES_DIR)
+  }
+
+  private withRegistryLock<T>(work: () => T): T {
+    // SQLite provides a cross-process lock that is released on process exit.
+    // Atomic JSON rename lets headless readers take a snapshot without locking.
     mkdirSync(this.dataDir, { recursive: true })
-    assertWorkspacePath(this.dataDir, this.workspacesDir)
-    mkdirSync(this.workspacesDir, { recursive: true })
+    const lockPath = join(this.dataDir, REGISTRY_LOCK_FILE)
+    assertWorkspacePath(this.dataDir, lockPath)
+    const lock = new DatabaseSync(lockPath, { timeout: 5000 })
+    try {
+      lock.exec('BEGIN IMMEDIATE')
+      return work()
+    } finally {
+      lock.close()
+    }
   }
 
   private readRegistry(): WorkspaceRegistry {
@@ -264,8 +300,12 @@ export class WorkspaceManager {
   private writeRegistry(registry: WorkspaceRegistry): void {
     mkdirSync(dirname(this.registryPath), { recursive: true })
     const temporary = `${this.registryPath}.tmp-${randomUUID()}`
-    writeFileSync(temporary, JSON.stringify(registry, null, 2), 'utf8')
-    renameSync(temporary, this.registryPath)
+    try {
+      writeFileSync(temporary, JSON.stringify(registry, null, 2), 'utf8')
+      renameSync(temporary, this.registryPath)
+    } finally {
+      rmSync(temporary, { force: true })
+    }
   }
 
   list(): WorkspaceRecord[] {
@@ -273,9 +313,7 @@ export class WorkspaceManager {
   }
 
   getActive(): WorkspaceRecord | null {
-    const registry = this.readRegistry()
-    if (!registry.activeWorkspaceId) return null
-    return registry.workspaces.find((item) => item.id === registry.activeWorkspaceId) ?? null
+    return activeWorkspace(this.readRegistry())
   }
 
   getActiveVerifiedAccount(): WorkspaceAccount | null {
@@ -296,10 +334,21 @@ export class WorkspaceManager {
    * The database is created empty and initialized by StudyNextStore on first boot.
    */
   ensureWorkspaceForAccount(account: WorkspaceAccount): WorkspaceRecord {
+    return this.withRegistryLock(() => {
+      const registry = this.readRegistry()
+      const workspace = this.ensureAccountWorkspace(registry, account)
+      this.writeRegistry(registry)
+      return workspace
+    })
+  }
+
+  private ensureAccountWorkspace(
+    registry: WorkspaceRegistry,
+    account: WorkspaceAccount
+  ): WorkspaceRecord {
     const platformUid = account.platformUid.trim()
     if (!platformUid) throw new Error('不能为未验证身份创建可写工作区')
     const id = workspaceIdForPlatformUid(platformUid)
-    const registry = this.readRegistry()
     const existing = registry.workspaces.find((item) => item.id === id)
     const now = new Date().toISOString()
     if (existing) {
@@ -310,7 +359,6 @@ export class WorkspaceManager {
       existing.displayName = account.displayName ?? existing.displayName
       existing.school = account.school ?? existing.school
       existing.lastUsedAt = now
-      this.writeRegistry(registry)
       return existing
     }
     const filePath = join(this.workspacesDir, `${id}.sqlite`)
@@ -329,18 +377,19 @@ export class WorkspaceManager {
       migrationPending: false
     }
     registry.workspaces.push(record)
-    this.writeRegistry(registry)
     return record
   }
 
   setActive(workspaceId: string): WorkspaceRecord {
-    const registry = this.readRegistry()
-    const workspace = registry.workspaces.find((item) => item.id === workspaceId)
-    if (!workspace) throw new Error('账号工作区不存在')
-    workspace.lastUsedAt = new Date().toISOString()
-    registry.activeWorkspaceId = workspace.id
-    this.writeRegistry(registry)
-    return workspace
+    return this.withRegistryLock(() => {
+      const registry = this.readRegistry()
+      const workspace = registry.workspaces.find((item) => item.id === workspaceId)
+      if (!workspace) throw new Error('账号工作区不存在')
+      workspace.lastUsedAt = new Date().toISOString()
+      registry.activeWorkspaceId = workspace.id
+      this.writeRegistry(registry)
+      return workspace
+    })
   }
 
   /**
@@ -382,50 +431,85 @@ export class WorkspaceManager {
       rmSync(`${temporary}-shm`, { force: true })
       throw error
     }
-    const registry = this.readRegistry()
-    const stored = registry.workspaces.find((item) => item.id === workspace.id)
-    if (stored) {
-      stored.migrationSource = legacyPath
-      stored.migrationPending = false
-      stored.status = 'active'
-      stored.lastUsedAt = new Date().toISOString()
-      this.writeRegistry(registry)
-    }
-    return stored ?? workspace
+    return this.withRegistryLock(() => {
+      const registry = this.readRegistry()
+      const stored = registry.workspaces.find((item) => item.id === workspace.id)
+      if (stored) {
+        stored.migrationSource = legacyPath
+        stored.migrationPending = false
+        stored.status = 'active'
+        stored.lastUsedAt = new Date().toISOString()
+        this.writeRegistry(registry)
+      }
+      return stored ?? workspace
+    })
   }
 
   /** Preserve an unattributed legacy database as a read-only historical workspace copy. */
   createLegacyReadonlyWorkspace(legacyPath: string): WorkspaceRecord {
-    assertWorkspacePath(this.dataDir, legacyPath)
-    const id = `legacy-${createHash('sha256')
-      .update(`legacy:${resolve(legacyPath)}`)
-      .digest('hex')
-      .slice(0, 16)}`
-    const registry = this.readRegistry()
-    const existing = registry.workspaces.find((item) => item.id === id)
-    if (existing) return existing
-    const destination = join(this.workspacesDir, `${id}.sqlite`)
-    assertWorkspacePath(this.dataDir, destination)
-    if (!existsSync(destination)) backupSqliteDatabase(legacyPath, destination)
-    const verified = verifySqliteDatabase(destination)
-    if (verified.integrity !== 'ok')
-      throw new Error(`历史数据库备份校验失败：${verified.integrity}`)
-    const now = new Date().toISOString()
-    const record: WorkspaceRecord = {
-      id,
-      accountId: 'legacy-readonly',
-      platformUid: '',
-      displayName: '历史数据（只读）',
-      school: null,
-      filePath: destination,
-      createdAt: now,
-      lastUsedAt: now,
-      status: 'readonly',
-      migrationSource: legacyPath
+    return this.withRegistryLock(() => {
+      assertWorkspacePath(this.dataDir, legacyPath)
+      const id = `legacy-${createHash('sha256')
+        .update(`legacy:${resolve(legacyPath)}`)
+        .digest('hex')
+        .slice(0, 16)}`
+      const registry = this.readRegistry()
+      const existing = registry.workspaces.find((item) => item.id === id)
+      const destination = join(this.workspacesDir, `${id}.sqlite`)
+      assertWorkspacePath(this.dataDir, destination)
+      this.ensureHistoricalCopy(legacyPath, destination)
+      if (
+        existing?.filePath === destination &&
+        existing.status === 'readonly' &&
+        existing.accountId === 'legacy-readonly'
+      )
+        return existing
+
+      const now = new Date().toISOString()
+      const record: WorkspaceRecord = {
+        id,
+        accountId: 'legacy-readonly',
+        platformUid: '',
+        displayName: '历史数据（只读）',
+        school: null,
+        filePath: destination,
+        createdAt: existing?.createdAt ?? now,
+        lastUsedAt: now,
+        status: 'readonly',
+        migrationSource: legacyPath
+      }
+      registry.workspaces = registry.workspaces.filter((item) => item.id !== id)
+      registry.workspaces.push(record)
+      this.writeRegistry(registry)
+      return record
+    })
+  }
+
+  private ensureHistoricalCopy(legacyPath: string, destination: string): void {
+    const replaceBroken = existsSync(destination)
+    if (replaceBroken) {
+      try {
+        verifySqliteDatabase(destination)
+        return
+      } catch (error) {
+        if (!(error instanceof InvalidWorkspaceDatabaseError)) throw error
+      }
+      verifySqliteDatabase(legacyPath)
     }
-    registry.workspaces.push(record)
-    this.writeRegistry(registry)
-    return record
+
+    const temporary = `${destination}.${randomUUID()}.tmp`
+    try {
+      backupSqliteDatabase(legacyPath, temporary)
+      verifySqliteDatabase(temporary)
+      // Only remove a proven-broken copy, and only after its replacement has
+      // been verified. Other current managers cannot publish while we hold the lock.
+      if (replaceBroken) rmSync(destination)
+      publishMigrationFile(temporary, destination)
+    } finally {
+      for (const suffix of ['', '-journal', '-wal', '-shm']) {
+        rmSync(temporary + suffix, { force: true })
+      }
+    }
   }
 
   /**
@@ -434,66 +518,135 @@ export class WorkspaceManager {
    * read-only historical copy elsewhere.
    */
   ensureLocalWorkspace(): WorkspaceRecord {
-    const id = 'local-default'
-    const registry = this.readRegistry()
-    const existing = registry.workspaces.find((item) => item.id === id)
-    const localPath = join(this.workspacesDir, 'local.sqlite')
-    assertWorkspacePath(this.dataDir, localPath)
-    if (existing) {
-      if (resolve(existing.filePath) !== resolve(localPath)) {
-        existing.filePath = localPath
-        existing.migrationSource = null
-        existing.status = 'active'
-        this.writeRegistry(registry)
+    return this.withRegistryLock(() => {
+      const id = 'local-default'
+      const registry = this.readRegistry()
+      const localPath = join(this.workspacesDir, 'local.sqlite')
+      assertWorkspacePath(this.dataDir, localPath)
+      const now = new Date().toISOString()
+      let workspace = registry.workspaces.find((item) => item.id === id)
+      if (!workspace) {
+        workspace = {
+          id,
+          accountId: 'local',
+          platformUid: '',
+          displayName: '本机工作区',
+          school: null,
+          filePath: localPath,
+          createdAt: now,
+          lastUsedAt: now,
+          status: 'active',
+          migrationSource: null,
+          migrationPending: false
+        }
+        registry.workspaces.push(workspace)
+      } else if (workspace.filePath !== localPath) {
+        workspace.filePath = localPath
+        workspace.migrationSource = null
+        workspace.status = 'active'
       }
-      this.setActive(existing.id)
-      return existing
-    }
-    const now = new Date().toISOString()
-    const record: WorkspaceRecord = {
-      id,
-      accountId: 'local',
-      platformUid: '',
-      displayName: '本机工作区',
-      school: null,
-      filePath: localPath,
-      createdAt: now,
-      lastUsedAt: now,
-      status: 'active',
-      migrationSource: null,
-      migrationPending: false
-    }
-    registry.workspaces.push(record)
-    registry.activeWorkspaceId = id
-    this.writeRegistry(registry)
-    return record
+      workspace.lastUsedAt = now
+      registry.activeWorkspaceId = id
+      this.writeRegistry(registry)
+      return workspace
+    })
   }
 
   /** Record the target of a controlled account switch before the app restarts. */
   beginAccountSwitch(account: WorkspaceAccount): WorkspaceRecord {
-    const workspace = this.ensureWorkspaceForAccount(account)
-    const registry = this.readRegistry()
-    const stored = registry.workspaces.find((item) => item.id === workspace.id)
-    if (!stored) throw new Error('目标账号工作区不存在')
-    registry.pendingSwitch = {
-      accountId: account.id,
-      workspaceId: stored.id,
-      platformUid: account.platformUid,
-      requestedAt: new Date().toISOString()
-    }
-    this.writeRegistry(registry)
-    return stored
+    return this.withRegistryLock(() => {
+      const registry = this.readRegistry()
+      const workspace = this.ensureAccountWorkspace(registry, account)
+      registry.pendingSwitch = {
+        accountId: workspace.accountId,
+        workspaceId: workspace.id,
+        platformUid: workspace.platformUid,
+        requestedAt: new Date().toISOString(),
+        switchId: randomUUID()
+      }
+      this.writeRegistry(registry)
+      return workspace
+    })
   }
 
   getPendingSwitch(): PendingAccountSwitch | null {
     return this.readRegistry().pendingSwitch
   }
 
-  clearPendingSwitch(): void {
+  clearPendingSwitch(observed = this.getPendingSwitch()): void {
+    if (!observed) return
+    this.withRegistryLock(() => {
+      const registry = this.readRegistry()
+      const pending = registry.pendingSwitch
+      if (
+        !pending ||
+        pending.accountId !== observed.accountId ||
+        pending.workspaceId !== observed.workspaceId ||
+        pending.platformUid !== observed.platformUid ||
+        pending.requestedAt !== observed.requestedAt ||
+        pending.switchId !== observed.switchId
+      )
+        return
+
+      registry.pendingSwitch = null
+      this.writeRegistry(registry)
+    })
+  }
+
+  /** Snapshot the interactive selection and the exact switch (if any) it is opening. */
+  resolveInteractiveStartupWorkspace(legacyPath: string): {
+    workspace: WorkspaceRecord
+    pendingSwitch: PendingAccountSwitch | null
+  } {
     const registry = this.readRegistry()
-    if (!registry.pendingSwitch) return
-    registry.pendingSwitch = null
-    this.writeRegistry(registry)
+    const pendingSwitch = registry.pendingSwitch
+    const workspace = this.resolveStartup(registry, this.verifiedWorkspace(registry), {
+      legacyPath
+    })
+    return { workspace, pendingSwitch }
+  }
+
+  /** Select an existing writable workspace without creating anything or updating the registry. */
+  resolveHeadlessReminderWorkspace(legacyPath: string): WorkspaceRecord | null {
+    const registry = this.readRegistry()
+    const verified = this.verifiedWorkspace(registry)
+    const active = activeWorkspace(registry)
+    const selected =
+      registry.pendingSwitch || verified
+        ? this.existingAccountWorkspace(registry, verified)
+        : active?.id === 'local-default' &&
+            active.accountId === 'local' &&
+            active.status === 'active' &&
+            active.filePath === join(this.workspacesDir, 'local.sqlite') &&
+            !existsSync(legacyPath)
+          ? active
+          : null
+
+    return selected && statSync(selected.filePath, { throwIfNoEntry: false })?.isFile()
+      ? selected
+      : null
+  }
+
+  private verifiedWorkspace(registry: WorkspaceRegistry): WorkspaceAccount | null {
+    const workspace = registry.pendingSwitch
+      ? pendingWorkspace(registry.workspaces, registry.pendingSwitch)
+      : activeWorkspace(registry)
+    return workspace ? workspaceAccount(workspace) : null
+  }
+
+  private existingAccountWorkspace(
+    registry: WorkspaceRegistry,
+    account: WorkspaceAccount | null
+  ): WorkspaceRecord | null {
+    if (!account) return null
+    const workspace = registry.pendingSwitch
+      ? pendingWorkspace(registry.workspaces, registry.pendingSwitch)
+      : registry.workspaces.find((item) => item.platformUid === account.platformUid)
+    return workspace?.status === 'active' &&
+      workspace.accountId === account.id &&
+      workspace.platformUid === account.platformUid
+      ? workspace
+      : null
   }
 
   /**
@@ -504,8 +657,18 @@ export class WorkspaceManager {
     activeAccount: WorkspaceAccount | null,
     options: { legacyPath?: string; fallbackWorkspaceId?: string } = {}
   ): WorkspaceRecord {
-    if (options.legacyPath) assertWorkspacePath(this.dataDir, options.legacyPath)
-    const registry = this.readRegistry()
+    return this.resolveStartup(this.readRegistry(), activeAccount, options)
+  }
+
+  private resolveStartup(
+    registry: WorkspaceRegistry,
+    activeAccount: WorkspaceAccount | null,
+    options: { legacyPath?: string; fallbackWorkspaceId?: string }
+  ): WorkspaceRecord {
+    if (options.legacyPath) {
+      mkdirSync(this.dataDir, { recursive: true })
+      assertWorkspacePath(this.dataDir, options.legacyPath)
+    }
     const pending = registry.pendingSwitch
     if (pending) {
       if (
@@ -515,26 +678,17 @@ export class WorkspaceManager {
       ) {
         throw new Error('待切换账号的身份与当前登录身份不一致，已阻止加载目标数据库')
       }
-      const workspace = registry.workspaces.find((item) => item.id === pending.workspaceId)
-      if (
-        !workspace ||
-        workspace.status !== 'active' ||
-        workspace.accountId !== pending.accountId ||
-        workspace.platformUid !== pending.platformUid
-      ) {
+      const workspace = this.existingAccountWorkspace(registry, activeAccount)
+      if (!workspace) {
         throw new Error('待切换账号的工作区校验失败，已阻止加载')
       }
       this.setActive(workspace.id)
       return workspace
     }
     if (activeAccount?.platformUid) {
-      const existing = this.findForPlatformUid(activeAccount.platformUid)
-      if (existing) {
-        if (
-          existing.status !== 'active' ||
-          existing.accountId !== activeAccount.id ||
-          existing.platformUid !== activeAccount.platformUid
-        ) {
+      if (registry.workspaces.some((item) => item.platformUid === activeAccount.platformUid)) {
+        const existing = this.existingAccountWorkspace(registry, activeAccount)
+        if (!existing) {
           throw new Error('账号身份与数据库工作区不匹配，已阻止加载可写数据库')
         }
         this.setActive(existing.id)
@@ -551,9 +705,7 @@ export class WorkspaceManager {
       return accountWorkspace
     }
     if (options.fallbackWorkspaceId) {
-      const fallback = this.readRegistry().workspaces.find(
-        (item) => item.id === options.fallbackWorkspaceId
-      )
+      const fallback = registry.workspaces.find((item) => item.id === options.fallbackWorkspaceId)
       if (fallback && fallback.status === 'active') {
         this.setActive(fallback.id)
         return fallback

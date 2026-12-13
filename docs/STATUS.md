@@ -4,32 +4,36 @@
 
 ## 1. 当前基线
 
-- 日期为 2026-12-10，当前开发分支为 `v0.4.0-development`，`package.json` 版本为 `0.7.0`。
-- `v0.7.0` 正在准备发布；Windows x64 安装包、SHA256 校验和及清单将在发布后提供于 [GitHub Release v0.7.0](https://github.com/xiaomai1011/StudyNext/releases/tag/v0.7.0)。
+- 日期为 2026-12-11，当前开发分支为 `v0.4.0-development`，`package.json` 版本为 `0.7.1`。
+- `v0.7.1` 正在准备发布；Windows x64 安装包、SHA256 校验和及清单将在发布后提供于 [GitHub Release v0.7.1](https://github.com/xiaomai1011/StudyNext/releases/tag/v0.7.1)。
 - StudyNext 以学习通为主平台，在「今天 / 课程 / 作业」汇总已接入的平台数据。其他平台从设置的「第三方学习平台接入（可选）」按需连接。
 
 ## 2. 已完成能力
 
 - 隔离运行不改动系统的开机启动、协议处理器、计划任务或安装状态，也不在启动时检查更新。默认下载目录在隔离数据目录内，进程内提醒默认只发应用内事件。桌面、只读 MCP 和 Go 提醒伴侣拒绝指向数据目录外的数据库符号链接或 Windows 联接点；未归属的旧数据库保持只读。
 - 学习通成绩刷新要求实时账号与活动工作区匹配。MCP stdio 限制输入帧和并发请求，处理输出背压。Windows 发布先检查标签与 `package.json` 版本是否严格匹配，并通过 JS 验证及 MCP/Electron 冒烟测试，再打包和发布。
-- U校园默认手动同步（`unipusAutoSyncEnabled: false`）。可在设置开启「后台自动同步 U校园」，有效会话按自动刷新间隔运行。优先核验隔离分区内的 Cookie；已绑定且未主动退出的账号在凭证不可用时可通过官方页面静默恢复。刷新凭证失效或遇到安全验证时显示「已过期」，已同步数据仍可使用。
-- 内嵌 U校园支持教材子框架与先开空白弹窗再跳转的学习入口。可见 Portal 可只读接收官方页面已加载的目录和单元进度，更新本地小节、直达链接和任务点。后续常规同步缺少教材明细时保留已读取的内容；尚无明细时使用学习策略和平台教材汇总。启动时通过 `BootstrapData.scoreOverviews` 预载两平台的本地成绩。
+- U校园默认手动同步（`unipusAutoSyncEnabled: false`）。可在设置开启「后台自动同步 U校园」，有效会话按自动刷新间隔运行。优先核验隔离分区内的 Cookie；已绑定且未主动退出的账号在凭证不可用时，优先读取内嵌官方页的最新凭证，再尝试静默恢复。正常的跨子域 SSO 换票不会中断会话；内嵌页重新登录后会核验页面账号，若直接返回教材页则复验已绑定的账号。明确的凭证拒绝或安全验证会使会话过期；网络异常、恢复超时或登录窗口占用不会误报过期。已同步数据仍可使用。
+- 内嵌 U校园支持教材子框架与先开空白弹窗再跳转的学习入口。可见 Portal 可只读接收官方页面已加载的目录和单元进度，更新本地小节、直达链接和任务点。5.0 教材不接受旧版入口，常规同步保留已观察到的 5.0 入口。无需等待目录响应即可用新入口更新已有章节和小节链接，保留本地进度和任务点；尚无明细时使用学习策略和平台教材汇总。启动时通过 `BootstrapData.scoreOverviews` 预载两平台的本地成绩。
+- 学习通课程页的 PPT、PDF 和视频子框架跳转不再替换主页面；拦截未授权子框架时保留主页面状态。
 - U校园登录窗口直达官方 SSO。用户登录后，StudyNext 自动核验账号并触发首次同步；保留手动确认作为后备，不会将其他账号的数据同步到已绑定的工作区。
 - 本机 Agent 接入。独立 stdio MCP / CLI 提供 16 个工具，可离线合并查询学习通和 U校园、按页及页内偏移读取已下载文件文本、搜索已有脱敏索引。桌面主进程通过回环 Bridge 提供实时刷新、批量下载、按需索引和默认关闭的 Agent 笔记写入。U校园的作业详情读取本地摘要，成绩按课程缓存。生产构建生成 `out/mcp/studynext-mcp.cjs`，Windows 打包配置将其放入 `resources/mcp/`。[测试与验证](TESTING.md#2026-12-10v070-发布门禁)
 - 学习通 Web Session 只读流式同步与高性能并发引擎：课程（优先纯 HTTP `visit/courses/list`，支持多层下拉菜单与嵌套链接容错解析，杜绝“未命名课程”）、作业（`stucoursemiddle` 走 `net_request` 避开 Electron 45 `session.fetch` 302 中断，含待互评/已互评识别、未提交虚分自愈与安全挑战页检测）、考试（识别明确空态直返）、章节（优先纯 HTTP 小写 `courseid` `studentcourse` 复用 `t/enc/openc`）、学习点、通知（优先纯 HTTP `getNoticeList`）、资料（优先纯 HTTP `stu-datalist?dataId=0` 根列表 + 波次并发展开子文件夹、`object_id` 持久化与分页截断防覆盖保护）、课表（优先纯 HTTP 4 周分块全周拉取、按课程集合签名校验的 6h TTL、分段单双周、放假/调休规则与 `.ics` 导出）；采用无阶段栅栏的流式流水线 + 全局请求并发上限 4 + 逐片短事务落库 + 200ms 节流 `event:chaoxing-sync-data-updated` 推送 + 渲染层单飞修订号防回卷静默刷新（2026-12-02 隔离真号实测全量同步 **9.12s**、0 错误 / 0 警告）。
 - 只读课堂活动与 PC `stat2-ans` 成绩/学情统计：独立只读课堂活动监测（今天页课表下方全宽双列汇总卡 + 课程空间“课堂活动”标签 + `Ctrl+K` 检索定位 + 按课程忽略 + 读取不完整告警，绝不提交签到）与官方 PC `stat2-ans.chaoxing.com` 平时分权重、总评、签到出勤率、作业均分与任务点排名面板（`CourseScorePanel`，已通过真实账号只读实测；保留 `showScore:false` 隐藏决定与 0 任务点诚实语义）。
 - 作业工作流与本地草稿一键暂存工作台（Homework Submission Workbench）：支持官方页面内编辑、附件上传、草稿保存、提交检测、作业记录、成绩与教师批语读取；新增“准备提交（草稿与附件）”工作台（探测官方作答页题型/模板、本地草稿与附件准备、一键填报暂存至学习通后由用户人工点击“提交”），并兼容学习通真实 `/mooc-ans/mooc2/work/task` → `/work/dowork`（可编辑）与 `/work/view`（已截止/已提交只读）同作业重定向；`TaskDetail` 已收敛为单屏 3 层动作结构（含未截止项行内截止提醒与折叠“更多详情与记录”）。
 - 资料中心与下载：按课程合并、文件夹层级与跨子目录搜索、一键按可见资料 ID 分批限流下载（`materials:download-batch`）、下载队列、进度、取消、重试、再次下载、`failure_reason` 分类脱敏持久化、本机文件核验、内嵌预览与 `object_id` 在线 PDF 预览（`ananas/status`）。
+- 章节附件（2026-12-10）：通过 `ananas/status` 解析 PDF、PPT、DOCX 等文件的预览地址，复用只读 PDF 弹窗；无预览地址时提供下载或打开所属小节。
+- 下载管理：「作业」页提供独立的「下载管理」页签，顶栏常驻入口在普通页面打开全局下载弹窗，在内嵌页切换下载抽屉。学习通内嵌页自动接管符合条件的官方 CDN 下载，不开放 CDN 顶层浏览；U校园内嵌页的原生下载也进入同一队列。内嵌页接管新下载时显示提示并展开抽屉。
 - 应用内隔离只读 PDF 预览（2026-12-03）：`materials:fetch-pdf-preview` 由主进程以匿名只读方式拉取字节流（独立于登录 Portal 的官方域白名单，逐跳校验重定向，强制 40 MB 上限与 `%PDF-` 魔数校验），`materials:read-local-pdf` 允许预览已登记的本机 PDF；渲染层通过 blob URL 在隔离 iframe 中只读展示（CSP `frame-src blob:`），不向第三方 CDN 暴露登录 Cookie。
 - 个人数据备份与迁移（2026-12-03）：`studynext-backup-v1` JSON 导出学习笔记、手动任务、逾期归档标记与可移植设置（主题、提醒偏移、调休规则、缩放等），严格不含密码、Cookie、Token、学号、学校、本机绝对路径与本机 Agent 笔记写入权限；导入采用非破坏合并（按稳定 ID 去重、跳过重复、恢复归档、合并调休规则），只读历史工作区禁止导入。
+- Windows 本地副本同步：`npm run sync:desktop` 可在目标进程退出后镜像目录产物、校验 `app.asar` 并更新当前用户快捷方式和协议。真实 Windows 镜像与系统集成操作未在单元测试中执行。
 - 应用内版本更新：打包版默认在启动后静默查询 GitHub Releases，可在设置关闭。顶栏和设置共用更新状态。Windows 打包版可按需下载、查看进度并取消，安装包通过 SHA-256、大小和 MZ 校验后可复用。点击「立即重启并更新」会先保护作业提交和会话，再静默运行 NSIS 安装器并自动启动 StudyNext。开发模式及其他平台提供 GitHub 下载页。
 - 首启 5 步动画《快速开始》导览与已截止逾期平台作业归档（`0ee749f`）：新用户按同步、课程空间、作业暂存工作台与快捷键顺序上手；同步与探测自动识别已截止关闭（`submission_closed`），逾期未交平台作业可手动归档到「已截止归档」视图并随时恢复（保留 `status='todo'` 与 `platform_status_kind='not_submitted'`，绝不伪造完成）。
 - 全局检索与精准定位（修复 I-08）：`Ctrl+K` 命令面板支持课堂活动分组、嵌套资料目录检索与“导出课表/刷新课堂活动”快捷命令；点击嵌套资料自动切换目录并滚动高亮，点击考试/通知/活动一次性滚动高亮且无陈旧重放。
-- 课程学习笔记与复习闭环：课程空间双栏 Markdown 笔记、交互式待办清单、待复习/已掌握状态与置顶、章节/作业/考试/课件双向关联、批语一键复盘、考试一键生成章节复习清单、通知一键转为任务或笔记、今天页待复习笔记卡片、`Ctrl+K` 笔记检索与原生 `.md` 单篇/全科汇总导出。
+- 课程学习笔记与复习闭环：课程空间双栏 Markdown 笔记与专注写作（当前工作区内切换标签保留未保存草稿，超出 100,000 字时需删减后再保存）、交互式待办清单、待复习/已掌握状态与置顶、章节/作业/考试/课件双向关联、批语一键复盘、考试一键生成章节复习清单、通知一键转为任务或笔记、今天页待复习笔记卡片、`Ctrl+K` 笔记检索与原生 `.md` 单篇/全科汇总导出。
 - 学习通个人工作台通过通用官方网页或扫码登录。`chaoxing:complete-web-login` 核验实时 UID 并加载该账号的 SQLite 工作区。打包版加密存储隔离分区 `persist:studynext-portal` 中的 Cookie，白名单域名的 Session Cookie 最长持久化 14 天。StudyNext 已移除保存密码、自动填充与账号列表。作业暂存遇到会话过期时在当前工作区打开登录窗口。「退出登录 / 切换账号」通过 `chaoxing:logout` 清除会话，返回本机或只读历史工作区。
 - 新发布任务附件即时获取（2026-12-05）：`parseHomeworkDetail` 兼容未提交/作答中页面结构且不丢弃已明确提取的附件，`parseTaskAttachments` 扩展支持 UEditor JSON `data`、嵌套容器与学习通文档直链；课程作业详情拉取优先未交/未知/待批阅任务（上限 50 条）；新增单任务按需刷新 `tasks:refresh-detail` 与 `TaskDetail`「刷新题目与附件」入口（打开无附件进行中任务时静默补刷，绕过 5 分钟全量同步缓存）。
 - 应用图标与 Windows 安装包资产统一（2026-12-05）：从 `resources/icon.png` 统一派生 `build/icon.png` 与 7 档尺寸 `build/icon.ico`，删除冗余 `build/studynext-shortcut.ico` 与旧学士帽生成代码，`electron-builder.yml` 固定 `win.icon` 与 NSIS 图标配置，`build/installer.nsh` 安装/卸载阶段调用 `SHChangeNotify` 刷新 Windows 壳层图标缓存。
-- 系统级 DDL 提醒：进程内调度、Task Scheduler 无头检查（Go 提醒伴侣优先，缺失时回退 `StudyNext.exe --check-reminders`）、失败持久化退避、`studynext://task/<id>` 激活、Windows 系统通知设置快捷入口（`ms-settings:notifications`）。
+- 系统级 DDL 提醒：进程内调度、Task Scheduler 无头检查（Go 提醒伴侣优先，缺失时回退 `StudyNext.exe --check-reminders`）、失败持久化退避和到期租约恢复、`studynext://task/<id>` 激活、Windows 系统通知设置快捷入口（`ms-settings:notifications`）。
 - 工程化、安全诊断与架构健康：GitHub Actions Windows CI、ESLint 9 flat config、打包版 Portal 关闭 `devTools`、设置页一键导出零自由文本固定错误码脱敏诊断包（`diagnostics:export`）、IPC 错误日志脱敏错误码、Playwright `global-teardown.ts` 与 `npm run clean:tmp`；`store.ts`（3,564→432 行）、`CourseWorkspace.tsx`（3,197→864 行）与 `App.tsx`（2,321→1,510 行，拆出 4 个 Hook 与 `TopbarMenus`）完成模块化；移除未使用的 Tailwind 并整合原生 CSS。
 - 2026-12-03 架构与卫生：`cookie-api.ts` 2,938→360 行（9 个无环子模块）、`homework-staging.ts` 2,308→967 行、`portal/service.ts` 3,185→1,915 行、`HomeworkSubmissionModal.tsx` 1,893→543 行；`src/` 与 `tests/` 的 23 条 ESLint 警告全部清零，`npm run lint` 固化为 `eslint src tests --max-warnings=0`；删除可证明为死代码/空规则/被完全覆盖的 CSS 块（`styles.css` −74 行、`settings.css` −28 行、`redesign.css` −9 行）；CI 增加后台静默 Playwright E2E 冒烟job（`STUDYNEXT_TEST_BACKGROUND=1`）。
 - Studio UI：三顶层标签、1440px 宽屏“今天”页（待交作业置顶、5 条通知、课表下方全宽双列课堂活动）、单屏精简 `TaskDetail`、命令面板、浅/深主题、自由缩放、单双周与防重叠时间轴/调休课表视图。
@@ -41,12 +45,20 @@ U校园 AI 版 5.0 的官方 SSO 登录、刷新凭证续期、教材目录、�
 
 按优先级记录：
 
-1. 真实 Windows 安装体验验收：打包并校验 `StudyNext-Setup-0.7.0.exe` 后双击运行 完成真实覆盖安装/卸载、系统通知（含 `ms-settings:notifications` 跳转）与 Task Scheduler 定时触发验收。
+1. 真实 Windows 安装体验验收：使用 `StudyNext-Setup-0.7.1.exe` 验证交互式覆盖安装/卸载、系统通知（含 `ms-settings:notifications` 跳转）与 Task Scheduler 定时触发验收。
 2. 真实学习通账号写操作与异常流验收：对一项处于开放期的真实作业执行一次人工最终提交与成绩/批语回读、真实大分页资料页、会话过期/安全验证恢复。
-3. 安装包代码签名，以及真实 Windows 打包版从旧版本静默升级并自动启动的验收。
+3. 安装包代码签名，以及 Windows 应用内触发的静默升级与自动重启验收。
 4. 学习通页面解析随平台改版维护；多教师合班课表展示与大分页资料持续完善。
 
 ## 4. 最近验证记录
+
+### 2026-12-11（v0.7.1 全面审计修复、下载管理体验升级与发布验证）
+
+- 下载管理、同步、存储与提醒加固纳入发布候选。Vitest、Go 伴侣检查、后台 Electron 全量 E2E、Windows 打包与产物校验通过；真实平台与安装交互仍按第 3 节验收。详见[最终发布候选验证](TESTING.md#2026-12-11v071-最终发布候选验证)。
+
+### 2026-12-10（v0.7.1 本地发布验证）
+
+- Tag、格式、零警告 lint、类型检查、Windows NSIS 打包、产物校验及发行说明干跑均通过。已静默覆盖安装并核验桌面快捷方式与资源哈希；手动启动与功能验收待完成。未创建标签或发布。[测试记录](TESTING.md#2026-12-10v071-本地发布验证)
 
 ### 2026-12-10（v0.7.0 发布门禁）
 

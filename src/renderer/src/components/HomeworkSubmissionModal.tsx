@@ -8,6 +8,7 @@ import {
 import type {
   Course,
   HomeworkDraftQuestionAnswer,
+  HomeworkDraftSummary,
   HomeworkDraftWriteMode,
   HomeworkProbedQuestion,
   HomeworkStageResult,
@@ -43,6 +44,9 @@ export interface HomeworkSubmissionModalProps {
   onStaged: (result: HomeworkStageResult, task: Task) => void
   onNeedsLogin: () => void
   onRefreshTasks?: (() => void) | undefined
+  onDraftSummaryChange?:
+    | ((taskId: string, summary: HomeworkDraftSummary | null) => void)
+    | undefined
   notify: (type: 'success' | 'error' | 'info', text: string) => void
 }
 
@@ -62,6 +66,7 @@ export function HomeworkSubmissionModal({
   onStaged,
   onNeedsLogin,
   onRefreshTasks,
+  onDraftSummaryChange,
   notify
 }: HomeworkSubmissionModalProps): JSX.Element {
   const [editorView, setEditorView] = useState<'edit' | 'preview'>('edit')
@@ -85,7 +90,8 @@ export function HomeworkSubmissionModal({
     initialImportNote,
     readOnly,
     notify,
-    onResetTaskState: portal.resetPortalState
+    onResetTaskState: portal.resetPortalState,
+    onDraftSummaryChange
   })
 
   const {
@@ -443,7 +449,7 @@ export function HomeworkSubmissionModal({
       wide
       title="作业准备与一键上传"
       subtitle={isUnipusTask ? UNIPUS_MODAL_SUBTITLE : MODAL_SUBTITLE}
-      closeOnEscape={!busy && !noteMenuOpen}
+      closeOnEscape={!busy}
       onClose={() => void handleRequestClose()}
       footer={
         <StageProgressFooter
@@ -553,6 +559,7 @@ export function HomeworkSubmissionModal({
           onNoteMenuOpenChange={setNoteMenuOpen}
           onApplyNote={applyNoteToActiveQuestion}
           onContentChange={handleContentChange}
+          onExternalLinkError={(message) => notify('error', message)}
         />
 
         {isUnipusTask ? null : (

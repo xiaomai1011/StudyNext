@@ -20,12 +20,18 @@
   },
   "include": [
     "electron.vite.config.ts",
-    "vitest.config.ts",
+    "vitest.config.mts",
     "playwright.config.ts",
     "src/main/**/*.ts",
     "src/mcp/**/*.ts",
     "src/preload/**/*.ts",
+    "src/renderer/src/lib/chapter-resource-preview.ts",
     "src/renderer/src/lib/format.ts",
+    "src/renderer/src/components/modal-focus.ts",
+    "src/renderer/src/lib/note-drafts.ts",
+    "src/renderer/src/lib/platform-filter.ts",
+    "src/renderer/src/lib/task-editor-due.ts",
+    "src/renderer/src/lib/task-filter-session.ts",
     "src/shared/**/*.ts",
     "tests/**/*.ts"
   ]

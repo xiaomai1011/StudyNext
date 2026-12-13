@@ -19,7 +19,11 @@ import {
   type ChapterOfficialDestination,
   type ChapterWorkflowSummary
 } from '@shared/course-workflow'
-import { normalizePortalTargetUrl } from '@shared/portal-url'
+import {
+  normalizePortalTargetUrl,
+  resolveUnipusPortalTargetUrl,
+  unipusChapterResourceDetailUrl
+} from '@shared/portal-url'
 import { formatDateTime, formatMinutes } from '../../lib/format'
 import { Button, EmptyState } from '../../ui/primitives'
 import type { CourseChaptersTabProps } from './types'
@@ -276,13 +280,25 @@ export function CourseChaptersTab({
             const chSummary = chapterSummaryMap.get(chapter.id)
             const hasChildren = chapter.sections.length > 0 || chPoints.length > 0
             const chapterNumber = chapterIndexMap.get(chapter.id) ?? idx + 1
-            // U校园 单元卡片的一键「去学习」入口：单元直达 > 教材继续学习 > 课程页。
+            // U校园 单元卡片的一键「去学习」入口：单元直达 > 本单元所属教材 > 教材继续学习 > 课程页。
+            // 同一课程可能包含多本教材的单元，必须用 chapter.externalId 派生本单元自己的教材详情页，
+            // 否则会误开到另一本教材的课程页。
+            const unipusChapterFallbackUrl = isUnipusCourse
+              ? unipusChapterResourceDetailUrl(chapter.externalId, course.sourceUrl)
+              : null
             const unipusStudyDestination: ChapterOfficialDestination | null = isUnipusCourse
               ? (() => {
-                  const chapterUrl = normalizePortalTargetUrl(chapter.sourceUrl)
+                  const chapterUrl = resolveUnipusPortalTargetUrl(
+                    chapter.sourceUrl,
+                    unipusChapterFallbackUrl
+                  )
                   if (chapterUrl) return { kind: 'chapter', url: chapterUrl, section: null }
                   const courseUrl =
-                    normalizePortalTargetUrl(course.learningProgress?.continueStudyUrl) ??
+                    unipusChapterFallbackUrl ??
+                    resolveUnipusPortalTargetUrl(
+                      course.learningProgress?.continueStudyUrl,
+                      unipusChapterFallbackUrl
+                    ) ??
                     normalizePortalTargetUrl(course.sourceUrl)
                   if (courseUrl) return { kind: 'course', url: courseUrl, section: null }
                   return { kind: 'none', url: null, section: null }
@@ -448,7 +464,12 @@ export function CourseChaptersTab({
                   <div className="chapter-body studio-chapter-body">
                     {chapter.sections.map((section, sIdx) => {
                       const sectionUrl = !section.locked
-                        ? normalizePortalTargetUrl(section.sourceUrl)
+                        ? isUnipusCourse
+                          ? resolveUnipusPortalTargetUrl(
+                              section.sourceUrl,
+                              unipusChapterFallbackUrl
+                            )
+                          : normalizePortalTargetUrl(section.sourceUrl)
                         : null
                       return (
                         <div
@@ -516,7 +537,7 @@ export function CourseChaptersTab({
                                   className="studio-resource-chip"
                                   onClick={() => {
                                     onRecordStudyActivity(course.id, chapter.id, section)
-                                    void onOpenResource(res)
+                                    void onOpenResource(res, section.sourceUrl)
                                   }}
                                 >
                                   <Paperclip size={11} />

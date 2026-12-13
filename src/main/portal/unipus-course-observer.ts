@@ -1,6 +1,8 @@
 import { isAllowedPortalUrl, isUnipusAuthInterruptionUrl } from '@shared/portal-url'
 import {
   isUnipusCourseInstanceId,
+  SECRET_LINK_KEY,
+  SECRET_LINK_VALUE,
   UNIPUS_CONTENT_ORIGIN,
   unipusCourseResourceId,
   unipusCoursewareContext
@@ -18,7 +20,16 @@ function matchCourseRequest(rawUrl: string): UnipusCourseContentRequest | null {
   if (!rawUrl.startsWith(`${UNIPUS_CONTENT_ORIGIN}/course/api/`)) return null
   try {
     const url = new URL(rawUrl)
-    if (url.href !== `${UNIPUS_CONTENT_ORIGIN}${url.pathname}`) return null
+    if (
+      url.origin !== UNIPUS_CONTENT_ORIGIN ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      [...url.searchParams].some(
+        ([key, value]) => SECRET_LINK_KEY.test(key) || SECRET_LINK_VALUE.test(value)
+      )
+    )
+      return null
 
     const outline = /^\/course\/api\/course\/([^/]+)\/default$/.exec(url.pathname)
     const progress =
@@ -48,7 +59,9 @@ function pageContext(url: string): string {
   const resourceId = unipusCourseResourceId(url)
   if (resourceId) return `resource:${resourceId}`
   const courseware = unipusCoursewareContext(url)
-  return courseware ? `courseware:${courseware.classId}:${courseware.courseInstanceId}` : url
+  return courseware
+    ? `courseware:${courseware.shell}:${courseware.classId}:${courseware.courseInstanceId}:${courseware.courseResourceId ?? ''}`
+    : url
 }
 
 interface PendingRequest {
@@ -126,7 +139,9 @@ export function observeUnipusCourseContent(
       const courseware = unipusCoursewareContext(pageUrl)
       onObserved({
         ...route,
-        courseResourceId: unipusCourseResourceId(pageUrl),
+        courseResourceId: unipusCourseResourceId(pageUrl) ?? courseware?.courseResourceId ?? null,
+        coursewareBaseUrl:
+          courseware?.courseInstanceId === route.courseInstanceId ? courseware.baseUrl : null,
         ...(courseware?.courseInstanceId === route.courseInstanceId
           ? { classId: courseware.classId }
           : {}),

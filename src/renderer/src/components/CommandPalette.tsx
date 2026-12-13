@@ -10,6 +10,7 @@ import {
   Download,
   FileText,
   FolderOpen,
+  Keyboard,
   LayoutDashboard,
   ListChecks,
   Moon,
@@ -31,9 +32,11 @@ import type {
   Course,
   CourseActivityDto,
   Exam,
+  HomeworkDraftSummary,
   Material,
   NavigateTarget,
   StudyNote,
+  StudyPoint,
   Task
 } from '@shared/types'
 import { formatRemainingCompact } from '@shared/domain'
@@ -46,12 +49,15 @@ import type { ScheduleAdjustment } from '@shared/schedule-rules'
 import { getCourseSemester } from '@shared/semesters'
 import { findNextUpcomingClass } from '@shared/today-schedule'
 import {
+  formatDraftSummaryLabel,
   getTaskPortalAction,
   getTaskScoreView,
   getTaskStatusView,
   isPlatformTask,
   isTaskActionable
 } from '@shared/task-state'
+import { getCourseProgress } from '@shared/study-progress'
+import { isPlaceholderTaskDescription } from '@shared/task-workflow'
 import {
   PALETTE_SCOPES,
   searchCommandPalette,
@@ -75,6 +81,9 @@ interface CommandPaletteProps {
   notices: AppNotice[]
   activities?: CourseActivityDto[] | undefined
   chapters: Chapter[]
+  studyPoints?: StudyPoint[] | undefined
+  homeworkDraftSummaries?: Record<string, HomeworkDraftSummary> | undefined
+  workspaceId?: string | undefined
   onNavigate: (target: NavigateTarget) => void
   onOpenTask: (task: Task) => void
   onOpenCourse: (course: Course) => void
@@ -86,6 +95,8 @@ interface CommandPaletteProps {
   onOpenActivity?: ((activity: CourseActivityDto) => void) | undefined
   scheduleAdjustments?: readonly ScheduleAdjustment[] | undefined
   onOpenTaskInPortal?: (task: Task) => void
+  onOpenSubmissionWorkbench?: ((task: Task) => void) | undefined
+  onToggleTask?: ((task: Task) => void) | undefined
   onOpenOfficialUrl?: (url: string, message: string) => void
   onCreateTask: () => void
   onCreateNote?: () => void
@@ -94,10 +105,66 @@ interface CommandPaletteProps {
   onExportIcs?: (() => void) | undefined
   onRefreshActivities?: (() => void) | undefined
   onOpenQuickStart?: (() => void) | undefined
+  onOpenShortcuts?: (() => void) | undefined
   onToggleTheme: () => void
   onZoomIn?: () => void
   onZoomOut?: () => void
   onZoomReset?: () => void
+}
+
+interface RecentVisitRef {
+  kind: 'task' | 'course' | 'note'
+  id: string
+}
+
+const RECENT_VISITS_MAX = 3
+
+function recentStorageKey(workspaceId: string): string {
+  return `studynext:cmdk-recent:${workspaceId || 'local'}`
+}
+
+function loadRecentVisits(workspaceId: string): RecentVisitRef[] {
+  try {
+    const raw = window.localStorage.getItem(recentStorageKey(workspaceId))
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    const out: RecentVisitRef[] = []
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const rec = item as Record<string, unknown>
+      if (
+        (rec.kind === 'task' || rec.kind === 'course' || rec.kind === 'note') &&
+        typeof rec.id === 'string' &&
+        rec.id
+      ) {
+        out.push({ kind: rec.kind, id: rec.id })
+      }
+      if (out.length >= RECENT_VISITS_MAX) break
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+function saveRecentVisit(workspaceId: string, ref: RecentVisitRef): RecentVisitRef[] {
+  const prev = loadRecentVisits(workspaceId).filter(
+    (entry) => !(entry.kind === ref.kind && entry.id === ref.id)
+  )
+  const next = [ref, ...prev].slice(0, RECENT_VISITS_MAX)
+  try {
+    window.localStorage.setItem(recentStorageKey(workspaceId), JSON.stringify(next))
+  } catch {
+    // Ignore storage quota or private mode failures.
+  }
+  return next
+}
+
+function truncateText(value: string, maxChars: number): string {
+  const cleaned = value.replace(/\s+/g, ' ').trim()
+  if (!cleaned) return ''
+  return cleaned.length > maxChars ? `${cleaned.slice(0, maxChars - 1)}…` : cleaned
 }
 
 function getItemIcon(item: PaletteResultItem): typeof Search {
@@ -143,6 +210,8 @@ function getItemIcon(item: PaletteResultItem): typeof Search {
           return RefreshCw
         case 'open-quick-start':
           return Compass
+        case 'open-shortcuts':
+          return Keyboard
       }
       break
     case 'course':
@@ -176,12 +245,29 @@ interface SecondaryAction {
 function getSecondaryAction(
   target: PaletteResultItem['target'] | undefined,
   onOpenTaskInPortal: CommandPaletteProps['onOpenTaskInPortal'],
-  onOpenOfficialUrl: CommandPaletteProps['onOpenOfficialUrl']
+  onOpenOfficialUrl: CommandPaletteProps['onOpenOfficialUrl'],
+  onOpenSubmissionWorkbench: CommandPaletteProps['onOpenSubmissionWorkbench'],
+  onToggleTask: CommandPaletteProps['onToggleTask']
 ): SecondaryAction | null {
-  if (target?.kind === 'task' && onOpenTaskInPortal) {
+  if (target?.kind === 'task') {
     const { task } = target
-    const action = getTaskPortalAction(task, null)
-    if (action.target) return { label: action.label, run: () => onOpenTaskInPortal(task) }
+    if (
+      onOpenSubmissionWorkbench &&
+      isTaskActionable(task) &&
+      (task.kind === 'homework' || task.source === 'chaoxing')
+    ) {
+      return { label: '准备提交', run: () => onOpenSubmissionWorkbench(task) }
+    }
+    if (onOpenTaskInPortal) {
+      const action = getTaskPortalAction(task, null)
+      if (action.target) return { label: action.label, run: () => onOpenTaskInPortal(task) }
+    }
+    if (onToggleTask && !isPlatformTask(task)) {
+      return {
+        label: task.status === 'done' ? '标记为待完成' : '标记为完成',
+        run: () => onToggleTask(task)
+      }
+    }
   }
   if (target?.kind === 'course' && onOpenOfficialUrl) {
     const url = getCourseOfficialUrl(target.course)
@@ -215,11 +301,23 @@ function PeekRow({ label, children }: { label: string; children: ReactNode }) {
 function CommandPeekDetails({
   item,
   now,
-  scheduleAdjustments
+  scheduleAdjustments,
+  courses,
+  tasks,
+  chapters,
+  studyPoints,
+  notes,
+  homeworkDraftSummaries
 }: {
   item: PaletteResultItem
   now: Date
   scheduleAdjustments: CommandPaletteProps['scheduleAdjustments']
+  courses: readonly Course[]
+  tasks: readonly Task[]
+  chapters: readonly Chapter[]
+  studyPoints: readonly StudyPoint[]
+  notes: readonly StudyNote[]
+  homeworkDraftSummaries: Readonly<Record<string, HomeworkDraftSummary>>
 }) {
   const { target } = item
   switch (target.kind) {
@@ -228,59 +326,147 @@ function CommandPeekDetails({
       const due = formatDueAt(task.dueAt)
       const status = getTaskStatusView(task, now)
       const score = getTaskScoreView(task)
+      const course = task.courseId ? (courses.find((c) => c.id === task.courseId) ?? null) : null
+      const draftSummary = homeworkDraftSummaries[task.id] ?? null
+      const linkedNoteCount = notes.filter((n) => n.taskId === task.id).length
+      const descSnippet = isPlaceholderTaskDescription(task.description)
+        ? ''
+        : truncateText(task.description, 140)
       return (
-        <dl>
-          <PeekRow label="类型">{TASK_KIND_LABEL[task.kind]}</PeekRow>
-          <PeekRow label="状态">
-            {status.closedLabel ?? status.platformLabel ?? status.localLabel}
-          </PeekRow>
-          <PeekRow label="截止">{due || '时间待确认'}</PeekRow>
-          {due && isTaskActionable(task) ? (
-            <PeekRow label="倒计时">{formatRemainingCompact(task.dueAt, now)}</PeekRow>
+        <>
+          <dl>
+            {course ? (
+              <PeekRow label="课程">
+                <span className="command-peek-course">
+                  <span
+                    className="command-peek-course-dot"
+                    style={{ background: course.color }}
+                    aria-hidden="true"
+                  />
+                  <span>{course.name}</span>
+                </span>
+              </PeekRow>
+            ) : null}
+            <PeekRow label="类型">{TASK_KIND_LABEL[task.kind]}</PeekRow>
+            <PeekRow label="状态">
+              {status.closedLabel ?? status.platformLabel ?? status.localLabel}
+            </PeekRow>
+            <PeekRow label="截止">{due || '时间待确认'}</PeekRow>
+            {due && isTaskActionable(task) ? (
+              <PeekRow label="倒计时">{formatRemainingCompact(task.dueAt, now)}</PeekRow>
+            ) : null}
+            {draftSummary ? (
+              <PeekRow label="本地草稿">
+                <span
+                  className={`draft-stage-pill command-peek-draft-pill${draftSummary.lastStagedAt ? ' is-staged' : ''}`}
+                >
+                  {formatDraftSummaryLabel(draftSummary)}
+                </span>
+              </PeekRow>
+            ) : null}
+            {linkedNoteCount > 0 ? (
+              <PeekRow label="关联笔记">{`${linkedNoteCount} 篇笔记`}</PeekRow>
+            ) : null}
+            {isPlatformTask(task) || score.hasScore ? (
+              <PeekRow label="成绩">{score.text}</PeekRow>
+            ) : null}
+            <PeekRow label="教师批语">{task.teacherFeedback?.trim()}</PeekRow>
+          </dl>
+          {descSnippet ? (
+            <div className="command-peek-snippet-block">
+              <div className="command-peek-snippet-label">作业说明</div>
+              <p className="command-peek-snippet">{descSnippet}</p>
+            </div>
           ) : null}
-          {isPlatformTask(task) || score.hasScore ? (
-            <PeekRow label="成绩">{score.text}</PeekRow>
-          ) : null}
-          <PeekRow label="教师批语">{task.teacherFeedback?.trim()}</PeekRow>
-        </dl>
+        </>
       )
     }
     case 'course': {
       const { course } = target
       const next = findNextUpcomingClass([course], now, 14, scheduleAdjustments)
+      const progress = getCourseProgress(course, chapters, studyPoints)
+      const pendingCount = tasks.filter(
+        (t) => t.courseId === course.id && isTaskActionable(t)
+      ).length
       return (
-        <dl>
-          <PeekRow label="教师">{course.teacher.trim() || '未标注'}</PeekRow>
-          <PeekRow label="学期">{getCourseSemester(course)}</PeekRow>
-          <PeekRow label="教学班">{course.className?.trim()}</PeekRow>
-          <PeekRow label="排课">
-            {course.schedule.length ? `${course.schedule.length} 个课表时段` : '暂无排课'}
-          </PeekRow>
-          {next ? (
-            <PeekRow label={next.kind === 'live' ? '正在上课' : '下次上课'}>
-              {[
-                `${formatShortDay(next.date)} ${next.session.startTime}–${next.session.endTime}`,
-                next.session.location
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+        <>
+          <dl>
+            <PeekRow label="教师">{course.teacher.trim() || '未标注'}</PeekRow>
+            <PeekRow label="学期">{getCourseSemester(course)}</PeekRow>
+            <PeekRow label="教学班">{course.className?.trim()}</PeekRow>
+            <PeekRow label="待交作业">
+              {pendingCount > 0 ? `${pendingCount} 项待交` : '暂无待交'}
             </PeekRow>
+            {next ? (
+              <PeekRow label={next.kind === 'live' ? '正在上课' : '下次上课'}>
+                {[
+                  `${formatShortDay(next.date)} ${next.session.startTime}–${next.session.endTime}`,
+                  next.session.location
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </PeekRow>
+            ) : (
+              <PeekRow label="排课">
+                {course.schedule.length ? `${course.schedule.length} 个课表时段` : '暂无排课'}
+              </PeekRow>
+            )}
+          </dl>
+          {progress.total > 0 && progress.percent !== null ? (
+            <div className="command-peek-progress-block">
+              <div className="command-peek-progress-meta">
+                <span>章节进度</span>
+                <span>
+                  {progress.done}/{progress.total} · {Math.round(progress.percent)}%
+                </span>
+              </div>
+              <div className="command-peek-progress" aria-hidden="true">
+                <div
+                  className="command-peek-progress-fill"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, Math.round(progress.percent)))}%`,
+                    background: course.color
+                  }}
+                />
+              </div>
+            </div>
           ) : null}
-        </dl>
+        </>
       )
     }
     case 'note': {
       const { note } = target
       const checklist = countMarkdownCheckboxes(note.content)
+      const course = note.courseId ? (courses.find((c) => c.id === note.courseId) ?? null) : null
+      const bodySnippet = truncateText(extractMarkdownPlainText(note.content), 160)
       return (
-        <dl>
-          <PeekRow label="类型">{STUDY_NOTE_KIND_LABEL[note.kind]}</PeekRow>
-          <PeekRow label="复习">{STUDY_NOTE_REVIEW_LABEL[note.reviewState]}</PeekRow>
-          <PeekRow label="清单">
-            {checklist.total ? `${checklist.checked} / ${checklist.total} 已完成` : null}
-          </PeekRow>
-          <PeekRow label="摘录">{extractMarkdownPlainText(note.content)}</PeekRow>
-        </dl>
+        <>
+          <dl>
+            {course ? (
+              <PeekRow label="所属课程">
+                <span className="command-peek-course">
+                  <span
+                    className="command-peek-course-dot"
+                    style={{ background: course.color }}
+                    aria-hidden="true"
+                  />
+                  <span>{course.name}</span>
+                </span>
+              </PeekRow>
+            ) : null}
+            <PeekRow label="类型">{STUDY_NOTE_KIND_LABEL[note.kind]}</PeekRow>
+            <PeekRow label="复习">{STUDY_NOTE_REVIEW_LABEL[note.reviewState]}</PeekRow>
+            <PeekRow label="清单">
+              {checklist.total ? `${checklist.checked} / ${checklist.total} 已完成` : null}
+            </PeekRow>
+          </dl>
+          {bodySnippet ? (
+            <div className="command-peek-snippet-block">
+              <div className="command-peek-snippet-label">内容摘录</div>
+              <p className="command-peek-snippet">{bodySnippet}</p>
+            </div>
+          ) : null}
+        </>
       )
     }
     case 'chapter':
@@ -371,6 +557,9 @@ export function CommandPalette({
   notices,
   activities = [],
   chapters,
+  studyPoints = [],
+  homeworkDraftSummaries = {},
+  workspaceId = 'local',
   onNavigate,
   onOpenTask,
   onOpenCourse,
@@ -382,6 +571,8 @@ export function CommandPalette({
   onOpenActivity,
   scheduleAdjustments,
   onOpenTaskInPortal,
+  onOpenSubmissionWorkbench,
+  onToggleTask,
   onOpenOfficialUrl,
   onCreateTask,
   onCreateNote,
@@ -390,6 +581,7 @@ export function CommandPalette({
   onExportIcs,
   onRefreshActivities,
   onOpenQuickStart,
+  onOpenShortcuts,
   onToggleTheme,
   onZoomIn,
   onZoomOut,
@@ -399,11 +591,18 @@ export function CommandPalette({
   const [scope, setScope] = useState<PaletteScope>('all')
   const [scopeLimit, setScopeLimit] = useState(60)
   const [activeIndex, setActiveIndex] = useState(0)
+  const [recentVisits, setRecentVisits] = useState<RecentVisitRef[]>(() =>
+    loadRecentVisits(workspaceId)
+  )
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const emptyActionsRef = useRef<HTMLDivElement | null>(null)
   const pointerPositionRef = useRef<{ x: number; y: number } | null>(null)
   const now = useMinuteClock(open)
+
+  useEffect(() => {
+    setRecentVisits(loadRecentVisits(workspaceId))
+  }, [workspaceId, open])
 
   useEffect(() => {
     if (!open) {
@@ -426,12 +625,14 @@ export function CommandPalette({
       'zoom-reset': Boolean(onZoomReset),
       'export-ics': Boolean(onExportIcs),
       'refresh-activities': Boolean(onRefreshActivities),
-      'open-quick-start': Boolean(onOpenQuickStart)
+      'open-quick-start': Boolean(onOpenQuickStart),
+      'open-shortcuts': Boolean(onOpenShortcuts)
     }),
     [
       onCreateNote,
       onExportIcs,
       onOpenQuickStart,
+      onOpenShortcuts,
       onRefreshActivities,
       onZoomIn,
       onZoomOut,
@@ -473,11 +674,97 @@ export function CommandPalette({
     ]
   )
 
-  const items = searchResult.items
+  const recentItems = useMemo<PaletteResultItem[]>(() => {
+    if (searchResult.tokens.length > 0 || scope !== 'all' || searchResult.commandMode) return []
+    const existingTargetKeys = new Set<string>()
+    for (const item of searchResult.items) {
+      if (item.target.kind === 'task') existingTargetKeys.add(`task:${item.target.task.id}`)
+      else if (item.target.kind === 'course')
+        existingTargetKeys.add(`course:${item.target.course.id}`)
+      else if (item.target.kind === 'note') existingTargetKeys.add(`note:${item.target.note.id}`)
+    }
+    const courseById = new Map(courses.map((c) => [c.id, c]))
+    const out: PaletteResultItem[] = []
+    for (const ref of recentVisits) {
+      if (existingTargetKeys.has(`${ref.kind}:${ref.id}`)) continue
+      if (ref.kind === 'task') {
+        const task = tasks.find((t) => t.id === ref.id)
+        if (!task) continue
+        const course = task.courseId ? courseById.get(task.courseId) : undefined
+        out.push({
+          id: `recent-task-${task.id}`,
+          group: 'recent',
+          groupLabel: '最近访问',
+          scope: 'task',
+          title: task.title,
+          subtitle: [course?.name ?? '本地任务', formatDueAt(task.dueAt) || '时间待确认']
+            .filter(Boolean)
+            .join(' · '),
+          actionHint: '查看详情',
+          accentColor: course?.color,
+          target: { kind: 'task', task },
+          score: 1000
+        })
+      } else if (ref.kind === 'course') {
+        const course = courseById.get(ref.id)
+        if (!course) continue
+        out.push({
+          id: `recent-course-${course.id}`,
+          group: 'recent',
+          groupLabel: '最近访问',
+          scope: 'course',
+          title: course.name,
+          subtitle: [course.teacher, getCourseSemester(course)].filter(Boolean).join(' · '),
+          actionHint: '进入课程',
+          accentColor: course.color,
+          target: { kind: 'course', course },
+          score: 1000
+        })
+      } else if (ref.kind === 'note') {
+        const note = notes.find((n) => n.id === ref.id)
+        if (!note) continue
+        const course = note.courseId ? courseById.get(note.courseId) : undefined
+        out.push({
+          id: `recent-note-${note.id}`,
+          group: 'recent',
+          groupLabel: '最近访问',
+          scope: 'note',
+          title: note.title,
+          subtitle: [course?.name ?? '课程笔记', STUDY_NOTE_KIND_LABEL[note.kind]].join(' · '),
+          actionHint: '打开笔记',
+          accentColor: course?.color,
+          target: { kind: 'note', note },
+          score: 1000
+        })
+      }
+    }
+    return out
+  }, [
+    courses,
+    notes,
+    recentVisits,
+    scope,
+    searchResult.commandMode,
+    searchResult.items,
+    searchResult.tokens.length,
+    tasks
+  ])
+
+  const items = useMemo(
+    () => (recentItems.length > 0 ? [...recentItems, ...searchResult.items] : searchResult.items),
+    [recentItems, searchResult.items]
+  )
   const activeItem = items[activeIndex]
   const secondaryAction = useMemo(
-    () => getSecondaryAction(activeItem?.target, onOpenTaskInPortal, onOpenOfficialUrl),
-    [activeItem, onOpenTaskInPortal, onOpenOfficialUrl]
+    () =>
+      getSecondaryAction(
+        activeItem?.target,
+        onOpenTaskInPortal,
+        onOpenOfficialUrl,
+        onOpenSubmissionWorkbench,
+        onToggleTask
+      ),
+    [activeItem, onOpenTaskInPortal, onOpenOfficialUrl, onOpenSubmissionWorkbench, onToggleTask]
   )
 
   useEffect(() => {
@@ -520,11 +807,14 @@ export function CommandPalette({
           else if (target.actionId === 'export-ics') onExportIcs?.()
           else if (target.actionId === 'refresh-activities') onRefreshActivities?.()
           else if (target.actionId === 'open-quick-start') onOpenQuickStart?.()
+          else if (target.actionId === 'open-shortcuts') onOpenShortcuts?.()
           break
         case 'course':
+          setRecentVisits(saveRecentVisit(workspaceId, { kind: 'course', id: target.course.id }))
           onOpenCourse(target.course)
           break
         case 'task':
+          setRecentVisits(saveRecentVisit(workspaceId, { kind: 'task', id: target.task.id }))
           onOpenTask(target.task)
           break
         case 'chapter':
@@ -534,6 +824,7 @@ export function CommandPalette({
           onOpenMaterial(target.material)
           break
         case 'note':
+          setRecentVisits(saveRecentVisit(workspaceId, { kind: 'note', id: target.note.id }))
           if (onOpenNote) onOpenNote(target.note)
           else onNavigate('courses')
           break
@@ -569,10 +860,12 @@ export function CommandPalette({
       onExportIcs,
       onRefreshActivities,
       onOpenQuickStart,
+      onOpenShortcuts,
       onToggleTheme,
       onZoomIn,
       onZoomOut,
-      onZoomReset
+      onZoomReset,
+      workspaceId
     ]
   )
 
@@ -1023,6 +1316,12 @@ export function CommandPalette({
                   item={activeItem}
                   now={now}
                   scheduleAdjustments={scheduleAdjustments}
+                  courses={courses}
+                  tasks={tasks}
+                  chapters={chapters}
+                  studyPoints={studyPoints}
+                  notes={notes}
+                  homeworkDraftSummaries={homeworkDraftSummaries}
                 />
               </div>
               <div className="command-peek-keys">

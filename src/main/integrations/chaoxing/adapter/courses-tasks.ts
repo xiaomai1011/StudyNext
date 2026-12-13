@@ -37,6 +37,7 @@ import {
   MAX_COURSES,
   MAX_DETAILS_PER_COURSE,
   type ChaoxingCourseBundle,
+  type CourseListResult,
   type ChaoxingTaskRecord,
   type CourseTasksResult,
   type PullContext,
@@ -52,7 +53,7 @@ import {
 export async function loadCourses(
   runtime: AdapterRuntime,
   ctx: PullContext
-): Promise<ChaoxingCourseBundle[]> {
+): Promise<CourseListResult> {
   let parsedCourses: ChaoxingCourseRecord[] = []
   parsedCourses = await loadCoursesViaHttp(runtime, ctx)
   const missingAllNames =
@@ -93,7 +94,10 @@ export async function loadCourses(
       '个人空间未解析到课程，请确认 Portal 已打开“个人空间”页面'
     )
   }
-  return parsedCourses.slice(0, MAX_COURSES).map(toBundle)
+  return {
+    courses: parsedCourses.slice(0, MAX_COURSES).map(toBundle),
+    observedCourseCount: parsedCourses.length
+  }
 }
 
 /**

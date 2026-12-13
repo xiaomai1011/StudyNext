@@ -18,8 +18,11 @@ import { ChaoxingSessionService } from '../../src/main/integrations/chaoxing/ser
 import type { CourseActivityDraft } from '../../src/main/integrations/chaoxing/activities/types'
 import { readUnipusSessionStatus } from '../../src/main/integrations/unipus/service'
 import { UserFacingError } from '../../src/main/lib/errors'
+import * as documentExtractor from '../../src/main/materials/document-extractor'
 import { PortalService } from '../../src/main/portal/service'
 import { StudyNextStore } from '../../src/main/storage/store'
+
+vi.mock('electron', () => ({ app: { getPath: () => directory } }))
 
 const checkedAt = '2026-12-06T12:00:00.000Z'
 const signedUrl = 'https://mooc1.chaoxing.com/example?cpi=fixture-cpi&enc=fixture-enc#fragment'
@@ -207,6 +210,12 @@ function makeFixture(directory: string) {
   }
   const scheduler = { refresh: vi.fn() }
   const onStudyNotesChanged = vi.fn()
+  const unexpectedErrors: string[] = []
+  const onUnexpectedError = (error: unknown): void => {
+    unexpectedErrors.push(
+      error instanceof TypeError ? 'TypeError' : error instanceof Error ? 'Error' : typeof error
+    )
+  }
   const requireVerifiedActiveAccount = vi.fn(async () => undefined)
   const persistAuthenticatedSessionCookies = vi.fn(async () => undefined)
   const isSwitchingAccount = vi.fn(() => false)
@@ -223,6 +232,7 @@ function makeFixture(directory: string) {
     activities,
     scheduler,
     onStudyNotesChanged,
+    onUnexpectedError,
     requireVerifiedActiveAccount,
     persistAuthenticatedSessionCookies,
     isSwitchingAccount,
@@ -232,6 +242,7 @@ function makeFixture(directory: string) {
   return {
     bridge,
     options,
+    unexpectedErrors,
     course,
     task,
     material,
@@ -249,6 +260,24 @@ function makeFixture(directory: string) {
 let directory: string
 let fixture: ReturnType<typeof makeFixture>
 let discovery: AgentBridgeDiscovery
+
+function localTextMaterial(materialId: string, filename: string): string {
+  fixture.options.store.db
+    .prepare('UPDATE materials SET name = ? WHERE id = ?')
+    .run(filename, materialId)
+  const savePath = join(directory, filename)
+  writeFileSync(savePath, 'text for ' + filename)
+  fixture.publish(downloadRecord({ id: materialId, state: 'completed', savePath, materialId }))
+  return `/v1/materials/${materialId}/extract`
+}
+
+function gate() {
+  let release!: () => void
+  const ready = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { ready, release }
+}
 
 function discoveryPath(): string {
   return join(directory, 'agent-bridge.json')
@@ -270,6 +299,41 @@ function post(path: string, input?: object): Promise<Response> {
 async function expectError(response: Response, httpStatus: number, error: string): Promise<void> {
   expect(response.status).toBe(httpStatus)
   expect(await response.json()).toEqual({ error })
+}
+
+async function expectDeclaredBodyTooLarge(
+  method: string,
+  path: string,
+  size: number
+): Promise<void> {
+  const result = await new Promise<{ status: number | undefined; body: string }>(
+    (resolve, reject) => {
+      const req = httpRequest(
+        {
+          hostname: '127.0.0.1',
+          port: discovery.port,
+          method,
+          path,
+          headers: { Authorization: `Bearer ${discovery.token}`, 'Content-Length': size }
+        },
+        (response) => {
+          let body = ''
+          response.setEncoding('utf8')
+          response.on('data', (chunk: string) => {
+            body += chunk
+          })
+          response.on('end', () => resolve({ status: response.statusCode, body }))
+          response.on('error', reject)
+        }
+      )
+      req.on('error', reject)
+      // The declared length alone must be rejected. Sending the body races the
+      // intentional early close, which can reset the socket on Windows.
+      req.end()
+    }
+  )
+  expect(result.status).toBe(413)
+  expect(JSON.parse(result.body)).toEqual({ error: 'BODY_TOO_LARGE' })
 }
 
 function downloadRecord(overrides: Partial<PortalDownload> = {}): PortalDownload {
@@ -297,7 +361,10 @@ beforeEach(async () => {
 afterEach(async () => {
   await fixture.bridge.stop()
   fixture.options.store.close()
-  rmSync(directory, { recursive: true, force: true })
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+  rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  expect(fixture.unexpectedErrors).toEqual([])
 })
 
 describe('local read-only agent bridge', () => {
@@ -410,11 +477,7 @@ describe('local read-only agent bridge', () => {
     )
     await expectError(await post('/v1/refresh/sync', { force: 'true' }), 400, 'INVALID_REQUEST')
     const longBody = ' '.repeat(64 * 1024 + 1)
-    await expectError(
-      await request('/v1/refresh/sync', { method: 'POST', body: longBody }),
-      413,
-      'BODY_TOO_LARGE'
-    )
+    await expectDeclaredBodyTooLarge('POST', '/v1/refresh/sync', longBody.length)
     const chunked = await new Promise<number | undefined>((resolve, reject) => {
       const req = httpRequest(
         {
@@ -1026,12 +1089,8 @@ describe('local read-only agent bridge', () => {
       400,
       'INVALID_REQUEST'
     )
-    await expectError(
-      await patch(note.id, { content: '中'.repeat(132_000) }),
-      413,
-      'BODY_TOO_LARGE'
-    )
-    await expectError(await post('/v1/refresh/sync', { content }), 413, 'BODY_TOO_LARGE')
+    await expectDeclaredBodyTooLarge('PATCH', '/v1/notes/' + note.id, 384 * 1024 + 1)
+    await expectDeclaredBodyTooLarge('POST', '/v1/refresh/sync', Buffer.byteLength(content))
     const updated = await patch(note.id, { pinned: true, taskId: null })
     expect(await updated.json()).toMatchObject({
       title,
@@ -1050,6 +1109,188 @@ describe('local read-only agent bridge', () => {
     await expectError(await patch(manual.id, { title: 'no' }), 403, 'AGENT_NOTE_MANUAL_PROTECTED')
     await expectError(await patch('missing', { title: 'no' }), 404, 'NOTE_NOT_FOUND')
     expect(fixture.options.onStudyNotesChanged).toHaveBeenCalledTimes(2)
+  })
+
+  it('validates only supplied non-null exam and material links on agent note writes', async () => {
+    const { store, onStudyNotesChanged } = fixture.options
+    store.updateSettings({ agentNoteWriteEnabled: true })
+    const examId = store.upsertProviderExam({ externalId: 'exam-fixture', title: 'Exam' }).exam.id
+    const materialId = fixture.material.id
+    const title = 'Linked note'
+    const links = { examId, materialId }
+    for (const [field, code] of [
+      ['examId', 'EXAM_NOT_FOUND'],
+      ['materialId', 'MATERIAL_NOT_FOUND']
+    ] as const) {
+      await expectError(await post('/v1/notes', { title, ...links, [field]: 'stale' }), 404, code)
+    }
+    expect(onStudyNotesChanged).not.toHaveBeenCalled()
+    const created = await post('/v1/notes', { title, ...links })
+    expect(created.status).toBe(200)
+    const note = await created.json()
+    expect(note).toMatchObject(links)
+    const patch = (body: object) =>
+      request('/v1/notes/' + note.id, { method: 'PATCH', body: JSON.stringify(body) })
+    await expectError(await patch({ examId: 'stale', title: 'Rejected' }), 404, 'EXAM_NOT_FOUND')
+    await expectError(
+      await patch({ materialId: 'stale', title: 'Rejected' }),
+      404,
+      'MATERIAL_NOT_FOUND'
+    )
+    expect(store.getStudyNote(note.id)).toMatchObject({ title, ...links })
+    expect(onStudyNotesChanged).toHaveBeenCalledTimes(1)
+
+    // A previously valid link may go stale; an omitted PATCH field is still unchanged.
+    store.db.prepare('DELETE FROM exams WHERE id = ?').run(examId)
+    expect(await (await patch({ pinned: true })).json()).toMatchObject({ pinned: true, ...links })
+    expect(await (await patch({ examId: null })).json()).toMatchObject({ examId: null, materialId })
+    expect(await (await patch({ materialId: null })).json()).toMatchObject({
+      examId: null,
+      materialId: null
+    })
+  })
+
+  it('uses the fixture download directory in isolated Electron runtimes', async () => {
+    vi.stubEnv('STUDYNEXT_DATA_DIR', directory)
+    vi.stubEnv('STUDYNEXT_TEST_BACKGROUND', '1')
+    vi.stubEnv('STUDYNEXT_TEST_ALLOW_EXTERNAL_DOWNLOAD_DIR', '0')
+    const route = localTextMaterial(fixture.material.id, 'isolated.txt')
+    expect(await (await post(route)).json()).toMatchObject({ status: 'ok' })
+  })
+
+  it('reports unexpected exception types without exposing error details to callers', async () => {
+    vi.spyOn(fixture.options.portal, 'listMaterialLocalFiles').mockImplementationOnce(() => {
+      throw new TypeError('fixture private diagnostic')
+    })
+    await expectError(
+      await post(`/v1/materials/${fixture.material.id}/extract?fixture=query`),
+      500,
+      'INTERNAL_ERROR'
+    )
+    expect(fixture.unexpectedErrors.splice(0)).toEqual(['TypeError'])
+  })
+
+  it('coalesces simultaneous extraction and keeps the shared work alive after one disconnect', async () => {
+    const route = localTextMaterial(fixture.material.id, 'shared.txt')
+    const work = gate()
+    const original = documentExtractor.extractDocumentText
+    const extract = vi
+      .spyOn(documentExtractor, 'extractDocumentText')
+      .mockImplementation(async (...args) => {
+        await work.ready
+        return original(...args)
+      })
+    const lookup = vi.spyOn(fixture.options.portal, 'listMaterialLocalFiles')
+    const controller = new AbortController()
+    const first = request(route, { method: 'POST', signal: controller.signal })
+    const cancelled = expect(first).rejects.toMatchObject({ name: 'AbortError' })
+    // Observe the server-side socket close, not just the client's fetch rejection.
+    const closed = vi.fn()
+    fixture.bridge['run']?.server.once('request', (_req, res) => res.once('close', closed))
+    try {
+      await vi.waitFor(() => expect(extract).toHaveBeenCalledTimes(1))
+      const second = post(route)
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2))
+      controller.abort()
+      await cancelled
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(1))
+      expect(extract.mock.calls[0]?.[1]?.signal?.aborted).toBe(false)
+      work.release()
+      expect(await (await second).json()).toMatchObject({ status: 'ok', cached: false })
+      expect(extract).toHaveBeenCalledTimes(1)
+    } finally {
+      controller.abort()
+      work.release()
+    }
+  })
+
+  it('aborts active work when the last waiter disconnects and lets a later request retry', async () => {
+    const route = localTextMaterial(fixture.material.id, 'retry.txt')
+    const aborted = vi.fn()
+    const extract = vi
+      .spyOn(documentExtractor, 'extractDocumentText')
+      .mockImplementationOnce(async (_path, options) => {
+        if (!options?.signal) throw new Error('Missing extraction signal')
+        const signal = options.signal
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              aborted()
+              reject(signal.reason)
+            },
+            { once: true }
+          )
+        })
+      })
+    const controller = new AbortController()
+    const cancelled = expect(
+      request(route, { method: 'POST', signal: controller.signal })
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    try {
+      await vi.waitFor(() => expect(extract).toHaveBeenCalledTimes(1))
+      controller.abort()
+      await cancelled
+      await vi.waitFor(() => expect(aborted).toHaveBeenCalledTimes(1))
+      expect(await (await post(route)).json()).toMatchObject({ status: 'ok', cached: false })
+      expect(extract).toHaveBeenCalledTimes(2)
+    } finally {
+      controller.abort()
+    }
+  })
+
+  it('runs at most two extractions and skips a disconnected queued request', async () => {
+    const { material, course, options } = fixture
+    options.store.replaceProviderMaterials(course.id, [
+      { externalId: material.externalId!, name: material.name, kind: 'file', sourceUrl: signedUrl },
+      ...[1, 2, 3].map((i) => ({
+        externalId: 'extra-' + i,
+        name: `extra-${i}.txt`,
+        kind: 'file' as const,
+        sourceUrl: signedUrl
+      }))
+    ])
+    const [first, second, skipped, last] = options.store
+      .listMaterials()
+      .map(({ id }, i) => localTextMaterial(id, `budget-${i}.txt`))
+    if (!first || !second || !skipped || !last) throw new Error('Missing extraction fixtures')
+    const work = gate()
+    const original = documentExtractor.extractDocumentText
+    const extract = vi
+      .spyOn(documentExtractor, 'extractDocumentText')
+      .mockImplementation(async (...args) => {
+        await work.ready
+        return original(...args)
+      })
+    const lookup = vi.spyOn(options.portal, 'listMaterialLocalFiles')
+    const controller = new AbortController()
+    const running = [post(first), post(second)]
+    try {
+      await vi.waitFor(() => expect(extract).toHaveBeenCalledTimes(2))
+      const closed = vi.fn()
+      fixture.bridge['run']?.server.once('request', (_req, res) => res.once('close', closed))
+      const cancelled = expect(
+        request(skipped, { method: 'POST', signal: controller.signal })
+      ).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(3))
+      running.push(post(last))
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(4))
+      expect(extract).toHaveBeenCalledTimes(2)
+      controller.abort()
+      await cancelled
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(1))
+      work.release()
+      for (const response of await Promise.all(running)) {
+        expect(await response.json()).toMatchObject({ status: 'ok' })
+      }
+      expect(extract.mock.calls.map(([path]) => path).sort()).toEqual(
+        [0, 1, 3].map((i) => join(directory, `budget-${i}.txt`))
+      )
+    } finally {
+      controller.abort()
+      work.release()
+      await Promise.allSettled(running)
+    }
   })
 
   it('verifies local files, refreshes changed extraction caches, and preserves read-only cache state', async () => {

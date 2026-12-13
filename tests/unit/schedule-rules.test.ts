@@ -416,7 +416,9 @@ describe('ICS 导出：单双周与放假/调休', () => {
 
     const content = unfold(result.content)
     expect(content).toContain('DTSTART:20260919T060000Z')
-    expect(content).toContain('UID:studynext-3-3-swap-20260919-w2-d5-1400@studynext.local')
+    expect(content).toMatch(
+      /^UID:studynext-[A-Za-z0-9_.-]+\.swap-20260919-w2-d5-1400-1540\.[A-Za-z0-9_-]*@studynext\.local$/m
+    )
     expect(content).toContain(
       'DESCRIPTION:[调休：补周五课]\\n教师：张老师\\n第2周 · 周五 14:00-15:40'
     )
@@ -463,8 +465,8 @@ describe('ICS 导出：单双周与放假/调休', () => {
       ]
     })
     expect(used.eventCount).toBe(3)
-    expect(unfold(used.content)).toContain(
-      'UID:studynext-8-8-swap-20260919-w1-d5-1400@studynext.local'
+    expect(unfold(used.content)).toMatch(
+      /^UID:studynext-[A-Za-z0-9_.-]+\.swap-20260919-w1-d5-1400-1540\.[A-Za-z0-9_-]*@studynext\.local$/m
     )
   })
 

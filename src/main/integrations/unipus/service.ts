@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { redactDiagnosticText } from '@shared/diagnostics'
+import { resolveUnipusPortalTargetUrl } from '@shared/portal-url'
 import type {
   Course,
   CourseLearningProgress,
@@ -15,6 +16,7 @@ import type {
 } from '@shared/types'
 import { errorMessage, UserFacingError } from '../../lib/errors'
 import type { PortalService } from '../../portal/service'
+import type { UnipusViewSessionKind } from '../../portal/unipus-portal'
 import { parseUnipusCookieAuth } from '../../portal/unipus-auth'
 import {
   readUnipusSessionMetadata,
@@ -25,7 +27,12 @@ import {
 } from '../../storage/domain/unipus'
 import type { StudyNextStore } from '../../storage/store'
 import { isUnipusAuthInterrupted, unipusAuthExpired, type UnipusClient } from './client'
-import { isUnipusCourseInstanceId, unipusCourseResourceId } from './course-routes'
+import {
+  buildUnipusCoursewareUrl,
+  isUnipusCourseInstanceId,
+  preferredUnipusCoursewareBaseUrl,
+  unipusCourseResourceId
+} from './course-routes'
 import {
   mergeUnipusCourseContent,
   parseUnipusCourseOutline,
@@ -34,10 +41,21 @@ import {
 } from './parsers'
 import { isUnipusAuthExpired, pullUnipusData } from './pull'
 import { earlierUnipusExpiry, UNIPUS_RESTORE_JWT_MARGIN_MS } from './tokens'
-import type { UnipusAuthContext, UnipusCourseContentObservation, UnipusSyncData } from './types'
+import type {
+  UnipusAuthContext,
+  UnipusChapter,
+  UnipusCourseContentObservation,
+  UnipusSyncData
+} from './types'
 
 const DISCONNECTED_MESSAGE = '请在官方页面登录 U校园。'
 const AUTH_EXPIRED_MESSAGE = 'U校园登录已过期或需要安全验证，请重新登录。'
+const AUTH_UNAVAILABLE_MESSAGE = '暂时无法验证 U校园登录状态，请稍后重试。'
+
+function unipusAuthUnavailable(): UserFacingError {
+  return new UserFacingError('UNIPUS_UNAVAILABLE', AUTH_UNAVAILABLE_MESSAGE)
+}
+
 const MINUTE_MS = 60_000
 const MAX_RETRY_MINUTES = 60
 const MAX_OBSERVED_RESOURCES = 4
@@ -46,6 +64,8 @@ const MAX_OBSERVED_UNITS = 64
 interface ObservedCourseContent {
   instanceId: string
   classId: string | null
+  coursewareBaseUrl: string | null
+  routeRevision: number
   outline: ReturnType<typeof parseUnipusCourseOutline>
   courseProgress: ReturnType<typeof parseUnipusCourseProgress>
   unitProgress: Map<string, NonNullable<ReturnType<typeof parseUnipusUnitLeafProgress>>>
@@ -96,7 +116,8 @@ function matchObservedCourse(
 function learningProgressWithInstances(
   progress: CourseLearningProgress,
   primary: string | null,
-  instances: Map<string, string>
+  instances: ReadonlyMap<string, string>,
+  coursewareUrls: ReadonlyMap<string, string>
 ): CourseLearningProgress {
   const primaryInstance = primary ? instances.get(primary) : undefined
   return {
@@ -104,7 +125,77 @@ function learningProgressWithInstances(
     totalPoints: progress.totalPoints,
     continueStudyUrl: progress.continueStudyUrl,
     ...(primaryInstance ? { courseInstanceId: primaryInstance } : {}),
-    ...(instances.size > 0 ? { courseResourceInstances: Object.fromEntries(instances) } : {})
+    ...(instances.size > 0 ? { courseResourceInstances: Object.fromEntries(instances) } : {}),
+    ...(coursewareUrls.size > 0
+      ? { courseResourceCoursewareUrls: Object.fromEntries(coursewareUrls) }
+      : {})
+  }
+}
+
+function preferredCoursewareBases(
+  classId: string | null | undefined,
+  instances: ReadonlyMap<string, string>,
+  saved: CourseLearningProgress['courseResourceCoursewareUrls'],
+  incoming?: CourseLearningProgress['courseResourceCoursewareUrls'],
+  live: ReadonlyMap<string, string> = new Map()
+): Map<string, string> {
+  const priorUrls = new Map(Object.entries(saved ?? {}))
+  const incomingUrls = new Map(Object.entries(incoming ?? {}))
+  const urls = new Map<string, string>()
+  for (const resourceId of new Set([...priorUrls.keys(), ...incomingUrls.keys(), ...live.keys()])) {
+    const base = preferredUnipusCoursewareBaseUrl(
+      resourceId,
+      classId,
+      instances.get(resourceId),
+      live.get(resourceId),
+      incomingUrls.get(resourceId),
+      priorUrls.get(resourceId)
+    )
+    if (base) urls.set(resourceId, base)
+  }
+  return urls
+}
+
+// Apply the latest persisted launch route at commit time as well: a passive
+// observation may arrive while the sync is waiting for network responses.
+function applyCoursewareBase(
+  chapter: UnipusChapter,
+  classId: string | null | undefined,
+  instances: ReadonlyMap<string, string>,
+  urls: ReadonlyMap<string, string>
+): UnipusChapter {
+  const match = /^unipus:unit:([A-Za-z0-9_-]+):([A-Za-z0-9_-]+)$/.exec(chapter.externalId)
+  const resourceId = match?.[1]
+  const unitId = match?.[2]
+  if (!resourceId || !unitId) return chapter
+  const instanceId = instances.get(resourceId)
+  if (!instanceId) return chapter
+  const base = preferredUnipusCoursewareBaseUrl(
+    resourceId,
+    classId,
+    instanceId,
+    urls.get(resourceId)
+  )
+  if (!base) return chapter
+  const sourceUrl = buildUnipusCoursewareUrl(base, instanceId, unitId)
+  const prefix = `${chapter.externalId}:content:`
+  return {
+    ...chapter,
+    sourceUrl: sourceUrl ?? chapter.sourceUrl ?? null,
+    ...(chapter.sections && {
+      sections: chapter.sections.map((section) => {
+        const path = section.chapterId
+        return path?.startsWith(prefix)
+          ? {
+              ...section,
+              sourceUrl:
+                buildUnipusCoursewareUrl(base, instanceId, path.slice(prefix.length)) ??
+                section.sourceUrl ??
+                null
+            }
+          : section
+      })
+    })
   }
 }
 
@@ -169,6 +260,9 @@ export class UnipusSessionService {
   private status: UnipusSessionStatus
   private cachedSchoolId: string | null
   private auth: UnipusAuthContext | null = null
+  private authGeneration = 0
+  private pendingViewRecovery: UnipusViewSessionKind | null = null
+  private observedRouteRevision = 0
   private active: SessionOperation | null = null
   private autoLoginInFlight = false
   private verifiedLogins = 0
@@ -236,17 +330,23 @@ export class UnipusSessionService {
 
   async completeWebLogin(): Promise<UnipusWebLoginResult> {
     this.requireWritable()
+    if (this.active && this.active.kind !== 'check')
+      throw new UserFacingError('UNIPUS_BUSY', 'U校园正在检查或同步，请稍后重试。')
+    const generation = ++this.authGeneration
     if (this.active?.kind === 'check') await this.active.result.catch(() => undefined)
     this.requireWritable()
+    this.assertAuthGeneration(generation)
     if (this.active) throw new UserFacingError('UNIPUS_BUSY', 'U校园正在检查或同步，请稍后重试。')
     let verified = false
     const status = await this.start('login', async (signal) => {
       const auth = await this.options.portal.readUnipusAuthContext('login', this.cachedSchoolId)
       signal.throwIfAborted()
+      this.assertAuthGeneration(generation)
       if (!auth) {
         this.update({ message: '请在官方页面完成 U校园登录。' })
         return
       }
+      let finalAuth = auth
       try {
         await this.verify(auth, signal)
         const current = await this.options.portal.readUnipusAuthContext(
@@ -255,51 +355,109 @@ export class UnipusSessionService {
         )
         signal.throwIfAborted()
         if (!current || current.openId !== auth.openId) throw unipusAuthExpired()
-        this.options.store.bindUnipusAccount(auth.openId)
+        if (current.authorization !== auth.authorization) await this.verify(current, signal)
+        finalAuth = current
+        this.assertAuthGeneration(generation)
+        this.options.store.bindUnipusAccount(finalAuth.openId)
       } catch (error) {
-        if (signal.aborted) return
+        if (signal.aborted || generation !== this.authGeneration) return
         this.recordAuthError(error)
         if (!isUnipusAuthExpired(error)) throw error
         return
       }
-      this.auth = auth
-      this.update(
-        {
-          authState: 'authenticated',
-          syncState: 'not_configured',
-          message: 'U校园已登录，正在准备首次同步。',
-          displayName: auth.displayName,
-          school: auth.schoolName,
-          accountBound: true,
-          userDisconnected: false,
-          checkedAt: new Date().toISOString(),
-          consecutiveFailures: 0,
-          nextRetryAt: null,
-          warnings: []
-        },
-        unipusSchoolCodeSchema.parse(auth.schoolId)
-      )
+      this.acceptVerifiedAuth(finalAuth, {
+        syncState: 'not_configured',
+        message: 'U校园已登录，正在准备首次同步。',
+        accountBound: true,
+        userDisconnected: false,
+        consecutiveFailures: 0,
+        nextRetryAt: null,
+        warnings: []
+      })
       verified = true
       this.verifiedLogins += 1
       this.options.portal.closeUnipusLoginWindow()
+      await this.options.portal
+        .syncUnipusJwtCookie(finalAuth.authorization, finalAuth.jwtExpire)
+        .catch(() => undefined)
     }).catch((error: unknown) => {
       if (error instanceof Error && error.name === 'AbortError') return this.getStatus()
       throw error
     })
-    if (!verified || !this.activeAuth()) return { status, accountBound: status.accountBound }
+    if (!verified || generation !== this.authGeneration || !this.activeAuth())
+      return { status, accountBound: status.accountBound }
     const synced = await this.syncWithAuthCheck({ force: true })
     return { status: synced, accountBound: synced.accountBound }
+  }
+
+  handleViewSessionReady(kind: UnipusViewSessionKind = 'auth_context'): void {
+    if (!this.canUseSession() || !this.status.accountBound) return
+    if (this.active) {
+      // Never replace a queued view identity check with a weaker background check.
+      if (this.pendingViewRecovery !== 'auth_context') this.pendingViewRecovery = kind
+      return
+    }
+    const generation = this.authGeneration
+    const { authState } = this.status
+    const needsRecovery = authState === 'expired' || authState === 'unknown'
+    if (!needsRecovery && (kind === 'content' || authState !== 'authenticated')) return
+
+    let verifiedView = false
+    const checking =
+      kind === 'content'
+        ? this.checkAuth()
+        : this.start('check', async (signal) => {
+            const { portal, store } = this.options
+            try {
+              const viewAuth = await portal.readUnipusAuthContext('view', this.cachedSchoolId)
+              signal.throwIfAborted()
+              this.assertAuthGeneration(generation)
+              if (!viewAuth) return
+              store.assertUnipusAccount(viewAuth.openId)
+              const verified = await this.verifyPortalAuth(viewAuth, signal, false)
+              const after = await portal.readUnipusAuthContext('view', this.cachedSchoolId)
+              signal.throwIfAborted()
+              this.assertAuthGeneration(generation)
+              if (after) store.assertUnipusAccount(after.openId)
+              if (!after || after.openId !== viewAuth.openId) throw unipusAuthExpired()
+              this.acceptVerifiedAuth(verified, { message: 'U校园登录状态有效。' })
+              verifiedView = true
+            } catch (error) {
+              if (!signal.aborted && generation === this.authGeneration) this.recordAuthError(error)
+            }
+          })
+    void checking
+      .then(() => {
+        const status = this.getStatus()
+        if (
+          (kind === 'content' || verifiedView) &&
+          this.canUseSession() &&
+          generation === this.authGeneration &&
+          status.authState === 'authenticated'
+        ) {
+          this.options.onLoginDetected?.({
+            source: 'view',
+            outcome: 'authenticated',
+            status,
+            accountBound: status.accountBound
+          })
+        }
+      })
+      .catch(() => undefined)
   }
 
   checkAuth(): Promise<UnipusSessionStatus> {
     if (!this.canUseSession()) return Promise.resolve(this.getStatus())
     if (this.active) return this.active.result
+    const generation = this.authGeneration
     return this.start('check', async (signal) => {
       try {
+        this.assertAuthGeneration(generation)
         const auth = await this.verifySession(signal)
+        this.assertAuthGeneration(generation)
         if (auth) this.update({ message: 'U校园登录状态有效。' })
       } catch (error) {
-        if (signal.aborted) return
+        if (signal.aborted || generation !== this.authGeneration) return
         this.recordAuthError(error)
         if (error instanceof UserFacingError && error.code === 'UNIPUS_WORKSPACE_MISMATCH')
           throw error
@@ -352,6 +510,8 @@ export class UnipusSessionService {
   }
 
   suspend(): void {
+    this.authGeneration += 1
+    this.pendingViewRecovery = null
     this.cancel()
     this.suspended = true
     this.observedCourseContent.clear()
@@ -362,10 +522,18 @@ export class UnipusSessionService {
   }
 
   expireSession(): void {
+    if (this.suspended || this.loggingOut) return
     this.observedCourseContent.clear()
-    if (!this.auth || this.suspended || this.loggingOut) return
-    this.markExpired(AUTH_EXPIRED_MESSAGE)
+    this.pendingViewRecovery = null
+    this.authGeneration += 1
     this.active?.controller.abort()
+    if (
+      this.auth ||
+      this.status.authState === 'authenticated' ||
+      (this.status.accountBound && this.active)
+    ) {
+      this.markExpired(AUTH_EXPIRED_MESSAGE)
+    }
   }
 
   async logout(request: UnipusLogoutRequest = {}): Promise<UnipusLogoutResult> {
@@ -376,6 +544,8 @@ export class UnipusSessionService {
       throw new UserFacingError('UNIPUS_LOGOUT_BLOCKED', safety.reason ?? '请先离开 U校园作业页。')
     if (request.clearLocalData) this.requireWritable()
     this.loggingOut = true
+    this.authGeneration += 1
+    this.pendingViewRecovery = null
     this.observedCourseContent.clear()
     try {
       this.cancel()
@@ -445,6 +615,8 @@ export class UnipusSessionService {
         : {
             instanceId: courseInstanceId,
             classId: null,
+            coursewareBaseUrl: null,
+            routeRevision: 0,
             outline: null,
             courseProgress: null,
             unitProgress: new Map()
@@ -464,34 +636,69 @@ export class UnipusSessionService {
       remember(content.unitProgress, observation.unitId, progress, MAX_OBSERVED_UNITS)
     }
     content.classId = course.clazzId ?? observation.classId ?? content.classId
-    remember(this.observedCourseContent, key, content, MAX_OBSERVED_RESOURCES)
-    if (!content.outline) return
-
-    const strategyChapters = store.listChapters(course.id).flatMap((chapter) =>
-      chapter.source === 'unipus' && chapter.externalId?.startsWith(`unipus:unit:${resourceId}:`)
-        ? [
-            {
-              ...chapter,
-              source: 'unipus' as const,
-              externalId: chapter.externalId,
-              sections: [],
-              points: []
-            }
-          ]
-        : []
+    const savedUrls = course.learningProgress?.courseResourceCoursewareUrls
+    const savedBase =
+      savedUrls && Object.hasOwn(savedUrls, resourceId) ? (savedUrls[resourceId] ?? null) : null
+    content.coursewareBaseUrl = preferredUnipusCoursewareBaseUrl(
+      resourceId,
+      content.classId,
+      courseInstanceId,
+      observation.coursewareBaseUrl,
+      content.coursewareBaseUrl,
+      savedBase
     )
-    const chapters = mergeUnipusCourseContent(
-      { ...content, outline: content.outline },
-      { courseResourceId: resourceId, courseInstanceId, classId: content.classId },
-      strategyChapters,
-      observation.unitId
-    ).filter((chapter) => chapter.sections?.length)
-    if (chapters.length === 0) return
+    if (
+      content.coursewareBaseUrl &&
+      content.coursewareBaseUrl ===
+        preferredUnipusCoursewareBaseUrl(
+          resourceId,
+          content.classId,
+          courseInstanceId,
+          observation.coursewareBaseUrl
+        )
+    )
+      content.routeRevision = ++this.observedRouteRevision
+    const changedBase = savedBase !== content.coursewareBaseUrl
+    remember(this.observedCourseContent, key, content, MAX_OBSERVED_RESOURCES)
+    if (!content.outline && !changedBase) return
 
-    store.runInTransaction(() => {
-      const { primary, instances } = courseResourceInstances(course)
-      if (instances.get(resourceId) !== courseInstanceId) {
-        instances.set(resourceId, courseInstanceId)
+    const { primary, instances } = courseResourceInstances(course)
+    const changedInstance = instances.get(resourceId) !== courseInstanceId
+    instances.set(resourceId, courseInstanceId)
+    const coursewareUrls = preferredCoursewareBases(course.clazzId, instances, savedUrls)
+    if (content.coursewareBaseUrl) coursewareUrls.set(resourceId, content.coursewareBaseUrl)
+    else coursewareUrls.delete(resourceId)
+
+    const updated = store.runInTransaction(() => {
+      const storedChapters: UnipusChapter[] = store
+        .listChapters(course.id)
+        .flatMap((chapter) =>
+          chapter.source === 'unipus' &&
+          chapter.externalId?.startsWith(`unipus:unit:${resourceId}:`)
+            ? [{ ...chapter, source: 'unipus', externalId: chapter.externalId, points: [] }]
+            : []
+        )
+      const chapters = content.outline
+        ? mergeUnipusCourseContent(
+            { ...content, outline: content.outline },
+            {
+              courseResourceId: resourceId,
+              courseInstanceId,
+              classId: content.classId,
+              coursewareBaseUrl: content.coursewareBaseUrl
+            },
+            storedChapters.map((chapter) => ({ ...chapter, sections: [] })),
+            changedBase ? undefined : observation.unitId
+          ).filter((chapter) => chapter.sections?.length)
+        : content.coursewareBaseUrl
+          ? storedChapters.map((chapter) => ({
+              ...applyCoursewareBase(chapter, content.classId, instances, coursewareUrls),
+              coursewareRouteOnly: true
+            }))
+          : []
+      if (chapters.length === 0 && !changedBase) return false
+
+      if (changedBase || changedInstance) {
         store.updateUnipusCourseLearningProgress(
           course.id,
           learningProgressWithInstances(
@@ -501,13 +708,15 @@ export class UnipusSessionService {
               continueStudyUrl: null
             },
             primary,
-            instances
+            instances,
+            coursewareUrls
           )
         )
       }
       for (const chapter of chapters) store.upsertUnipusChapter({ ...chapter, courseId: course.id })
+      return true
     })
-    this.options.onDataUpdated?.({ phase: 'chapters' })
+    if (updated) this.options.onDataUpdated?.({ phase: 'chapters' })
   }
 
   courseScoreOverview(courseId: string): CourseScoreOverviewDto {
@@ -556,6 +765,12 @@ export class UnipusSessionService {
         if (this.active?.controller === controller) this.active = null
       })
     this.active = { kind, controller, result }
+    const recover = (): void => {
+      const pending = this.pendingViewRecovery
+      this.pendingViewRecovery = null
+      if (pending) this.handleViewSessionReady(pending)
+    }
+    void result.then(recover, recover)
     return result
   }
 
@@ -575,11 +790,24 @@ export class UnipusSessionService {
     signal.throwIfAborted()
   }
 
+  private assertAuthGeneration(generation: number): void {
+    if (generation !== this.authGeneration)
+      throw new DOMException('Unipus auth verification superseded', 'AbortError')
+  }
+
   private async verifySession(signal: AbortSignal): Promise<UnipusAuthContext | null> {
+    const generation = this.authGeneration
+    const accept = (auth: UnipusAuthContext): UnipusAuthContext => {
+      signal.throwIfAborted()
+      this.assertAuthGeneration(generation)
+      return this.acceptVerifiedAuth(auth)
+    }
     const existing = this.activeAuth()
+    let rejectedRt: string | null = null
     const { portal, store } = this.options
     const auth = existing ?? (await portal.readUnipusCookieAuth(this.cachedSchoolId))
     signal.throwIfAborted()
+    this.assertAuthGeneration(generation)
 
     if (auth) {
       store.assertUnipusAccount(auth.openId)
@@ -594,11 +822,28 @@ export class UnipusSessionService {
           }
         )
         signal.throwIfAborted()
-        if (verified) return this.acceptVerifiedAuth(auth)
+        this.assertAuthGeneration(generation)
+        if (verified) return accept(auth)
       }
 
-      if (existing && (existing.refreshToken || existing.refreshTokenExpire != null)) {
-        return this.acceptVerifiedAuth(await this.renewJwt(existing, signal))
+      if (
+        existing?.refreshToken &&
+        (existing.refreshTokenExpire == null || existing.refreshTokenExpire > Date.now())
+      ) {
+        try {
+          return accept(await this.renewJwt(existing, signal))
+        } catch (error) {
+          signal.throwIfAborted()
+          this.assertAuthGeneration(generation)
+          if (
+            !this.status.accountBound ||
+            !isUnipusAuthExpired(error) ||
+            isUnipusAuthInterrupted(error)
+          )
+            throw error
+          // The browser may already have rotated the rejected token. Do not retry it.
+          rejectedRt = existing.refreshToken
+        }
       }
     }
 
@@ -613,37 +858,64 @@ export class UnipusSessionService {
       return null
     }
 
-    // check/sync share the active operation. A cookie-only context can also
-    // reach this path later, when that JWT no longer suffices.
+    // The portal only reads the embedded view on an official auth context page.
+    const viewAuth = await portal.readUnipusAuthContext('view', this.cachedSchoolId)
+    signal.throwIfAborted()
+    this.assertAuthGeneration(generation)
+    if (viewAuth) {
+      try {
+        return accept(await this.verifyPortalAuth(viewAuth, signal, true, rejectedRt))
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!isUnipusAuthExpired(error) || isUnipusAuthInterrupted(error)) throw error
+      }
+    }
+
     const restored = await portal.restoreUnipusSessionViaPortal(this.cachedSchoolId, signal)
     signal.throwIfAborted()
-    if (
-      !restored ||
-      (restored.refreshTokenExpire != null && restored.refreshTokenExpire <= Date.now())
-    )
-      throw unipusAuthExpired()
-    if (
-      restored.jwtExpire !== null &&
-      restored.jwtExpire <= Date.now() + UNIPUS_RESTORE_JWT_MARGIN_MS
-    ) {
-      return this.acceptVerifiedAuth(await this.renewJwt(restored, signal))
+    this.assertAuthGeneration(generation)
+    if (restored.status !== 'ok') {
+      if (restored.status === 'interactive') throw unipusAuthExpired(true)
+      throw unipusAuthUnavailable()
     }
-    await this.verify(restored, signal)
-    return this.acceptVerifiedAuth(restored)
+    if (restored.auth.refreshTokenExpire != null && restored.auth.refreshTokenExpire <= Date.now())
+      throw unipusAuthExpired()
+    return accept(await this.verifyPortalAuth(restored.auth, signal, true, rejectedRt))
   }
 
-  private async renewJwt(auth: UnipusAuthContext, signal: AbortSignal): Promise<UnipusAuthContext> {
+  private async verifyPortalAuth(
+    auth: UnipusAuthContext,
+    signal: AbortSignal,
+    writeCookie = true,
+    rejectedRt: string | null = null
+  ): Promise<UnipusAuthContext> {
+    if (auth.jwtExpire !== null && auth.jwtExpire <= Date.now() + UNIPUS_RESTORE_JWT_MARGIN_MS) {
+      if (rejectedRt && auth.refreshToken === rejectedRt) throw unipusAuthExpired()
+      return this.renewJwt(auth, signal, writeCookie)
+    }
+    await this.verify(auth, signal)
+    return auth
+  }
+
+  private async renewJwt(
+    auth: UnipusAuthContext,
+    signal: AbortSignal,
+    writeCookie = true
+  ): Promise<UnipusAuthContext> {
+    const generation = this.authGeneration
     const { client, portal, store } = this.options
     const { refreshToken, refreshTokenExpire } = auth
     signal.throwIfAborted()
+    store.assertUnipusAccount(auth.openId)
     if (!refreshToken || (refreshTokenExpire != null && refreshTokenExpire <= Date.now()))
       throw unipusAuthExpired()
-    store.assertUnipusAccount(auth.openId)
     const refreshed = await client.refreshJwt(refreshToken, signal)
     signal.throwIfAborted()
-    if (!refreshed) throw unipusAuthExpired()
+    this.assertAuthGeneration(generation)
+    if (refreshed.status === 'retryable') throw unipusAuthUnavailable()
+    if (refreshed.status !== 'ok') throw unipusAuthExpired(refreshed.status === 'interactive')
     const claims = parseUnipusCookieAuth({ value: refreshed.jwt }, auth.schoolId)
-    if (!claims) throw unipusAuthExpired()
+    if (!claims) throw unipusAuthUnavailable()
     store.assertUnipusAccount(claims.openId)
     if (claims.openId !== auth.openId) throw unipusAuthExpired()
     const jwtExpire = earlierUnipusExpiry(claims.jwtExpire, refreshed.jwtExpire)
@@ -657,18 +929,24 @@ export class UnipusSessionService {
     }
     await this.verify(renewed, signal)
     // A verified JWT can still be used in memory if Chromium cannot save the cookie.
-    await portal.syncUnipusJwtCookie(renewed.authorization, jwtExpire).catch(() => undefined)
+    this.assertAuthGeneration(generation)
+    if (writeCookie)
+      await portal.syncUnipusJwtCookie(renewed.authorization, jwtExpire).catch(() => undefined)
     signal.throwIfAborted()
     return renewed
   }
 
-  private acceptVerifiedAuth(auth: UnipusAuthContext): UnipusAuthContext {
+  private acceptVerifiedAuth(
+    auth: UnipusAuthContext,
+    patch: Partial<UnipusSessionStatus> = {}
+  ): UnipusAuthContext {
     this.update(
       {
         authState: 'authenticated',
         checkedAt: new Date().toISOString(),
         displayName: auth.displayName,
-        school: auth.schoolName
+        school: auth.schoolName,
+        ...patch
       },
       unipusSchoolCodeSchema.parse(auth.schoolId)
     )
@@ -695,8 +973,7 @@ export class UnipusSessionService {
     if (isUnipusAuthExpired(error)) this.markExpired(AUTH_EXPIRED_MESSAGE)
     else if (error instanceof UserFacingError && error.code === 'UNIPUS_WORKSPACE_MISMATCH')
       this.markExpired(error.message)
-    else
-      this.update({ message: '暂时无法验证 U校园登录状态。', checkedAt: new Date().toISOString() })
+    else this.update({ message: AUTH_UNAVAILABLE_MESSAGE, checkedAt: new Date().toISOString() })
   }
 
   private async runSync(signal: AbortSignal): Promise<void> {
@@ -715,12 +992,24 @@ export class UnipusSessionService {
         warnings: []
       })
       progress({ phase: 'start', message: this.status.message, current: 0, total: 1 })
+      const coursewareByCourse = new Map(
+        this.options.store
+          .listCourses()
+          .filter((course) => course.source === 'unipus')
+          .map((course) => [
+            course.externalId,
+            new Map(Object.entries(course.learningProgress?.courseResourceCoursewareUrls ?? {}))
+          ])
+      )
+      const routeRevision = this.observedRouteRevision
       const result = await pullUnipusData({
         client: this.options.client,
         auth,
         signal,
         checkedAt: timestamp,
-        onProgress: progress
+        onProgress: progress,
+        getCoursewareBaseUrl: (courseExternalId, resourceId) =>
+          coursewareByCourse.get(courseExternalId)?.get(resourceId)
       })
       signal.throwIfAborted()
       if (result.succeeded === 0) {
@@ -729,7 +1018,7 @@ export class UnipusSessionService {
         const beforeCommit = this.status
         try {
           this.options.store.runInTransaction(() => {
-            const counts = this.persistData(auth, result.data)
+            const counts = this.persistData(auth, result.data, routeRevision, coursewareByCourse)
             this.finishSync(
               result.failed > 0 ? 'partial' : 'success',
               result.warnings,
@@ -811,7 +1100,12 @@ export class UnipusSessionService {
     })
   }
 
-  private persistData(auth: UnipusAuthContext, data: UnipusSyncData): Partial<UnipusSessionStatus> {
+  private persistData(
+    auth: UnipusAuthContext,
+    data: UnipusSyncData,
+    routeRevision: number,
+    routesAtStart: ReadonlyMap<string | null, ReadonlyMap<string, string>>
+  ): Partial<UnipusSessionStatus> {
     const { store } = this.options
     store.bindUnipusAccount(auth.openId)
     let syncedChapters = 0
@@ -820,10 +1114,33 @@ export class UnipusSessionService {
       const existing = store.findCourseByExternalId('unipus', course.externalId)
       const prior = existing?.learningProgress
       const { primary, instances } = courseResourceInstances(course)
-      const retained = existing
-        ? courseResourceInstances(existing).instances
-        : new Map<string, string>()
+      const priorInstances = existing ? courseResourceInstances(existing).instances : undefined
+      const retained = new Map(priorInstances)
       for (const [resourceId, instanceId] of instances) retained.set(resourceId, instanceId)
+      const live = new Map<string, string>()
+      if (existing) {
+        const before = routesAtStart.get(course.externalId)
+        for (const [id, base] of Object.entries(prior?.courseResourceCoursewareUrls ?? {})) {
+          const observed = this.observedCourseContent.get(`${existing.id}:${id}`)
+          if (
+            observed &&
+            observed.routeRevision > routeRevision &&
+            observed.instanceId === retained.get(id) &&
+            observed.coursewareBaseUrl
+          ) {
+            live.set(id, observed.coursewareBaseUrl)
+          } else if (before?.get(id) !== base && priorInstances?.get(id) === retained.get(id)) {
+            live.set(id, base)
+          }
+        }
+      }
+      const coursewareUrls = preferredCoursewareBases(
+        course.clazzId,
+        retained,
+        prior?.courseResourceCoursewareUrls,
+        course.learningProgress.courseResourceCoursewareUrls,
+        live
+      )
       const { id } = store.upsertProviderCourse(
         {
           ...course,
@@ -833,16 +1150,21 @@ export class UnipusSessionService {
                 course.learningProgress.finishedPoints ?? prior?.finishedPoints ?? null,
               totalPoints: course.learningProgress.totalPoints ?? prior?.totalPoints ?? null,
               continueStudyUrl:
-                course.learningProgress.continueStudyUrl ?? prior?.continueStudyUrl ?? null
+                course.learningProgress.continueStudyUrl ??
+                resolveUnipusPortalTargetUrl(prior?.continueStudyUrl, course.sourceUrl)
             },
             primary,
-            retained
+            retained,
+            coursewareUrls
           )
         },
         'unipus'
       ).course
       for (const chapter of chapters) {
-        store.upsertUnipusChapter({ ...chapter, courseId: id })
+        store.upsertUnipusChapter({
+          ...applyCoursewareBase(chapter, course.clazzId, retained, coursewareUrls),
+          courseId: id
+        })
         syncedChapters += 1
       }
       if (score) store.upsertCourseScoreOverview(id, score, 'unipus')

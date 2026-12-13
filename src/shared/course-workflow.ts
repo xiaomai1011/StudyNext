@@ -1,5 +1,10 @@
 import type { Chapter, ChapterSection, Course, StudyPoint, Task } from './types'
-import { normalizePortalTargetUrl } from './portal-url'
+import {
+  isUnipusLegacyV3CoursewareUrl,
+  normalizePortalTargetUrl,
+  resolveUnipusPortalTargetUrl,
+  unipusChapterResourceDetailUrl
+} from './portal-url'
 import { isTaskActionable } from './task-state'
 
 export type ChapterWorkflowStatus = 'incomplete' | 'completed' | 'locked' | 'unknown'
@@ -377,14 +382,21 @@ export function getChapterWorkflowSummary(
  * Locked sections are strictly excluded in every mode.
  */
 export function resolveChapterOfficialDestination(
-  course: Pick<Course, 'sourceUrl'> | null | undefined,
+  course: (Pick<Course, 'sourceUrl'> & Partial<Pick<Course, 'source'>>) | null | undefined,
   chapter: Pick<Chapter, 'sourceUrl' | 'sections'> & { externalId?: string | null | undefined },
   options?: ResolveDestinationOptions
 ): ChapterOfficialDestination {
   const mode = options?.mode ?? 'resume'
   const preferredNumber = options?.preferredSectionNumber?.trim() || null
-  const chapterUrl = normalizePortalTargetUrl(chapter.sourceUrl)
-  const courseUrl = normalizePortalTargetUrl(course?.sourceUrl)
+  const fallback = unipusChapterResourceDetailUrl(chapter.externalId, course?.sourceUrl)
+  const unipusChapter =
+    course?.source === 'unipus' || chapter.externalId?.startsWith('unipus:unit:')
+  const resolve = (candidate: string | null | undefined): string | null =>
+    unipusChapter || (candidate && isUnipusLegacyV3CoursewareUrl(candidate))
+      ? resolveUnipusPortalTargetUrl(candidate, fallback)
+      : normalizePortalTargetUrl(candidate)
+  const chapterUrl = resolve(chapter.sourceUrl)
+  const courseUrl = (unipusChapter ? fallback : null) ?? resolve(course?.sourceUrl)
 
   if (mode === 'chapter_only') {
     if (chapterUrl) return { kind: 'chapter', url: chapterUrl, section: null }
@@ -410,7 +422,7 @@ export function resolveChapterOfficialDestination(
         (isSectionActionablyUnfinished(preferred, sectionTodoCount) ||
           (!hasExplicitActionable && !preferred.completed))
       ) {
-        const preferredUrl = normalizePortalTargetUrl(preferred.sourceUrl)
+        const preferredUrl = resolve(preferred.sourceUrl)
         if (preferredUrl) {
           return { kind: 'section', url: preferredUrl, section: preferred }
         }
@@ -419,7 +431,7 @@ export function resolveChapterOfficialDestination(
 
     for (const section of chapter.sections) {
       if (!isSectionActionablyUnfinished(section, sectionTodoCount)) continue
-      const sectionUrl = normalizePortalTargetUrl(section.sourceUrl)
+      const sectionUrl = resolve(section.sourceUrl)
       if (sectionUrl) {
         return { kind: 'section', url: sectionUrl, section }
       }
@@ -437,7 +449,7 @@ export function resolveChapterOfficialDestination(
     const preferred = chapter.sections.find(
       (section) => !section.locked && section.number.trim() === preferredNumber
     )
-    const preferredUrl = normalizePortalTargetUrl(preferred?.sourceUrl)
+    const preferredUrl = resolve(preferred?.sourceUrl)
     if (preferred && preferredUrl) {
       return { kind: 'section', url: preferredUrl, section: preferred }
     }
@@ -447,7 +459,7 @@ export function resolveChapterOfficialDestination(
 
   for (const section of chapter.sections) {
     if (section.locked) continue
-    const sectionUrl = normalizePortalTargetUrl(section.sourceUrl)
+    const sectionUrl = resolve(section.sourceUrl)
     if (sectionUrl) {
       return { kind: 'section', url: sectionUrl, section }
     }
@@ -462,7 +474,7 @@ export function resolveChapterOfficialDestination(
  * Uses the same unified destination resolver as the UI and local resume persistence.
  */
 export function getChapterResumeOfficialUrl(
-  course: Pick<Course, 'sourceUrl'> | null | undefined,
+  course: (Pick<Course, 'sourceUrl'> & Partial<Pick<Course, 'source'>>) | null | undefined,
   chapter: Pick<Chapter, 'sourceUrl' | 'sections'> & { externalId?: string | null | undefined },
   preferredSectionNumber?: string | null,
   chapterPoints?: readonly StudyPoint[]

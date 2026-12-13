@@ -253,13 +253,18 @@ describe('SQLite 持久化', () => {
     })
     const rule = created.reminders[0]
     expect(rule).toBeDefined()
-    const key = store.claimDelivery({
+    const scheduledFor = new Date(Date.parse(created.dueAt) - 60 * 60_000)
+    const claim = store.claimDelivery({
       taskId: created.id,
       ruleId: rule!.id,
       dueAt: created.dueAt,
-      scheduledFor: dueIn(23)
-    })
-    expect(key).not.toBeNull()
+      offsetMinutes: rule!.offsetMinutes,
+      scheduledFor: scheduledFor.toISOString(),
+      now: scheduledFor
+    })!
+    expect(claim).not.toBeNull()
+    expect(store.hasDelivery(created.id, rule!.id, created.dueAt)).toBe(false)
+    expect(store.confirmDelivery(claim, scheduledFor)).toBe(true)
     expect(store.hasDelivery(created.id, rule!.id, created.dueAt)).toBe(true)
 
     const updated = store.updateTask(created.id, {
@@ -286,20 +291,122 @@ describe('SQLite 持久化', () => {
       reminderOffsets: [60]
     })
     const rule = created.reminders[0]!
+    const now = new Date(Date.parse(created.dueAt) - 60 * 60_000)
     const input = {
       taskId: created.id,
       ruleId: rule.id,
       dueAt: created.dueAt,
-      scheduledFor: dueIn(9)
+      offsetMinutes: rule.offsetMinutes,
+      scheduledFor: now.toISOString(),
+      now
     }
-    expect(store.claimDelivery(input)).not.toBeNull()
+    const claim = store.claimDelivery(input)!
+    expect(claim).not.toBeNull()
     expect(store.claimDelivery(input)).toBeNull()
+    expect(store.confirmDelivery(claim, now)).toBe(true)
+    expect(store.claimDelivery({ ...input, now: new Date(now.getTime() + 60_000) })).toBeNull()
 
-    const nextDueAt = new Date(new Date(created.dueAt).getTime() + 60_000).toISOString()
-    const key = store.claimDelivery({ ...input, dueAt: nextDueAt })
-    expect(key).not.toBeNull()
-    store.releaseDelivery(key!)
-    expect(store.hasDelivery(created.id, rule.id, nextDueAt)).toBe(false)
+    const nextDueAt = new Date(Date.parse(created.dueAt) + 60_000).toISOString()
+    expect(store.claimDelivery({ ...input, dueAt: nextDueAt })).toBeNull()
+  })
+
+  it('rolls back lease release when persisting backoff fails', () => {
+    const now = new Date('2026-11-22T10:00:00.000Z')
+    const task = store.createTask({
+      title: 'Atomic retry',
+      description: '',
+      courseId: null,
+      priority: 'medium',
+      kind: 'homework',
+      dueAt: '2026-11-22T11:00:00.000Z',
+      reminderOffsets: [60]
+    })
+    const rule = task.reminders[0]!
+    const input = {
+      taskId: task.id,
+      ruleId: rule.id,
+      dueAt: task.dueAt,
+      offsetMinutes: rule.offsetMinutes,
+      scheduledFor: now.toISOString(),
+      now
+    }
+    const claim = store.claimDelivery(input)!
+    store.db.exec(`
+      CREATE TRIGGER fail_retry_write BEFORE INSERT ON notification_delivery_failures
+      BEGIN SELECT RAISE(ABORT, 'retry write failed'); END;
+    `)
+    expect(() => store.failDeliveryClaim(claim, 'OS error', now)).toThrow('retry write failed')
+    expect(
+      store.db.prepare('SELECT status, claim_token FROM notification_deliveries').get()
+    ).toMatchObject({ status: 'claimed', claim_token: claim.claimToken })
+    expect(store.getDeliveryFailure(claim.dedupeKey)).toBeNull()
+    store.db.exec('DROP TRIGGER fail_retry_write')
+
+    expect(store.failDeliveryClaim(claim, 'OS error', now)).toMatchObject({
+      nextRetryAt: '2026-11-22T10:01:00.000Z'
+    })
+    expect(store.getDeliveryFailure(claim.dedupeKey)).toMatchObject({ attemptCount: 1 })
+    expect(store.claimDelivery(input)).toBeNull()
+    const retryAt = new Date('2026-11-22T10:01:00.000Z')
+    const retry = store.claimDelivery({ ...input, now: retryAt })!
+    expect(retry.previousAttempts).toBe(1)
+    store.setTaskCompleted(task.id, true)
+    expect(store.failDeliveryClaim(retry, 'after completion', retryAt)).toBeNull()
+    expect(store.getDeliveryFailure(claim.dedupeKey)).toBeNull()
+    expect(store.db.prepare('SELECT * FROM notification_deliveries').all()).toHaveLength(0)
+  })
+
+  it('migrates legacy delivery rows as confirmed without replaying them', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studynext-delivery-migration-'))
+    const dbPath = join(dir, 'workspace.sqlite')
+    let workspace = new StudyNextStore(dbPath)
+    try {
+      const task = workspace.createTask({
+        title: 'Legacy delivery',
+        description: '',
+        courseId: null,
+        priority: 'medium',
+        kind: 'homework',
+        dueAt: '2026-11-22T11:00:00.000Z',
+        reminderOffsets: [60]
+      })
+      const rule = task.reminders[0]!
+      const now = new Date('2026-11-22T10:00:00.000Z')
+      const scheduledFor = now.toISOString()
+      workspace.db.exec(`
+        DROP INDEX idx_delivery_claimed;
+        ALTER TABLE notification_deliveries DROP COLUMN status;
+        ALTER TABLE notification_deliveries DROP COLUMN claim_token;
+        ALTER TABLE notification_deliveries DROP COLUMN lease_expires_at;
+        PRAGMA user_version = 1;
+      `)
+      workspace.db
+        .prepare('INSERT INTO notification_deliveries VALUES (?, ?, ?, ?, ?, ?)')
+        .run(
+          `${task.id}:${rule.id}:${task.dueAt}`,
+          task.id,
+          rule.id,
+          task.dueAt,
+          scheduledFor,
+          scheduledFor
+        )
+      workspace.close()
+      workspace = new StudyNextStore(dbPath)
+      expect(workspace.hasDelivery(task.id, rule.id, task.dueAt)).toBe(true)
+      expect(
+        workspace.claimDelivery({
+          taskId: task.id,
+          ruleId: rule.id,
+          dueAt: task.dueAt,
+          offsetMinutes: rule.offsetMinutes,
+          scheduledFor,
+          now
+        })
+      ).toBeNull()
+    } finally {
+      if (workspace.db.isOpen) workspace.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('课程收藏与设置修改会写入数据库', () => {

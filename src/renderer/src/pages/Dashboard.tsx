@@ -27,6 +27,7 @@ import type {
   Course,
   CourseActivitiesSnapshot,
   Exam,
+  HomeworkDraftSummary,
   NavigateTarget,
   StudyNote,
   SyncStatus,
@@ -45,6 +46,7 @@ import { selectDashboardReviewNotes, STUDY_NOTE_KIND_LABEL } from '@shared/notes
 import { TASK_KIND_LABEL } from '@shared/constants'
 import {
   canArchiveOverdueTask,
+  formatDraftSummaryLabel,
   getTaskPortalAction,
   getTaskStatusView,
   isPlatformTask
@@ -53,9 +55,8 @@ import { getSemesterWindow } from '@shared/semesters'
 import {
   dashboardOpenCandidates,
   dashboardOverdueCount,
-  dashboardPendingReviewCount,
   dashboardPreviewTasks,
-  dashboardReviewTasks
+  dashboardReviewSummary
 } from '@shared/dashboard-tasks'
 import {
   getDashboardEmptyCopy,
@@ -72,6 +73,7 @@ import {
   buildCourseDisplayMap,
   buildDaySessions,
   findNextUpcomingClass,
+  findTaskClassConflict,
   formatLocalDateKey,
   getSessionsForDate,
   getUpcomingDashboardExams,
@@ -112,9 +114,11 @@ interface DashboardProps {
   weekStartsOn: 0 | 1
   theme?: ThemeMode | undefined
   scheduleAdjustments?: readonly ScheduleAdjustment[] | undefined
+  homeworkDraftSummaries?: Readonly<Record<string, HomeworkDraftSummary>> | undefined
   unipusExpiredBanner?: UnipusExpiredBannerProps | null | undefined
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal: (task: Task) => void
+  onOpenSubmissionWorkbench?: ((task: Task) => void) | undefined
   onOpenCourse: (course: Course) => void
   onOpenCourseByKey?: ((courseKey: string) => void) | undefined
   onOpenActivity?: ((activity: CourseActivityItem) => void) | undefined
@@ -125,7 +129,8 @@ interface DashboardProps {
   onQuickSync: () => void
   onRefreshActivities?: (() => void) | undefined
   onOpenActivityOfficial?: ((url: string) => void) | undefined
-  onExportScheduleIcs?: (() => void) | undefined
+  onExportScheduleIcs?: ((semester: string | null) => void) | undefined
+  onOpenOverdueTasks: () => void
   onConnectChaoxing?: () => void
   onOpenCommandPalette?: (() => void) | undefined
   onToggleTheme?: (() => void) | undefined
@@ -182,9 +187,11 @@ export function Dashboard({
   weekStartsOn,
   theme = 'light',
   scheduleAdjustments,
+  homeworkDraftSummaries,
   unipusExpiredBanner = null,
   onOpenTask,
   onOpenTaskInPortal,
+  onOpenSubmissionWorkbench,
   onOpenCourse,
   onOpenCourseByKey,
   onOpenActivity,
@@ -196,6 +203,7 @@ export function Dashboard({
   onRefreshActivities,
   onOpenActivityOfficial,
   onExportScheduleIcs,
+  onOpenOverdueTasks,
   onConnectChaoxing,
   onOpenCommandPalette,
   onToggleTheme,
@@ -278,8 +286,8 @@ export function Dashboard({
   const openCount = openCandidates.length
   const overdueCount = useMemo(() => dashboardOverdueCount(tasks, now), [tasks, now])
 
-  const reviewTasks = useMemo(() => dashboardReviewTasks(tasks), [tasks])
-  const pendingReviewCount = useMemo(() => dashboardPendingReviewCount(tasks), [tasks])
+  // 徽标计数与渲染列表来自同一次计算，避免两处规则漂移。
+  const { reviewTasks, pendingReviewCount } = useMemo(() => dashboardReviewSummary(tasks), [tasks])
   const visibleReviewTasks = reviewTasks.slice(0, 4)
 
   const prioritizedNotices = useMemo(() => prioritizeDashboardNotices(notices, 5), [notices])
@@ -763,9 +771,14 @@ export function Dashboard({
                   <h2>待交作业</h2>
                   {openCount > 0 ? <span className="studio-count-pill">{openCount}</span> : null}
                   {overdueCount > 0 ? (
-                    <span className="studio-count-pill overdue" title="待交作业中包含的已逾期数量">
+                    <button
+                      type="button"
+                      className="studio-count-pill overdue studio-count-pill-btn"
+                      title="查看已逾期的待交作业"
+                      onClick={onOpenOverdueTasks}
+                    >
                       逾期 {overdueCount}
-                    </span>
+                    </button>
                   ) : null}
                 </div>
                 <button type="button" className="text-link" onClick={() => onNavigate('tasks')}>
@@ -814,6 +827,8 @@ export function Dashboard({
                     const statusView = getTaskStatusView(task, now)
                     const burn = ddlBurnDown(task, now)
                     const portalAction = getTaskPortalAction(task, course)
+                    const draftSummary = homeworkDraftSummaries?.[task.id]
+                    const classConflict = findTaskClassConflict(task, courses, scheduleAdjustments)
                     const showPortalAction = isPlatformTask(task) || portalAction.target !== null
                     const portalClass =
                       portalAction.kind === 'answer'
@@ -869,6 +884,50 @@ export function Dashboard({
                         </button>
 
                         <div className="today-task-tail">
+                          {draftSummary ? (
+                            onOpenSubmissionWorkbench ? (
+                              <button
+                                type="button"
+                                className={`draft-stage-pill${draftSummary.lastStagedAt ? ' is-staged' : ''}`}
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  onOpenSubmissionWorkbench(task)
+                                }}
+                                title={
+                                  draftSummary.lastStagedAt
+                                    ? '已填入提交区，点击打开作业准备区继续核对或提交'
+                                    : '本地已有未提交草稿，点击打开作业准备区继续编辑'
+                                }
+                              >
+                                <NotebookPen size={11} aria-hidden="true" />
+                                <span>{formatDraftSummaryLabel(draftSummary)}</span>
+                              </button>
+                            ) : (
+                              <span
+                                className={`draft-stage-pill${draftSummary.lastStagedAt ? ' is-staged' : ''}`}
+                              >
+                                <NotebookPen size={11} aria-hidden="true" />
+                                <span>{formatDraftSummaryLabel(draftSummary)}</span>
+                              </span>
+                            )
+                          ) : null}
+                          {classConflict ? (
+                            <span
+                              className="ddl-class-conflict-pill"
+                              title={
+                                classConflict.kind === 'during_class'
+                                  ? `截止时间与「${classConflict.courseName}」（${classConflict.startTime}–${classConflict.endTime}）上课重合，建议提前提交`
+                                  : `下课后 15 分钟内截止（${classConflict.courseName} ${classConflict.startTime}–${classConflict.endTime}），建议提前准备`
+                              }
+                            >
+                              <AlertTriangle size={11} aria-hidden="true" />
+                              <span>
+                                {classConflict.kind === 'during_class'
+                                  ? '上课时截止'
+                                  : '下课即截止'}
+                              </span>
+                            </span>
+                          ) : null}
                           <span className={`studio-due-pill ${isUrgentToday ? 'urgent' : bucket}`}>
                             <DdlBurnLine burn={burn} />
                             {formatRemainingCompact(task.dueAt, now)}
@@ -922,9 +981,13 @@ export function Dashboard({
                           <span>项待审核</span>
                         </span>
                       ) : null}
-                      <span className="studio-count-pill review" title="已提交和待审核总数">
-                        {reviewTasks.length} 项
-                      </span>
+                      {pendingReviewCount === 0 || reviewTasks.length > pendingReviewCount ? (
+                        <span className="studio-count-pill review" title="已提交和待审核总数">
+                          {pendingReviewCount > 0
+                            ? `共 ${reviewTasks.length} 项`
+                            : `${reviewTasks.length} 项`}
+                        </span>
+                      ) : null}
                     </div>
                     <button
                       type="button"

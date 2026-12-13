@@ -10,6 +10,16 @@ const REFRESH_JWT_URL = 'https://sso.unipus.cn/sso/4.0/sso/refresh_jwt'
 const REQUEST_TIMEOUT_MS = 15_000
 const CONTENT_TIMEOUT_MS = 5_000
 
+export type UnipusRefreshResult =
+  | {
+      status: 'ok'
+      jwt: string
+      jwtExpire: number | null
+      rt: string | null
+      rtExpire: number | null
+    }
+  | { status: 'interactive' | 'rejected' | 'retryable' }
+
 export type UnipusFetch = (url: string, init: RequestInit) => Promise<Response>
 
 class UnipusInteractiveAuthError extends UserFacingError {}
@@ -31,6 +41,8 @@ const INTERACTIVE_CODE = /^(?:kick(?:ed)?[_ -]?(?:out|v2)|geetest|captcha|challe
 const INTERACTIVE_MESSAGE =
   /异地登录|被踢下线|验证码|安全验证|风控|kick[_ -]?(?:out|v2)|captcha|geetest/i
 const LOGIN_FORM = /<form[^>]*["'/](?:login|signin)\b/i
+const MANUAL_REDIRECT_ERROR =
+  /redirect\s+was\s+cancell?ed|ERR_(?:UNSAFE_REDIRECT|TOO_MANY_REDIRECTS)/i
 
 function responseRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -64,15 +76,13 @@ function authFailure(root: Record<string, unknown>): 'expired' | 'interactive' |
   return expired ? 'expired' : null
 }
 
-function responseError(payload: unknown, checkingAuth: boolean): UserFacingError | null {
+function responseError(payload: unknown): UserFacingError | null {
   const root = responseRecord(payload)
   if (!root) return null
   const failure = authFailure(root)
   if (failure) return unipusAuthExpired(failure === 'interactive')
   if ((root.code !== undefined && root.code !== 1 && root.code !== '1') || root.success === false) {
-    return checkingAuth
-      ? unipusAuthExpired()
-      : new UserFacingError('UNIPUS_RESPONSE', 'U校园接口返回了失败状态。')
+    return new UserFacingError('UNIPUS_RESPONSE', 'U校园接口返回了失败状态。')
   }
   return null
 }
@@ -100,17 +110,9 @@ export class UnipusClient {
     )
   }
 
-  async refreshJwt(
-    rt: string,
-    signal: AbortSignal
-  ): Promise<{
-    jwt: string
-    jwtExpire: number | null
-    rt: string | null
-    rtExpire: number | null
-  } | null> {
+  async refreshJwt(rt: string, signal: AbortSignal): Promise<UnipusRefreshResult> {
     signal.throwIfAborted()
-    if (!readUnipusRefreshToken(rt)) return null
+    if (!readUnipusRefreshToken(rt)) return { status: 'rejected' }
     const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
     try {
       const response = await this.fetch(REFRESH_JWT_URL, {
@@ -124,29 +126,53 @@ export class UnipusClient {
       })
       requestSignal.throwIfAborted()
       if (
-        !response.ok ||
         response.redirected ||
+        response.type === 'opaqueredirect' ||
+        (response.status >= 300 && response.status < 400) ||
         (response.url && response.url !== REFRESH_JWT_URL)
       ) {
         void response.body?.cancel().catch(() => undefined)
-        return null
+        return { status: 'interactive' }
+      }
+      const rejected = response.status === 401 || response.status === 403
+      if (response.status >= 500) {
+        void response.body?.cancel().catch(() => undefined)
+        return { status: 'retryable' }
       }
 
-      const root = responseRecord(await response.json())
+      const body = await response.text()
       requestSignal.throwIfAborted()
-      if (!root || root.success === false || authFailure(root)) return null
+      let root: Record<string, unknown> | null
+      try {
+        root = responseRecord(JSON.parse(body))
+      } catch {
+        if (INTERACTIVE_MESSAGE.test(body) || LOGIN_FORM.test(body))
+          return { status: 'interactive' }
+        return { status: rejected ? 'rejected' : 'retryable' }
+      }
+      const failure = root && authFailure(root)
+      if (failure === 'interactive') return { status: 'interactive' }
+      if (rejected || failure === 'expired') return { status: 'rejected' }
+      if (!response.ok || !root || root.success === false) return { status: 'retryable' }
+      const { code } = root
+      if (code !== undefined && code !== 0 && code !== '0' && code !== 1 && code !== '1')
+        return { status: 'retryable' }
       const result = responseRecord(root.rs ?? root.data ?? root)
-      if (!result || result.success === false || !isUnipusJwt(result.jwt)) return null
+      if (!result || result.success === false || !isUnipusJwt(result.jwt))
+        return { status: 'retryable' }
       return {
+        status: 'ok',
         jwt: result.jwt,
         jwtExpire: unipusTokenExpiry(result.jwtExpire),
         rt: readUnipusRefreshToken(result.rt),
         rtExpire: unipusTokenExpiry(result.rtExpire)
       }
-    } catch {
+    } catch (error) {
       signal.throwIfAborted()
+      if (error instanceof Error && MANUAL_REDIRECT_ERROR.test(error.message))
+        return { status: 'interactive' }
       // Upstream errors may contain request/response credentials; never surface them.
-      return null
+      return { status: 'retryable' }
     }
   }
 
@@ -364,7 +390,7 @@ export class UnipusClient {
       if (payload === null || typeof payload !== 'object') {
         throw new UserFacingError('UNIPUS_RESPONSE', '无法解析 U校园接口响应。')
       }
-      const error = responseError(payload, checkingAuth)
+      const error = responseError(payload)
       if (error) throw error
       return payload
     } catch (error) {
@@ -372,12 +398,7 @@ export class UnipusClient {
       if (deadline.aborted) throw new UserFacingError('UNIPUS_TIMEOUT', 'U校园接口请求超时。')
       if (error instanceof UserFacingError) throw error
       // Electron 45 net.fetch can reject manual 3xx responses before exposing Location.
-      if (
-        error instanceof Error &&
-        /redirect\s+was\s+cancell?ed|ERR_(?:UNSAFE_REDIRECT|TOO_MANY_REDIRECTS)/i.test(
-          error.message
-        )
-      )
+      if (error instanceof Error && MANUAL_REDIRECT_ERROR.test(error.message))
         throw unipusAuthExpired(true)
       throw new UserFacingError('UNIPUS_NETWORK', '无法连接 U校园，请检查网络后重试。')
     }

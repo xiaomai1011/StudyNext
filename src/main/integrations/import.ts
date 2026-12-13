@@ -99,32 +99,82 @@ function normalizeHeader(value: string): string {
     .replace(/[\s_-]/g, '')
 }
 
-function parseDueDate(raw: string): Date | null {
-  const value = raw.trim()
-  if (!value) return null
-  const dateOnly = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(value)
-  if (dateOnly) {
-    const year = Number(dateOnly[1])
-    const month = Number(dateOnly[2]) - 1
-    const day = Number(dateOnly[3])
-    const due = new Date(year, month, day, 23, 59, 0, 0)
-    return Number.isFinite(due.getTime()) ? due : null
-  }
-  const local = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(value)
-  if (local) {
-    const due = new Date(
-      Number(local[1]),
-      Number(local[2]) - 1,
-      Number(local[3]),
-      Number(local[4]),
-      Number(local[5]),
-      Number(local[6] ?? 0),
-      0
+function checkedDate(
+  utc: boolean,
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number
+): Date | null {
+  if (
+    !(
+      year >= 1 &&
+      year <= 9999 &&
+      month >= 1 &&
+      month <= 12 &&
+      day >= 1 &&
+      day <= 31 &&
+      hour >= 0 &&
+      hour <= 23 &&
+      minute >= 0 &&
+      minute <= 59 &&
+      second >= 0 &&
+      second <= 59
     )
-    return Number.isFinite(due.getTime()) ? due : null
+  )
+    return null
+  const date = new Date(0)
+  // Setting the full year avoids Date's special handling of years 0–99.
+  if (utc) {
+    date.setUTCFullYear(year, month - 1, day)
+    date.setUTCHours(hour, minute, second, 0)
+    return date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day &&
+      date.getUTCHours() === hour &&
+      date.getUTCMinutes() === minute &&
+      date.getUTCSeconds() === second
+      ? date
+      : null
   }
-  const parsed = new Date(value)
-  return Number.isFinite(parsed.getTime()) ? parsed : null
+  date.setFullYear(year, month - 1, day)
+  date.setHours(hour, minute, second, 0)
+  return date.getFullYear() === year &&
+    date.getMonth() === month - 1 &&
+    date.getDate() === day &&
+    date.getHours() === hour &&
+    date.getMinutes() === minute &&
+    date.getSeconds() === second
+    ? date
+    : null
+}
+
+function parseDueDate(raw: string): Date | null {
+  const match =
+    /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(
+      raw.trim()
+    )
+  if (!match) return null
+  const [, year, month, day, hour, minute, second, fraction, zone] = match
+  const date = checkedDate(
+    Boolean(zone),
+    Number(year),
+    Number(month),
+    Number(day),
+    Number(hour ?? 23),
+    Number(minute ?? 59),
+    Number(second ?? 0)
+  )
+  if (!date) return null
+  if (fraction) date.setUTCMilliseconds(Number(fraction.slice(1, 4).padEnd(3, '0')))
+  if (zone && zone.toUpperCase() !== 'Z') {
+    const iso = date.toISOString().replace(/Z$/, zone)
+    const zoned = new Date(iso)
+    return Number.isFinite(zoned.getTime()) ? zoned : null
+  }
+  return date
 }
 
 function parsePriority(raw: string): TaskPriority {
@@ -250,47 +300,42 @@ function unescapeIcsText(value: string): string {
     .replace(/\\\\/g, '\\')
 }
 
-function parseIcsDate(rawValue: string, params: string): Date | null {
+function readIcsTzid(params: string): string | null {
+  const parts = params.match(/(?:[^;"]|"[^"]*")+/g) ?? []
+  const param = parts.find((part) => /^TZID=/i.test(part))
+  return param === undefined ? null : param.slice('TZID='.length).replace(/^"(.*)"$/, '$1')
+}
+
+function parseIcsDate(rawValue: string, tzid: string | null): Date | null {
   const value = rawValue.trim()
   const dateOnly = /^(\d{4})(\d{2})(\d{2})$/.exec(value)
   if (dateOnly) {
-    return new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]), 23, 59, 0, 0)
+    return checkedDate(
+      false,
+      Number(dateOnly[1]),
+      Number(dateOnly[2]),
+      Number(dateOnly[3]),
+      23,
+      59,
+      0
+    )
   }
   const dateTime = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/.exec(value)
   if (!dateTime) return null
   const [, year, month, day, hour, minute, second, utc] = dateTime
-  if (utc === 'Z') {
-    return new Date(
-      Date.UTC(
-        Number(year),
-        Number(month) - 1,
-        Number(day),
-        Number(hour),
-        Number(minute),
-        Number(second)
-      )
-    )
-  }
-  const tzidMatch = /TZID=([^;:]+)/i.exec(params)
-  if (tzidMatch?.[1]) {
-    try {
-      const utcDate = fromZonedTime(
-        `${year}-${month}-${day}T${hour}:${minute}:${second}`,
-        tzidMatch[1]
-      )
-      if (Number.isFinite(utcDate.getTime())) return utcDate
-    } catch {
-      // Fall through to local time when the TZID is unknown to the runtime.
-    }
-  }
-  return new Date(
+  const date = checkedDate(
+    utc === 'Z' || tzid !== null,
     Number(year),
-    Number(month) - 1,
+    Number(month),
     Number(day),
     Number(hour),
     Number(minute),
     Number(second)
   )
+  if (!date || utc === 'Z' || tzid === null) return date
+  // Pass unzoned wall-clock text, not a host-local Date, to date-fns-tz.
+  const zoned = fromZonedTime(date.toISOString().slice(0, -1), tzid)
+  return Number.isFinite(zoned.getTime()) ? zoned : null
 }
 
 function inferKindFromText(text: string): TaskKind {
@@ -309,22 +354,29 @@ export function parseIcsTasks(
   const lines = unfoldIcs(content)
   const events: Array<Record<string, { value: string; params: string }>> = []
   let current: Record<string, { value: string; params: string }> | null = null
+  let depth = 0
   for (const line of lines) {
-    const trimmed = line.trim()
-    if (trimmed === 'BEGIN:VEVENT') {
-      current = {}
+    const component = /^(BEGIN|END):([A-Z0-9-]+)$/i.exec(line.trim())
+    if (component) {
+      const start = component[1]?.toUpperCase() === 'BEGIN'
+      const isEvent = component[2]?.toUpperCase() === 'VEVENT'
+      if (start) {
+        if (current) depth += 1
+        else if (isEvent) current = {}
+      } else if (depth > 0) {
+        depth -= 1
+      } else if (current && isEvent) {
+        events.push(current)
+        current = null
+      }
       continue
     }
-    if (trimmed === 'END:VEVENT') {
-      if (current) events.push(current)
-      current = null
-      continue
-    }
-    if (!current) continue
-    const colon = line.indexOf(':')
-    if (colon <= 0) continue
-    const left = line.slice(0, colon)
-    const value = line.slice(colon + 1)
+    if (!current || depth > 0) continue
+    // The property delimiter is the first colon outside quoted parameter values.
+    const property = /^((?:[^":]|"[^"]*")+):(.*)$/.exec(line)
+    const left = property?.[1]
+    const value = property?.[2]
+    if (!left || value === undefined) continue
     const [name, ...paramParts] = left.split(';')
     if (name) current[name.trim().toUpperCase()] = { value, params: paramParts.join(';') }
   }
@@ -344,8 +396,17 @@ export function parseIcsTasks(
       warnings.push(`事件「${summary}」缺少 DTSTART，已跳过`)
       return
     }
-    const due = parseIcsDate(start.value, start.params)
-    if (!due || !Number.isFinite(due.getTime())) {
+    const tzid = readIcsTzid(start.params)
+    if (tzid !== null) {
+      try {
+        new Intl.DateTimeFormat(undefined, { timeZone: tzid })
+      } catch {
+        warnings.push(`事件「${summary}」使用了未知时区 ${JSON.stringify(tzid)}，已跳过`)
+        return
+      }
+    }
+    const due = parseIcsDate(start.value, tzid)
+    if (!due) {
       warnings.push(`事件「${summary}」的开始时间无效，已跳过`)
       return
     }

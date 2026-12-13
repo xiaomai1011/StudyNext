@@ -1,8 +1,18 @@
 import type { AppSettings, ChaoxingSessionStatus, SyncStatus } from '@shared/types'
-import type { ScheduleWeekday } from '@shared/schedule-rules'
+import type { ScheduleAdjustment, ScheduleWeekday } from '@shared/schedule-rules'
 
 /** 设置分区统一的写入入口：应用补丁，并在给出文案时弹出成功提示。 */
-export type SettingsUpdater = (patch: Partial<AppSettings>, message?: string) => Promise<void>
+export type SettingsUpdater = (patch: Partial<AppSettings>, message?: string) => Promise<boolean>
+
+/** 表单仅在确认写入后执行清空等成功动作。 */
+export async function persistScheduleAdjustments(
+  update: SettingsUpdater,
+  rules: ScheduleAdjustment[],
+  message: string,
+  onSaved?: () => void
+): Promise<void> {
+  if (await update({ scheduleAdjustments: rules }, message)) onSaved?.()
+}
 
 export const SYNC_STATE_LABEL: Record<SyncStatus['state'], string> = {
   not_configured: '未配置',

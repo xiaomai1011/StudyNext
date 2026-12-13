@@ -109,6 +109,7 @@ export const unipusLogoutSchema = z
 const nullableIsoDate = z.iso.datetime().nullable()
 const unipusCount = z.number().int().nonnegative()
 export const unipusLoginDetectedEventSchema = z.object({
+  source: z.literal('view').optional(),
   outcome: z.enum(['authenticated', 'error']),
   status: z.object({
     authState: z.enum(['unknown', 'logged_out', 'authenticated', 'expired']),
@@ -208,6 +209,7 @@ export const entryInputSchema = z
 export const scheduleIcsExportSchema = z
   .object({
     courseId: z.string().trim().min(1).max(120).nullable().optional(),
+    semester: z.string().trim().min(1).max(120).nullable().optional(),
     reminderMinutes: z.number().int().min(0).max(1440).nullable().optional()
   })
   .strict()

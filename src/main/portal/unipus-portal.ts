@@ -1,6 +1,10 @@
 import { BrowserWindow, session } from 'electron'
 import { UNIPUS_LOGIN_URL, UNIPUS_PORTAL_PARTITION, UNIPUS_PORTAL_URL } from '@shared/constants'
-import { isUnipusAuthInterruptionUrl } from '@shared/portal-url'
+import {
+  isUnipusAuthInterruptionUrl,
+  isUnipusHardAuthInterruptionUrl,
+  isValidDnsHostname
+} from '@shared/portal-url'
 import { isUnipusJwt, UNIPUS_RESTORE_JWT_MARGIN_MS } from '../integrations/unipus/tokens'
 import type {
   UnipusAuthContext,
@@ -20,9 +24,30 @@ const BLANK_POPUP_TIMEOUT_MS = 3_000
 const LOGIN_POLL_INTERVAL_MS = 800
 const RESTORE_POLL_INTERVAL_MS = 400
 const RESTORE_TIMEOUT_MS = 8_000
+const VIEW_SSO_SETTLE_MS = 2_500
 
 function isBlankPopupUrl(url: string): boolean {
   return url === '' || url === 'about:blank'
+}
+
+function upgradeUnipusHttpUrl(rawUrl: string): string | null {
+  try {
+    const url = new URL(rawUrl)
+    const host = url.hostname
+    if (
+      url.protocol !== 'http:' ||
+      url.username ||
+      url.password ||
+      url.port ||
+      !isValidDnsHostname(host) ||
+      (host !== 'unipus.cn' && !host.endsWith('.unipus.cn'))
+    )
+      return null
+    url.protocol = 'https:'
+    return url.href
+  } catch {
+    return null
+  }
 }
 
 function isAllowedUnipusSubframe(url: string): boolean {
@@ -48,6 +73,12 @@ function isSilentPortalPage(raw: string): boolean {
   }
 }
 
+export type UnipusViewSessionKind = 'auth_context' | 'content'
+
+export type UnipusRestoreResult =
+  | { status: 'ok'; auth: UnipusAuthContext }
+  | { status: 'interactive' | 'retryable' }
+
 export class UnipusPortalController {
   private loginWindow: BrowserWindow | null = null
   private retryLoginDetection: ((cachedSchoolId: string | null) => void) | null = null
@@ -56,6 +87,7 @@ export class UnipusPortalController {
   private stopSilentRestore: (() => void) | null = null
   private jwtCookieWrite: Promise<void> | null = null
   private onAuthInterrupted: (() => void) | null = null
+  private onViewSessionReady: ((kind: UnipusViewSessionKind) => void) | null = null
   private onLoginDetected: (() => void) | null = null
   private onCourseContentObserved: ((observation: UnipusCourseContentObservation) => void) | null =
     null
@@ -67,6 +99,10 @@ export class UnipusPortalController {
 
   setAuthInterruptedHandler(handler: () => void): void {
     this.onAuthInterrupted = handler
+  }
+
+  setViewSessionReadyHandler(handler: (kind: UnipusViewSessionKind) => void): void {
+    this.onViewSessionReady = handler
   }
 
   setLoginDetectedHandler(handler: () => void, canHandle = (): boolean => true): void {
@@ -113,6 +149,13 @@ export class UnipusPortalController {
     if (!this.portalSession) {
       const portalSession = session.fromPartition(UNIPUS_PORTAL_PARTITION, { cache: false })
       denyPortalPermissions(portalSession)
+      portalSession.webRequest.onBeforeRequest(
+        { urls: ['http://*.unipus.cn/*', 'http://unipus.cn/*'] },
+        (details, callback) => {
+          const upgraded = upgradeUnipusHttpUrl(details.url)
+          callback(upgraded ? { redirectURL: upgraded } : {})
+        }
+      )
       this.portalSession = portalSession
     }
     return this.portalSession
@@ -246,6 +289,8 @@ export class UnipusPortalController {
         isUnipusAuthContextPage(contents.getURL()) &&
         new URL(contents.getURL()).origin === url.origin
       if (!current()) return null
+      // A shared partition cookie by itself says nothing about the embedded page's account.
+      if (target === 'view') return parseUnipusAuthSnapshot(snapshot, undefined, cachedSchoolId)
       const cookie = (await contents.session.cookies.get({ url: url.origin, name: 'jwt' }))[0]
       return current() ? parseUnipusAuthSnapshot(snapshot, cookie?.value, cachedSchoolId) : null
     } catch {
@@ -266,14 +311,15 @@ export class UnipusPortalController {
   async restoreUnipusSessionViaPortal(
     cachedSchoolId: string | null,
     signal?: AbortSignal
-  ): Promise<UnipusAuthContext | null> {
+  ): Promise<UnipusRestoreResult> {
     signal?.throwIfAborted()
-    if (this.clearingSession || this.loginWindow || this.stopSilentRestore) return null
+    if (this.clearingSession || this.loginWindow || this.stopSilentRestore)
+      return { status: 'retryable' }
 
     let window: BrowserWindow | undefined
     try {
       const portalSession = this.configureSession()
-      if (!portalSession.isPersistent()) return null
+      if (!portalSession.isPersistent()) return { status: 'retryable' }
       window = new BrowserWindow({
         show: false,
         webPreferences: buildPortalWebPreferences({
@@ -286,7 +332,7 @@ export class UnipusPortalController {
       return auth
     } catch {
       signal?.throwIfAborted()
-      return null
+      return { status: 'retryable' }
     } finally {
       if (window && !window.isDestroyed()) window.destroy()
     }
@@ -297,27 +343,38 @@ export class UnipusPortalController {
     portalSession: Electron.Session,
     cachedSchoolId: string | null,
     signal?: AbortSignal
-  ): Promise<UnipusAuthContext | null> {
+  ): Promise<UnipusRestoreResult> {
     const contents = window.webContents
     let done = false
     let polling = false
-    let fallback: UnipusAuthContext | null = null
-    let resolveResult: (auth: UnipusAuthContext | null) => void = () => undefined
-    const result = new Promise<UnipusAuthContext | null>((resolve) => {
+    let resolveResult: (outcome: UnipusRestoreResult) => void = () => undefined
+    const result = new Promise<UnipusRestoreResult>((resolve) => {
       resolveResult = resolve
     })
-    const finish = (auth: UnipusAuthContext | null): void => {
+    const finish = (outcome: UnipusRestoreResult): void => {
       if (done) return
       done = true
-      resolveResult(auth)
+      resolveResult(outcome)
     }
-    const stop = (): void => finish(null)
+    const stop = (): void => finish({ status: 'retryable' })
+    const interruption = (url: string): boolean =>
+      isAllowedPortalUrl(url, 'unipus') && isUnipusAuthInterruptionUrl(url)
+    const finishNavigation = (url: string, mainFrame: boolean): void => {
+      if (interruption(url) && (mainFrame || isUnipusHardAuthInterruptionUrl(url))) {
+        finish({ status: 'interactive' })
+      } else stop()
+    }
     const onPortal = (): boolean => !contents.isDestroyed() && isSilentPortalPage(contents.getURL())
-    const guard = (event: Electron.Event & { url: string; isMainFrame: boolean }): void => {
+    const guard = (
+      event: Electron.Event & { url: string; isMainFrame: boolean },
+      redirect = false
+    ): void => {
       if (event.isMainFrame && isSilentPortalPage(event.url)) return
       // The SPA only needs the main document and its API requests, not embedded pages.
       event.preventDefault()
-      if (event.isMainFrame || isUnipusAuthInterruptionUrl(event.url)) stop()
+      if (event.isMainFrame || redirect || interruption(event.url)) {
+        finishNavigation(event.url, event.isMainFrame)
+      }
     }
     const blockDownload = (
       event: Electron.Event,
@@ -346,11 +403,8 @@ export class UnipusPortalController {
           auth &&
           (auth.jwtExpire === null || auth.jwtExpire > now + UNIPUS_RESTORE_JWT_MARGIN_MS)
         ) {
-          finish(auth)
-          return
+          finish({ status: 'ok', auth })
         }
-        // Give the official SPA the whole budget before trying its older RT ourselves.
-        fallback = auth?.refreshToken ? auth : null
       } catch {
         // The frame may still be loading. Retry only within the bounded window.
       } finally {
@@ -359,21 +413,21 @@ export class UnipusPortalController {
     }
 
     this.stopSilentRestore = stop
-    const timer = setTimeout(() => finish(onPortal() ? fallback : null), RESTORE_TIMEOUT_MS)
+    const timer = setTimeout(stop, RESTORE_TIMEOUT_MS)
     const interval = setInterval(() => void poll(), RESTORE_POLL_INTERVAL_MS)
     try {
-      contents.on('will-frame-navigate', guard)
-      contents.on('will-navigate', guard)
-      contents.on('will-redirect', guard)
+      contents.on('will-frame-navigate', (event) => guard(event))
+      contents.on('will-navigate', (event) => guard(event))
+      contents.on('will-redirect', (event) => guard(event, true))
       contents.on('did-navigate', (_event, url) => {
-        if (!isSilentPortalPage(url)) stop()
+        if (!isSilentPortalPage(url)) finishNavigation(url, true)
       })
       contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-        if (isMainFrame && !isSilentPortalPage(url)) stop()
+        if (isMainFrame && !isSilentPortalPage(url)) finishNavigation(url, true)
       })
       contents.on('will-attach-webview', (event) => event.preventDefault())
       contents.setWindowOpenHandler(({ url }) => {
-        if (isUnipusAuthInterruptionUrl(url)) stop()
+        if (interruption(url)) finishNavigation(url, true)
         return { action: 'deny' }
       })
       contents.once('destroyed', stop)
@@ -396,8 +450,22 @@ export class UnipusPortalController {
     if (jwtExpire !== null && (!Number.isFinite(jwtExpire) || jwtExpire <= Date.now())) return
     const portalSession = this.configureSession()
     if (!portalSession.isPersistent()) return
-    const write = portalSession.cookies
-      .set({
+    const write = (async () => {
+      const cookies = await portalSession.cookies.get({ domain: 'unipus.cn', name: 'jwt' })
+      if (this.clearingSession || this.loginWindow) return
+      const auth = parseUnipusCookieAuth({ value: jwt }, '0')
+      const shared = cookies.find(({ domain, path }) => domain === '.unipus.cn' && path === '/')
+      if (shared?.value === jwt) return
+      const newer = shared && parseUnipusCookieAuth(shared, '0')
+      if (
+        auth &&
+        newer &&
+        newer.openId === auth.openId &&
+        newer.jwtExpire !== null &&
+        newer.jwtExpire > Math.max(jwtExpire ?? auth.jwtExpire ?? 0, Date.now())
+      )
+        return
+      await portalSession.cookies.set({
         url: UNIPUS_PORTAL_URL,
         name: 'jwt',
         value: jwt,
@@ -406,7 +474,8 @@ export class UnipusPortalController {
         secure: true,
         ...(jwtExpire === null ? {} : { expirationDate: jwtExpire / 1000 })
       })
-      .then(() => portalSession.cookies.flushStore())
+      await portalSession.cookies.flushStore()
+    })()
     this.jwtCookieWrite = write
     try {
       await write
@@ -443,24 +512,68 @@ export class UnipusPortalController {
   guardNavigation(
     contents: Electron.WebContents,
     target: 'login' | 'view',
-    onBlocked?: () => void
+    onBlocked?: () => void,
+    onSubframeBlocked?: (url: string) => void
   ): void {
-    const notifyAuthInterrupted = (url: string): void => {
-      if (target === 'view' && isUnipusAuthInterruptionUrl(url)) this.onAuthInterrupted?.()
+    let pendingAuthInterruptTimer: ReturnType<typeof setTimeout> | null = null
+    let sawSoftAuthUrl = false
+    let reportedInterruption: 'hard' | 'soft' | null = null
+    const cancelPendingInterrupt = (): void => {
+      if (pendingAuthInterruptTimer) clearTimeout(pendingAuthInterruptTimer)
+      pendingAuthInterruptTimer = null
+    }
+    const trackViewAuthNavigation = (url: string, committed: boolean): void => {
+      if (target !== 'view' || this.clearingSession || !isAllowedPortalUrl(url, 'unipus')) return
+      if (isUnipusHardAuthInterruptionUrl(url)) {
+        cancelPendingInterrupt()
+        if (reportedInterruption !== 'hard') {
+          reportedInterruption = 'hard'
+          this.onAuthInterrupted?.()
+        }
+      } else if (isUnipusAuthInterruptionUrl(url)) {
+        sawSoftAuthUrl = true
+        // Normal cross-subdomain ticket exchanges leave login before this deadline.
+        if (!pendingAuthInterruptTimer && !reportedInterruption) {
+          pendingAuthInterruptTimer = setTimeout(() => {
+            pendingAuthInterruptTimer = null
+            if (!contents.isDestroyed() && !this.clearingSession) {
+              const current = contents.getURL()
+              if (!isAllowedPortalUrl(current, 'unipus') || !isUnipusAuthInterruptionUrl(current))
+                return
+              reportedInterruption = 'soft'
+              this.onAuthInterrupted?.()
+            }
+          }, VIEW_SSO_SETTLE_MS)
+        }
+      } else if (committed) {
+        cancelPendingInterrupt()
+        reportedInterruption = null
+        if (sawSoftAuthUrl) {
+          sawSoftAuthUrl = false
+          this.onViewSessionReady?.(isUnipusAuthContextPage(url) ? 'auth_context' : 'content')
+        }
+      }
     }
     const allowed = (url: string, mainFrame: boolean): boolean => {
-      if (mainFrame) notifyAuthInterrupted(url)
+      if (mainFrame) trackViewAuthNavigation(url, false)
       if (isAllowedPortalUrl(url, 'unipus') || (!mainFrame && isAllowedUnipusSubframe(url)))
         return true
       if (mainFrame) onBlocked?.()
+      else onSubframeBlocked?.(url)
       return false
-    }
-    const guard = (event: Electron.Event & { url: string; isMainFrame: boolean }): void => {
-      if (!allowed(event.url, event.isMainFrame)) event.preventDefault()
     }
     const openInParent = (url: string): void => {
       if (this.clearingSession || contents.isDestroyed()) return
-      if (allowed(url, true)) void contents.loadURL(url).catch(() => undefined)
+      const targetUrl = upgradeUnipusHttpUrl(url) ?? url
+      if (allowed(targetUrl, true)) void contents.loadURL(targetUrl).catch(() => undefined)
+    }
+    const guard = (event: Electron.Event & { url: string; isMainFrame: boolean }): void => {
+      if (event.isMainFrame && upgradeUnipusHttpUrl(event.url)) {
+        event.preventDefault()
+        openInParent(event.url)
+      } else if (!allowed(event.url, event.isMainFrame)) {
+        event.preventDefault()
+      }
     }
     contents.on('will-frame-navigate', guard)
     contents.on('will-redirect', guard)
@@ -482,9 +595,15 @@ export class UnipusPortalController {
       contents.on('did-create-window', (childWindow) =>
         this.guardBlankPopup(contents, childWindow, openInParent)
       )
-      contents.on('did-navigate', (_event, url) => notifyAuthInterrupted(url))
+      contents.on('did-navigate', (_event, url) => trackViewAuthNavigation(url, true))
       contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-        if (isMainFrame) notifyAuthInterrupted(url)
+        if (isMainFrame) trackViewAuthNavigation(url, true)
+      })
+      contents.on('did-finish-load', () => trackViewAuthNavigation(contents.getURL(), true))
+      contents.once('destroyed', () => {
+        cancelPendingInterrupt()
+        sawSoftAuthUrl = false
+        reportedInterruption = null
       })
     }
   }

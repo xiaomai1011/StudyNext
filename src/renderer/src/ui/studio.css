@@ -142,6 +142,8 @@ html[data-theme='dark'] .studio-pill-nav {
 }
 
 .studio-shell .studio-pill-nav .studio-pill-item {
+  -webkit-appearance: none;
+  appearance: none;
   height: 28px;
   padding: 0 13px;
   border-radius: 7px;
@@ -240,7 +242,10 @@ html[data-theme='dark'] .studio-shell .studio-pill-nav .studio-pill-item.active 
 }
 
 .studio-search-btn {
+  -webkit-appearance: none;
+  appearance: none;
   height: 28px;
+  margin: 0;
   padding: 0 8px 0 9px;
   border-radius: 8px;
   border: 1px solid var(--ds-border);
@@ -274,6 +279,8 @@ html[data-theme='dark'] .studio-shell .studio-pill-nav .studio-pill-item.active 
 }
 
 .studio-icon-btn {
+  -webkit-appearance: none;
+  appearance: none;
   position: relative;
   width: 28px;
   height: 28px;
@@ -348,6 +355,49 @@ html[data-theme='dark'] .studio-shell .studio-pill-nav .studio-pill-item.active 
 
 .studio-status-dot.unread {
   background: var(--ds-accent);
+}
+
+/* 未读通知改用紧凑数字角标，不再与「同步中」共用同一个 6px 蓝点。 */
+.studio-unread-badge {
+  min-width: 15px;
+  height: 15px;
+  font-size: 9px;
+}
+
+/* 同步中：图标本身旋转即状态指示，不再额外画点。 */
+.studio-topbar .studio-icon-btn.titlebar-status.is-syncing {
+  color: var(--ds-accent);
+  background: var(--ds-accent-soft);
+  border-color: var(--ds-accent-border);
+  opacity: 1;
+  cursor: progress;
+}
+
+/* 顶栏下载管理入口：进行中的下载用紧凑角标直接可见，不撑宽按钮。 */
+.studio-icon-btn.studio-downloads-btn.is-busy {
+  color: var(--ds-accent);
+}
+
+.studio-icon-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ds-bg);
+  background: var(--ds-accent-solid);
+  color: #ffffff;
+  font-family: var(--ds-font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 .app-update-banner,
@@ -515,6 +565,8 @@ html[data-theme='dark'] .studio-shell .studio-pill-nav .studio-pill-item.active 
 }
 
 .studio-account-btn {
+  -webkit-appearance: none;
+  appearance: none;
   height: 28px;
   padding: 2px 8px 2px 3px;
   border-radius: 999px;
@@ -539,7 +591,7 @@ html[data-theme='dark'] .studio-shell .studio-pill-nav .studio-pill-item.active 
   width: 21px;
   height: 21px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .studio-account-label {
@@ -664,9 +716,10 @@ html[data-theme='dark'] .studio-shell .studio-pill-nav .studio-pill-item.active 
   box-shadow: none;
 }
 
+/* 与 craft-delight 的 .studio-shell 画布底色保持一致，避免切换顶级页签时闪色。 */
 html[data-theme='dark'] .studio-shell[data-route='dashboard'] .studio-main,
 html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
-  background: var(--ds-canvas);
+  background: var(--craft-canvas, var(--ds-canvas));
 }
 
 .studio-page {
@@ -1075,8 +1128,8 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
 }
 
 .today-next-class-pill:hover {
-  background: var(--ds-accent);
-  color: #ffffff;
+  background: var(--ds-accent-solid);
+  color: var(--ds-accent-on-solid, #ffffff);
   border-color: transparent;
 }
 
@@ -1168,6 +1221,31 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
   color: var(--ds-danger);
   font-family: var(--ds-font-sans);
   font-weight: 600;
+}
+
+/* 「逾期 N」可点击胶囊：光标、悬停对比度偏移与键盘焦点环。 */
+.studio-count-pill-btn {
+  cursor: pointer;
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-ease-standard),
+    border-color var(--ds-duration-fast) var(--ds-ease-standard),
+    color var(--ds-duration-fast) var(--ds-ease-standard),
+    transform var(--ds-duration-instant) var(--ds-ease-standard);
+}
+
+.studio-count-pill-btn:hover {
+  background: color-mix(in srgb, var(--ds-danger) 22%, var(--ds-surface));
+  border-color: var(--ds-danger);
+  color: var(--ds-danger);
+}
+
+.studio-count-pill-btn:active {
+  transform: scale(0.97);
+}
+
+.studio-count-pill-btn:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
 }
 
 /* Actionable Borderless Homework List */
@@ -1334,8 +1412,8 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
 }
 
 .today-go-btn:hover {
-  background: var(--ds-accent);
-  color: #ffffff;
+  background: var(--ds-accent-solid);
+  color: var(--ds-accent-on-solid, #ffffff);
   border-color: transparent;
 }
 
@@ -1512,28 +1590,32 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
 
 .today-review-pending {
   display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  min-height: 24px;
-  padding: 0 9px;
+  align-items: center;
+  gap: 3px;
+  min-height: 22px;
+  padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--ds-warning-border);
   background: var(--ds-warning-soft);
-  color: var(--ds-warning);
+  /* 浅色下 --ds-warning 在暖色软底上仅 ~4.0:1，改用加深的琥珀墨色满足 WCAG AA；
+     深色下 --craft-amber-ink 回落到 --ds-warning（~6.0:1）。 */
+  color: var(--craft-amber-ink, #924c08);
+  line-height: 1;
   white-space: nowrap;
 }
 
 .today-review-pending strong {
   font-family: var(--ds-font-mono);
-  font-size: 16px;
-  font-weight: 760;
+  font-size: 12px;
+  font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
 .today-review-pending span {
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .today-review-indicator {
@@ -2365,7 +2447,7 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
   border: 1px solid var(--ds-accent-border);
   background: var(--ds-accent-soft);
   color: var(--ds-accent);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
 }
 
@@ -2707,8 +2789,8 @@ html[data-theme='light'] .studio-shell[data-route='dashboard'] .studio-main {
 }
 
 .studio-action-pill.primary:hover {
-  background: var(--ds-accent);
-  color: #ffffff;
+  background: var(--ds-accent-solid);
+  color: var(--ds-accent-on-solid, #ffffff);
   border-color: transparent;
 }
 
@@ -2979,20 +3061,22 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   color: var(--ds-text-secondary);
 }
 
-/* Harmonized Primary Buttons (Zero Chromatic Dark-Glow, AA+ Contrast) */
+/* Harmonized Primary Buttons (Zero Chromatic Dark-Glow, AA+ Contrast)
+   注意：Modal 通过 createPortal 挂到 document.body，不在 .studio-shell 内，
+   因此这里必须是全局选择器，否则弹窗主按钮会回退到 --ds-accent 文本色（对比度不足）。 */
 
-.studio-shell .ds-button--primary,
-.studio-shell .btn.primary {
+.ds-button--primary,
+.btn.primary {
   background: var(--ds-accent-solid);
   border-color: var(--ds-accent-solid);
-  color: #ffffff;
+  color: var(--ds-accent-on-solid, #ffffff);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.16),
     0 1px 2px rgba(0, 0, 0, 0.16);
 }
 
-.studio-shell .ds-button--primary:hover:not(:disabled),
-.studio-shell .btn.primary:hover:not(:disabled) {
+.ds-button--primary:hover:not(:disabled),
+.btn.primary:hover:not(:disabled) {
   background: var(--ds-accent-hover);
   border-color: var(--ds-accent-hover);
   box-shadow:
@@ -3232,6 +3316,39 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   background: color-mix(in srgb, var(--ds-danger) 18%, var(--ds-surface));
 }
 
+/* 作业页「下载管理」页签的实时状态：进行中胶囊 / 失败红点 / 记录数 */
+.tasks-downloads-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 620;
+  color: var(--ds-accent);
+  background: var(--ds-accent-soft);
+}
+
+.tasks-downloads-tab-count {
+  color: var(--ds-text-faint);
+  font-weight: 500;
+}
+
+.tasks-downloads-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ds-danger);
+}
+
+/* 作业页「下载管理」整页队列：取消弹窗内的限高与外边距，贴合页面节奏 */
+.studio-downloads-page-card .download-queue {
+  margin: 0;
+}
+
+.studio-downloads-page-card .download-queue-list {
+  max-height: none;
+}
+
 .records-embedded {
   width: 100%;
   padding: 0;
@@ -3307,8 +3424,8 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
 }
 
 .portal-return-btn:hover {
-  background: var(--ds-accent);
-  color: #ffffff;
+  background: var(--ds-accent-solid);
+  color: var(--ds-accent-on-solid, #ffffff);
   border-color: transparent;
 }
 
@@ -3559,6 +3676,23 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   font-size: 12px;
   color: var(--ds-text-faint);
   padding: 4px 0;
+}
+
+/* Portal 下载抽屉：中断 / 取消原因与全局下载管理弹窗的页脚。 */
+.portal-download-reason {
+  display: block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-danger);
+}
+
+.download-manager-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .studio-portal-quick-entries {
@@ -4180,7 +4314,7 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   border: 1px solid var(--ds-warning-border);
   background: var(--ds-warning-soft);
   color: var(--ds-warning);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 640;
   white-space: nowrap;
 }
@@ -4333,7 +4467,7 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   padding: 0 5px;
   border-radius: 999px;
   font-family: var(--ds-font-mono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 660;
   line-height: 16px;
   white-space: nowrap;
@@ -4654,7 +4788,7 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   border: 0;
   border-right: 1px solid var(--ds-border-subtle);
   border-bottom: 1px solid var(--ds-border);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 640;
   text-align: center;
   width: 100%;
@@ -4681,7 +4815,7 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
 .today-class-tag,
 .week-session-class {
   display: block;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 560;
   color: var(--ds-text-secondary);
   line-height: 1.3;
@@ -4694,7 +4828,7 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   border-right: 1px solid var(--ds-border);
   border-bottom: 1px solid var(--ds-border);
   background: color-mix(in srgb, var(--ds-surface-muted) 64%, var(--ds-surface));
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 620;
   color: var(--ds-text-secondary);
   display: flex;
@@ -4744,7 +4878,7 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   align-items: center;
   padding: 0 5px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   background: var(--ds-surface-muted);
   color: var(--ds-text-secondary);
@@ -4781,7 +4915,7 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   border-radius: var(--ds-radius-xs);
   background: color-mix(in srgb, var(--ds-warning-soft) 70%, var(--ds-surface));
   color: color-mix(in srgb, var(--ds-warning) 86%, var(--ds-text));
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 560;
   line-height: 1.45;
   white-space: nowrap;
@@ -5039,6 +5173,47 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   margin-top: 6px;
 }
 
+.pdf-preview-external-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--ds-border);
+  background: color-mix(in srgb, var(--ds-warning) 12%, var(--ds-surface));
+  color: var(--ds-text);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.pdf-preview-external-error svg {
+  color: var(--ds-warning);
+  flex-shrink: 0;
+}
+
+.pdf-preview-external-error span {
+  flex: 1;
+  min-width: 0;
+}
+
+.pdf-preview-external-error-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+}
+
+.pdf-preview-external-error-close:hover {
+  background: var(--ds-surface-hover);
+}
+
 .settings-inline-banner {
   width: 100%;
   margin-top: 8px;
@@ -5057,5 +5232,143 @@ html[data-theme='light'] .studio-shell .platform-tag.reviewed {
   .pdf-preview-header {
     flex-wrap: wrap;
     padding: 10px 12px;
+  }
+}
+
+/* ── Tier 1 学生体验增强：作业草稿 / 暂存微胶囊 与「截止撞课」提示胶囊 ──────
+   两者都是行内微胶囊（11px / line-height 1.2 / 胶囊圆角），在任何 flex 尾巴里
+   都不参与压缩（flex-shrink: 0），因此不会挤压 .today-task-tail / .b2-task-status /
+   .studio-work-tail 的既有排版。
+   浅色模式使用略深的墨色以保证 11px 中文在软底色上满足 WCAG AA (>= 4.5:1)，
+   深色模式回落到 --ds-* 语义色（本身即为浅墨）。 */
+
+/* 1. Homework draft / staged micro-pill ----------------------------------- */
+
+.draft-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--ds-accent-border);
+  border-radius: 999px;
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-family: var(--ds-font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.draft-stage-pill > svg {
+  flex-shrink: 0;
+}
+
+.draft-stage-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 已填入提交区 —— 平静的确认绿，区别于「仅本地草稿」的靛蓝。 */
+.draft-stage-pill.is-staged {
+  border-color: var(--ds-success-border);
+  background: var(--ds-success-soft);
+  color: #0f6341;
+}
+
+html[data-theme='dark'] .draft-stage-pill.is-staged {
+  color: var(--ds-success);
+}
+
+/* 仅在渲染为 <button> 时才可交互；<span> 版本保持纯静态、零位移。 */
+button.draft-stage-pill {
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--ds-ease-standard),
+    border-color 150ms var(--ds-ease-standard),
+    color 150ms var(--ds-ease-standard),
+    transform 150ms var(--ds-ease-standard);
+}
+
+button.draft-stage-pill:hover {
+  border-color: color-mix(in srgb, var(--ds-accent) 46%, transparent);
+  background: color-mix(in srgb, var(--ds-accent) 16%, transparent);
+  transform: translateY(-1px);
+}
+
+button.draft-stage-pill.is-staged:hover {
+  border-color: color-mix(in srgb, var(--ds-success) 46%, transparent);
+  background: color-mix(in srgb, var(--ds-success) 18%, transparent);
+}
+
+button.draft-stage-pill:active {
+  transform: translateY(0);
+}
+
+button.draft-stage-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--ds-focus-ring);
+}
+
+/* 2. DDL vs class-session conflict pill ----------------------------------- */
+
+.ddl-class-conflict-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--ds-warning-border);
+  border-radius: 999px;
+  background: var(--ds-warning-soft);
+  color: var(--craft-amber-ink, #924c08);
+  font-family: var(--ds-font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+html[data-theme='dark'] .ddl-class-conflict-pill {
+  color: var(--ds-warning);
+}
+
+.ddl-class-conflict-pill > svg {
+  flex-shrink: 0;
+}
+
+.ddl-class-conflict-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 紧凑版：日历周视图 chip / 议程行内使用，内边距收紧但字号保持 11px 清晰可读。 */
+.ddl-class-conflict-pill.is-compact {
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.draft-stage-pill {
+    transition: none;
+  }
+
+  button.draft-stage-pill:hover,
+  button.draft-stage-pill:active {
+    transform: none;
   }
 }

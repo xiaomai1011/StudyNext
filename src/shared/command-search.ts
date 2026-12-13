@@ -35,6 +35,7 @@ export type PaletteScope =
   | 'command'
 
 export type PaletteGroupId =
+  | 'recent'
   | 'urgent'
   | 'course'
   | 'task'
@@ -59,6 +60,7 @@ export type PaletteActionId =
   | 'export-ics'
   | 'refresh-activities'
   | 'open-quick-start'
+  | 'open-shortcuts'
 
 export type PaletteBadgeTone = 'default' | 'accent' | 'info' | 'success' | 'warning' | 'danger'
 
@@ -142,6 +144,7 @@ export const PALETTE_SCOPES: ReadonlyArray<{ id: PaletteScope; label: string }> 
 ]
 
 const GROUP_LABELS: Record<PaletteGroupId, string> = {
+  recent: '最近访问',
   urgent: '近期关注',
   course: '课程',
   task: '作业',
@@ -155,7 +158,7 @@ const GROUP_LABELS: Record<PaletteGroupId, string> = {
   action: '快捷命令'
 }
 
-const CONTENT_GROUP_ORDER: Record<Exclude<PaletteGroupId, 'urgent'>, number> = {
+const CONTENT_GROUP_ORDER: Record<Exclude<PaletteGroupId, 'urgent' | 'recent'>, number> = {
   course: 0,
   task: 1,
   exam: 2,
@@ -308,6 +311,14 @@ const ACTION_DEFINITIONS: readonly ActionDefinition[] = [
     subtitle: '查看首次上手教程与 StudyNext 主要功能导览',
     keywords: '快速开始 教程 指南 新手 引导 帮助 使用说明 功能介绍 help tutorial quick start guide',
     commandOnlyInEmpty: true
+  },
+  {
+    actionId: 'open-shortcuts',
+    title: '查看全部快捷键',
+    subtitle: '浏览全局导航、任务编辑、笔记与缩放快捷键清单',
+    shortcut: '?',
+    keywords: '快捷键 热键 键盘 帮助 shortcuts keybindings hotkey help ?',
+    commandOnlyInEmpty: false
   }
 ]
 
@@ -1408,7 +1419,10 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
   }
 
   // Non-empty query: score all items across every category without pre-truncation
-  const matchedByGroup: Record<Exclude<PaletteGroupId, 'urgent'>, PaletteResultItem[]> = {
+  const matchedByGroup: Record<
+    Exclude<PaletteGroupId, 'urgent' | 'recent'>,
+    PaletteResultItem[]
+  > = {
     course: [],
     task: [],
     exam: [],
@@ -1704,7 +1718,7 @@ export function searchCommandPalette(input: PaletteSearchInput): PaletteSearchOu
     command: commandCount
   }
 
-  const activeGroups: Array<Exclude<PaletteGroupId, 'urgent'>> =
+  const activeGroups: Array<Exclude<PaletteGroupId, 'urgent' | 'recent'>> =
     parsed.effectiveScope === 'command'
       ? ['action', 'page']
       : parsed.effectiveScope === 'all'

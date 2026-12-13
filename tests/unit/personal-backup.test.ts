@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { PERSONAL_BACKUP_FORMAT, parsePersonalBackupJson } from '../../src/shared/backup'
+import type { TaskUpsertInput } from '../../src/shared/types'
 import { StudyNextStore } from '../../src/main/storage/store'
 
 const tempDirs: string[] = []
@@ -102,6 +103,54 @@ describe('personal data backup export & non-destructive merge import', () => {
       expect(json).not.toContain('password')
     } finally {
       store.close()
+    }
+  })
+
+  it('restores same-title, same-deadline manual tasks in different courses without duplicates', () => {
+    const source = createTempStore()
+    const target = createTempStore()
+    const task: TaskUpsertInput = {
+      title: 'Weekly report',
+      description: '',
+      courseId: null,
+      priority: 'medium',
+      kind: 'homework',
+      dueAt: '2026-12-28T10:00:00.000Z',
+      reminderOffsets: []
+    }
+    try {
+      const targetCourseIds = ['Biology', 'Chemistry'].map((name) => {
+        const srcCourse = source.createImportedCourse(name)
+        source.createTask({ ...task, courseId: srcCourse.id })
+        return target.createImportedCourse(name).id
+      })
+      const backup = JSON.stringify(source.exportPersonalBackup('0.5.0'))
+      expect(target.importPersonalBackup(backup)).toMatchObject({
+        importedTasks: 2,
+        skippedTasks: 0
+      })
+      const restored = target.listTasks()
+      expect(restored.map(({ courseId }) => courseId).sort()).toEqual(targetCourseIds.sort())
+      expect(target.importPersonalBackup(backup)).toMatchObject({
+        importedTasks: 0,
+        skippedTasks: 2
+      })
+
+      const edited = restored[0]
+      if (!edited) throw new Error('Missing restored task')
+      target.updateTask(edited.id, {
+        ...task,
+        title: 'Edited after restore',
+        courseId: edited.courseId
+      })
+      expect(target.importPersonalBackup(backup)).toMatchObject({
+        importedTasks: 0,
+        skippedTasks: 2
+      })
+      expect(target.listTasks()).toHaveLength(2)
+    } finally {
+      source.close()
+      target.close()
     }
   })
 

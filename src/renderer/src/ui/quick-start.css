@@ -53,18 +53,27 @@
   color: var(--ds-text);
 }
 
+/* 状态胶囊刻意保持中性：与右侧主按钮「登录学习通」区分，避免看起来像第二个可点按钮。 */
 .qs-status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   padding: 3px 10px;
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 620;
-  color: var(--ds-accent);
-  background: var(--ds-accent-soft);
-  border: 1px solid color-mix(in srgb, var(--ds-accent) 22%, transparent);
+  color: var(--ds-text-secondary);
+  background: var(--ds-surface-muted);
+  border: 1px solid var(--ds-border);
   white-space: nowrap;
+}
+
+.qs-status-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ds-warning);
+  flex-shrink: 0;
 }
 
 .qs-subtitle {
@@ -241,8 +250,8 @@ html[data-theme='dark'] .qs-step-btn.is-active {
 }
 
 .qs-step-btn.is-active .qs-step-index {
-  background: var(--ds-accent);
-  color: #ffffff;
+  background: var(--ds-accent-solid);
+  color: var(--ds-accent-on-solid, #ffffff);
   transform: scale(1.04);
 }
 
@@ -694,8 +703,8 @@ html[data-theme='dark'] .qs-artifact {
   border-radius: 8px;
   font-size: 11.5px;
   font-weight: 620;
-  background: var(--ds-accent);
-  color: #ffffff;
+  background: var(--ds-accent-solid);
+  color: var(--ds-accent-on-solid, #ffffff);
   transition:
     background-color 240ms ease,
     color 240ms ease,
@@ -852,8 +861,8 @@ html[data-theme='dark'] .qs-artifact {
   width: 19px;
   height: 19px;
   border-radius: 50%;
-  background: var(--ds-accent);
-  color: #ffffff;
+  background: var(--ds-accent-solid);
+  color: var(--ds-accent-on-solid, #ffffff);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -869,7 +878,7 @@ html[data-theme='dark'] .qs-artifact {
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 640;
   color: var(--ds-success, #15803d);
   background: color-mix(in srgb, var(--ds-success, #16a34a) 13%, transparent);
@@ -993,8 +1002,8 @@ html[data-theme='dark'] .qs-artifact {
 }
 
 .qs-mini-nav span.is-active {
-  background: var(--ds-accent);
-  color: #ffffff;
+  background: var(--ds-accent-solid);
+  color: var(--ds-accent-on-solid, #ffffff);
 }
 
 .qs-mini-kbd {
@@ -1419,8 +1428,8 @@ html[data-theme='dark'] .qs-slot.is-amber {
 }
 
 .qs-mini-tab-strip span.is-active {
-  background: var(--ds-accent);
-  color: #ffffff;
+  background: var(--ds-accent-solid);
+  color: var(--ds-accent-on-solid, #ffffff);
 }
 
 .qs-mini-tab-strip span.is-active-soft {
@@ -1802,8 +1811,8 @@ html[data-theme='dark'] .qs-slot.is-amber {
   gap: 4px;
   padding: 5px 10px;
   border-radius: 7px;
-  background: var(--ds-accent);
-  color: #ffffff;
+  background: var(--ds-accent-solid);
+  color: var(--ds-accent-on-solid, #ffffff);
   font-size: 11px;
   font-weight: 630;
   transition:

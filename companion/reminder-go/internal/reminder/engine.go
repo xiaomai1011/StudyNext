@@ -35,6 +35,7 @@ type Result struct {
 
 type Options struct {
 	Now      time.Time
+	Clock    func() time.Time // optional live time for claim and settlement; tests/replays use Now
 	Preview  bool
 	Notifier toast.Notifier
 }
@@ -78,6 +79,22 @@ func Check(ctx context.Context, store *Store, options Options) (Result, error) {
 		}
 	}
 
+	if result.NotificationsEnabled && store.hasLeases {
+		rules, err := store.listRules(ctx)
+		if err != nil {
+			return result, err
+		}
+		for _, r := range rules {
+			due := parseTime(r.dueAt)
+			if !due.After(options.currentTime(now)) || !due.Before(unknownDue) {
+				continue
+			}
+			ready := leaseReadyAt(r, due)
+			if earlier(ready, nextNormal) {
+				nextNormal = ready
+			}
+		}
+	}
 	nextRetry, err := store.nextRetry(ctx)
 	if err != nil {
 		return result, err
@@ -121,9 +138,6 @@ func collect(ctx context.Context, store *Store, now time.Time, preview bool) ([]
 			}
 			continue
 		}
-		if now.Sub(scheduled) > catchUpWindow {
-			continue
-		}
 		if r.delivered {
 			if r.attemptCount.Valid && !preview {
 				if err := store.clearDeliveredFailure(ctx, c); err != nil {
@@ -132,7 +146,12 @@ func collect(ctx context.Context, store *Store, now time.Time, preview bool) ([]
 			}
 			continue
 		}
-		if !retryBlocked(r.attemptCount, r.nextRetryAt, now) {
+		if parseTime(r.leaseExpiresAt.String).After(now) {
+			continue
+		}
+		ready := leaseReadyAt(r, due)
+		recoverable := !ready.IsZero() && !ready.After(now)
+		if (recoverable || now.Sub(scheduled) <= catchUpWindow) && !retryBlocked(r.attemptCount, r.nextRetryAt, now) {
 			candidates = append(candidates, c)
 			queued[c.key] = true
 		}
@@ -165,14 +184,41 @@ func collect(ctx context.Context, store *Store, now time.Time, preview bool) ([]
 			}
 			continue
 		}
-		candidates = append(candidates, c)
+		if !parseTime(c.leaseExpiresAt.String).After(now) {
+			candidates = append(candidates, c)
+		}
 	}
 	return candidates, next, exhausted, nil
 }
 
+func leaseReadyAt(r rule, due time.Time) time.Time {
+	scheduled := due.Add(-time.Duration(r.offsetMinutes) * time.Minute)
+	if r.delivered || !r.claimed || r.claimedFor.String != isoTime(scheduled) ||
+		(r.attemptCount.Valid && !r.nextRetryAt.Valid) {
+		return time.Time{}
+	}
+	ready := scheduled
+	for _, at := range []time.Time{parseTime(r.leaseExpiresAt.String), parseTime(r.nextRetryAt.String)} {
+		if at.After(ready) {
+			ready = at
+		}
+	}
+	if !ready.Before(due) {
+		return time.Time{}
+	}
+	return ready
+}
+
+func (o Options) currentTime(fallback time.Time) time.Time {
+	if o.Clock == nil {
+		return fallback
+	}
+	return o.Clock().Truncate(time.Millisecond)
+}
+
 func deliver(ctx context.Context, store *Store, options Options, c candidate, now time.Time, result *Result) error {
-	claimed, previousAttempts, err := store.claim(ctx, c, now)
-	if err != nil || !claimed {
+	claim, err := store.claim(ctx, c, options.currentTime(now))
+	if err != nil || claim == nil {
 		return err
 	}
 
@@ -180,15 +226,18 @@ func deliver(ctx context.Context, store *Store, options Options, c candidate, no
 		TaskID: c.taskID, TaskTitle: c.title, CourseName: c.courseName,
 		DueAt: c.due, OffsetMinutes: c.offsetMinutes,
 	})
+	settledAt := options.currentTime(now)
 	if err == nil {
-		result.Delivered++
-		return store.clearFailure(ctx, c.key)
+		confirmed, err := store.confirm(ctx, claim, settledAt)
+		if confirmed {
+			result.Delivered++
+		}
+		return err
 	}
 	result.Failed++
 	result.Errors = append(result.Errors, err.Error())
-	attempts := previousAttempts + 1
-	retryAt := decideRetry(attempts, c.due, now)
-	if err := store.recordFailure(ctx, c, attempts, err, now, retryAt); err != nil {
+	recorded, retryAt, err := store.recordFailure(ctx, c, claim, err, settledAt)
+	if err != nil || !recorded {
 		return err
 	}
 	if retryAt != nil {

@@ -18,10 +18,42 @@ const FOCUSABLE_SELECTOR = [
 ].join(',')
 
 const layers: ModalLayer[] = []
+const escapeRegions = new Map<HTMLElement, () => void>()
+
+/** Close an open child popup before its owning modal handles Escape. */
+export function registerModalEscapeRegion(element: HTMLElement, close: () => void): () => void {
+  escapeRegions.set(element, close)
+  return () => escapeRegions.delete(element)
+}
+
+function closeModalEscapeRegion(modal: HTMLElement): boolean {
+  for (const [element, close] of [...escapeRegions].reverse()) {
+    if (!modal.contains(element)) continue
+    close()
+    return true
+  }
+  return false
+}
 let listening = false
 
 export function hasOpenModal(): boolean {
   return layers.length > 0
+}
+
+export function handleCommandPaletteShortcut(event: KeyboardEvent, toggle: () => void): boolean {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return false
+  event.preventDefault()
+  if (!hasOpenModal()) toggle()
+  return true
+}
+
+export function isUnclaimedEscape(event: KeyboardEvent): boolean {
+  return (
+    event.key === 'Escape' &&
+    !event.defaultPrevented &&
+    !hasOpenModal() &&
+    !document.querySelector('[role="dialog"], [role="menu"], [aria-haspopup][aria-expanded="true"]')
+  )
 }
 const previousInert = new Map<HTMLElement, boolean>()
 let previousRootInert: boolean | null = null
@@ -161,7 +193,7 @@ function handleKeyDown(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return
   event.preventDefault()
   event.stopPropagation()
-  if (top.closeOnEscape()) top.onClose()
+  if (!closeModalEscapeRegion(top.element) && top.closeOnEscape()) top.onClose()
 }
 
 export function registerModal(options: {

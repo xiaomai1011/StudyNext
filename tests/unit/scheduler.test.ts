@@ -31,6 +31,16 @@ function createTask(dueOffsetMinutes: number, offsetMinutes: number) {
   })
 }
 
+function deferNotification() {
+  let resolve!: () => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<void>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+
 describe('DDL 提醒调度', () => {
   it('在提前时间点生成候选，已完成任务不再提醒', () => {
     const now = new Date('2026-11-11T12:00:00+08:00')
@@ -124,6 +134,130 @@ describe('DDL 提醒调度', () => {
     expect(store.hasDelivery(task.id, rule.id, task.dueAt)).toBe(true)
     expect(onSchedulerSettled).toHaveBeenCalledTimes(2)
     scheduler.stop()
+  })
+
+  it.each(['complete', 'reschedule'])('rejects a candidate changed before claim: %s', (edit) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-22T10:00:00.000Z'))
+    const task = createTask(60, 60)
+    const claim = store.claimDelivery.bind(store)
+    vi.spyOn(store, 'claimDelivery').mockImplementationOnce((input) => {
+      if (edit === 'complete') store.setTaskCompleted(task.id, true)
+      else {
+        store.updateTask(task.id, {
+          ...task,
+          reminderOffsets: [60],
+          dueAt: '2026-11-22T12:00:00.000Z'
+        })
+      }
+      return claim(input)
+    })
+    const notify = vi.fn()
+    const scheduler = new ReminderScheduler({ store, notify })
+    try {
+      expect(scheduler.start()).toBe(0)
+      expect(notify).not.toHaveBeenCalled()
+      expect(store.db.prepare('SELECT * FROM notification_deliveries').all()).toHaveLength(0)
+    } finally {
+      scheduler.stop()
+    }
+  })
+
+  it('waits for async OS failure, prevents overlap, then persists backoff and signals settlement', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-22T10:00:00.000Z'))
+    const task = createTask(60, 60)
+    const rule = task.reminders[0]!
+    const pending = deferNotification()
+    const notify = vi.fn(() => pending.promise)
+    const onSchedulerSettled = vi.fn()
+    const scheduler = new ReminderScheduler({ store, notify, onSchedulerSettled })
+    try {
+      expect(scheduler.start()).toBe(0)
+      scheduler.refresh()
+      expect(notify).toHaveBeenCalledTimes(1)
+      expect(onSchedulerSettled).not.toHaveBeenCalled()
+      expect(store.hasDelivery(task.id, rule.id, task.dueAt)).toBe(false)
+      pending.reject(new Error('OS failed'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onSchedulerSettled).toHaveBeenCalledTimes(1)
+      expect(store.db.prepare('SELECT * FROM notification_deliveries').all()).toHaveLength(0)
+      expect(store.getDeliveryFailure(`${task.id}:${rule.id}:${task.dueAt}`)).toMatchObject({
+        attemptCount: 1,
+        nextRetryAt: '2026-11-22T10:01:00.000Z',
+        lastError: 'OS failed'
+      })
+    } finally {
+      scheduler.stop()
+    }
+  })
+
+  it('confirms async success even when the in-app broadcast throws', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-22T10:00:00.000Z'))
+    const task = createTask(60, 60)
+    const rule = task.reminders[0]!
+    const notify = vi.fn(async () => undefined)
+    const scheduler = new ReminderScheduler({
+      store,
+      notify,
+      onSchedulerEvent: () => {
+        throw new Error('renderer gone')
+      }
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      expect(scheduler.start()).toBe(0)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(scheduler.getStartupCatchUpCount()).toBe(1)
+      expect(store.hasDelivery(task.id, rule.id, task.dueAt)).toBe(true)
+      expect(store.latestDeliveryError()).toBeNull()
+      expect(notify).toHaveBeenCalledTimes(1)
+    } finally {
+      scheduler.stop()
+      warn.mockRestore()
+    }
+  })
+
+  it('stop ignores a pending acknowledgment and leaves the lease recoverable by another scheduler', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-22T10:00:00.000Z'))
+    const task = createTask(60, 60)
+    const rule = task.reminders[0]!
+    const pending = deferNotification()
+    const settled = vi.fn()
+    const notifyPending = vi.fn((_event: unknown, signal: AbortSignal) => {
+      expect(signal.aborted).toBe(false)
+      return pending.promise
+    })
+    const scheduler = new ReminderScheduler({
+      store,
+      notify: notifyPending,
+      onSchedulerSettled: settled
+    })
+    scheduler.start()
+    scheduler.stop()
+    expect(notifyPending.mock.calls[0]?.[1].aborted).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+    pending.resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settled).not.toHaveBeenCalled()
+    expect(store.hasDelivery(task.id, rule.id, task.dueAt)).toBe(false)
+    const notify = vi.fn()
+    const recovery = new ReminderScheduler({
+      store,
+      notify,
+      catchUpWindowMs: 0,
+      lateWindowMs: 0
+    })
+    try {
+      expect(recovery.start()).toBe(0)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(notify).toHaveBeenCalledTimes(1)
+      expect(store.hasDelivery(task.id, rule.id, task.dueAt)).toBe(true)
+    } finally {
+      recovery.stop()
+    }
   })
 
   it('提醒文案覆盖预设与自定义时长', () => {

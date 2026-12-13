@@ -1,7 +1,11 @@
-import { useEffect, useState, type JSX } from 'react'
-import { AlertTriangle, Download, ExternalLink, FileText, Loader2, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type JSX } from 'react'
+import { createPortal } from 'react-dom'
+import { AlertTriangle, BookOpen, Download, ExternalLink, FileText, Loader2, X } from 'lucide-react'
+import { openExternalLink } from '@shared/external-link'
 import { errorMessage } from '../lib/format'
 import { Button } from '../ui/primitives'
+import { registerModal } from './modal-focus'
+import type { ToastKind } from './ToastStack'
 
 export interface PdfPreviewTarget {
   title: string
@@ -10,11 +14,13 @@ export interface PdfPreviewTarget {
   pageCount?: number | null | undefined
   canDownload?: boolean | undefined
   onDownload?: (() => void) | undefined
+  onOpenFallbackSection?: (() => void) | undefined
 }
 
 interface PdfPreviewModalProps {
   target: PdfPreviewTarget
   onClose: () => void
+  onNotify?: ((kind: ToastKind, message: string) => void) | undefined
 }
 
 function formatBytesCompact(sizeBytes: number): string {
@@ -24,28 +30,41 @@ function formatBytesCompact(sizeBytes: number): string {
   return `${(sizeBytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-export function PdfPreviewModal({ target, onClose }: PdfPreviewModalProps): JSX.Element {
+export function PdfPreviewModal({ target, onClose, onNotify }: PdfPreviewModalProps): JSX.Element {
+  const id = useId()
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  // Capture before focus moves into the dialog so it can be restored on close.
+  const [restoreTarget] = useState<HTMLElement | null>(() =>
+    document.activeElement instanceof HTMLElement ? document.activeElement : null
+  )
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [blobUrl, setBlobUrl] = useState<string | null>(null)
   const [sizeBytes, setSizeBytes] = useState<number>(0)
   const [errorText, setErrorText] = useState<string | null>(null)
+  const [externalOpenError, setExternalOpenError] = useState<string | null>(null)
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+    const element = dialogRef.current
+    if (!element) return
+    return registerModal({
+      id,
+      element,
+      onClose: () => onCloseRef.current(),
+      closeOnEscape: () => true,
+      initialFocus: closeButtonRef.current,
+      restoreTarget
+    })
+  }, [id, restoreTarget])
 
   useEffect(() => {
     let alive = true
     let createdUrl: string | null = null
     setState('loading')
     setErrorText(null)
+    setExternalOpenError(null)
     setSizeBytes(0)
     setBlobUrl(null)
 
@@ -84,24 +103,40 @@ export function PdfPreviewModal({ target, onClose }: PdfPreviewModalProps): JSX.
   }, [target.localMaterialId, target.pdfUrl])
 
   const openExternal = (): void => {
-    if (target.pdfUrl) {
-      void window.studynext.app.openExternal(target.pdfUrl)
-    }
+    const url = target.pdfUrl
+    if (!url) return
+    // 浏览器唤起失败必须可见：保持弹窗打开，给出内联提示并上报 Toast。
+    void openExternalLink(window.studynext?.app?.openExternal, url).then((result) => {
+      if (result.ok) return
+      const message = result.message ?? '系统浏览器打开失败，请稍后重试或复制链接后手动打开。'
+      setExternalOpenError(message)
+      onNotify?.('error', message)
+    })
   }
 
-  return (
+  // 先关闭预览弹窗，再打开所属小节，避免 Portal 覆盖层被弹窗遮挡。
+  const openFallbackSection = (): void => {
+    const openSection = target.onOpenFallbackSection
+    if (!openSection) return
+    onClose()
+    openSection()
+  }
+
+  return createPortal(
     <div
       className="modal-backdrop pdf-preview-backdrop"
       role="presentation"
-      onClick={(event) => {
+      onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
     >
       <div
+        ref={dialogRef}
         className="pdf-preview-modal"
         role="dialog"
         aria-modal="true"
         aria-label={`PDF 预览：${target.title}`}
+        tabIndex={-1}
       >
         <header className="pdf-preview-header">
           <div className="pdf-preview-title-wrap">
@@ -128,11 +163,32 @@ export function PdfPreviewModal({ target, onClose }: PdfPreviewModalProps): JSX.
                 <ExternalLink size={13} /> 系统浏览器打开
               </Button>
             ) : null}
-            <button type="button" className="modal-close" aria-label="关闭预览" onClick={onClose}>
+            <button
+              ref={closeButtonRef}
+              type="button"
+              className="modal-close"
+              aria-label="关闭预览"
+              onClick={onClose}
+            >
               <X size={16} />
             </button>
           </div>
         </header>
+
+        {externalOpenError ? (
+          <div className="pdf-preview-external-error" role="alert">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>{externalOpenError}</span>
+            <button
+              type="button"
+              className="pdf-preview-external-error-close"
+              aria-label="关闭提示"
+              onClick={() => setExternalOpenError(null)}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        ) : null}
 
         <div className="pdf-preview-body">
           {state === 'loading' ? (
@@ -145,11 +201,25 @@ export function PdfPreviewModal({ target, onClose }: PdfPreviewModalProps): JSX.
             <div className="pdf-preview-state is-error" role="alert">
               <AlertTriangle size={22} aria-hidden="true" />
               <strong>应用内预览未能加载</strong>
-              <span>{errorText ?? 'PDF 预览失败，请下载到本地或用系统浏览器打开。'}</span>
+              <span>
+                {errorText ??
+                  (target.onOpenFallbackSection
+                    ? 'PDF 预览失败，可打开所属小节在官方页面查看或下载。'
+                    : 'PDF 预览失败，请下载到本地或用系统浏览器打开。')}
+              </span>
               <div className="pdf-preview-error-actions">
                 {target.canDownload && target.onDownload ? (
                   <Button variant="primary" size="sm" onClick={target.onDownload}>
                     <Download size={13} /> 下载到本地
+                  </Button>
+                ) : null}
+                {target.onOpenFallbackSection ? (
+                  <Button
+                    variant={target.canDownload && target.onDownload ? 'secondary' : 'primary'}
+                    size="sm"
+                    onClick={openFallbackSection}
+                  >
+                    <BookOpen size={13} /> 打开所属小节
                   </Button>
                 ) : null}
                 {target.pdfUrl ? (
@@ -168,6 +238,7 @@ export function PdfPreviewModal({ target, onClose }: PdfPreviewModalProps): JSX.
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

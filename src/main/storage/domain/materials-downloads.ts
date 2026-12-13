@@ -82,9 +82,20 @@ export function replaceProviderMaterials(
   return items.length
 }
 
-export function listDownloads(db: DatabaseSync, limit = 100): PortalDownload[] {
+export function listDownloads(
+  db: DatabaseSync,
+  limit = 100,
+  includeProgressing = false
+): PortalDownload[] {
   const rows = db
-    .prepare('SELECT * FROM downloads ORDER BY started_at DESC LIMIT ?')
+    .prepare(
+      includeProgressing
+        ? `SELECT * FROM downloads
+             WHERE state = 'progressing'
+                OR id IN (SELECT id FROM downloads ORDER BY started_at DESC LIMIT ?)
+             ORDER BY started_at DESC`
+        : 'SELECT * FROM downloads ORDER BY started_at DESC LIMIT ?'
+    )
     .all(limit) as unknown as DownloadRow[]
   return rows.map(mapDownloadRow)
 }
@@ -155,20 +166,53 @@ export function listCompletedMaterialDownloads(db: DatabaseSync): PortalDownload
   return rows.map(mapMaterialDownloadRow)
 }
 
+export function listCompletedMaterialDownloadsForMaterial(
+  db: DatabaseSync,
+  materialId: string
+): PortalDownload[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM downloads
+         WHERE state = 'completed' AND material_id = ?
+         ORDER BY COALESCE(completed_at, started_at) DESC, started_at DESC`
+    )
+    .all(materialId) as unknown as DownloadRow[]
+  return rows.map(mapMaterialDownloadRow)
+}
+
+function mapMaterialLocalFile(row: MaterialLocalFileRow): MaterialLocalFile {
+  return {
+    materialId: row.material_id,
+    courseId: row.course_id,
+    downloadId: row.download_id,
+    filename: row.filename,
+    savePath: row.save_path,
+    fileSize: row.file_size,
+    downloadedAt: row.downloaded_at
+  }
+}
+
+export function getMaterialLocalFile(
+  db: DatabaseSync,
+  materialId: string
+): MaterialLocalFile | null {
+  try {
+    const row = db
+      .prepare('SELECT * FROM material_local_files WHERE material_id = ?')
+      .get(materialId) as MaterialLocalFileRow | undefined
+    return row ? mapMaterialLocalFile(row) : null
+  } catch {
+    // Legacy read-only workspace may not contain the table yet.
+    return null
+  }
+}
+
 export function listMaterialLocalFiles(db: DatabaseSync): MaterialLocalFile[] {
   try {
     const rows = db
       .prepare('SELECT * FROM material_local_files ORDER BY downloaded_at DESC')
       .all() as unknown as MaterialLocalFileRow[]
-    return rows.map((row) => ({
-      materialId: row.material_id,
-      courseId: row.course_id,
-      downloadId: row.download_id,
-      filename: row.filename,
-      savePath: row.save_path,
-      fileSize: row.file_size,
-      downloadedAt: row.downloaded_at
-    }))
+    return rows.map(mapMaterialLocalFile)
   } catch {
     // Legacy read-only workspace may not contain the `material_local_files` table yet.
     return []

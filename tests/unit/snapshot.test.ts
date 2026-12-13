@@ -95,6 +95,51 @@ describe('学习快照导入', () => {
     expect(store.listTasks().filter((task) => task.title === '课程 A 作业')).toHaveLength(1)
   })
 
+  it('keeps nested homework and exams on their own same-name courses', () => {
+    const deadline = '2026-12-20T09:00:00Z'
+    const content = JSON.stringify({
+      courses: [
+        { id: 'a', name: 'English', homeworks: [{ id: 'hw-a', title: 'Homework A', deadline }] },
+        { id: 'b', name: 'English', exams: [{ id: 'exam-b', title: 'Exam B', deadline }] }
+      ]
+    })
+    expect(importStudySnapshot(store, { fileName: 'snapshot.json', content })).toMatchObject({
+      importedCourses: 2,
+      importedTasks: 2
+    })
+    const courses = new Map(store.listCourses().map((course) => [course.id, course.externalId]))
+    expect(store.listTasks().map((task) => [task.title, courses.get(task.courseId ?? '')])).toEqual(
+      expect.arrayContaining([
+        ['Homework A', 'a'],
+        ['Exam B', 'b']
+      ])
+    )
+  })
+
+  it('keeps distinct tasks when course or task IDs contain colons or percent escapes', () => {
+    const deadline = '2026-12-20T09:00:00Z'
+    const content = JSON.stringify({
+      courses: [
+        {
+          id: 'a',
+          name: 'Course A',
+          assignments: [
+            { id: 'b:c', title: 'Homework A', deadline },
+            { id: 'b%3Ac', title: 'Homework B', deadline }
+          ]
+        },
+        { id: 'a:b', name: 'Course B', exams: [{ id: 'c', title: 'Exam', deadline }] }
+      ],
+      homeworks: [{ courseId: 'a', id: 'b:c', title: 'Top-level homework', deadline }]
+    })
+    expect(parseStudySnapshot(content).tasks.map((task) => [task.externalId, task.title])).toEqual([
+      ['a:b%3Ac', 'Top-level homework'],
+      ['a:b%253Ac', 'Homework B'],
+      ['a%3Ab:c', 'Exam']
+    ])
+    expect(importStudySnapshot(store, { fileName: 'snapshot.json', content }).importedTasks).toBe(3)
+  })
+
   it('把 0–1 小数和显式百分号分别规范化为 0–100 进度', () => {
     const parsed = parseStudySnapshot(
       JSON.stringify({

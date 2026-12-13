@@ -1,5 +1,11 @@
-import type { PlatformStatusKind, PortalState, Task } from './types'
-import { dueBucket } from './domain'
+import type {
+  HomeworkDraftSummary,
+  HomeworkSubmissionDraft,
+  PlatformStatusKind,
+  PortalState,
+  Task
+} from './types'
+import { dueBucket, isDueAtUnknown } from './domain'
 import {
   detectPortalPlatform,
   isPortalLoginUrl,
@@ -301,4 +307,60 @@ export function getTaskScoreView(
     hasScore: hasScore || hasFullScore,
     state: hasScore ? 'graded' : text === '成绩未读取' ? 'unread' : 'ungraded'
   }
+}
+
+export function summarizeHomeworkDraft(
+  draft: HomeworkSubmissionDraft | null | undefined
+): HomeworkDraftSummary | null {
+  if (!draft) return null
+  let textLength = 0
+  let fileCount = 0
+  for (const answer of draft.answers) {
+    textLength += answer.contentMarkdown.trim().length
+    fileCount += answer.files.length
+  }
+  const hasText = textLength > 0
+  if (!hasText && fileCount === 0 && !draft.lastStagedAt) return null
+  return {
+    taskId: draft.taskId,
+    hasText,
+    textLength,
+    fileCount,
+    updatedAt: draft.updatedAt,
+    lastStagedAt: draft.lastStagedAt
+  }
+}
+
+export function formatDraftSummaryLabel(summary: HomeworkDraftSummary): string {
+  if (summary.lastStagedAt) {
+    return summary.fileCount > 0 ? `已暂存 · ${summary.fileCount} 附件` : '已暂存待提交'
+  }
+  if (summary.hasText && summary.fileCount > 0) {
+    return `已存草稿 · ${summary.fileCount} 附件`
+  }
+  if (summary.fileCount > 0) {
+    return `已选 ${summary.fileCount} 附件`
+  }
+  return '已存草稿'
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+export function formatTaskShareText(
+  task: Pick<Task, 'title' | 'dueAt'>,
+  courseName?: string | null
+): string {
+  const cleanTitle = task.title.trim() || '未命名任务'
+  const cleanCourse = courseName?.trim() ?? ''
+  const prefix = cleanCourse ? `【${cleanCourse}】` : ''
+  let duePart = '截止时间待确认'
+  if (!isDueAtUnknown(task.dueAt)) {
+    const due = new Date(task.dueAt)
+    if (Number.isFinite(due.getTime())) {
+      duePart = `截止 ${due.getMonth() + 1}月${due.getDate()}日 ${pad2(due.getHours())}:${pad2(due.getMinutes())}`
+    }
+  }
+  return `${prefix}${cleanTitle}｜${duePart}`
 }

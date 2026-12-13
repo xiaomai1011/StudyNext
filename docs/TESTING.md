@@ -40,22 +40,25 @@ npm run clean:tmp
 
 ## 3. 单元测试范围（`tests/unit/`）
 
-覆盖的主要模块：
+Vitest 配置位于 `vitest.config.mts`。覆盖的主要模块：
 
 - 领域与任务：`domain`、`task-state`、`task-workflow`、`task-activation`、`task-protection`、`dashboard-tasks`、`dashboard-empty`、`today-schedule`、`week-timetable`、`semesters`、`schedule-rules`、`ics-export`、`diagnostics`。
 - 课程与学习：`course-context`、`course-workflow`、`study-progress`、`study-search`、`markdown`、`notes`、`materials`、`materials-folder`、`materials-objectid`、`batch-download`、`material-local-files`、`material-download-source`、`attachment-download`、`download-state`、`download-error`、`download-recovery`、`pdf-preview`（`isAllowedPdfPreviewUrl` 白名单与 `hasPdfMagicHeader` 魔数校验）。
 - 本地数据与发布：`personal-backup` 覆盖 `studynext-backup-v1` 合并和旧备份的自动检查默认值。`update-check` 覆盖版本比较、发布资产解析、逐跳 URL 白名单和 SHA-256 来源优先级。`app-updater` 使用临时目录及模拟下载和安装进程验证进度、取消、损坏文件拒绝、缓存复用、安装前复验与启动清理。
 - 同步与快照：`sync`、`sync-service`、`sync-status`、`sync-feedback`、`sync-lifecycle`、`d005-sync-regression`、`d006-sync-operation`、`d006-transaction`、`d006-portal-guard`、`snapshot`、`import`。
 - 学习通：`chaoxing`、`chaoxing-sync-perf`、`chaoxing-service-perf`、`chaoxing-cookie-api`、`chaoxing-stat2-score`、`chaoxing-activities`、`chaoxing-activity-client`、`chaoxing-activity-repository`、`chaoxing-activity-service`、`chaoxing-identity`、`chaoxing-transport-abort`、`homework-submission`、`portal-guards`、`portal-navigation`、`session-cookies`、`security`。
-- U校园 AI 版 5.0。`unipus-*.test.ts` 覆盖登录页白名单、登录检测去重、不匹配账号的数据保护、HTTPS 与官方刷新凭证会话恢复、SSO/安全验证中断、有界隐藏窗口清理、会话取消、来源隔离、凭据脱敏、Portal 权限、IPC 校验和文本暂存。`unipus-portal.spec.ts` 使用模拟官方页面和接口验证直达 SSO、自动登录与首次同步、教材弹窗接管与被动读取、持久分区重启恢复（有效 Cookie 和 Cookie 缺失时的官方页面续期）及会话清理。
+- U校园 AI 版 5.0。`unipus-*.test.ts` 覆盖登录页白名单、登录检测去重、不匹配账号的数据保护、HTTPS 与官方刷新凭证会话恢复、SSO/安全验证中断、有界隐藏窗口清理、会话取消、来源隔离、凭据脱敏、Portal 权限、IPC 校验和文本暂存。会话回归覆盖正常跨子域 SSO 换票、停留登录页或遇到安全验证、内嵌页重新登录、刷新凭证轮换与恢复顺序。教材路由回归覆盖 5.0 拒绝旧版入口、旧版教材回退，以及未收到目录时立即更新 SQLite 章节和小节链接且保留学习点与进度。`unipus-portal.spec.ts` 使用模拟官方页面和接口验证直达 SSO、自动登录与首次同步、教材弹窗接管与被动读取、持久分区重启恢复（有效 Cookie 和 Cookie 缺失时的官方页面续期）及会话清理。
 - 提醒：`scheduler`、`notification-retry`、`stale-delivery-retry`、`headless-reminders`、`system-reminder`。
 - 存储与工作区：`storage`、`storage-migration-v05`、`workspaces`、`user-data`。`score-overviews-store` 和 `homework-prompt-summary` 覆盖迁移、只读历史库及不完整刷新保留缓存。
 - 本机 Agent Bridge。`agent-bridge` 使用回环 HTTP 验证鉴权、生命周期、请求限制、U校园同步、成绩缓存、作业详情不触发计时、凭据脱敏和下载事件。`legacy-readonly.spec.ts` 验证真实 Electron 主进程的只读工作区健康查询。
 - Agent 审计回归覆盖 PDF 页数和跨格式字符数上限、PPTX 关系顺序、下载实时校验、备份权限隔离、脱敏索引与终态缓存、页内 `charOffset` 续读、笔记局部更新及渲染刷新重试。
 - 独立 MCP / CLI。`mcp-workspace-reader` 覆盖工作区选择、旧库缺表缺列、WAL 更新、双平台会话状态和读取前后文件一致性。`mcp-tools` 使用真实 SQLite 和基于模拟平台服务的回环 Bridge 验证跨平台查询、来源筛选、同步、下载、文本索引、Agent 笔记权限及离线降级。`mcp-stdio` 覆盖 JSON-RPC 握手、通知与取消、工具列表、调用和错误分帧。
-- UI/其他：`settings-scroll-spy`、`command-search`、`modal-focus`（如存在对应单测）、`release-integrity`、`icon-assets`、`upload-events`、`ipc-sync-run`、`ipc-web-login`。
+- UI/其他：`settings-scroll-spy`、`command-search`、`release-integrity`、`icon-assets`、`upload-events`、`ipc-sync-run`、`ipc-web-login`。
+- v0.7.1 新增回归：`chapter-resource-preview.test.ts`（预览回退、请求合并与过时结果抑制）、`course-notebook-drafts.test.ts`（失败草稿、修订号与导出合并）、`external-link.test.ts`（外链打开失败反馈）、`portal-service.test.ts`（下载接管、文件所有权、并发与上传跟踪）、`unipus-course-routes.test.ts`（双壳校验与教材入口回退）。
 
 新增领域函数必须配单测；修复提醒/导入/安全/快照/同步逻辑必须加回归测试；新增 IPC 必须覆盖输入校验。
+
+- 2026-12-11 提醒回归：Vitest 和 Go 覆盖投递租约恢复及并发去重；Vitest 同时覆盖领取前任务变更、失败事务回滚、异步通知失败和应用内事件隔离。
 
 ## 4. 端到端测试范围（`tests/e2e/`）
 
@@ -80,6 +83,28 @@ npm run clean:tmp
 E2E 使用 `demo` 数据或临时数据库，结束后由 `tests/e2e/global-teardown.ts` 自动清理 `.tmp-*`；涉及真实学习通账号的流程必须手动执行并记录在 [STATUS.md](STATUS.md)。
 
 ## 5. 带日期的基线
+
+### 2026-12-11（v0.7.1 最终发布候选验证）
+
+- 格式检查、ESLint（0 错误 / 0 告警）、类型检查、普通构建和 `node scripts/verify-release-tag.cjs v0.7.1` 均通过。
+- Vitest（`npm test`，默认并发）：**107 个文件，1,666/1,666 通过**，无 Vite 配置警告。
+- Go 伴侣：`go test -count=1 ./...` 的 5 个含测试包全部通过，`go vet ./...` 通过。
+- 后台 Electron E2E：全量 **135/135** 通过，0 失败、0 跳过、0 flaky。
+- `npm run build:win` 通过，生成 `StudyNext-Setup-0.7.1.exe`（129,126,028 字节）；`npm run verify:release` **12/12** 项通过，包括安装包与 blockmap 的大小、SHA-256 和全部 6,230 个分块。
+- 发行说明干跑通过：`StudyNext-Setup-0.7.1.exe` 下载链接和完整变更记录链接正确，包含恰好 5 条亮点及与实际安装包一致的 SHA-256；输出为 UTF-8 无 BOM。
+
+### 2026-12-10（v0.7.1 本地发布验证）
+
+- `node scripts/verify-release-tag.cjs v0.7.1`、格式、ESLint（0 错误 / 0 告警）、类型检查均通过。
+- 清除 `ELECTRON_RUN_AS_NODE` 后，`npm run build:win` 与 `npm run verify:release` 通过。发行说明干跑核对了 `StudyNext-Setup-0.7.1.exe` 下载链接、3 条亮点、SHA-256 与 UTF-8 无 BOM，随后删除临时文件。
+- 从临时目录运行已核对哈希的安装包，使用 `/S /currentuser /D=…` 静默覆盖 0.6.0，退出码为 0。已安装的 `StudyNext.exe` 更新为 0.7.1，`resources/app.asar` 的 SHA-256 与解包产物一致，桌面快捷方式目标不变。安装退出 3 秒后未发现 StudyNext 进程；桌面手动启动与功能验收待完成。
+
+### 2026-12-10（课程预览与 U校园教材入口）
+
+- U校园教材路由审计补修：格式、ESLint、类型检查及 Electron / MCP 构建通过；单测 104 个文件、1,466 项通过；后台 `portal.spec.ts` / `unipus-portal.spec.ts` 共 6 项通过。
+
+- 格式、ESLint（0 错误 / 0 告警）、类型检查、Electron 与 MCP 构建通过；单测 104 个文件、1,460 项通过。
+- 后台 Electron E2E 全量 135 项通过，其中夹具验证学习通预览子框架重定向和未授权跳转拦截，以及 U校园旧链接回退、5.0 教材入口采集和小节直达。真实账号验证未完成：隔离克隆中的开发版 Electron 在打开课程前退出。
 
 ### 2026-12-10（v0.7.0 发布门禁）
 

@@ -75,6 +75,8 @@ export interface UnipusChapterInput extends SnapshotChapterInput {
   points: Array<Omit<SnapshotPointInput, 'chapterId' | 'courseId'>>
   /** A textbook progress response supplied completion evidence, not just the outline. */
   hasContentProgress?: boolean
+  /** Existing chapter and sections with new links, but no new learning or point data. */
+  coursewareRouteOnly?: boolean
 }
 
 export function listCourses(db: DatabaseSync): Course[] {
@@ -498,6 +500,9 @@ function assertUnipusLearningSource(
 /** Apply either a textbook observation or a regular sync, in the caller's transaction. */
 export function upsertUnipusChapter(db: DatabaseSync, input: UnipusChapterInput): Chapter {
   const existing = findSnapshotChapter(db, input, 'unipus')
+  if (existing && input.coursewareRouteOnly)
+    return writeSnapshotChapter(db, input, 'unipus', existing).chapter
+
   const previous = parseChapterSections(existing?.sections_json)
   const incoming = input.sections ?? []
   // Strategy-only sync is a metadata update once textbook sections exist.

@@ -1,5 +1,17 @@
-import { ALLOWED_PORTAL_HOSTS, UNIPUS_ALLOWED_PORTAL_HOSTS } from './constants'
+import {
+  ALLOWED_PORTAL_HOSTS,
+  UNIPUS_ALLOWED_PORTAL_HOSTS,
+  UNIPUS_CONTENT_ORIGIN,
+  UNIPUS_LEGACY_COURSEWARE_PATH
+} from './constants'
 import type { PlatformId } from './types'
+
+export function isValidDnsHostname(hostname: string): boolean {
+  return (
+    hostname.length <= 253 &&
+    hostname.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+  )
+}
 
 export function isAllowedPortalUrl(rawUrl: string, platform: PlatformId = 'chaoxing'): boolean {
   try {
@@ -8,12 +20,9 @@ export function isAllowedPortalUrl(rawUrl: string, platform: PlatformId = 'chaox
     if (url.username || url.password) return false
     const hostname = url.hostname.toLocaleLowerCase()
     if (platform === 'unipus') {
-      const validHostname = hostname
-        .split('.')
-        .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
       return (
         !url.port &&
-        validHostname &&
+        isValidDnsHostname(hostname) &&
         UNIPUS_ALLOWED_PORTAL_HOSTS.some((domain) => hostname.endsWith(`.${domain}`))
       )
     }
@@ -66,6 +75,47 @@ export function normalizePortalTargetUrl(rawUrl: string | null | undefined): str
   return detectPortalPlatform(candidate) ? candidate : null
 }
 
+/** Recognize obsolete 5.0 destinations even in rows saved before dual-shell support. */
+export function isUnipusLegacyV3CoursewareUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl)
+    return (
+      url.origin === UNIPUS_CONTENT_ORIGIN &&
+      !url.username &&
+      !url.password &&
+      url.pathname === UNIPUS_LEGACY_COURSEWARE_PATH &&
+      /^#\/course-v3:[^/?#]+(?:\/|$)/.test(decodeURIComponent(url.hash))
+    )
+  } catch {
+    return false
+  }
+}
+
+export function unipusChapterResourceDetailUrl(
+  chapterExternalId: string | null | undefined,
+  fallbackCourseUrl: string | null | undefined
+): string | null {
+  const resourceId = /^unipus:unit:([A-Za-z0-9_-]{1,100}):/.exec(chapterExternalId ?? '')?.[1]
+  if (resourceId) return `https://uai.unipus.cn/app/cmgt/resource-detail/${resourceId}`
+  const fallback = normalizePortalTargetUrl(fallbackCourseUrl)
+  if (!fallback || isUnipusAuthInterruptionUrl(fallback)) return null
+  const url = new URL(fallback)
+  return url.origin === 'https://uai.unipus.cn' &&
+    /^\/app\/cmgt\/resource-detail\/[A-Za-z0-9_-]{1,100}\/?$/.test(url.pathname)
+    ? fallback
+    : null
+}
+
+export function resolveUnipusPortalTargetUrl(
+  candidateUrl: string | null | undefined,
+  fallbackCourseUrl: string | null | undefined
+): string | null {
+  const candidate = normalizePortalTargetUrl(candidateUrl)
+  if (candidate && isUnipusLegacyV3CoursewareUrl(candidate))
+    return unipusChapterResourceDetailUrl(null, fallbackCourseUrl) ?? candidate
+  return candidate
+}
+
 export function isUnipusAuthInterruptionUrl(rawUrl: string): boolean {
   try {
     const url = new URL(rawUrl)
@@ -75,7 +125,25 @@ export function isUnipusAuthInterruptionUrl(rawUrl: string): boolean {
       url.hostname === 'sso.unipus.cn' ||
       /(?:^|\.)geetest(?:\.|$)/i.test(url.hostname) ||
       /(?:^|[?&])logout=true(?:[&#]|$)/i.test(url.hash) ||
-      /(?:^|[/#])(?:login|signin|sso|geetest|captcha|kickout|kick-v2|security[-_]?(?:check|challenge))(?:\.html?)?(?=[/#?]|$)/i.test(
+      /(?:^|[/#])(?:login|signin|sso|logout|signout|geetest|captcha|kickout|kick-v2|security[-_]?(?:check|challenge))(?:\.html?)?(?=[/#?]|$)/i.test(
+        path
+      )
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Login routes can be temporary SSO hops, unlike explicit logout or challenges. */
+export function isUnipusHardAuthInterruptionUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl)
+    const path = `${url.pathname}${url.hash}`
+    return (
+      url.searchParams.get('logout')?.toLowerCase() === 'true' ||
+      /(?:^|[?&])logout=true(?:[&#]|$)/i.test(url.hash) ||
+      /(?:^|\.)geetest(?:\.|$)/i.test(url.hostname) ||
+      /(?:^|[/#])(?:logout|signout|geetest|captcha|kickout|kick-v2|security[-_]?(?:check|challenge))(?:\.html?)?(?=[/#?]|$)/i.test(
         path
       )
     )

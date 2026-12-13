@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -28,6 +28,7 @@ import { UNIPUS_BUILTIN_ENTRIES, UNIPUS_PORTAL_PARTITION } from '@shared/constan
 import { detectPortalPlatform } from '@shared/portal-url'
 import type { ToastKind } from '../components/ToastStack'
 import { hasOpenModal } from '../components/modal-focus'
+import { openPortalDownloadDirectory } from '../lib/download-directory'
 import { errorMessage, formatBytes } from '../lib/format'
 
 interface PortalProps {
@@ -54,6 +55,11 @@ interface PortalProps {
   onLaunchHandled: () => void
   onClose: () => void
   onLogout: () => Promise<void>
+  /** 受控的下载抽屉开关；省略时回退到组件内部状态。 */
+  downloadsOpen?: boolean | undefined
+  onDownloadsOpenChange?: ((open: boolean) => void) | undefined
+  /** Portal 内下载记录发生增删后通知外部（顶栏角标依赖它保持最新）。 */
+  onDownloadsChanged?: (() => void) | undefined
   notify: (kind: ToastKind, message: string) => void
 }
 
@@ -89,6 +95,9 @@ export function Portal({
   onLaunchHandled,
   onClose,
   onLogout,
+  downloadsOpen,
+  onDownloadsOpenChange,
+  onDownloadsChanged,
   notify
 }: PortalProps): JSX.Element {
   const [state, setState] = useState<PortalState>(EMPTY_STATE)
@@ -97,11 +106,37 @@ export function Portal({
   const [confirmClear, setConfirmClear] = useState(false)
   const [busy, setBusy] = useState(false)
   const [downloads, setDownloads] = useState<PortalDownload[]>([])
-  const [showDownloads, setShowDownloads] = useState(false)
+  const [localShowDownloads, setLocalShowDownloads] = useState(false)
   const [showTools, setShowTools] = useState(false)
   const [uploadStatus, setUploadStatus] = useState<PortalUploadEvent | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const api = window.studynext
+  const showDownloads = downloadsOpen ?? localShowDownloads
+  // 已知的下载 ID：仅对首次出现的新下载做「已接管」提示，历史记录永不打扰。
+  const knownDownloadIdsRef = useRef<Set<string>>(new Set())
+  const initialDownloadsLoadedRef = useRef(false)
+  const onDownloadsOpenChangeRef = useRef(onDownloadsOpenChange)
+  const onDownloadsChangedRef = useRef(onDownloadsChanged)
+  const notifyRef = useRef(notify)
+  onDownloadsOpenChangeRef.current = onDownloadsOpenChange
+  onDownloadsChangedRef.current = onDownloadsChanged
+  notifyRef.current = notify
+
+  const applyDownloadsOpen = useCallback((open: boolean): void => {
+    setLocalShowDownloads(open)
+    onDownloadsOpenChangeRef.current?.(open)
+  }, [])
+
+  const refreshDownloads = (): void => {
+    void api.portal
+      .downloads()
+      .then((items) => {
+        for (const item of items) knownDownloadIdsRef.current.add(item.id)
+        setDownloads(items)
+        onDownloadsChangedRef.current?.()
+      })
+      .catch((error: unknown) => notifyRef.current('error', errorMessage(error)))
+  }
 
   useEffect(() => {
     let alive = true
@@ -123,14 +158,26 @@ export function Portal({
         const next = current.filter((entry) => entry.id !== item.id)
         return [item, ...next]
       })
+      const isBrandNew = !knownDownloadIdsRef.current.has(item.id)
+      knownDownloadIdsRef.current.add(item.id)
+      // 首次加载完成前的事件不打扰用户；只有真正新接管的进行中下载才提示并自动展开。
+      if (!isBrandNew || !initialDownloadsLoadedRef.current) return
+      if (item.state !== 'progressing') return
+      notifyRef.current('info', `已接管下载：${item.filename}`)
+      setShowTools(false)
+      applyDownloadsOpen(true)
     })
     const unsubscribeUpload = api.portal.onUpload((event) => setUploadStatus(event))
     void api.portal
       .downloads()
       .then((items) => {
+        for (const item of items) knownDownloadIdsRef.current.add(item.id)
         if (alive) setDownloads(items)
       })
       .catch(() => undefined)
+      .finally(() => {
+        initialDownloadsLoadedRef.current = true
+      })
     return () => {
       alive = false
       unsubscribe()
@@ -155,7 +202,7 @@ export function Portal({
       if (showDownloads) {
         event.preventDefault()
         event.stopPropagation()
-        setShowDownloads(false)
+        applyDownloadsOpen(false)
         return
       }
       if (showTools) {
@@ -171,7 +218,7 @@ export function Portal({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [api.portal, confirmClear, onClose, showDownloads, showTools, suspended])
+  }, [api.portal, applyDownloadsOpen, confirmClear, onClose, showDownloads, showTools, suspended])
 
   useEffect(() => {
     if (!uploadStatus || uploadStatus.state === 'started') return
@@ -399,7 +446,7 @@ export function Portal({
             type="button"
             className={showDownloads ? 'studio-portal-btn active' : 'studio-portal-btn'}
             onClick={() => {
-              setShowDownloads((open) => !open)
+              applyDownloadsOpen(!showDownloads)
               setShowTools(false)
             }}
             aria-expanded={showDownloads}
@@ -428,7 +475,7 @@ export function Portal({
             className={showTools ? 'studio-portal-icon active' : 'studio-portal-icon'}
             onClick={() => {
               setShowTools((open) => !open)
-              setShowDownloads(false)
+              applyDownloadsOpen(false)
             }}
             aria-expanded={showTools}
             aria-label="页面入口与会话诊断"
@@ -557,12 +604,23 @@ export function Portal({
               <button
                 type="button"
                 className="text-link"
+                onClick={() => {
+                  void openPortalDownloadDirectory(api.portal, downloads)
+                    .then(() => notify('success', '已打开下载文件夹'))
+                    .catch((error: unknown) => notify('error', errorMessage(error)))
+                }}
+                title="在系统文件管理器中打开下载保存目录"
+              >
+                打开目录
+              </button>
+              <button
+                type="button"
+                className="text-link"
                 disabled={downloads.every((item) => item.state === 'progressing')}
                 onClick={() => {
                   void api.portal
                     .clearDownloads()
-                    .then(() => api.portal.downloads())
-                    .then(setDownloads)
+                    .then(refreshDownloads)
                     .catch((error: unknown) => notify('error', errorMessage(error)))
                 }}
               >
@@ -572,7 +630,7 @@ export function Portal({
                 type="button"
                 className="studio-portal-icon"
                 aria-label="关闭下载面板"
-                onClick={() => setShowDownloads(false)}
+                onClick={() => applyDownloadsOpen(false)}
               >
                 <X size={14} />
               </button>
@@ -602,6 +660,13 @@ export function Portal({
                           : item.state === 'cancelled'
                             ? '已取消'
                             : '中断'}
+                      {item.state !== 'progressing' &&
+                      item.state !== 'completed' &&
+                      item.failureReason ? (
+                        <span className="portal-download-reason" title={item.failureReason}>
+                          {item.failureReason}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="portal-download-actions">
                       {item.state === 'completed' ? (
@@ -648,8 +713,7 @@ export function Portal({
                           onClick={() => {
                             void api.portal
                               .retryDownload(item.id)
-                              .then(() => api.portal.downloads())
-                              .then(setDownloads)
+                              .then(refreshDownloads)
                               .catch((error: unknown) => notify('error', errorMessage(error)))
                           }}
                         >
@@ -663,8 +727,7 @@ export function Portal({
                           onClick={() => {
                             void api.portal
                               .deleteDownload(item.id)
-                              .then(() => api.portal.downloads())
-                              .then(setDownloads)
+                              .then(refreshDownloads)
                               .catch((error: unknown) => notify('error', errorMessage(error)))
                           }}
                         >

@@ -1,5 +1,6 @@
-import type { ComponentProps, JSX } from 'react'
+import { useState, type ComponentProps, type JSX } from 'react'
 import { getCourseOfficialUrl } from '@shared/course-context'
+import { resolveUnipusPortalTargetUrl } from '@shared/portal-url'
 import type {
   AppSettings,
   AppUpdateState,
@@ -23,7 +24,7 @@ import type { useAccountMenu } from '../hooks/useAccountMenu'
 import type { UseActivitiesAndScoresResult } from '../hooks/useActivitiesAndScores'
 import type { UsePortalAndDownloadsResult } from '../hooks/usePortalAndDownloads'
 import type { UseStudyNotesWorkflowResult } from '../hooks/useStudyNotesWorkflow'
-import { errorMessage } from '../lib/format'
+import { createNoteDraftStore } from '../lib/note-drafts'
 import { Dashboard } from '../pages/Dashboard'
 import { CourseWorkspace, type CourseWorkspaceTab } from '../pages/CourseWorkspace'
 import { Tasks } from '../pages/Tasks'
@@ -118,16 +119,24 @@ interface AppMainViewProps {
     UsePortalAndDownloadsResult,
     | 'downloads'
     | 'materialLocalFiles'
-    | 'setDownloads'
     | 'recordTrackedDownload'
     | 'refreshMaterialLocalFiles'
     | 'handleDownloadAction'
+    | 'handleOpenDownloadDirectory'
+    | 'handleOpenDownload'
+    | 'handleRevealDownload'
+    | 'handleCancelDownload'
+    | 'handleRetryDownload'
+    | 'handleRetryAllFailedDownloads'
+    | 'handleDeleteDownload'
+    | 'handleClearDownloads'
     | 'handleMaterialDownload'
     | 'openPortalUrlWithFeedback'
     | 'handlePreviewMaterial'
     | 'handleOpenTaskInPortal'
     | 'handleOpenChapterInPortal'
     | 'handleOpenResourceInPortal'
+    | 'invalidateChapterResourceIntent'
   >
   api: Pick<StudyNextApi, 'materials' | 'portal'>
   updateActions: AppUpdateActions
@@ -207,16 +216,24 @@ export function AppMainView({
   portal: {
     downloads,
     materialLocalFiles,
-    setDownloads,
     recordTrackedDownload,
     refreshMaterialLocalFiles,
     handleDownloadAction,
+    handleOpenDownloadDirectory,
+    handleOpenDownload,
+    handleRevealDownload,
+    handleCancelDownload,
+    handleRetryDownload,
+    handleRetryAllFailedDownloads,
+    handleDeleteDownload,
+    handleClearDownloads,
     handleMaterialDownload,
     openPortalUrlWithFeedback,
     handlePreviewMaterial,
     handleOpenTaskInPortal,
     handleOpenChapterInPortal,
-    handleOpenResourceInPortal
+    handleOpenResourceInPortal,
+    invalidateChapterResourceIntent
   },
   api,
   updateActions: {
@@ -282,6 +299,10 @@ export function AppMainView({
   refreshBootstrap,
   notify
 }: AppMainViewProps): JSX.Element {
+  const workspaceId = data.appInfo.workspace.id
+  // App keys this shell by workspace. Page and tab unmounts do not discard drafts.
+  const [noteDrafts] = useState(createNoteDraftStore)
+  const [openOverdue, setOpenOverdue] = useState(false)
   const noteCountByExamId = new Map<string, number>()
   for (const note of data.studyNotes) {
     if (!note.examId) continue
@@ -318,9 +339,11 @@ export function AppMainView({
       weekStartsOn={data.settings.calendarWeekStartsOn}
       theme={data.settings.theme}
       scheduleAdjustments={data.settings.scheduleAdjustments}
+      homeworkDraftSummaries={data.homeworkDraftSummaries ?? {}}
       unipusExpiredBanner={unipusExpiredBanner}
       onOpenTask={(task) => setSelectedTaskId(task.id)}
       onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
+      onOpenSubmissionWorkbench={(task) => setSubmissionModal({ taskId: task.id })}
       onOpenCourse={handlePaletteCourse}
       onOpenCourseByKey={handleOpenCourseByActivityKey}
       onOpenActivity={handleOpenActivity}
@@ -333,7 +356,13 @@ export function AppMainView({
       onOpenActivityOfficial={(url) =>
         void openPortalUrlWithFeedback(url, '已在官方页面打开课堂活动')
       }
-      onExportScheduleIcs={() => void handleExportScheduleIcs()}
+      onExportScheduleIcs={(semester) => void handleExportScheduleIcs(semester)}
+      onOpenOverdueTasks={() => {
+        setTaskFocusCourseId(null)
+        setFocusedExamId(null)
+        setOpenOverdue(true)
+        navigate('tasks')
+      }}
       onConnectChaoxing={() => void handleStartLogin()}
       onOpenCommandPalette={() => setCommandOpen(true)}
       onToggleTheme={handlePaletteTheme}
@@ -342,10 +371,12 @@ export function AppMainView({
     />
   ) : isCourseRoute ? (
     <CourseWorkspace
+      noteDrafts={noteDrafts}
       courses={data.courses}
       chapters={data.chapters}
       points={data.studyPoints}
       tasks={data.tasks}
+      homeworkDraftSummaries={data.homeworkDraftSummaries ?? {}}
       materials={data.materials}
       studyNotes={data.studyNotes}
       exams={data.exams}
@@ -387,7 +418,11 @@ export function AppMainView({
       onToggleFavorite={(course) => handleToggleFavorite(course.id, course.favorite)}
       onOpenOfficial={(course) => {
         if (course.source === 'unipus') {
-          const target = course.learningProgress?.continueStudyUrl ?? course.sourceUrl
+          const target =
+            resolveUnipusPortalTargetUrl(
+              course.learningProgress?.continueStudyUrl,
+              course.sourceUrl
+            ) ?? getCourseOfficialUrl(course)
           if (!target) {
             notify('error', '该课程暂无可靠的 U校园 官方入口')
             return
@@ -413,40 +448,21 @@ export function AppMainView({
       onTogglePoint={handleTogglePoint}
       onOpenChapter={handleOpenChapterInPortal}
       onOpenResource={handleOpenResourceInPortal}
+      onChapterIntentInvalidate={invalidateChapterResourceIntent}
       onOpenTask={(task) => setSelectedTaskId(task.id)}
       onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
+      onOpenSubmissionWorkbench={(task) => setSubmissionModal({ taskId: task.id })}
       onToggleTask={(task) => void handleToggleTask(task)}
       onArchiveTask={(task, archived) => void handleArchiveTask(task, archived)}
       onDownloadMaterial={handleMaterialDownload}
       onPreviewMaterial={(material) => void handlePreviewMaterial(material)}
       onOpenPdfPreview={(target) => setPdfPreviewTarget(target)}
-      onOpenDownload={(download) =>
-        void handleDownloadAction('已打开文件', () => api.portal.openDownload(download.id))
-      }
-      onRevealDownload={(download) =>
-        void handleDownloadAction('已在文件夹中定位', () => api.portal.revealDownload(download.id))
-      }
-      onCancelDownload={(download) =>
-        void handleDownloadAction('已取消下载', async () => api.portal.cancelDownload(download.id))
-      }
-      onRetryDownload={(download) => {
-        notify('info', '正在重新发起下载')
-        void api.portal.retryDownload(download.id).catch((error: unknown) => {
-          notify('error', errorMessage(error))
-        })
-      }}
-      onDeleteDownload={(download) =>
-        void handleDownloadAction('已删除下载记录', async () => {
-          await api.portal.deleteDownload(download.id)
-          setDownloads((previous) => previous.filter((item) => item.id !== download.id))
-        })
-      }
-      onClearDownloads={() =>
-        void handleDownloadAction('已清除未进行中的下载记录', async () => {
-          await api.portal.clearDownloads()
-          setDownloads((previous) => previous.filter((item) => item.state === 'progressing'))
-        })
-      }
+      onOpenDownload={handleOpenDownload}
+      onRevealDownload={handleRevealDownload}
+      onCancelDownload={handleCancelDownload}
+      onRetryDownload={handleRetryDownload}
+      onDeleteDownload={handleDeleteDownload}
+      onClearDownloads={handleClearDownloads}
       onCreateTaskForCourse={(courseId) => openNewTaskEditor({ defaultCourseId: courseId })}
       onCreateNote={handleCreateNote}
       onUpdateNote={handleUpdateNote}
@@ -475,7 +491,11 @@ export function AppMainView({
     />
   ) : isTasksRoute ? (
     <Tasks
+      workspaceId={workspaceId}
+      openOverdue={openOverdue}
+      onOverdueHandled={() => setOpenOverdue(false)}
       tasks={data.tasks}
+      homeworkDraftSummaries={data.homeworkDraftSummaries ?? {}}
       courses={data.courses}
       exams={data.exams}
       authenticated={chaoxingConnected}
@@ -493,6 +513,7 @@ export function AppMainView({
       onCreate={() => openNewTaskEditor()}
       onOpen={(task) => setSelectedTaskId(task.id)}
       onOpenInPortal={(task) => void handleOpenTaskInPortal(task)}
+      onOpenSubmissionWorkbench={(task) => setSubmissionModal({ taskId: task.id })}
       onOpenCourse={handlePaletteCourse}
       onOpenExamReviewNote={handleOpenExamReviewNote}
       noteCountByExamId={noteCountByExamId}
@@ -503,6 +524,25 @@ export function AppMainView({
       onToggle={(task) => void handleToggleTask(task)}
       onArchive={(task, archived) => void handleArchiveTask(task, archived)}
       onDelete={requestDelete}
+      downloads={downloads}
+      materialLocalFiles={materialLocalFiles}
+      materials={data.materials}
+      downloadDirectory={data.settings.downloadDirectory || null}
+      onLocateMaterial={(courseId, materialId) => {
+        setCourseFocusId(courseId)
+        setCourseFocusMaterialId(materialId)
+        navigate('courses')
+      }}
+      onRetryAllFailedDownloads={(courseId, items) =>
+        void handleRetryAllFailedDownloads(courseId, items)
+      }
+      onOpenDownload={handleOpenDownload}
+      onRevealDownload={handleRevealDownload}
+      onCancelDownload={handleCancelDownload}
+      onRetryDownload={handleRetryDownload}
+      onDeleteDownload={handleDeleteDownload}
+      onClearDownloads={handleClearDownloads}
+      onOpenDownloadDirectory={handleOpenDownloadDirectory}
     />
   ) : route === 'notices' ? (
     <Notices

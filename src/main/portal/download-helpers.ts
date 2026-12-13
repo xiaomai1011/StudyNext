@@ -1,6 +1,16 @@
 import { app, BrowserWindow, dialog, net, session, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { createWriteStream, existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  copyFileSync,
+  createWriteStream,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  unlinkSync
+} from 'node:fs'
 import { basename, extname, isAbsolute, join, relative } from 'node:path'
 import { PORTAL_PARTITION } from '@shared/constants'
 import { classifyDownloadFailure, formatDownloadFailureSummary } from '@shared/download-error'
@@ -20,8 +30,12 @@ import {
   resolveVerifiedMaterialLocalFile
 } from '../materials/local-files'
 import type { StudyNextStore } from '../storage/store'
+import { partialDownloadPath } from './download-recovery'
 import { resolveDownloadFinishState } from './download-state'
+import { extractContentDispositionFilename } from './download-filename'
 import { isAllowedPortalUrl, safeDisplayUrl, upgradePortalHttpUrl } from './security'
+
+export { extractContentDispositionFilename } from './download-filename'
 
 export interface DownloadAttachmentMeta {
   taskId: string
@@ -30,25 +44,85 @@ export interface DownloadAttachmentMeta {
   index?: number | null
 }
 
+const MAX_FILENAME_LENGTH = 140
+const WINDOWS_DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+
+export function normalizeFilenameKey(
+  name: string,
+  caseInsensitive = process.platform === 'win32'
+): string {
+  return caseInsensitive ? name.toLowerCase() : name
+}
+
+function stripTrailingDotsAndSpaces(name: string): string {
+  return name.replace(/[. ]+$/, '')
+}
+
+function filenameCandidate(name: string, index: number): string {
+  const suffix = index === 0 ? '' : ` (${index})`
+  const maxLength = MAX_FILENAME_LENGTH - suffix.length
+  const extension = extname(name).slice(0, maxLength - 2)
+  const stem = stripTrailingDotsAndSpaces(name.slice(0, name.length - extname(name).length))
+  const shortenedStem =
+    stripTrailingDotsAndSpaces(stem.slice(0, maxLength - extension.length)) || '_'
+  // Windows also recognizes device names before the first dot (e.g. CON.old.pdf).
+  const device = WINDOWS_DEVICE_NAME.test(
+    stripTrailingDotsAndSpaces(shortenedStem.split('.')[0] ?? '')
+  )
+  const safeStem = device
+    ? `_${shortenedStem.slice(0, maxLength - extension.length - 1)}`
+    : shortenedStem
+  return stripTrailingDotsAndSpaces(`${safeStem}${suffix}${extension}`)
+}
+
 export function uniqueFilename(
   directory: string,
   raw: string,
-  reserved: Set<string> = new Set()
+  reserved: ReadonlySet<string> = new Set(),
+  caseInsensitive = process.platform === 'win32'
 ): string {
-  const trimmed = basename(raw || `download-${Date.now()}`).replace(
-    /[<>:"/\\|?*\u0000-\u001f]/g,
-    '_'
-  )
-  const safe = trimmed.trim().slice(0, 140) || `download-${Date.now()}`
-  const extension = extname(safe)
-  const stem = extension ? safe.slice(0, -extension.length) : safe
-  let candidate = safe
-  let index = 1
-  while (existsSync(join(directory, candidate)) || reserved.has(candidate)) {
-    candidate = `${stem} (${index})${extension}`
-    index += 1
+  const trimmed = basename(raw)
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+    .trim()
+  const safe = stripTrailingDotsAndSpaces(trimmed) || `download-${Date.now()}`
+  for (let index = 0; ; index += 1) {
+    const candidate = filenameCandidate(safe, index)
+    if (
+      !existsSync(join(directory, candidate)) &&
+      !reserved.has(normalizeFilenameKey(candidate, caseInsensitive))
+    ) {
+      return candidate
+    }
   }
-  return candidate
+}
+
+function publishPartialDownload(
+  partPath: string,
+  directory: string,
+  filename: string,
+  reserved: ReadonlySet<string>
+): { filename: string; savePath: string } {
+  let useCopy = false
+  for (let index = 0; ; index += 1) {
+    const candidate = filenameCandidate(filename, index)
+    if (index > 0 && reserved.has(normalizeFilenameKey(candidate))) continue
+    const savePath = join(directory, candidate)
+    try {
+      if (!useCopy) {
+        try {
+          linkSync(partPath, savePath)
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code
+          if (code !== 'EXDEV' && code !== 'EPERM' && code !== 'ENOSYS') throw error
+          useCopy = true
+        }
+      }
+      if (useCopy) copyFileSync(partPath, savePath, constants.COPYFILE_EXCL)
+      return { filename: candidate, savePath }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  }
 }
 
 export function resolveDownloadDirectory(
@@ -171,19 +245,16 @@ export interface NetDownloadTransferOptions {
   normalizedReferer: string
   directory: string
   filename: string
-  savePath: string
   cdnReferers: Map<string, string>
   downloadRequests: Map<string, { abort: () => void }>
-  downloadRetryUrls: Map<string, string>
-  downloadRetryReferers: Map<string, string>
   reservedFilenames: Set<string>
   getDownload: (id: string) => PortalDownload | undefined
   recordDownload: (item: PortalDownload) => void
   finishDownload: (
-    id: string,
-    state: PortalDownload['state'],
-    receivedBytes?: number,
-    failureReason?: string | null
+    state: 'completed' | 'interrupted',
+    receivedBytes: number,
+    failureReason: string | null,
+    published?: Pick<PortalDownload, 'filename' | 'savePath'>
   ) => void
 }
 
@@ -194,71 +265,98 @@ export function startNetDownloadTransfer(options: NetDownloadTransferOptions): v
     normalizedReferer,
     directory,
     filename,
-    savePath,
     cdnReferers,
     downloadRequests,
-    downloadRetryUrls,
-    downloadRetryReferers,
     reservedFilenames,
     getDownload,
     recordDownload,
     finishDownload
   } = options
-  const portalSession = session.fromPartition(PORTAL_PARTITION)
-  const request = net.request({
-    url: target,
-    session: portalSession,
-    useSessionCookies: true,
-    redirect: 'follow'
-  })
-  request.setHeader(
-    'User-Agent',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
-  )
-  request.setHeader('Accept', '*/*')
-  request.setHeader('Accept-Language', 'zh-CN,zh;q=0.9,en;q=0.8')
-  const cdnDownload = new URL(target).hostname.toLowerCase().endsWith('cldisk.com')
-  if (cdnDownload) {
-    // Electron net.request 直接设置跨源 Referer 会被 Chromium 以
-    // ERR_BLOCKED_BY_CLIENT 拒绝；在 session 层注入，既保留防盗链语义，
-    // 又不影响其他下载目标。
-    cdnReferers.set(target, normalizedReferer)
-  } else {
-    request.setHeader('Referer', normalizedReferer)
-  }
-  downloadRequests.set(id, request)
-  const completion = new Promise<void>((resolve) => {
-    let settled = false
-    let received = 0
-    let stream: ReturnType<typeof createWriteStream> | null = null
-    const fail = (reason?: string | null): void => {
-      if (settled) return
-      settled = true
-      if (stream) stream.destroy()
-      if (existsSync(savePath)) {
-        try {
-          unlinkSync(savePath)
-        } catch {
-          // 保留原始错误语义：下载失败时只清理临时文件。
-        }
+  const partPath = partialDownloadPath(directory, id)
+  let activeFilename = filename
+  let reservation = normalizeFilenameKey(filename)
+  let request: ReturnType<typeof net.request> | undefined
+  let stream: ReturnType<typeof createWriteStream> | undefined
+  let ownsPartial = false
+  let written = false
+  let settled = false
+  let received = 0
+  let failureReason: string | null = null
+
+  const finish = (published?: Pick<PortalDownload, 'filename' | 'savePath'>): void => {
+    if (settled) return
+    settled = true
+    if (ownsPartial) {
+      try {
+        unlinkSync(partPath)
+      } catch {
+        // The file is closed, but the directory may no longer be writable.
       }
-      finishDownload(id, 'interrupted', undefined, reason ?? '下载失败或中断')
-      resolve()
+    }
+    if (cdnReferers.get(target) === normalizedReferer) cdnReferers.delete(target)
+    reservedFilenames.delete(reservation)
+    finishDownload(published ? 'completed' : 'interrupted', received, failureReason, published)
+  }
+  const fail = (reason: string): void => {
+    if (settled || failureReason !== null) return
+    failureReason = reason
+    try {
+      request?.abort()
+    } catch {
+      // Transport may already be closed.
+    }
+    if (stream && !stream.closed) stream.destroy()
+    else finish()
+  }
+  const failFromError = (error: unknown): void => {
+    const classified = classifyDownloadFailure({ error })
+    fail(formatDownloadFailureSummary(classified.message))
+  }
+
+  try {
+    request = net.request({
+      url: target,
+      session: session.fromPartition(PORTAL_PARTITION),
+      useSessionCookies: true,
+      redirect: 'follow'
+    })
+    downloadRequests.set(id, { abort: () => fail('下载请求已中止') })
+    request.on('error', failFromError)
+    request.on('abort', () => fail('下载请求已中止'))
+    request.setHeader(
+      'User-Agent',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
+    )
+    request.setHeader('Accept', '*/*')
+    request.setHeader('Accept-Language', 'zh-CN,zh;q=0.9,en;q=0.8')
+    if (new URL(target).hostname.toLowerCase().endsWith('cldisk.com')) {
+      // Chromium rejects a cross-origin Referer set directly on this request.
+      cdnReferers.set(target, normalizedReferer)
+    } else {
+      request.setHeader('Referer', normalizedReferer)
     }
     request.on('redirect', (_status, _method, redirectUrl) => {
       try {
         normalizeDownloadUrl(redirectUrl, { allowCdn: true })
       } catch (error) {
-        request.abort()
-        const classified = classifyDownloadFailure({ error })
-        fail(formatDownloadFailureSummary(classified.message))
+        failFromError(error)
       }
     })
     request.on('response', (response) => {
+      const body = response as unknown as NodeJS.ReadableStream
+      response.on('error', failFromError)
+      response.on('aborted', () => fail('下载请求已中止'))
+      let ended = false
+      body.once('end', () => {
+        ended = true
+      })
+      body.once('close', () => {
+        if (!ended) fail('下载请求已中止')
+      })
+      if (settled || failureReason !== null) return
       const status = response.statusCode
       const contentType = String(response.headers['content-type'] ?? '').toLowerCase()
       if (status >= 400 || contentType.includes('text/html')) {
-        ;(response as unknown as { resume: () => void }).resume()
         if (contentType.includes('text/html') && status < 400) {
           fail('登录状态已失效或返回网页内容，请重新登录学习通后重试')
         } else {
@@ -269,49 +367,86 @@ export function startNetDownloadTransfer(options: NetDownloadTransferOptions): v
       }
       const total = Number(response.headers['content-length'] ?? 0)
       const current = getDownload(id)
-      if (current) recordDownload({ ...current, totalBytes: total || 0 })
-      if (!existsSync(directory)) mkdirSync(directory, { recursive: true })
-      stream = createWriteStream(savePath)
+      try {
+        const headerFilename = extractContentDispositionFilename(
+          response.headers['content-disposition']
+        )
+        if (
+          headerFilename &&
+          normalizeFilenameKey(headerFilename) !== reservation &&
+          (/^download(?:\s*\(\d+\))?$/i.test(filename) ||
+            (!extname(filename) && extname(headerFilename)))
+        ) {
+          const nextFilename = uniqueFilename(directory, headerFilename, reservedFilenames)
+          reservedFilenames.delete(reservation)
+          activeFilename = nextFilename
+          reservation = normalizeFilenameKey(nextFilename)
+          reservedFilenames.add(reservation)
+        }
+        if (current) {
+          recordDownload({
+            ...current,
+            filename: activeFilename,
+            savePath: join(directory, activeFilename),
+            totalBytes: total || 0
+          })
+        }
+        if (settled || failureReason !== null) return
+        mkdirSync(directory, { recursive: true })
+        // Open synchronously so cancellation never races with learning whether we own the file.
+        const fd = openSync(partPath, 'wx')
+        ownsPartial = true
+        try {
+          stream = createWriteStream(partPath, { fd, flags: 'wx' })
+        } catch (error) {
+          closeSync(fd)
+          throw error
+        }
+      } catch (error) {
+        failFromError(error)
+        return
+      }
       let lastEmitted = 0
       response.on('data', (chunk: Buffer) => {
+        if (failureReason !== null || settled) return
         received += chunk.length
         if (received - lastEmitted < 256 * 1024) return
         lastEmitted = received
         const item = getDownload(id)
         if (item) recordDownload({ ...item, receivedBytes: received })
       })
-      response.on('error', (error) => {
-        const classified = classifyDownloadFailure({ error })
-        fail(formatDownloadFailureSummary(classified.message))
-      })
-      stream.on('error', (error) => {
-        const classified = classifyDownloadFailure({ error })
-        fail(formatDownloadFailureSummary(classified.message))
-      })
+      stream.on('error', failFromError)
       stream.on('finish', () => {
-        if (settled) return
-        settled = true
-        downloadRetryUrls.delete(id)
-        downloadRetryReferers.delete(id)
-        finishDownload(id, 'completed', received, null)
-        resolve()
+        written = true
       })
-      ;(response as unknown as NodeJS.ReadableStream).pipe(stream)
+      // Wait for the descriptor to close before publishing or removing the owned part.
+      stream.on('close', () => {
+        if (failureReason !== null) {
+          finish()
+        } else if (!written) {
+          fail('下载请求已中止')
+        } else {
+          let published: Pick<PortalDownload, 'filename' | 'savePath'>
+          try {
+            published = publishPartialDownload(
+              partPath,
+              directory,
+              activeFilename,
+              reservedFilenames
+            )
+          } catch (error) {
+            failFromError(error)
+            return
+          }
+          finish(published)
+        }
+      })
+      body.pipe(stream)
     })
-    request.on('error', (error) => {
-      const classified = classifyDownloadFailure({ error })
-      fail(formatDownloadFailureSummary(classified.message))
-    })
-    request.on('abort', () => fail('下载请求已中止'))
     request.end()
-  })
-  void completion
-    .finally(() => {
-      downloadRequests.delete(id)
-      reservedFilenames.delete(filename)
-      cdnReferers.delete(target)
-    })
-    .catch(() => undefined)
+  } catch (error) {
+    failFromError(error)
+  }
 }
 
 export async function fetchAttachmentDownloadUrl(
@@ -587,6 +722,7 @@ export async function executeBatchRetryDownloads(
 }
 
 export interface SessionWillDownloadDeps {
+  canStart: () => boolean
   resolveDirectory: () => string
   reservedFilenames: Set<string>
   downloads: Map<string, PortalDownload>
@@ -598,13 +734,18 @@ export interface SessionWillDownloadDeps {
 export function attachSessionWillDownloadHandler(
   portalSession: Electron.Session,
   deps: SessionWillDownloadDeps
-): void {
-  portalSession.on('will-download', (_event, item) => {
+): () => void {
+  const onWillDownload = (event: Electron.Event, item: Electron.DownloadItem): void => {
+    if (!deps.canStart()) {
+      event.preventDefault()
+      return
+    }
     const directory = deps.resolveDirectory()
     const filename = uniqueFilename(directory, item.getFilename(), deps.reservedFilenames)
-    deps.reservedFilenames.add(filename)
+    const reservation = normalizeFilenameKey(filename)
     const savePath = join(directory, filename)
     item.setSavePath(savePath)
+    deps.reservedFilenames.add(reservation)
     const id = randomUUID()
     const record: PortalDownload = {
       id,
@@ -617,7 +758,6 @@ export function attachSessionWillDownloadHandler(
       completedAt: null,
       savePath
     }
-    deps.recordDownload(record)
     deps.downloadItems.set(id, item)
     item.on('updated', (_event, state) => {
       const current = deps.downloads.get(id)
@@ -633,6 +773,8 @@ export function attachSessionWillDownloadHandler(
     item.once('done', (_event, state) => {
       const current = deps.downloads.get(id)
       const cancelledByUser = deps.cancelledDownloads.delete(id)
+      deps.downloadItems.delete(id)
+      deps.reservedFilenames.delete(reservation)
       if (!current) return
       const next: PortalDownload = {
         ...current,
@@ -645,7 +787,9 @@ export function attachSessionWillDownloadHandler(
         completedAt: new Date().toISOString()
       }
       deps.recordDownload(next)
-      deps.downloadItems.delete(id)
     })
-  })
+    deps.recordDownload(record)
+  }
+  portalSession.on('will-download', onWillDownload)
+  return () => portalSession.removeListener('will-download', onWillDownload)
 }

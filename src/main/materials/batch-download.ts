@@ -256,11 +256,12 @@ type BatchMaterialDownloadOutcome =
   | { readonly ok: false; readonly item: BatchMaterialDownloadFailedItem }
 
 /**
- * 以有界并发执行计划中的目标下载。
+ * 以有界并发为计划中的目标创建下载记录。
  *
- * - `concurrency` 被夹在 `1..3`，默认 2，避免批量下载同时压垮平台会话；
+ * - `concurrency` 只限制同时调用 `startOne` 的次数（1..3，默认 2）；
+ *   PortalService 的共享队列限制实际传输并发，包括多批任务同时入队时。
  * - 单个资料失败只记录到 `failed`，不影响其余资料；
- * - `signal` 触发后不再启动新目标，已在途的下载仍会等待完成并计入结果；
+ * - `signal` 触发后不再启动新目标，已调用的 `startOne` 仍会等待返回并计入结果；
  *   因取消而未启动的目标既不在 `started` 也不在 `failed` 中，仍保留在 `plan.targets`。
  * - `started`/`failed` 按 `plan.targets` 顺序返回，与完成先后无关。
  */

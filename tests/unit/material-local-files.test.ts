@@ -1,6 +1,7 @@
-import { existsSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudyNextStore } from '../../src/main/storage/store'
 import {
   invalidateMissingDownloadLocalFile,
@@ -9,11 +10,13 @@ import {
   resolveVerifiedMaterialLocalFiles
 } from '../../src/main/materials/local-files'
 
+vi.mock('node:fs', { spy: true })
+
 const tempDirs: string[] = []
 const stores: StudyNextStore[] = []
 
 function makeTempDir(): string {
-  const dir = mkdtempSync(join(process.cwd(), '.tmp-unit-local-files-'))
+  const dir = mkdtempSync(join(tmpdir(), 'studynext-unit-local-files-'))
   tempDirs.push(dir)
   return dir
 }
@@ -25,6 +28,8 @@ function openStore(dbPath: string, readOnly = false): StudyNextStore {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
+  vi.mocked(statSync).mockReset()
   while (stores.length > 0) {
     try {
       stores.pop()?.close()
@@ -69,6 +74,90 @@ function seedCourseAndMaterial(
 }
 
 describe('persistent verified material local files', () => {
+  it.each(['EACCES', 'EIO', 'ENOENT'])('classifies %s before pruning a local-file row', (code) => {
+    const dir = makeTempDir()
+    const store = openStore(join(dir, 'workspace.sqlite'))
+    const { courseId, materialId } = seedCourseAndMaterial(
+      store,
+      '501:1',
+      'material:5011',
+      'test.pdf'
+    )
+    const row = {
+      courseId,
+      materialId,
+      downloadId: 'matching-download',
+      filename: 'test.pdf',
+      savePath: join(dir, 'test.pdf'),
+      fileSize: 42,
+      downloadedAt: '2026-11-20T10:00:00.000Z'
+    }
+    vi.mocked(statSync).mockImplementation(() => {
+      throw Object.assign(new Error(code), { code })
+    })
+    store.upsertMaterialLocalFile(row)
+    expect(resolveVerifiedMaterialLocalFiles(store, dir)).toEqual([])
+    expect(store.getMaterialLocalFile(materialId)).toEqual(code === 'ENOENT' ? null : row)
+    store.upsertMaterialLocalFile(row)
+    expect(resolveVerifiedMaterialLocalFile(store, dir, materialId)).toBeNull()
+    expect(store.getMaterialLocalFile(materialId)).toEqual(code === 'ENOENT' ? null : row)
+    if (code !== 'ENOENT') {
+      expect(
+        invalidateMissingDownloadLocalFile(
+          store,
+          dir,
+          { id: 'matching-download', materialId },
+          row.savePath
+        )
+      ).toBe(false)
+      expect(store.getMaterialLocalFile(materialId)).toEqual(row)
+    }
+  })
+
+  it('recovers only the requested material without scanning or mutating unrelated rows', () => {
+    const dir = makeTempDir()
+    const store = openStore(join(dir, 'workspace.sqlite'))
+    const { materialId } = seedCourseAndMaterial(store, '502:1', 'material:5021', 'test.pdf')
+    const other = seedCourseAndMaterial(store, '503:1', 'material:5031', 'other.pdf')
+    const savePath = join(dir, 'test.pdf')
+    writeFileSync(savePath, 'fixture')
+    store.upsertDownload({
+      id: 'requested',
+      materialId,
+      filename: 'test.pdf',
+      savePath,
+      state: 'completed',
+      url: 'https://mooc1.chaoxing.com/test.pdf',
+      receivedBytes: 7,
+      totalBytes: 7,
+      startedAt: '2026-11-20T10:00:00.000Z',
+      completedAt: '2026-11-20T10:00:01.000Z'
+    })
+    store.upsertMaterialLocalFile({
+      ...other,
+      downloadId: null,
+      filename: 'other.pdf',
+      savePath: join(dir, 'other.pdf'),
+      fileSize: 10,
+      downloadedAt: '2026-11-20T10:00:00.000Z'
+    })
+    const wholeCollection = [
+      vi.spyOn(store, 'listMaterials'),
+      vi.spyOn(store, 'listMaterialLocalFiles'),
+      vi.spyOn(store, 'listCompletedMaterialDownloads')
+    ]
+    const histories = vi.spyOn(store, 'listCompletedMaterialDownloadsForMaterial')
+    const localFiles = vi.spyOn(store, 'getMaterialLocalFile')
+    expect(resolveVerifiedMaterialLocalFile(store, dir, materialId)).toMatchObject({
+      materialId,
+      savePath
+    })
+    expect(histories).toHaveBeenCalledExactlyOnceWith(materialId)
+    expect(localFiles).toHaveBeenCalledExactlyOnceWith(materialId)
+    for (const query of wholeCollection) expect(query).not.toHaveBeenCalled()
+    expect(store.getMaterialLocalFile(other.materialId)).not.toBeNull()
+  })
+
   it('survives queue clearing without deleting user files and drops missing files after manual deletion', () => {
     const dir = makeTempDir()
     const dbPath = join(dir, 'workspace.sqlite')

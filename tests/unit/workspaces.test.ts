@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto'
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  openHeadlessReminderWorkspace,
+  openStartupWorkspace
+} from '../../src/main/startup-workspace'
 import { StudyNextStore } from '../../src/main/storage/store'
 import { ChaoxingSessionService } from '../../src/main/integrations/chaoxing/service'
 import type {
@@ -507,6 +511,102 @@ describe('账号工作区与数据库备份', () => {
     expect(() => manager.resolveStartupWorkspace(accountA)).toThrow()
   })
 
+  it('does not touch the registry when headless startup interleaves with a GUI account switch', () => {
+    const dir = tempDir()
+    const registryPath = join(dir, 'account-workspaces.json')
+    const manager = new WorkspaceManager(dir)
+    const accountA = { id: 'account-a', platformUid: '10000001' }
+    const accountB = { id: 'account-b', platformUid: '10000002' }
+    const workspaceA = manager.ensureWorkspaceForAccount(accountA)
+    const workspaceB = manager.ensureWorkspaceForAccount(accountB)
+    new StudyNextStore(workspaceA.filePath).close()
+    new StudyNextStore(workspaceB.filePath).close()
+    manager.setActive(workspaceA.id)
+
+    const registryBefore = readFileSync(registryPath)
+    let registryWithSwitch: Buffer | undefined
+    const resolve = WorkspaceManager.prototype.resolveHeadlessReminderWorkspace
+    const spy = vi
+      .spyOn(WorkspaceManager.prototype, 'resolveHeadlessReminderWorkspace')
+      .mockImplementationOnce(function (this: WorkspaceManager, legacyPath) {
+        const selected = resolve.call(this, legacyPath)
+        expect(readFileSync(registryPath)).toEqual(registryBefore)
+        manager.beginAccountSwitch(accountB)
+        registryWithSwitch = readFileSync(registryPath)
+        return selected
+      })
+    try {
+      const first = openHeadlessReminderWorkspace(dir)
+      first?.store.close()
+      expect(first?.workspace.id).toBe(workspaceA.id)
+      expect(manager.getActive()?.id).toBe(workspaceA.id)
+
+      const second = openHeadlessReminderWorkspace(dir)
+      second?.store.close()
+      expect(second?.workspace.id).toBe(workspaceB.id)
+      expect(manager.getPendingSwitch()?.workspaceId).toBe(workspaceB.id)
+      expect(readFileSync(registryPath)).toEqual(registryWithSwitch)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('headless startup skips missing workspaces and leaves a fresh profile untouched', () => {
+    const dir = tempDir()
+    expect(openHeadlessReminderWorkspace(dir)).toBeNull()
+    expect(readdirSync(dir)).toEqual([])
+
+    const local = new WorkspaceManager(dir).ensureLocalWorkspace()
+    const registryPath = join(dir, 'account-workspaces.json')
+    const registry = readFileSync(registryPath)
+    expect(openHeadlessReminderWorkspace(dir)).toBeNull()
+    new StudyNextStore(local.filePath).close()
+    const existing = openHeadlessReminderWorkspace(dir)
+    existing?.store.close()
+    expect(existing?.workspace.id).toBe(local.id)
+    expect(readFileSync(registryPath)).toEqual(registry)
+
+    const legacy = join(dir, 'studynext.sqlite')
+    new StudyNextStore(legacy).close()
+    expect(openHeadlessReminderWorkspace(dir)).toBeNull()
+    expect(readFileSync(registryPath)).toEqual(registry)
+    expect(readdirSync(join(dir, 'workspaces'))).toEqual(['local.sqlite'])
+  })
+
+  it('only consumes the observed pending switch after successfully opening the store', () => {
+    const dir = tempDir()
+    const manager = new WorkspaceManager(dir)
+    const account = { id: 'account-a', platformUid: '10000001' }
+    const workspace = manager.beginAccountSwitch(account)
+    const broken = Buffer.from('not a database')
+    openStartupWorkspace(dir).store.close()
+    expect(manager.getPendingSwitch()).toBeNull()
+
+    manager.beginAccountSwitch(account)
+    const original = readFileSync(workspace.filePath)
+    writeFileSync(workspace.filePath, broken)
+    const observed = manager.getPendingSwitch()
+    expect(() => openStartupWorkspace(dir)).toThrow()
+    expect(manager.getPendingSwitch()).toEqual(observed)
+    writeFileSync(workspace.filePath, original)
+
+    const clear = WorkspaceManager.prototype.clearPendingSwitch
+    const spy = vi
+      .spyOn(WorkspaceManager.prototype, 'clearPendingSwitch')
+      .mockImplementationOnce(function (this: WorkspaceManager, pending) {
+        expect(pending).toEqual(observed)
+        manager.beginAccountSwitch(account)
+        clear.call(this, pending)
+      })
+    try {
+      openStartupWorkspace(dir).store.close()
+      expect(manager.getPendingSwitch()?.switchId).toBeDefined()
+      expect(manager.getPendingSwitch()?.switchId).not.toBe(observed?.switchId)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('本机工作区使用独立路径，不复用历史数据库', () => {
     const dir = tempDir()
     const legacy = createLegacyDatabase(dir)
@@ -561,6 +661,42 @@ describe('账号工作区与数据库备份', () => {
     } finally {
       store.close()
     }
+  })
+
+  it.each([false, true])(
+    'rebuilds an interrupted historical copy (registered: %s)',
+    (registered) => {
+      const dir = tempDir()
+      const legacy = createLegacyDatabase(dir)
+      const originalHash = fileHash(legacy)
+      const manager = new WorkspaceManager(dir)
+      const first = manager.createLegacyReadonlyWorkspace(legacy)
+      if (!registered) rmSync(join(dir, 'account-workspaces.json'))
+      writeFileSync(first.filePath, 'interrupted copy')
+
+      const repaired = manager.createLegacyReadonlyWorkspace(legacy)
+      expect(repaired.filePath).toBe(first.filePath)
+      expect(verifySqliteDatabase(repaired.filePath).integrity).toBe('ok')
+      expect(verifySqliteDatabase(repaired.filePath).tables.tasks).toBe(1)
+      const repairedHash = fileHash(repaired.filePath)
+      expect(manager.createLegacyReadonlyWorkspace(legacy)).toEqual(repaired)
+      expect(fileHash(repaired.filePath)).toBe(repairedHash)
+      expect(fileHash(legacy)).toBe(originalHash)
+      expect(readdirSync(join(dir, 'workspaces'))).toEqual([repaired.id + '.sqlite'])
+    }
+  )
+
+  it('preserves the original and the broken copy if the original cannot be verified', () => {
+    const dir = tempDir()
+    const legacy = createLegacyDatabase(dir)
+    const manager = new WorkspaceManager(dir)
+    const workspace = manager.createLegacyReadonlyWorkspace(legacy)
+    writeFileSync(legacy, 'broken original')
+    writeFileSync(workspace.filePath, 'interrupted copy')
+    expect(() => manager.createLegacyReadonlyWorkspace(legacy)).toThrow()
+    expect(readFileSync(legacy, 'utf8')).toBe('broken original')
+    expect(readFileSync(workspace.filePath, 'utf8')).toBe('interrupted copy')
+    expect(readdirSync(join(dir, 'workspaces'))).toEqual([workspace.id + '.sqlite'])
   })
 
   it('账号切换后旧 pull 结果晚返回不会写入新工作区', async () => {

@@ -43,11 +43,12 @@ export const QUICK_START_STEPS: readonly [QuickStartStep, ...QuickStartStep[]] =
     railSummary: '登录一次，自动拉取本学期数据',
     headline: '通过官方页面安全登录，自动同步课程、作业与课表',
     description:
-      'StudyNext 在隔离的内置学习通视图中由你本人完成登录，采用纯 HTTP 优先的只读流式同步，数秒内把本学期课程、DDL、通知、课件与周课表整理到本机。',
+      'StudyNext 在隔离的内置学习通视图中由你本人完成登录，通过只读方式快速同步，数秒内把本学期课程、DDL、通知、课件与周课表整理到本机。',
     highlights: [
       {
         title: '独立账号工作区',
-        detail: '课程、任务和设置按学习通 UID 隔离。点击「退出登录 / 切换账号」后可重新登录。'
+        detail:
+          '课程、任务和设置按学习通账号独立隔离，切换账号互不串数据。点击「退出登录 / 切换账号」后可重新登录。'
       },
       {
         title: '官方网页或扫码登录',

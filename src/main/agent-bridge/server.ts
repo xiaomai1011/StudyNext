@@ -37,6 +37,7 @@ import {
   requireWritableWorkspace,
   type BridgeDownloadServices
 } from './downloads'
+import { MaterialExtractionQueue } from './extraction-queue'
 import { sanitizeBridgeText, stripUrlQuery } from './redaction'
 import type {
   AgentBridgeActivitiesRequest,
@@ -129,6 +130,7 @@ interface AgentBridgeOptions extends BridgeDownloadServices {
   >
   scheduler: Pick<NotificationScheduler, 'refresh'>
   onStudyNotesChanged?: () => void
+  onUnexpectedError?: (error: unknown, context: { method: string; path: string }) => void
   isSwitchingAccount: () => boolean
   isInstallingUpdate: () => boolean
   persistAuthenticatedSessionCookies: (status: ChaoxingSessionStatus) => Promise<void>
@@ -308,6 +310,7 @@ function taskSummary(task: Task): AgentBridgeTaskSummary {
 
 export class AgentBridgeService {
   private readonly discoveryPath: string
+  private readonly extractions = new MaterialExtractionQueue()
   private run: BridgeRun | null = null
   private stopping: Promise<void> | null = null
 
@@ -426,6 +429,7 @@ export class AgentBridgeService {
     const disconnected = new AbortController()
     response.once('close', () => disconnected.abort())
     const signal = AbortSignal.any([lifetime, disconnected.signal])
+    const path = (request.url ?? '').split('?')[0] ?? ''
     try {
       if (request.headers.origin !== undefined)
         throw new BridgeRequestError(403, 'ORIGIN_FORBIDDEN')
@@ -434,7 +438,6 @@ export class AgentBridgeService {
       if (!hasValidToken(request.headers.authorization, token))
         throw new BridgeRequestError(401, 'UNAUTHORIZED')
       this.requireAvailable(signal)
-      const path = (request.url ?? '').split('?')[0] ?? ''
       const isNoteWrite =
         (request.method === 'POST' && path === '/v1/notes') ||
         (request.method === 'PATCH' && NOTE_PATH.test(path))
@@ -445,6 +448,13 @@ export class AgentBridgeService {
       sendJson(response, 200, data)
     } catch (error) {
       const { status, code } = bridgeError(error)
+      if (code === 'INTERNAL_ERROR' && !signal.aborted) {
+        try {
+          this.options.onUnexpectedError?.(error, { method: request.method ?? '', path })
+        } catch {
+          // Diagnostics must not interfere with the HTTP response.
+        }
+      }
       sendJson(response, status, { error: code })
     }
   }
@@ -566,7 +576,19 @@ export class AgentBridgeService {
     ) {
       return describeMaterialTextCache(cache)
     }
-    const result = await extractDocumentText(file.savePath, { filenameHint: material.name })
+    this.requireAvailable(signal)
+    const key = JSON.stringify([file.savePath, stat.size, stat.mtimeMs, material.name])
+    const result = await this.extractions.extract(
+      key,
+      (sharedSignal) => {
+        this.requireAvailable(sharedSignal)
+        return extractDocumentText(file.savePath, {
+          filenameHint: material.name,
+          signal: sharedSignal
+        })
+      },
+      signal
+    )
     this.requireAvailable(signal)
     if (result.status === 'file_not_found') throw new BridgeRequestError(404, 'MATERIAL_NOT_LOCAL')
     const latest = readVerifiedLocalFileStat(file.savePath)

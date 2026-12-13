@@ -17,6 +17,7 @@ import type {
   Course,
   CourseScoreOverviewDto,
   Exam,
+  HomeworkDraftSummary,
   HomeworkStageResult,
   Material,
   NavigateTarget,
@@ -29,6 +30,7 @@ import type {
 } from '@shared/types'
 import { UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_STEP } from '@shared/constants'
 import { hasIpcErrorCode } from '@shared/ipc-error'
+import { isPlatformTask } from '@shared/task-state'
 import type { NoticeTaskDraft } from '@shared/notes'
 import { resolveLastCompleteSyncAt, resolveTopbarSyncIndicator } from '@shared/sync-feedback'
 import {
@@ -50,7 +52,7 @@ import {
   type TaskEditorState
 } from './app-shell/AppModals'
 import { AppTopbar } from './app-shell/AppTopbar'
-import { hasOpenModal } from './components/modal-focus'
+import { handleCommandPaletteShortcut, hasOpenModal } from './components/modal-focus'
 import type { PdfPreviewTarget } from './components/PdfPreviewModal'
 import type { ToastItem, ToastKind } from './components/ToastStack'
 import {
@@ -122,6 +124,7 @@ export default function App(): JSX.Element {
   const [maximized, setMaximized] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
   const [quickStartOpen, setQuickStartOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [pdfPreviewTarget, setPdfPreviewTarget] = useState<PdfPreviewTarget | null>(null)
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false)
   const [courseFocusId, setCourseFocusId] = useState<string | null>(null)
@@ -131,6 +134,9 @@ export default function App(): JSX.Element {
   const [courseFocusActivityId, setCourseFocusActivityId] = useState<string | null>(null)
   const [materialFocusCourseId, setMaterialFocusCourseId] = useState<string | null>(null)
   const [materialDownloadsOpen, setMaterialDownloadsOpen] = useState(false)
+  // 统一下载管理：全局弹窗（任何页面可用）与 Portal 内置抽屉（原生视图下不被遮挡）。
+  const [globalDownloadsOpen, setGlobalDownloadsOpen] = useState(false)
+  const [portalDownloadsOpen, setPortalDownloadsOpen] = useState(false)
   const [taskFocusCourseId, setTaskFocusCourseId] = useState<string | null>(null)
   const [focusedExamId, setFocusedExamId] = useState<string | null>(null)
   const [focusedNoticeId, setFocusedNoticeId] = useState<string | null>(null)
@@ -161,6 +167,7 @@ export default function App(): JSX.Element {
   const toastSeq = useRef(0)
   const toastTimers = useRef<number[]>([])
   const dataRef = useRef<BootstrapData | null>(null)
+  const commandOpenRef = useRef(commandOpen)
   const routeRef = useRef<NavigateTarget>(route)
   const syncSuspendUntilRef = useRef(0)
   const pendingMissingFocusRef = useRef<string | null>(null)
@@ -173,6 +180,10 @@ export default function App(): JSX.Element {
   useEffect(() => {
     dataRef.current = data
   }, [data])
+
+  useEffect(() => {
+    commandOpenRef.current = commandOpen
+  }, [commandOpen])
 
   useEffect(() => {
     unipusLoginOpenRef.current = unipusLoginOpen
@@ -293,13 +304,28 @@ export default function App(): JSX.Element {
     await syncControllerRef.current?.cancelForPortalOpen()
   }, [])
 
+  const invalidateChapterResourceIntentRef = useRef<() => void>(() => {})
+  // 打开或关闭 PDF 预览都会作废在途的章节附件请求，避免慢请求随后覆盖当前界面。
+  const openPdfPreviewTarget = useCallback((target: PdfPreviewTarget | null): void => {
+    invalidateChapterResourceIntentRef.current()
+    setPdfPreviewTarget(target)
+  }, [])
+
   const portal = usePortalAndDownloads({
     api,
     dataRef,
     notify,
     onBeforePortalOpen: handleBeforePortalOpen,
-    onCloseTaskDetail: () => setSelectedTaskId(null)
+    onCloseTaskDetail: () => setSelectedTaskId(null),
+    onOpenPdfPreview: openPdfPreviewTarget
   })
+  useEffect(() => {
+    invalidateChapterResourceIntentRef.current = portal.invalidateChapterResourceIntent
+  }, [portal.invalidateChapterResourceIntent])
+  // 离开当前路由时同样作废在途的章节附件预览请求。
+  useEffect(() => {
+    invalidateChapterResourceIntentRef.current()
+  }, [route])
   const {
     setPortalLaunch,
     portalOverlayOpen,
@@ -494,6 +520,10 @@ export default function App(): JSX.Element {
   useEffect(() => {
     return api.unipus?.onLoginDetected?.((event) => {
       applyUnipusStatus(event.status)
+      if (event.source === 'view') {
+        setUnipusExpiredDismissed(false)
+        return
+      }
       if (event.outcome === 'authenticated') {
         setUnipusLoginOpen(false)
         setUnipusLoginError(null)
@@ -610,18 +640,27 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      if (handleCommandPaletteShortcut(event, () => setCommandOpen((open) => !open))) return
+      const target = event.target as HTMLElement | null
+      const inEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable)
+      if (
+        (event.key === '?' || (event.key === '/' && event.shiftKey)) &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !inEditable &&
+        !hasOpenModal() &&
+        !commandOpenRef.current
+      ) {
         event.preventDefault()
-        setCommandOpen((open) => !open)
+        setShortcutsOpen(true)
         return
       }
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
-        const target = event.target as HTMLElement | null
-        const inEditable =
-          target instanceof HTMLInputElement ||
-          target instanceof HTMLTextAreaElement ||
-          target instanceof HTMLSelectElement ||
-          Boolean(target?.isContentEditable)
         if (!inEditable && !hasOpenModal()) {
           if (event.key === '1') {
             event.preventDefault()
@@ -971,9 +1010,21 @@ export default function App(): JSX.Element {
   }, [api])
 
   useEffect(() => {
-    if (!portalOverlayOpen) {
-      setPortalStagedBanner(null)
+    if (portalOverlayOpen) {
+      // 内嵌官方页面使用原生 WebContentsView，DOM 弹窗会被遮挡：统一切到 Portal 内置抽屉。
+      setGlobalDownloadsOpen(false)
+      return
     }
+    setPortalStagedBanner(null)
+    setPortalDownloadsOpen(false)
+  }, [portalOverlayOpen])
+
+  const toggleDownloadManager = useCallback((): void => {
+    if (portalOverlayOpen) {
+      setPortalDownloadsOpen((open) => !open)
+      return
+    }
+    setGlobalDownloadsOpen((open) => !open)
   }, [portalOverlayOpen])
 
   const theme = data?.settings.theme
@@ -1016,7 +1067,7 @@ export default function App(): JSX.Element {
   })
 
   const handleToggleTask = async (task: Task): Promise<void> => {
-    if (task.source === 'chaoxing' || task.source === 'unipus') {
+    if (isPlatformTask(task)) {
       notify('info', '平台任务的完成状态由官方同步，本地不能直接勾选。')
       return
     }
@@ -1085,10 +1136,27 @@ export default function App(): JSX.Element {
     }
   }
 
+  const handleDraftSummaryChange = useCallback(
+    (taskId: string, summary: HomeworkDraftSummary | null): void => {
+      setData((current) => {
+        if (!current) return current
+        const nextSummaries = { ...(current.homeworkDraftSummaries ?? {}) }
+        if (summary) {
+          nextSummaries[taskId] = summary
+        } else {
+          delete nextSummaries[taskId]
+        }
+        return { ...current, homeworkDraftSummaries: nextSummaries }
+      })
+    },
+    [setData]
+  )
+
   const handleSubmissionStaged = (result: HomeworkStageResult, task: Task): void => {
     setSubmissionModal(null)
     setSelectedTaskId(null)
     setPortalLaunch(null)
+    void refreshBootstrap().catch(() => undefined)
     const failedFiles = result.failedFiles.map((file) => ({
       name: file.name,
       reason: file.reason
@@ -1136,7 +1204,7 @@ export default function App(): JSX.Element {
   }
 
   const requestDelete = (task: Task): void => {
-    if (task.source === 'chaoxing' || task.source === 'unipus') {
+    if (isPlatformTask(task)) {
       notify('info', '平台任务不能本地删除；请在平台处理，或保留记录等待平台更新。')
       return
     }
@@ -1146,7 +1214,7 @@ export default function App(): JSX.Element {
 
   const confirmDelete = async (): Promise<void> => {
     if (!confirmTask) return
-    if (confirmTask.source === 'chaoxing' || confirmTask.source === 'unipus') {
+    if (isPlatformTask(confirmTask)) {
       setConfirmTask(null)
       notify('info', '平台任务不能本地删除。')
       return
@@ -1367,6 +1435,13 @@ export default function App(): JSX.Element {
 
   const isCourseRoute = route === 'courses' || route === 'study' || route === 'materials'
   const isTasksRoute = route === 'tasks' || route === 'records' || route === 'exams'
+  const downloadCounts = {
+    activeDownloadCount: portal.downloads.filter((item) => item.state === 'progressing').length,
+    failedDownloadCount: portal.downloads.filter(
+      (item) => item.state === 'interrupted' || item.state === 'cancelled'
+    ).length,
+    totalDownloadCount: portal.downloads.length
+  }
   const isWorkspaceReadOnly = data.appInfo.workspace.mode === 'readonly'
   const portalSuspended =
     commandOpen ||
@@ -1457,10 +1532,12 @@ export default function App(): JSX.Element {
     setCommandOpen,
     quickStartOpen,
     setQuickStartOpen,
+    shortcutsOpen,
+    setShortcutsOpen,
     materialDownloadsOpen,
     setMaterialDownloadsOpen,
     pdfPreviewTarget,
-    setPdfPreviewTarget
+    setPdfPreviewTarget: openPdfPreviewTarget
   }
   const taskActions = {
     setSelectedTaskId,
@@ -1480,6 +1557,9 @@ export default function App(): JSX.Element {
         navigation={navigation}
         portalOverlayOpen={portalOverlayOpen}
         panels={panels}
+        downloads={downloadCounts}
+        downloadsOpen={portalOverlayOpen ? portalDownloadsOpen : globalDownloadsOpen}
+        onToggleDownloads={toggleDownloadManager}
         account={account}
         accountAuthenticated={accountAuthenticated}
         handlePaletteTheme={handlePaletteTheme}
@@ -1496,6 +1576,7 @@ export default function App(): JSX.Element {
 
       <main className="main-scroll studio-main" ref={mainScrollRef} aria-label={ROUTE_TITLE[route]}>
         <AppMainView
+          key={viewData.appInfo.workspace.id}
           data={viewData}
           navigation={navigation}
           isWorkspaceReadOnly={isWorkspaceReadOnly}
@@ -1555,6 +1636,10 @@ export default function App(): JSX.Element {
         portalSuspended={portalSuspended}
         portalStagedBanner={portalStagedBanner}
         setPortalStagedBanner={setPortalStagedBanner}
+        globalDownloadsOpen={globalDownloadsOpen}
+        setGlobalDownloadsOpen={setGlobalDownloadsOpen}
+        portalDownloadsOpen={portalDownloadsOpen}
+        setPortalDownloadsOpen={setPortalDownloadsOpen}
         panels={panels}
         chaoxingConnected={chaoxingConnected}
         unipusConnected={unipusConnected}
@@ -1582,6 +1667,7 @@ export default function App(): JSX.Element {
         handleChaoxingSync={handleChaoxingSync}
         handleSaveTask={handleSaveTask}
         handleTaskRefreshed={handleTaskRefreshed}
+        handleDraftSummaryChange={handleDraftSummaryChange}
         handleSubmissionStaged={handleSubmissionStaged}
         refreshBootstrap={refreshBootstrap}
         confirmDelete={confirmDelete}

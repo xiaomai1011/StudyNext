@@ -90,6 +90,63 @@ describe('CSV / ICS 手动导入', () => {
     expect(allDay.kind).toBe('reading')
   })
 
+  it.each([
+    '2026-02-31',
+    '2026/02/31 09:00',
+    '2026-02-31T09:00:00+08:00',
+    '2026-12-11 25:00',
+    '2026-12-11T09:61:00Z'
+  ])('rejects invalid CSV dates without rollover: %s', (date) => {
+    const result = parseCsvTasks(`title,due\nInvalid,${date}`, [])
+    expect(result.tasks).toEqual([])
+    expect(result.warnings).toEqual(['第 2 行截止时间无效，已跳过'])
+  })
+
+  it.each(['20260231T090000Z', '20260231', '20261211T250000', '20261211T096100Z'])(
+    'rejects invalid ICS dates without rollover: %s',
+    (date) => {
+      const result = parseIcsTasks(`BEGIN:VEVENT\nSUMMARY:Invalid\nDTSTART:${date}\nEND:VEVENT`, [])
+      expect(result.tasks).toEqual([])
+      expect(result.warnings).toEqual(['事件「Invalid」的开始时间无效，已跳过'])
+    }
+  )
+
+  it('resolves a quoted TZID and ignores properties inside nested ICS components', () => {
+    const result = parseIcsTasks(
+      [
+        'BEGIN:VCALENDAR',
+        'BEGIN:VEVENT',
+        'SUMMARY:Homework',
+        'DESCRIPTION:Event description',
+        'DTSTART;TZID="Asia/Shanghai":20261211T090000',
+        'BEGIN:VALARM',
+        'SUMMARY:Alarm title',
+        'DESCRIPTION:Alarm description',
+        'BEGIN:X-NESTED',
+        'SUMMARY:Nested title',
+        'END:X-NESTED',
+        'END:VALARM',
+        'END:VEVENT',
+        'BEGIN:VEVENT',
+        'SUMMARY:Unknown timezone',
+        'DTSTART;TZID="Mars/Olympus":20261211T090000',
+        'END:VEVENT',
+        'END:VCALENDAR'
+      ].join('\n'),
+      []
+    )
+    expect(result.tasks).toMatchObject([
+      {
+        title: 'Homework',
+        description: 'Event description',
+        dueAt: new Date('2026-12-11T01:00:00.000Z')
+      }
+    ])
+    expect(result.warnings).toEqual([
+      '事件「Unknown timezone」使用了未知时区 "Mars/Olympus"，已跳过'
+    ])
+  })
+
   it('导入失败时返回 failure，不虚报成功', () => {
     const result = importTasksFromFile(store, { fileName: 'bad.csv', content: 'foo,bar\n1,2' })
     expect(result.state).toBe('failure')

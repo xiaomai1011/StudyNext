@@ -12,6 +12,7 @@ import {
   ArrowLeft,
   BellRing,
   BookOpen,
+  Download,
   LayoutDashboard,
   ListChecks,
   LogIn,
@@ -65,7 +66,16 @@ interface AppTopbarProps {
     goBack: () => void
   }
   portalOverlayOpen: boolean
-  panels: Pick<AppPanels, 'setCommandOpen' | 'setMaterialDownloadsOpen' | 'setQuickStartOpen'>
+  panels: Pick<AppPanels, 'setCommandOpen' | 'setQuickStartOpen'>
+  /** 顶栏下载管理入口的实时计数（进行中 / 失败或中断 / 总记录数）。 */
+  downloads: {
+    activeDownloadCount: number
+    failedDownloadCount: number
+    totalDownloadCount: number
+  }
+  /** 统一下载管理当前是否展开（Portal 内置抽屉或全局弹窗）。 */
+  downloadsOpen: boolean
+  onToggleDownloads: () => void
   account: Pick<
     ReturnType<typeof useAccountMenu>,
     | 'accountMenuOpen'
@@ -113,7 +123,10 @@ export function AppTopbar({
   api,
   navigation: { route, navigate, isCourseRoute, isTasksRoute, canGoBack, goBack },
   portalOverlayOpen,
-  panels: { setCommandOpen, setMaterialDownloadsOpen, setQuickStartOpen },
+  panels: { setCommandOpen, setQuickStartOpen },
+  downloads: { activeDownloadCount, failedDownloadCount, totalDownloadCount },
+  downloadsOpen,
+  onToggleDownloads,
   account: {
     accountMenuOpen,
     setAccountMenuOpen,
@@ -158,6 +171,14 @@ export function AppTopbar({
         : isTasksRoute
           ? 'tasks'
           : null
+  const downloadsTooltip =
+    activeDownloadCount > 0
+      ? `下载管理（${activeDownloadCount} 项进行中）`
+      : failedDownloadCount > 0
+        ? `下载管理（${failedDownloadCount} 项失败或中断）`
+        : totalDownloadCount > 0
+          ? `下载管理（共 ${totalDownloadCount} 项记录）`
+          : '下载管理'
 
   // U校园 只是可选连接器：未接入时顶栏不出现任何 U校园 痕迹。
   const unipusAuthenticated = unipus.status.authState === 'authenticated'
@@ -301,21 +322,50 @@ export function AppTopbar({
             }
           >
             <BellRing size={14} />
-            {unreadNoticeCount > 0 ? <span className="studio-status-dot unread" /> : null}
+            {unreadNoticeCount > 0 ? (
+              <span className="studio-icon-badge studio-unread-badge">
+                {unreadNoticeCount > 99 ? '99+' : unreadNoticeCount}
+              </span>
+            ) : null}
           </button>
 
           <button
             type="button"
-            className="studio-icon-btn titlebar-status"
+            className={
+              downloadsOpen
+                ? 'studio-icon-btn studio-downloads-btn active'
+                : activeDownloadCount > 0
+                  ? 'studio-icon-btn studio-downloads-btn is-busy'
+                  : 'studio-icon-btn studio-downloads-btn'
+            }
+            onClick={onToggleDownloads}
+            aria-label="下载管理"
+            aria-expanded={downloadsOpen}
+            title={downloadsTooltip}
+          >
+            <Download size={14} />
+            {activeDownloadCount > 0 ? (
+              <span className="studio-icon-badge">{activeDownloadCount}</span>
+            ) : failedDownloadCount > 0 ? (
+              <span className="studio-status-dot danger" />
+            ) : null}
+          </button>
+
+          <button
+            type="button"
+            className={
+              syncBusy
+                ? 'studio-icon-btn titlebar-status is-syncing'
+                : 'studio-icon-btn titlebar-status'
+            }
             onClick={onTopSyncClick}
             disabled={syncBusy}
             aria-label={syncButtonLabel}
             title={syncButtonTooltip}
           >
             <RefreshCw size={13} className={syncBusy ? 'spin' : undefined} />
-            <span
-              className={`studio-status-dot ${unipusBusy ? 'syncing' : topbarSyncIndicator.tone}`}
-            />
+            {/* 同步中用旋转图标表达状态，不再复用与未读通知相同的 6px 蓝点。 */}
+            {syncBusy ? null : <span className={`studio-status-dot ${topbarSyncIndicator.tone}`} />}
           </button>
 
           <TopbarZoomMenu
@@ -342,8 +392,7 @@ export function AppTopbar({
             onLogout={() => void handleLogout()}
             onOpenDownloads={() => {
               setAccountMenuOpen(false)
-              setMaterialDownloadsOpen(true)
-              navigate('courses')
+              if (!downloadsOpen) onToggleDownloads()
             }}
             onOpenQuickStart={() => {
               setAccountMenuOpen(false)

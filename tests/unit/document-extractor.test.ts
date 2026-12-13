@@ -1,9 +1,12 @@
 import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { extractDocumentText } from '../../src/main/materials/document-extractor'
+
+vi.mock('node:fs/promises', { spy: true })
 
 function zip(entries: Array<{ name: string; text: string; size?: number }>): Buffer {
   const local: Buffer[] = []
@@ -93,6 +96,7 @@ describe('bounded document extraction', () => {
     dir = mkdtempSync(join(tmpdir(), 'studynext-document-'))
   })
   afterEach(() => {
+    vi.clearAllMocks()
     rmSync(dir, { recursive: true, force: true })
   })
   function fixture(name: string, data: string | Buffer) {
@@ -100,6 +104,32 @@ describe('bounded document extraction', () => {
     writeFileSync(path, data)
     return path
   }
+
+  it('does not open the file when extraction is already aborted', async () => {
+    const path = fixture('before-open.txt', 'not read')
+    const reason = new Error('cancelled')
+    await expect(extractDocumentText(path, { signal: AbortSignal.abort(reason) })).rejects.toBe(
+      reason
+    )
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('stops between read chunks, closes the file, and propagates abort', async () => {
+    const path = fixture('during-read.txt', Buffer.alloc(2 * 1024 * 1024))
+    const file = await open(path, 'r')
+    const controller = new AbortController()
+    const reason = new Error('cancelled during read')
+    const read = vi.spyOn(file, 'read').mockImplementationOnce(async () => {
+      controller.abort(reason)
+      return { bytesRead: 1024 * 1024, buffer: Buffer.alloc(0) }
+    })
+    const close = vi.spyOn(file, 'close')
+    vi.mocked(open).mockResolvedValueOnce(file)
+
+    await expect(extractDocumentText(path, { signal: controller.signal })).rejects.toBe(reason)
+    expect(read).toHaveBeenCalledExactlyOnceWith(expect.any(Buffer), 0, 1024 * 1024, 0)
+    expect(close).toHaveBeenCalledTimes(1)
+  })
 
   it('reads PDF pages in order and distinguishes documents without text', async () => {
     const text = fixture(

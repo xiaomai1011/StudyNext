@@ -100,10 +100,35 @@ describe('semester context', () => {
       makeCourse('b', '2026 秋季', '2026-09-01', 20),
       makeCourse('c', '异常学期', '2026-10-01', 30)
     ]
-    const window = getSemesterWindow(courses, new Date('2026-09-15T12:00:00+08:00'))
+    const window = getSemesterWindow(courses, new Date(2026, 8, 15, 12))
     expect(window.semesterStart).toBe('2026-09-01')
     expect(window.maxWeek).toBe(30)
     expect(window.currentWeek).toBe(3)
+  })
+
+  it('keeps Monday semester windows and activity in step across the DST transition', () => {
+    const course = makeCourse('spring', '2026 春季', '2026-03-02', 2)
+
+    for (const [dayOfMonth, currentWeek] of [
+      [2, 1],
+      [9, 2],
+      [16, 3]
+    ] as const) {
+      const day = new Date(2026, 2, dayOfMonth)
+      expect(getCourseWindow(course, day).currentWeek).toBe(currentWeek)
+      expect(isCourseActiveAt(course, day)).toBe(currentWeek <= 2)
+    }
+  })
+
+  it('does not rank a rolled-over start date as a reliable semester', () => {
+    const invalid = makeCourse('invalid', '异常学期', '2026-09-31')
+    const valid = makeCourse('valid', '2026 秋季', '2026-09-07')
+    expect(listSemesterOptions([invalid])[0]).toMatchObject({
+      semesterStart: null,
+      reliable: false
+    })
+    expect(getCourseWindow(invalid, new Date(2026, 8, 7)).currentWeek).toBeNull()
+    expect(preferredSemesterKey([invalid, valid])).toBe(valid.semester)
   })
 
   it('没有学期开始日期时当前周为 null，不自行猜测', () => {
@@ -119,7 +144,7 @@ describe('semester context', () => {
   it('全部学期模式下每门课程使用自己的开学日期，春季结束不混入秋季周次', () => {
     const spring = makeCourse('spring', '2026 春季', '2026-02-23', 18)
     const autumn = makeCourse('autumn', '2026 秋季', '2026-09-07', 18)
-    const now = new Date('2026-09-14T12:00:00+08:00')
+    const now = new Date(2026, 8, 14, 12)
 
     expect(getCourseWindow(spring, now)).toMatchObject({
       semesterStart: '2026-02-23',
@@ -137,9 +162,9 @@ describe('semester context', () => {
 
   it('开学前和超过最大教学周都判定为非当前课程', () => {
     const course = makeCourse('a', '2026 秋季', '2026-09-07', 18)
-    expect(isCourseActiveAt(course, new Date('2026-09-01T12:00:00+08:00'))).toBe(false)
-    expect(isCourseActiveAt(course, new Date('2026-09-07T12:00:00+08:00'))).toBe(true)
-    expect(isCourseActiveAt(course, new Date('2027-01-20T12:00:00+08:00'))).toBe(false)
+    expect(isCourseActiveAt(course, new Date(2026, 8, 1, 12))).toBe(false)
+    expect(isCourseActiveAt(course, new Date(2026, 8, 7, 12))).toBe(true)
+    expect(isCourseActiveAt(course, new Date(2027, 0, 20, 12))).toBe(false)
   })
 
   it('没有可靠开学日期的课程不被猜测，也不因共享窗口被隐藏', () => {

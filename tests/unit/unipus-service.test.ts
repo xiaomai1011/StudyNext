@@ -9,6 +9,7 @@ import type {
   UnipusCourseContentObservation
 } from '../../src/main/integrations/unipus/types'
 import { parseUnipusCookieAuth } from '../../src/main/portal/unipus-auth'
+import type { UnipusRestoreResult } from '../../src/main/portal/unipus-portal'
 import { StudyNextStore } from '../../src/main/storage/store'
 
 const auth: UnipusAuthContext = {
@@ -38,6 +39,10 @@ function expectNoStoredCredentials(...secrets: string[]): void {
 const resourceId = 'course-v3:Unipus+xsldxyyzhdxjc1+20260506'
 const courseInstanceId = 'course-v3:fixture+xsldxyyzhdxjc1+20260506'
 const continueUrl = `/_explorationpc_default/pc.html?cid=42&appid=116#/${resourceId}/courseware/u5/u5g565`
+const resourcePage = 'https://uai.unipus.cn/app/cmgt/resource-detail/book'
+const ipublishBase =
+  'https://ucontent.unipus.cn/_ipublishpc_default/pc.html?cid=9&theme=3264FA&source=cloud&courseResourceId=book'
+const legacyBase = 'https://ucontent.unipus.cn/_explorationpc_default/pc.html?cid=9&appid=116'
 const observedOutline = {
   kind: 'outline',
   courseInstanceId,
@@ -174,13 +179,18 @@ function setup(
   })
   const portal = {
     openUnipusLoginWindow: vi.fn(async () => undefined),
-    readUnipusAuthContext: vi.fn(async (): Promise<UnipusAuthContext | null> => auth),
+    readUnipusAuthContext: vi.fn(
+      async (
+        target: 'view' | 'login',
+        _schoolId?: string | null
+      ): Promise<UnipusAuthContext | null> => (target === 'login' ? auth : null)
+    ),
     readUnipusCookieAuth: vi
       .fn<(schoolId: string | null) => Promise<UnipusAuthContext | null>>()
       .mockResolvedValue(null),
     restoreUnipusSessionViaPortal: vi
-      .fn<(schoolId: string | null, signal?: AbortSignal) => Promise<UnipusAuthContext | null>>()
-      .mockResolvedValue(null),
+      .fn<(schoolId: string | null, signal?: AbortSignal) => Promise<UnipusRestoreResult>>()
+      .mockResolvedValue({ status: 'interactive' }),
     syncUnipusJwtCookie: vi
       .fn<(jwt: string, jwtExpire: number | null) => Promise<void>>()
       .mockResolvedValue(undefined),
@@ -338,7 +348,7 @@ describe('UnipusSessionService', () => {
     expect(course?.learningProgress).toEqual({
       finishedPoints: 1,
       totalPoints: 9,
-      continueStudyUrl: `https://ucontent.unipus.cn${continueUrl}`,
+      continueStudyUrl: null,
       courseInstanceId,
       courseResourceInstances: { book: courseInstanceId }
     })
@@ -352,7 +362,7 @@ describe('UnipusSessionService', () => {
     expect(store.listChapters()[0]).toMatchObject({
       learningStrategy: { requirement: 'required', requiredTaskCount: 2, electiveTaskCount: null },
       source: 'unipus',
-      sourceUrl: `https://ucontent.unipus.cn${continueUrl}`
+      sourceUrl: resourcePage
     })
     expect(store.listStudyPoints()).toEqual([])
     expect(service.courseScoreOverview(course?.id ?? '')).toMatchObject({ overallScore: 90 })
@@ -457,7 +467,7 @@ describe('UnipusSessionService', () => {
       })
     })
     await expect(service.completeWebLogin()).resolves.toMatchObject({ status: { warnings: [] } })
-    const courseware = `https://ucontent.unipus.cn/_explorationpc_default/pc.html?cid=9&appid=116#/${courseInstanceId}/courseware/u5`
+    const courseware = resourcePage
     const [chapter] = store.listChapters()
     expect(chapter).toMatchObject({
       title: 'Unit 5',
@@ -469,13 +479,13 @@ describe('UnipusSessionService', () => {
           title: 'Global reading',
           completed: true,
           kind: 'reading',
-          sourceUrl: `${courseware}/u5g1`
+          sourceUrl: courseware
         },
         {
           title: 'Part III Writing',
           completed: false,
           kind: 'assignment',
-          sourceUrl: `${courseware}/u5g2`
+          sourceUrl: courseware
         }
       ]
     })
@@ -517,6 +527,172 @@ describe('UnipusSessionService', () => {
     expect(store.listStudyPoints()).toEqual(lastPoints)
   })
 
+  it.each(['valid', 'class mismatch', 'instance mismatch', 'invalid callback'])(
+    'uses a courseware-root launch for V3 units only when validated: %s',
+    async (scenario) => {
+      const base =
+        scenario === 'class mismatch'
+          ? ipublishBase.replace('cid=9', 'cid=10')
+          : scenario === 'invalid callback'
+            ? `${ipublishBase}&sourceCallBackUrl=https%3A%2F%2Finvalid.example`
+            : ipublishBase
+      const instance = scenario === 'instance mismatch' ? resourceId : courseInstanceId
+      const { service } = setup((url) => {
+        if (url.endsWith('/courseDetail')) {
+          return Response.json({
+            data: { continueStudyData: { path: 'u5', url: `${base}#/${instance}/courseware` } }
+          })
+        }
+        return url.includes('/course/api/course/') ? Response.json(observedOutline.payload) : null
+      })
+      await service.completeWebLogin()
+      const learning = store.listCourses()[0]?.learningProgress
+      expect(learning?.continueStudyUrl).toBeNull()
+      expect(learning?.courseResourceCoursewareUrls).toEqual(
+        scenario === 'valid' ? { book: ipublishBase } : undefined
+      )
+      expect(store.listChapters()[0]?.sourceUrl).toBe(
+        scenario === 'valid' ? `${ipublishBase}#/${courseInstanceId}/courseware/u5` : resourcePage
+      )
+    }
+  )
+
+  it('stops on a repeated homework page without advancing lastCompleteSyncAt', async () => {
+    vi.setSystemTime(loginAt)
+    const pages: number[] = []
+    let repeat = false
+    const items = Array.from({ length: 50 }, (_, index) => ({
+      assignmentId: `work-${index}`,
+      name: `Homework ${index}`,
+      courseId: 42
+    }))
+    const { service } = setup((url, init) => {
+      if (!repeat || !url.endsWith('/student/work/list')) return null
+      const { status, pageNum } = JSON.parse(String(init.body)) as {
+        status: number
+        pageNum: number
+      }
+      if (status !== 0) return null
+      pages.push(pageNum)
+      return Response.json({
+        value: {
+          total: 100,
+          dataList: pageNum === 1 ? items : items.map((item) => ({ ...item, name: 'Repeat' }))
+        }
+      })
+    })
+    await service.completeWebLogin()
+    const completeAt = service.getStatus().lastCompleteSyncAt
+    expect(completeAt).toBe(checkedAt)
+    repeat = true
+    vi.setSystemTime(loginAt + 60_000)
+    const status = await service.syncWithAuthCheck({ force: true })
+    expect(status).toMatchObject({
+      syncState: 'partial',
+      warnings: ['作业列表分页未读完'],
+      syncedTasks: 50,
+      lastCompleteSyncAt: completeAt
+    })
+    expect(pages).toEqual([1, 2])
+  })
+
+  it('completes an empty notice list without a total and advances lastCompleteSyncAt', async () => {
+    vi.setSystemTime(loginAt)
+    let emptyNotices = false
+    const { service } = setup((url) =>
+      emptyNotices && url.endsWith('/notification/searchMessageList')
+        ? Response.json({ code: 1, value: [] })
+        : null
+    )
+    const { status } = await service.completeWebLogin()
+    expect(status).toMatchObject({ syncState: 'success', lastCompleteSyncAt: checkedAt })
+
+    emptyNotices = true
+    const nextSyncAt = new Date(loginAt + 60_000)
+    vi.setSystemTime(nextSyncAt)
+    await expect(service.syncWithAuthCheck({ force: true })).resolves.toMatchObject({
+      syncState: 'success',
+      warnings: [],
+      lastCompleteSyncAt: nextSyncAt.toISOString()
+    })
+  })
+
+  it.each([null, 100])(
+    'detects a short duplicate-only notice page with total %s, even with reordered keys',
+    async (total) => {
+      const pages: number[] = []
+      const { service } = setup((url, init) => {
+        if (!url.endsWith('/notification/searchMessageList')) return null
+        const { pageNum } = JSON.parse(String(init.body)) as { pageNum: number }
+        pages.push(pageNum)
+        const items = Array.from({ length: pageNum === 1 ? 50 : 1 }, (_, index) =>
+          pageNum === 1
+            ? { title: `Notice ${index}`, content: 'Example' }
+            : { content: 'Example', title: `Notice ${index}` }
+        )
+        return Response.json({ value: items, total })
+      })
+      const login = await service.completeWebLogin()
+      expect(login.status).toMatchObject({
+        syncState: 'partial',
+        warnings: ['通知列表分页未读完'],
+        lastCompleteSyncAt: null
+      })
+      expect(pages).toEqual([1, 2])
+    }
+  )
+
+  it('takes a fresh same-shell API route over the DB, but retains a route observed mid-sync', async () => {
+    const oldBase = ipublishBase
+    const apiBase = ipublishBase.replace('3264FA', 'api-theme')
+    const liveBase = ipublishBase.replace('3264FA', 'live-theme')
+    let launch = oldBase
+    let waitForDetail = (): Promise<void> => Promise.resolve()
+    const { service, fetch } = setup(async (url) => {
+      if (url.endsWith('/courseDetail')) {
+        await waitForDetail()
+        return Response.json({
+          data: {
+            continueStudyData: {
+              courseId: 12,
+              groupId: 'u5g565',
+              path: 'u5/u5g565',
+              url: `${launch}#/${courseInstanceId}/courseware/u5/u5g565`
+            }
+          }
+        })
+      }
+      return url.includes('/course/api/course/') ? Response.json(observedOutline.payload) : null
+    })
+    await service.completeWebLogin()
+    launch = apiBase
+    await service.syncWithAuthCheck({ force: true })
+    const expectRoute = (base: string): void => {
+      expect(store.listCourses()[0]?.learningProgress?.courseResourceCoursewareUrls).toEqual({
+        book: base
+      })
+      expect(store.listChapters()[0]?.sourceUrl).toBe(`${base}#/${courseInstanceId}/courseware/u5`)
+    }
+    expectRoute(apiBase)
+
+    let release = (): void => undefined
+    const holdDetail = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    waitForDetail = () => holdDetail
+    fetch.mockClear()
+    launch = oldBase
+    const syncing = service.syncWithAuthCheck({ force: true })
+    await vi.waitFor(() =>
+      expect(fetch.mock.calls.some(([url]) => url.endsWith('/courseDetail'))).toBe(true)
+    )
+    service.ingestObservedCourseContent({ ...observedOutline, coursewareBaseUrl: liveBase })
+    expectRoute(liveBase)
+    release()
+    await syncing
+    expectRoute(liveBase)
+  })
+
   it('merges passive progress received before the outline and preserves the capture after a fresh HTTP sync', async () => {
     const { service, fetch, onDataUpdated } = setup()
     await service.completeWebLogin()
@@ -527,11 +703,17 @@ describe('UnipusSessionService', () => {
     service.ingestObservedCourseContent(observedProgress)
     expect(store.listStudyPoints()).toEqual([])
     expect(onDataUpdated).not.toHaveBeenCalled()
-    service.ingestObservedCourseContent(observedOutline)
+    service.ingestObservedCourseContent({
+      ...observedOutline,
+      coursewareBaseUrl: `${ipublishBase}&token=fixture-not-stored`
+    })
 
     const [captured] = store.listChapters()
     const points = store.listStudyPoints()
-    const link = `https://ucontent.unipus.cn/_explorationpc_default/pc.html?cid=9&appid=116#/${courseInstanceId}/courseware/u5`
+    const link = `${ipublishBase}#/${courseInstanceId}/courseware/u5`
+    expect(store.listCourses()[0]?.learningProgress?.courseResourceCoursewareUrls).toEqual({
+      book: ipublishBase
+    })
     expect(captured).toMatchObject({
       id: strategy?.id,
       title: 'Unit 5',
@@ -552,29 +734,42 @@ describe('UnipusSessionService', () => {
     expect(onDataUpdated).toHaveBeenCalledExactlyOnceWith({ phase: 'chapters' })
     expect(fetch).toHaveBeenCalledTimes(requestCount)
 
+    service.ingestObservedCourseContent({ ...observedOutline, coursewareBaseUrl: legacyBase })
+    expect(store.listChapters()[0]?.sourceUrl).toBe(link)
+    expect(store.listCourses()[0]?.learningProgress?.courseResourceCoursewareUrls).toEqual({
+      book: ipublishBase
+    })
+
+    const pointsBeforeSync = store.listStudyPoints()
     // Start a new service to prove preservation doesn't rely on the in-memory observations.
+    let includeOutline = false
     const restart = setup((url) =>
-      url.includes('courseStudyStrategy/detail')
-        ? Response.json({
-            value: {
-              courseUnitStrategyList: [
-                {
-                  unitId: 'u5',
-                  unitName: 'Updated strategy title',
-                  caption: '本周学习要求',
-                  sort: 3,
-                  requiredTask: ['u5g2'],
-                  studyEndTime: '2026-12-20',
-                  progress: 5
-                }
-              ]
-            }
-          })
-        : null
+      includeOutline && url.includes('/course/api/course/')
+        ? Response.json(observedOutline.payload)
+        : url.includes('courseStudyStrategy/detail')
+          ? Response.json({
+              value: {
+                courseUnitStrategyList: [
+                  {
+                    unitId: 'u5',
+                    unitName: 'Updated strategy title',
+                    caption: '本周学习要求',
+                    sort: 3,
+                    requiredTask: ['u5g2'],
+                    studyEndTime: '2026-12-20',
+                    progress: 5
+                  }
+                ]
+              }
+            })
+          : null
     )
     restart.portal.readUnipusCookieAuth.mockResolvedValue(auth)
     await expect(restart.service.syncWithAuthCheck({ force: true })).resolves.toMatchObject({
       syncState: 'success'
+    })
+    expect(store.listCourses()[0]?.learningProgress?.courseResourceCoursewareUrls).toEqual({
+      book: ipublishBase
     })
     expect(store.listChapters()).toMatchObject([
       {
@@ -592,7 +787,152 @@ describe('UnipusSessionService', () => {
         }
       }
     ])
+    expect(store.listStudyPoints()).toEqual(pointsBeforeSync)
+    includeOutline = true
+    await restart.service.syncWithAuthCheck({ force: true })
+    expect(store.listChapters()[0]).toMatchObject({ sourceUrl: link, sections: captured?.sections })
+    expect(store.listCourses()[0]?.learningProgress?.courseResourceCoursewareUrls).toEqual({
+      book: ipublishBase
+    })
+  })
+
+  it('ignores a legacy shell observed for a 5.0 resource without an ipublish route', async () => {
+    const { service } = setup()
+    await service.completeWebLogin()
+    service.ingestObservedCourseContent({ ...observedOutline, coursewareBaseUrl: legacyBase })
+
+    expect(store.listCourses()[0]?.learningProgress?.courseResourceCoursewareUrls).toBeUndefined()
+    expect(store.listChapters()).toMatchObject([
+      {
+        sourceUrl: resourcePage,
+        sections: [
+          { sourceUrl: resourcePage },
+          { sourceUrl: resourcePage },
+          { sourceUrl: resourcePage }
+        ]
+      }
+    ])
+  })
+
+  it('drops a previously saved legacy base for 5.0 during sync without discarding a v2 base', async () => {
+    const { service } = setup((url) =>
+      url.includes('/course/api/course/') ? Response.json(observedOutline.payload) : null
+    )
+    await service.completeWebLogin()
+    const [course] = store.listCourses()
+    if (!course?.learningProgress) throw new Error('missing fixture course progress')
+    store.updateUnipusCourseLearningProgress(course.id, {
+      ...course.learningProgress,
+      courseResourceInstances: { book: courseInstanceId, olderBook: 'course-v2:older' },
+      courseResourceCoursewareUrls: { book: legacyBase, olderBook: legacyBase }
+    })
+
+    await expect(service.syncWithAuthCheck({ force: true })).resolves.toMatchObject({
+      syncState: 'success'
+    })
+    expect(store.getCourse(course.id)?.learningProgress?.courseResourceCoursewareUrls).toEqual({
+      olderBook: legacyBase
+    })
+    expect(store.listChapters(course.id)[0]).toMatchObject({
+      sourceUrl: resourcePage,
+      sections: [
+        { sourceUrl: resourcePage },
+        { sourceUrl: resourcePage },
+        { sourceUrl: resourcePage }
+      ]
+    })
+  })
+
+  it.each([
+    observedProgress,
+    {
+      kind: 'course_progress',
+      courseInstanceId,
+      courseResourceId: 'book',
+      openId: auth.openId,
+      payload: { code: 0, data: { u5g2: { pass: 0 }, u5g3: { pass: 1 } } }
+    } satisfies UnipusCourseContentObservation
+  ])('updates stored chapter routes on $kind without an in-memory outline', async (observation) => {
+    const previous = setup()
+    await previous.service.completeWebLogin()
+    previous.service.ingestObservedCourseContent(observedOutline)
+    previous.service.ingestObservedCourseContent(observedProgress)
+    const [chapter] = store.listChapters()
+    if (!chapter) throw new Error('missing fixture chapter')
+    const legacyLink = `${legacyBase}#/${courseInstanceId}/courseware/u5`
+    store.db
+      .prepare('UPDATE course_chapters SET source_url = ?, sections_json = ? WHERE id = ?')
+      .run(
+        legacyLink,
+        JSON.stringify(
+          chapter.sections.map((section, index) => ({
+            ...section,
+            pendingCount: index,
+            sourceUrl: `${legacyLink}/${section.chapterId?.split(':content:u5/')[1]}`
+          }))
+        ),
+        chapter.id
+      )
+    const storedChapter = store.getChapter(chapter.id)
+    if (!storedChapter) throw new Error('missing stored fixture chapter')
+    const strategyOnly = store.upsertUnipusChapter({
+      courseId: chapter.courseId,
+      externalId: 'unipus:unit:book:u6',
+      title: 'Strategy-only unit',
+      sortOrder: 1,
+      progress: 75,
+      sourceUrl: resourcePage,
+      points: [
+        {
+          externalId: 'unipus:unit:book:u6:point:one',
+          title: 'Reading task',
+          kind: 'reading',
+          completed: true,
+          durationMinutes: null,
+          sortOrder: 0
+        }
+      ]
+    })
+    const otherResource = store.upsertUnipusChapter({
+      courseId: chapter.courseId,
+      externalId: 'unipus:unit:other-book:u5',
+      title: 'Other resource',
+      sortOrder: 2,
+      progress: 0,
+      sourceUrl: 'https://uai.unipus.cn/app/cmgt/resource-detail/other-book',
+      points: []
+    })
+    const points = store.listStudyPoints()
+    expect(points).toHaveLength(3)
+
+    const { service, onDataUpdated, fetch } = setup()
+    service.ingestObservedCourseContent({ ...observation, coursewareBaseUrl: ipublishBase })
+
+    const link = `${ipublishBase}#/${courseInstanceId}/courseware/u5`
+    expect(store.getChapter(chapter.id)).toMatchObject({
+      id: chapter.id,
+      progress: 50,
+      learningStrategy: storedChapter.learningStrategy,
+      sourceUrl: link,
+      sections: storedChapter.sections.map((section) => ({
+        ...section,
+        sourceUrl: section.sourceUrl?.replace(legacyBase, ipublishBase)
+      }))
+    })
+    expect(store.getChapter(strategyOnly.id)).toMatchObject({
+      progress: 75,
+      sourceUrl: `${ipublishBase}#/${courseInstanceId}/courseware/u6`,
+      sections: []
+    })
+    expect(store.getChapter(otherResource.id)).toEqual(otherResource)
     expect(store.listStudyPoints()).toEqual(points)
+    expect(
+      store.getCourse(chapter.courseId)?.learningProgress?.courseResourceCoursewareUrls
+    ).toEqual({
+      book: ipublishBase
+    })
+    expect(onDataUpdated).toHaveBeenCalledExactlyOnceWith({ phase: 'chapters' })
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('matches direct textbook visits by stored instance and rejects other accounts or mismatched resources', async () => {
@@ -759,7 +1099,12 @@ describe('UnipusSessionService', () => {
       await expect(service.completeWebLogin()).resolves.toMatchObject({
         status: { authState: 'authenticated', syncState: 'success' }
       })
+      expect(portal.syncUnipusJwtCookie).toHaveBeenCalledExactlyOnceWith(originalJwt, jwtExpire)
+      expect(portal.closeUnipusLoginWindow.mock.invocationCallOrder[0]).toBeLessThan(
+        portal.syncUnipusJwtCookie.mock.invocationCallOrder[0] ?? 0
+      )
 
+      portal.syncUnipusJwtCookie.mockClear()
       fetch.mockClear()
       vi.setSystemTime(loginAt + elapsed)
       await expect(service.checkAuth()).resolves.toMatchObject({ authState: 'authenticated' })
@@ -822,6 +1167,7 @@ describe('UnipusSessionService', () => {
       const { service, portal, fetch } = setup(() => (interrupted ? response() : null))
       portal.readUnipusAuthContext.mockResolvedValue({ ...auth, refreshToken: initialRt })
       const { status } = await service.completeWebLogin()
+      portal.syncUnipusJwtCookie.mockClear()
       interrupted = true
       fetch.mockClear()
       await expect(service.checkAuth()).resolves.toMatchObject({
@@ -836,7 +1182,7 @@ describe('UnipusSessionService', () => {
     }
   )
 
-  it('does not renew in memory or open a portal when the RT is known to have expired', async () => {
+  it('does not send a known expired RT but checks the portal for newer credentials', async () => {
     vi.setSystemTime(loginAt)
     const { service, portal, fetch } = setup()
     const jwtExpire = loginAt + 120_000
@@ -848,10 +1194,11 @@ describe('UnipusSessionService', () => {
     })
     await service.completeWebLogin()
     vi.setSystemTime(jwtExpire + 10_000)
+    portal.syncUnipusJwtCookie.mockClear()
     fetch.mockClear()
     await expect(service.checkAuth()).resolves.toMatchObject({ authState: 'expired' })
     expect(fetch).not.toHaveBeenCalled()
-    expect(portal.restoreUnipusSessionViaPortal).not.toHaveBeenCalled()
+    expect(portal.restoreUnipusSessionViaPortal).toHaveBeenCalledOnce()
     expect(portal.syncUnipusJwtCookie).not.toHaveBeenCalled()
     expect(store.listCourses()).toHaveLength(1)
   })
@@ -866,13 +1213,237 @@ describe('UnipusSessionService', () => {
     )
     portal.readUnipusAuthContext.mockResolvedValue({ ...auth, jwtExpire, refreshToken: initialRt })
     await service.completeWebLogin()
+    portal.syncUnipusJwtCookie.mockClear()
+    portal.readUnipusAuthContext.mockClear()
     fetch.mockClear()
     vi.setSystemTime(jwtExpire + 1)
     await expect(service.checkAuth()).rejects.toMatchObject({ code: 'UNIPUS_WORKSPACE_MISMATCH' })
     expect(fetch).toHaveBeenCalledOnce()
+    expect(portal.readUnipusAuthContext).not.toHaveBeenCalled()
+    expect(portal.restoreUnipusSessionViaPortal).not.toHaveBeenCalled()
     expect(portal.syncUnipusJwtCookie).not.toHaveBeenCalled()
     expect(service.getStatus()).toMatchObject({ authState: 'expired', accountBound: true })
   })
+
+  it.each(['view', 'restore'] as const)(
+    'recovers from a rotated in-memory RT through %s',
+    async (source) => {
+      vi.setSystemTime(loginAt)
+      const jwtExpire = loginAt + 120_000
+      const renewedJwt = fixtureJwt(loginAt + 3_600_000)
+      const staleViewJwt = fixtureJwt(loginAt + 2_400_000)
+      const { service, portal, fetch } = setup((url, init) => {
+        if (url.endsWith(refreshPath))
+          return init.body === JSON.stringify({ rt: rotatedRt })
+            ? Response.json({ jwt: renewedJwt })
+            : new Response(null, { status: 401 })
+        if (new Headers(init.headers).get('Authorization') === staleViewJwt)
+          return new Response(null, { status: 401 })
+        return null
+      })
+      portal.readUnipusAuthContext.mockResolvedValue({
+        ...auth,
+        jwtExpire,
+        refreshToken: initialRt
+      })
+      await service.completeWebLogin()
+      vi.setSystemTime(jwtExpire + 1)
+      fetch.mockClear()
+      portal.readUnipusAuthContext.mockClear()
+      const updated = { ...auth, jwtExpire, refreshToken: rotatedRt }
+      portal.readUnipusAuthContext.mockResolvedValue(
+        source === 'view'
+          ? updated
+          : { ...auth, authorization: staleViewJwt, jwtExpire: loginAt + 2_400_000 }
+      )
+      if (source === 'restore')
+        portal.restoreUnipusSessionViaPortal.mockResolvedValue({ status: 'ok', auth: updated })
+
+      await expect(service.checkAuth()).resolves.toMatchObject({ authState: 'authenticated' })
+      expect(portal.readUnipusAuthContext).toHaveBeenCalledExactlyOnceWith('view', '32')
+      expect(portal.restoreUnipusSessionViaPortal).toHaveBeenCalledTimes(source === 'view' ? 0 : 1)
+      expect(
+        fetch.mock.calls.filter(([url]) => url.endsWith(refreshPath)).map(([, init]) => init.body)
+      ).toEqual([JSON.stringify({ rt: initialRt }), JSON.stringify({ rt: rotatedRt })])
+      expect(portal.syncUnipusJwtCookie).toHaveBeenLastCalledWith(renewedJwt, loginAt + 3_600_000)
+      expectNoStoredCredentials(renewedJwt, initialRt, rotatedRt)
+    }
+  )
+
+  it.each(['retryable', 'rejected'] as const)(
+    'handles a %s refresh without confusing transient and definitive failures',
+    async (outcome) => {
+      vi.setSystemTime(loginAt)
+      const jwtExpire = loginAt + 120_000
+      const { service, portal } = setup((url) =>
+        url.endsWith(refreshPath)
+          ? new Response(null, { status: outcome === 'retryable' ? 503 : 403 })
+          : null
+      )
+      portal.readUnipusAuthContext.mockResolvedValue({
+        ...auth,
+        jwtExpire,
+        refreshToken: initialRt
+      })
+      await service.completeWebLogin()
+      vi.setSystemTime(jwtExpire + 1)
+      await expect(service.checkAuth()).resolves.toMatchObject({
+        authState: outcome === 'retryable' ? 'authenticated' : 'expired'
+      })
+      expect(portal.restoreUnipusSessionViaPortal).toHaveBeenCalledTimes(
+        outcome === 'retryable' ? 0 : 1
+      )
+    }
+  )
+
+  it('preserves cold-start auth state when the hidden browser cannot restore the session', async () => {
+    await setup().service.completeWebLogin()
+    const { service, portal } = setup()
+    portal.restoreUnipusSessionViaPortal.mockResolvedValue({ status: 'retryable' })
+    await expect(service.checkAuth()).resolves.toMatchObject({
+      authState: 'unknown',
+      message: '暂时无法验证 U校园登录状态，请稍后重试。'
+    })
+    expect(setup().service.getStatus().authState).toBe('unknown')
+  })
+
+  it('does not revive cold-start auth when an interruption aborts a pending cookie check', async () => {
+    await setup().service.completeWebLogin()
+    let release = (): void => undefined
+    const checkGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { service, portal, fetch } = setup(async () => {
+      await checkGate
+      return null
+    })
+    portal.readUnipusCookieAuth.mockResolvedValue(auth)
+    const checking = service.checkAuth()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    service.expireSession()
+    release()
+    await expect(checking).resolves.toMatchObject({ authState: 'expired' })
+    expect(fetch.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+    expect(setup().service.getStatus().authState).toBe('expired')
+  })
+
+  it('coalesces content returns during a cancelled check, then rechecks the bound account', async () => {
+    await setup().service.completeWebLogin()
+    let release = (): void => undefined
+    const firstRead = new Promise<UnipusAuthContext>((resolve) => {
+      release = () => resolve(auth)
+    })
+    const { service, portal, onLoginDetected } = setup()
+    portal.readUnipusCookieAuth.mockReturnValueOnce(firstRead).mockResolvedValue(auth)
+    const checking = service.checkAuth()
+    await vi.waitFor(() => expect(portal.readUnipusCookieAuth).toHaveBeenCalledOnce())
+    service.expireSession()
+    service.handleViewSessionReady('content')
+    service.handleViewSessionReady('content')
+    release()
+    await expect(checking).resolves.toMatchObject({ authState: 'expired' })
+    await vi.waitFor(() => expect(service.getStatus().authState).toBe('authenticated'))
+    expect(portal.readUnipusCookieAuth).toHaveBeenCalledTimes(2)
+    expect(portal.readUnipusAuthContext).not.toHaveBeenCalled()
+    expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ source: 'view', outcome: 'authenticated' })
+    )
+  })
+
+  it.each(['missing', 'before', 'after'] as const)(
+    'does not accept the shared cookie when view identity is %s',
+    async (change) => {
+      const { service, portal, fetch, onLoginDetected } = setup()
+      await service.completeWebLogin()
+      // The mismatch path also runs when the old in-memory session is authenticated.
+      if (change === 'missing') service.expireSession()
+      onLoginDetected.mockClear()
+      fetch.mockClear()
+      const otherAccount = { ...auth, openId: 'fixture-other-view' }
+      portal.readUnipusAuthContext
+        .mockClear()
+        .mockResolvedValueOnce(
+          change === 'missing' ? null : change === 'before' ? otherAccount : auth
+        )
+        .mockResolvedValueOnce(otherAccount)
+      portal.readUnipusCookieAuth.mockResolvedValue(auth)
+      service.handleViewSessionReady()
+      await expect(service.checkAuth()).resolves.toMatchObject({ authState: 'expired' })
+      expect(portal.readUnipusCookieAuth).not.toHaveBeenCalled()
+      expect(fetch).toHaveBeenCalledTimes(change === 'after' ? 1 : 0)
+      expect(onLoginDetected).not.toHaveBeenCalled()
+      if (change !== 'missing') expect(service.getStatus().message).toContain('账号')
+    }
+  )
+
+  it('re-verifies a rotated login-page JWT and publishes only the verified newer token', async () => {
+    const { service, portal, fetch } = setup()
+    const current = { ...auth, authorization: fixtureJwt(Date.now() + 3_600_000) }
+    portal.readUnipusAuthContext.mockResolvedValueOnce(auth).mockResolvedValue(current)
+    await expect(service.completeWebLogin()).resolves.toMatchObject({
+      status: { authState: 'authenticated' }
+    })
+    const checked = fetch.mock.calls
+      .filter(([url]) => url.endsWith('/modules/platform'))
+      .map(([, init]) => new Headers(init.headers).get('Authorization'))
+    expect(checked).toEqual([auth.authorization, current.authorization, current.authorization])
+    expect(portal.syncUnipusJwtCookie).toHaveBeenCalledExactlyOnceWith(
+      current.authorization,
+      current.jwtExpire
+    )
+  })
+
+  it('does not attempt portal recovery after an interactive refresh failure', async () => {
+    vi.setSystemTime(loginAt)
+    const jwtExpire = loginAt + 120_000
+    const { service, portal, fetch } = setup((url) =>
+      url.endsWith(refreshPath)
+        ? Response.json({ message: 'Geetest required' }, { status: 403 })
+        : null
+    )
+    portal.readUnipusAuthContext.mockResolvedValue({ ...auth, jwtExpire, refreshToken: initialRt })
+    await service.completeWebLogin()
+    vi.setSystemTime(jwtExpire + 1)
+    portal.readUnipusAuthContext.mockClear()
+    fetch.mockClear()
+
+    await expect(service.checkAuth()).resolves.toMatchObject({ authState: 'expired' })
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(portal.readUnipusAuthContext).not.toHaveBeenCalled()
+    expect(portal.restoreUnipusSessionViaPortal).not.toHaveBeenCalled()
+  })
+
+  it.each(['expired', 'unknown'] as const)(
+    're-verifies a bound %s session once when the embedded view returns from SSO',
+    async (authState) => {
+      const original = setup()
+      await original.service.completeWebLogin()
+      const { service, portal, fetch, onLoginDetected } =
+        authState === 'expired' ? original : setup()
+      if (authState === 'expired') service.expireSession()
+      expect(service.getStatus().authState).toBe(authState)
+      portal.readUnipusAuthContext.mockClear().mockResolvedValue(auth)
+      fetch.mockClear()
+      service.handleViewSessionReady()
+
+      await expect(service.checkAuth()).resolves.toMatchObject({ authState: 'authenticated' })
+      expect(portal.readUnipusAuthContext.mock.calls).toEqual([
+        ['view', '32'],
+        ['view', '32']
+      ])
+      expect(portal.restoreUnipusSessionViaPortal).not.toHaveBeenCalled()
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith({
+        source: 'view',
+        outcome: 'authenticated',
+        accountBound: true,
+        status: expect.objectContaining({
+          authState: 'authenticated',
+          message: 'U校园登录状态有效。'
+        })
+      })
+    }
+  )
 
   it.each(['missing', 'expired', 'rejected'])(
     'coalesces restart restoration when the JWT cookie is %s',
@@ -894,11 +1465,14 @@ describe('UnipusSessionService', () => {
         })
       }
       portal.restoreUnipusSessionViaPortal.mockResolvedValue({
-        ...auth,
-        authorization: jwt,
-        jwtExpire,
-        refreshToken: rotatedRt,
-        refreshTokenExpire: jwtExpire + 86_400_000
+        status: 'ok',
+        auth: {
+          ...auth,
+          authorization: jwt,
+          jwtExpire,
+          refreshToken: rotatedRt,
+          refreshTokenExpire: jwtExpire + 86_400_000
+        }
       })
       const first = service.checkAuth()
       expect(service.checkAuth()).toBe(first)
@@ -930,10 +1504,13 @@ describe('UnipusSessionService', () => {
         url.endsWith(refreshPath) ? Response.json({ data: { jwt, rt: rotatedRt } }) : null
       )
       portal.restoreUnipusSessionViaPortal.mockResolvedValue({
-        ...auth,
-        jwtExpire: loginAt - 1,
-        refreshToken: initialRt,
-        refreshTokenExpire: valid ? jwtExpire : loginAt
+        status: 'ok',
+        auth: {
+          ...auth,
+          jwtExpire: loginAt - 1,
+          refreshToken: initialRt,
+          refreshTokenExpire: valid ? jwtExpire : loginAt
+        }
       })
       await expect(service.checkAuth()).resolves.toMatchObject({
         authState: valid ? 'authenticated' : 'expired',
@@ -951,7 +1528,7 @@ describe('UnipusSessionService', () => {
   it('discards a restoration result that arrives after logout starts', async () => {
     await setup().service.completeWebLogin()
     const { service, portal, fetch } = setup()
-    let finishRestore: (value: UnipusAuthContext) => void = () => undefined
+    let finishRestore: (value: UnipusRestoreResult) => void = () => undefined
     portal.restoreUnipusSessionViaPortal.mockReturnValue(
       new Promise((resolve) => {
         finishRestore = resolve
@@ -960,7 +1537,7 @@ describe('UnipusSessionService', () => {
     const pending = service.checkAuth()
     await vi.waitFor(() => expect(portal.restoreUnipusSessionViaPortal).toHaveBeenCalledOnce())
     const logout = service.logout()
-    finishRestore({ ...auth, refreshToken: initialRt })
+    finishRestore({ status: 'ok', auth: { ...auth, refreshToken: initialRt } })
     await logout
     await expect(pending).resolves.toMatchObject({
       authState: 'logged_out',
@@ -1006,7 +1583,7 @@ describe('UnipusSessionService', () => {
         userDisconnected: false
       })
       expect(portal.readUnipusCookieAuth).not.toHaveBeenCalled()
-      // The silent portal reports no context when it reaches official sign-in.
+      // Reaching official sign-in is a definitive interactive interruption.
       const checking = service.checkAuth()
       const syncing = service.syncWithAuthCheck({ force: true })
       await expect(checking).resolves.toMatchObject({

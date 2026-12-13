@@ -44,6 +44,16 @@ export interface RefreshAllOptions extends RefreshCourseOptions {
   skipIgnored?: boolean
 }
 
+function stopsRefresh(code: CourseActivityErrorInfo['code']): boolean {
+  return (
+    code === 'CANCELLED' ||
+    code === 'EXPIRED' ||
+    code === 'NOT_LOGGED_IN' ||
+    code === 'BLOCKED' ||
+    code === 'RATE_LIMITED'
+  )
+}
+
 function nowIso(now: () => Date): string {
   return now().toISOString()
 }
@@ -136,15 +146,7 @@ export class ChaoxingActivityService {
           )
         } catch (error) {
           const requestError = toActivityRequestError(error)
-          if (
-            requestError.code === 'CANCELLED' ||
-            requestError.code === 'EXPIRED' ||
-            requestError.code === 'NOT_LOGGED_IN' ||
-            requestError.code === 'BLOCKED' ||
-            requestError.code === 'RATE_LIMITED'
-          ) {
-            throw requestError
-          }
+          if (stopsRefresh(requestError.code)) throw requestError
           warnings.push(`活动 ${candidate.activeId} 详情读取失败：${requestError.message}`)
           detailed.push(candidate)
         }
@@ -175,7 +177,7 @@ export class ChaoxingActivityService {
             }
           } catch (error) {
             const requestError = toActivityRequestError(error)
-            if (requestError.code === 'CANCELLED') throw requestError
+            if (stopsRefresh(requestError.code)) throw requestError
             warnings.push(`个人签到历史读取失败：${requestError.message}`)
           }
         }
@@ -260,7 +262,7 @@ export class ChaoxingActivityService {
       results.push(result)
       if (result.error) errors.push(result.error)
       for (const warning of result.warnings) warnings.push(`${course.courseKey}: ${warning}`)
-      if (result.error?.code === 'CANCELLED') break
+      if (result.error && stopsRefresh(result.error.code)) break
     }
     const byExternalId = new Map<string, CourseActivity>()
     for (const result of results) {

@@ -6,6 +6,7 @@ import {
   dashboardOverdueCount,
   dashboardPendingReviewCount,
   dashboardPreviewTasks,
+  dashboardReviewSummary,
   dashboardReviewTasks,
   dashboardVisibleTasks
 } from '@shared/dashboard-tasks'
@@ -70,6 +71,7 @@ describe('dashboard task time selection', () => {
       task({ id: 'submitted', platformStatusKind: 'submitted' }),
       task({ id: 'pending', platformStatusKind: 'pending_review' }),
       task({ id: 'pending-2', platformStatusKind: 'pending_review' }),
+      task({ id: 'unipus-pending', source: 'unipus', platformStatusKind: 'pending_review' }),
       task({ id: 'reviewed', platformStatusKind: 'reviewed' }),
       task({ id: 'done', platformStatusKind: 'done' })
     ]
@@ -80,6 +82,29 @@ describe('dashboard task time selection', () => {
       'pending-2'
     ])
     expect(dashboardPendingReviewCount(tasks)).toBe(2)
+  })
+
+  it('待审核徽标计数与渲染列表来自同一次计算', () => {
+    const tasks = [
+      task({ id: 'submitted', platformStatusKind: 'submitted' }),
+      task({ id: 'pending', platformStatusKind: 'pending_review' }),
+      task({ id: 'pending-2', platformStatusKind: 'pending_review' }),
+      task({ id: 'unipus-pending', source: 'unipus', platformStatusKind: 'pending_review' }),
+      task({ id: 'reviewed', platformStatusKind: 'reviewed' })
+    ]
+
+    const summary = dashboardReviewSummary(tasks)
+    expect(summary.reviewTasks.map((item) => item.id)).toEqual([
+      'submitted',
+      'pending',
+      'pending-2'
+    ])
+    expect(summary.pendingReviewCount).toBe(
+      summary.reviewTasks.filter((item) => item.platformStatusKind === 'pending_review').length
+    )
+    // 传入同一次计算的结果时，计数不会再次遍历 tasks
+    expect(dashboardPendingReviewCount(tasks, summary.reviewTasks)).toBe(summary.pendingReviewCount)
+    expect(dashboardPendingReviewCount(tasks)).toBe(summary.pendingReviewCount)
   })
 
   it('prioritizes upcoming deadlines over old overdue tasks without losing open/overdue counts', () => {

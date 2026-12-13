@@ -1,8 +1,19 @@
 import * as electron from 'electron'
 import type { Session, WebPreferences } from 'electron'
+import { extname } from 'node:path'
 import { PORTAL_PARTITION, UNIPUS_PORTAL_PARTITION } from '@shared/constants'
-import { detectPortalPlatform, isAllowedPortalUrl, upgradePortalHttpUrl } from '@shared/portal-url'
+import {
+  detectPortalPlatform,
+  isAllowedPortalUrl,
+  isValidDnsHostname,
+  upgradePortalHttpUrl
+} from '@shared/portal-url'
 import type { PlatformId } from '@shared/types'
+import {
+  decodeDownloadFilename,
+  downloadBasename,
+  extractContentDispositionFilename
+} from './download-filename'
 
 export { detectPortalPlatform, isAllowedPortalUrl, upgradePortalHttpUrl }
 
@@ -43,8 +54,127 @@ export function isPortalNavigationAllowed(
 ): boolean {
   if (platform === 'unipus') return isAllowedPortalUrl(rawUrl, 'unipus')
   // A configured campus SSO domain cannot move Unipus into the Chaoxing partition.
-  if (isUnipusHost(rawUrl)) return false
+  if (isUnipusHost(rawUrl) || isChaoxingCdnUrl(rawUrl)) return false
   return isAllowedPortalUrl(rawUrl) || isTrustedSsoUrl(rawUrl, trustedSsoDomains)
+}
+
+function isChaoxingCdnDomain(hostname: string): boolean {
+  return hostname === 'cldisk.com' || hostname.endsWith('.cldisk.com')
+}
+
+function isChaoxingCdnHost(hostname: string): boolean {
+  return isValidDnsHostname(hostname) && isChaoxingCdnDomain(hostname)
+}
+
+function isChaoxingCdnUrl(rawUrl: string): boolean {
+  try {
+    return isChaoxingCdnDomain(new URL(rawUrl).hostname.replace(/\.$/, ''))
+  } catch {
+    return false
+  }
+}
+
+export function isAllowedChaoxingSubframeUrl(
+  rawUrl: string,
+  trustedSsoDomains: readonly string[]
+): boolean {
+  if (rawUrl === 'about:blank' || rawUrl === 'about:srcdoc') return true
+  const target = rawUrl.startsWith('blob:') ? rawUrl.slice('blob:'.length) : rawUrl
+  if (isPortalNavigationAllowed(target, trustedSsoDomains, 'chaoxing')) return true
+  try {
+    const url = new URL(target)
+    return (
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      isChaoxingCdnHost(url.hostname)
+    )
+  } catch {
+    return false
+  }
+}
+
+export function upgradeChaoxingResourceHttpUrl(rawUrl: string): string | null {
+  try {
+    const url = new URL(rawUrl)
+    if (
+      url.protocol !== 'http:' ||
+      url.username ||
+      url.password ||
+      url.port ||
+      !isValidDnsHostname(url.hostname)
+    )
+      return null
+    if (!isChaoxingCdnHost(url.hostname)) return upgradePortalHttpUrl(rawUrl)
+    url.protocol = 'https:'
+    return url.href
+  } catch {
+    return null
+  }
+}
+
+const DOWNLOAD_PATH = /^\/(?:download\/|file\/download\/|ananas\/file\/download)/i
+const DOWNLOAD_EXTENSION =
+  /\.(?:pdf|docx?|pptx?|xlsx?|wps|et|dps|zip|rar|7z|tar|gz|txt|md|csv|rtf|epub|mp3|mp4|wav|m4a|png|jpe?g|gif|webp|bmp|svg|c|cpp|h|py|java|js|ts|json|xml|sql)$/i
+
+export function resolveChaoxingPortalDownloadHandoffUrl(rawUrl: string): string | null {
+  try {
+    const url = new URL(upgradeChaoxingResourceHttpUrl(rawUrl) ?? rawUrl)
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      (url.port && url.port !== '443') ||
+      !isChaoxingCdnHost(url.hostname)
+    ) {
+      return null
+    }
+    const params = url.searchParams
+    const hasDownloadIntent =
+      DOWNLOAD_PATH.test(url.pathname) ||
+      ['fn', 'attname', 'filename', 'download', 'response-content-disposition'].some((key) =>
+        params.has(key)
+      ) ||
+      (params.has('at_') && params.has('ak_')) ||
+      DOWNLOAD_EXTENSION.test(url.pathname)
+    return hasDownloadIntent ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+function parseDownloadUrl(value: string | null | undefined): URL | null {
+  try {
+    return value ? new URL(value) : null
+  } catch {
+    return null
+  }
+}
+
+function filenameFromQuery(url: URL | null, keys: string[]): string | null {
+  for (const key of keys) {
+    const filename = downloadBasename(url?.searchParams.get(key) ?? '')
+    if (filename) return filename
+  }
+  return null
+}
+
+export function extractPortalDownloadFilename(
+  downloadUrl: string,
+  refererUrl?: string | null
+): string {
+  const url = parseDownloadUrl(downloadUrl)
+  const suggested =
+    filenameFromQuery(url, ['fn', 'filename', 'attname', 'fileOriName', 'name']) ??
+    extractContentDispositionFilename(
+      url?.searchParams.get('response-content-disposition') ?? undefined
+    ) ??
+    filenameFromQuery(parseDownloadUrl(refererUrl), ['fileOriName', 'filename', 'fn'])
+  if (suggested) return suggested
+
+  const basename = downloadBasename(decodeDownloadFilename(url?.pathname.split('/').pop() ?? ''))
+  return basename && /^\.[a-z0-9]+$/i.test(extname(basename)) ? basename : 'download'
 }
 
 function isUnipusHost(rawUrl: string): boolean {

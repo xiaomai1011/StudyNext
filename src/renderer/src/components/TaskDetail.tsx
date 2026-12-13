@@ -6,9 +6,11 @@ import {
   Bell,
   BookOpen,
   CalendarClock,
+  Check,
   CheckCircle2,
   ChevronRight,
   Circle,
+  Copy,
   Download,
   ExternalLink,
   History,
@@ -27,8 +29,10 @@ import { countMarkdownCheckboxes } from '@shared/markdown'
 import { STUDY_NOTE_KIND_LABEL, STUDY_NOTE_REVIEW_LABEL } from '@shared/notes'
 import {
   canArchiveOverdueTask,
+  formatTaskShareText,
   getTaskPortalAction,
   getTaskScoreView,
+  isPlatformTask,
   isTaskActionable,
   isTaskClosedOrArchived,
   platformStatusLabel
@@ -111,6 +115,29 @@ export function TaskDetail({
     text: string
   } | null>(null)
   const [submissionDraft, setSubmissionDraft] = useState<HomeworkSubmissionDraft | null>(null)
+  const [copiedShare, setCopiedShare] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  const handleCopyShareText = useCallback(async () => {
+    const text = formatTaskShareText(task, course?.name)
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedShare(true)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        setCopiedShare(false)
+      }, 1800)
+    } catch {
+      setAttachmentNotice({ tone: 'error', text: '复制到剪贴板失败，请手动复制任务标题与截止时间' })
+    }
+  }, [course?.name, task])
 
   const done = task.status === 'done'
   const actionable = isTaskActionable(task)
@@ -119,8 +146,9 @@ export function TaskDetail({
   const dueBanner = getTaskDetailDueBanner(task)
   const dueLabel = formatDueAt(task.dueAt)
   const reminderLine = getTaskDetailReminderLine(task)
-  const platformTask = task.source === 'chaoxing'
-  const canRefreshDetail = platformTask && !readOnly && Boolean(task.sourceUrl)
+  const platformTask = isPlatformTask(task)
+  const chaoxingTask = task.source === 'chaoxing'
+  const canRefreshDetail = chaoxingTask && !readOnly && Boolean(task.sourceUrl)
   const shouldAutoRefreshDetail =
     canRefreshDetail &&
     !closedOrArchived &&
@@ -137,7 +165,7 @@ export function TaskDetail({
     submissionDraft?.answers.some((a) => a.contentMarkdown.trim().length > 0) ?? false
   const hasDraft = draftFileCount > 0 || hasDraftText
   const supportsWorkbench = Boolean(
-    onOpenSubmissionWorkbench && (task.kind === 'homework' || platformTask)
+    onOpenSubmissionWorkbench && (task.kind === 'homework' || chaoxingTask)
   )
   const showActionStage =
     supportsWorkbench && (actionable || hasDraft || (!platformTask && !closedOrArchived))
@@ -268,7 +296,7 @@ export function TaskDetail({
         ? {
             tone: 'info' as const,
             title: '作业原页不可用，已降级到课程页',
-            body: '该入口指向所属课程，进入课程后请在学习通内自行定位作业。'
+            body: '该入口指向所属课程，进入课程后请在平台内自行定位作业。'
           }
         : null
   const showScoreFact = platformTask || scoreView.state === 'graded' || Boolean(task.fullScore)
@@ -281,7 +309,9 @@ export function TaskDetail({
         ? '手动创建'
         : task.source === 'import'
           ? '本地学习快照'
-          : '学习通 Web Session'
+          : task.source === 'unipus'
+            ? 'U校园 Web Session'
+            : '学习通 Web Session'
 
   return (
     <Modal
@@ -291,7 +321,7 @@ export function TaskDetail({
         <>
           {platformTask ? (
             <span className="b2-footer-meta">
-              学习通同步
+              {task.source === 'unipus' ? 'U校园' : '学习通'}同步
               {task.manualFields.length > 0
                 ? ` · 已保留 ${task.manualFields.length} 项本地修改`
                 : ''}
@@ -385,7 +415,7 @@ export function TaskDetail({
               <span className={`b2-detail-due is-${dueBanner.tone}`}>{dueBanner.label}</span>
               <span className="b2-detail-kind-pill">{kindLabel(task.kind)}</span>
               {task.priority === 'high' ? (
-                <Badge tone="danger">{priorityLabel(task.priority)}优先级</Badge>
+                <Badge tone="danger">{priorityLabel(task.priority)}</Badge>
               ) : null}
             </div>
             <div className="b2-detail-course-line">
@@ -407,6 +437,20 @@ export function TaskDetail({
                   {course.className}
                 </span>
               ) : null}
+              <button
+                type="button"
+                className={`task-copy-share-btn${copiedShare ? ' is-copied' : ''}`}
+                onClick={() => void handleCopyShareText()}
+                title={`复制提醒文案：${formatTaskShareText(task, course?.name)}`}
+                aria-label="复制任务提醒文案"
+              >
+                {copiedShare ? (
+                  <Check size={12} aria-hidden="true" />
+                ) : (
+                  <Copy size={12} aria-hidden="true" />
+                )}
+                <span>{copiedShare ? '已复制' : '复制提醒'}</span>
+              </button>
             </div>
           </div>
           {scoreView.state === 'graded' ? (
@@ -457,7 +501,9 @@ export function TaskDetail({
             </div>
             <div className="b2-entry-notice-copy">
               <strong>
-                {task.submissionClosed ? '学习通已关闭该作业作答入口' : '已归档移出待交清单'}
+                {task.submissionClosed
+                  ? `${task.source === 'unipus' ? 'U校园' : '学习通'}已关闭该作业作答入口`
+                  : '已归档移出待交清单'}
               </strong>
               <p>
                 {task.submissionClosed
@@ -521,7 +567,7 @@ export function TaskDetail({
                   ) : null}
                 </div>
                 <span>
-                  {platformTask
+                  {chaoxingTask
                     ? '本地编辑正文与附件，自动读题并填入学习通提交区，最后由你确认提交。'
                     : '可在本地保存作业正文草稿与待交文件清单，随时整理核对。'}
                 </span>
@@ -537,7 +583,7 @@ export function TaskDetail({
                 <UploadCloud size={14} />
                 {hasDraft ? '继续编辑并上传' : '准备提交（草稿与附件）'}
               </Button>
-              {platformTask ? (
+              {chaoxingTask ? (
                 <>
                   <Button
                     variant="secondary"
@@ -638,7 +684,7 @@ export function TaskDetail({
             <ul className="b2-detail-attachments">
               {task.attachments.map((attachment, index) => {
                 const canDownload =
-                  platformTask &&
+                  chaoxingTask &&
                   !readOnly &&
                   !refreshingDetail &&
                   Boolean(attachment.objectId) &&
@@ -661,8 +707,8 @@ export function TaskDetail({
                       className="b2-attachment-download"
                       disabled={!canDownload}
                       title={
-                        !platformTask
-                          ? '本地任务没有平台附件'
+                        !chaoxingTask
+                          ? '该任务不支持从这里下载附件'
                           : !attachment.objectId
                             ? '平台没有返回附件标识'
                             : '通过学习通会话下载到本机'

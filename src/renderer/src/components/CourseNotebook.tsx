@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type JSX
 } from 'react'
@@ -63,9 +64,20 @@ import {
   type StudyNoteReviewFilter
 } from '@shared/notes'
 import { errorMessage, relativeTime } from '../lib/format'
+import {
+  isNoteContentTooLong,
+  NOTE_CONTENT_MAX_LENGTH,
+  draftEqualsNote,
+  draftFromNote,
+  mergeDraftIntoNote,
+  overlayDirtyDrafts,
+  type NoteDraft,
+  type NoteDraftStore
+} from '../lib/note-drafts'
 import { Button, EmptyState } from '../ui/primitives'
 import { ConfirmDialog } from './ConfirmDialog'
 import { MarkdownView } from './MarkdownView'
+import { isUnclaimedEscape } from './modal-focus'
 import type { ToastKind } from './ToastStack'
 
 type EditorMode = 'edit' | 'split' | 'preview'
@@ -77,6 +89,7 @@ interface CourseNotebookProps {
   exams: Exam[]
   materials: Material[]
   notes: StudyNote[]
+  dirtyDrafts: NoteDraftStore
   readOnly?: boolean | undefined
   focusNoteId?: string | null | undefined
   onFocusNoteHandled?: (() => void) | undefined
@@ -91,24 +104,12 @@ interface CourseNotebookProps {
   notify: (kind: ToastKind, message: string) => void
 }
 
-interface NoteDraft {
-  title: string
-  content: string
-  kind: StudyNoteKind
-  chapterId: string | null
-  taskId: string | null
-  examId: string | null
-  materialId: string | null
-  tags: string[]
-  pinned: boolean
-  reviewState: StudyNoteReviewState
-}
-
 interface PendingNoteSave {
   noteId: string
   courseId: string
   draft: NoteDraft
   note: StudyNote
+  revision: number
 }
 
 const SHORT_KIND_LABEL: Record<StudyNoteKind, string> = {
@@ -116,37 +117,6 @@ const SHORT_KIND_LABEL: Record<StudyNoteKind, string> = {
   review: '复习',
   draft: '草稿',
   mistake: '批语'
-}
-
-function draftFromNote(note: StudyNote): NoteDraft {
-  return {
-    title: note.title,
-    content: note.content,
-    kind: note.kind,
-    chapterId: note.chapterId,
-    taskId: note.taskId,
-    examId: note.examId,
-    materialId: note.materialId,
-    tags: [...note.tags],
-    pinned: note.pinned,
-    reviewState: note.reviewState
-  }
-}
-
-function draftEqualsNote(draft: NoteDraft, note: StudyNote): boolean {
-  return (
-    draft.title.trim() === note.title &&
-    draft.content === note.content &&
-    draft.kind === note.kind &&
-    draft.chapterId === note.chapterId &&
-    draft.taskId === note.taskId &&
-    draft.examId === note.examId &&
-    draft.materialId === note.materialId &&
-    draft.pinned === note.pinned &&
-    draft.reviewState === note.reviewState &&
-    draft.tags.length === note.tags.length &&
-    draft.tags.every((tag, idx) => tag === note.tags[idx])
-  )
 }
 
 const AGENT_MANAGED_TOOLTIP = '由本机 MCP 接口写入；你手动编辑后将转为个人笔记，外部 Agent 不再覆盖'
@@ -162,6 +132,7 @@ export function CourseNotebook({
   exams,
   materials,
   notes,
+  dirtyDrafts,
   readOnly = false,
   focusNoteId = null,
   onFocusNoteHandled,
@@ -178,12 +149,17 @@ export function CourseNotebook({
   const [query, setQuery] = useState('')
   const [kindFilter, setKindFilter] = useState<StudyNoteFilterKind>('all')
   const [reviewFilter, setReviewFilter] = useState<StudyNoteReviewFilter>('all')
-  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null)
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(
+    () =>
+      dirtyDrafts
+        .entries()
+        .reverse()
+        .find(([, entry]) => entry.courseId === course.id)?.[0] ?? null
+  )
   const [mode, setMode] = useState<EditorMode>('split')
   const [draft, setDraft] = useState<NoteDraft | null>(null)
-  const [saveState, setSaveState] = useState<'idle' | 'dirty' | 'saving' | 'saved' | 'error'>(
-    'idle'
-  )
+  const [savedDraft, setSavedDraft] = useState<NoteDraft | null>(null)
+  const [isFocused, setIsFocused] = useState(false)
   const [creating, setCreating] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [confirmDeleteNote, setConfirmDeleteNote] = useState<StudyNote | null>(null)
@@ -194,8 +170,16 @@ export function CourseNotebook({
   const autoSaveTimerRef = useRef<number | null>(null)
   const selectedIdRef = useRef<string | null>(null)
   const pendingSaveRef = useRef<PendingNoteSave | null>(null)
-  const inFlightByNoteRef = useRef<Map<string, number>>(new Map())
   const isMountedRef = useRef(true)
+
+  useEffect(() => {
+    if (!isFocused) return
+    const onEscape = (event: globalThis.KeyboardEvent): void => {
+      if (isUnclaimedEscape(event)) setIsFocused(false)
+    }
+    window.addEventListener('keydown', onEscape)
+    return () => window.removeEventListener('keydown', onEscape)
+  }, [isFocused])
 
   const courseNotes = useMemo(
     () => filterAndSortStudyNotes(notes, { courseId: course.id }),
@@ -236,50 +220,59 @@ export function CourseNotebook({
     return filteredNotes[0] ?? courseNotes[0] ?? null
   }, [courseNotes, filteredNotes, selectedNoteId])
 
+  const activeNoteId = activeNote?.id ?? null
+  const entry = useSyncExternalStore(dirtyDrafts.subscribe, () =>
+    activeNoteId === null ? undefined : dirtyDrafts.get(activeNoteId)
+  )
+  const saveState = entry?.failed
+    ? 'error'
+    : entry?.saving
+      ? 'saving'
+      : entry
+        ? 'dirty'
+        : draft && draft === savedDraft
+          ? 'saved'
+          : 'idle'
+
   useEffect(() => {
-    selectedIdRef.current = activeNote?.id ?? null
-  }, [activeNote])
+    selectedIdRef.current = activeNoteId
+  }, [activeNoteId])
 
   const persistNote = useCallback(
-    async (noteId: string, courseId: string, nextDraft: NoteDraft): Promise<boolean> => {
+    async (
+      noteId: string,
+      courseId: string,
+      nextDraft: NoteDraft,
+      revision: number
+    ): Promise<boolean> => {
       if (readOnly) return false
       const title = nextDraft.title.trim() || '未命名笔记'
-      const isCurrentNote = (): boolean => isMountedRef.current && selectedIdRef.current === noteId
-      if (isCurrentNote()) setSaveState('saving')
-      const nextCount = (inFlightByNoteRef.current.get(noteId) ?? 0) + 1
-      inFlightByNoteRef.current.set(noteId, nextCount)
       try {
-        await onUpdateNote(noteId, {
-          courseId,
-          chapterId: nextDraft.chapterId,
-          taskId: nextDraft.taskId,
-          examId: nextDraft.examId,
-          materialId: nextDraft.materialId,
-          title,
-          content: nextDraft.content,
-          kind: nextDraft.kind,
-          tags: normalizeStudyNoteTags(nextDraft.tags),
-          pinned: nextDraft.pinned,
-          reviewState: nextDraft.reviewState
-        })
-        if (isCurrentNote() && pendingSaveRef.current?.noteId !== noteId) {
-          setSaveState('saved')
+        const saved = await dirtyDrafts.save(noteId, revision, () =>
+          onUpdateNote(noteId, {
+            courseId,
+            chapterId: nextDraft.chapterId,
+            taskId: nextDraft.taskId,
+            examId: nextDraft.examId,
+            materialId: nextDraft.materialId,
+            title,
+            content: nextDraft.content,
+            kind: nextDraft.kind,
+            tags: normalizeStudyNoteTags(nextDraft.tags),
+            pinned: nextDraft.pinned,
+            reviewState: nextDraft.reviewState
+          })
+        )
+        if (saved && isMountedRef.current && selectedIdRef.current === noteId) {
+          setSavedDraft(nextDraft)
         }
-        return true
+        return saved
       } catch (error) {
-        if (isCurrentNote()) setSaveState('error')
         notify('error', errorMessage(error))
         return false
-      } finally {
-        const remaining = (inFlightByNoteRef.current.get(noteId) ?? 1) - 1
-        if (remaining <= 0) {
-          inFlightByNoteRef.current.delete(noteId)
-        } else {
-          inFlightByNoteRef.current.set(noteId, remaining)
-        }
       }
     },
-    [notify, onUpdateNote, readOnly]
+    [dirtyDrafts, notify, onUpdateNote, readOnly]
   )
 
   const flushPendingSave = useCallback((): void => {
@@ -290,15 +283,12 @@ export function CourseNotebook({
     const pending = pendingSaveRef.current
     pendingSaveRef.current = null
     if (!pending || readOnly) return
-    const inFlightCount = inFlightByNoteRef.current.get(pending.noteId) ?? 0
-    if (inFlightCount === 0 && draftEqualsNote(pending.draft, pending.note)) {
-      if (isMountedRef.current && selectedIdRef.current === pending.noteId) {
-        setSaveState('idle')
-      }
+    if (!dirtyDrafts.hasInFlight(pending.noteId) && draftEqualsNote(pending.draft, pending.note)) {
+      dirtyDrafts.acknowledgeSaved(pending.noteId, pending.revision)
       return
     }
-    void persistNote(pending.noteId, pending.courseId, pending.draft)
-  }, [persistNote, readOnly])
+    void persistNote(pending.noteId, pending.courseId, pending.draft, pending.revision)
+  }, [dirtyDrafts, persistNote, readOnly])
 
   const flushPendingSaveRef = useRef(flushPendingSave)
   useEffect(() => {
@@ -313,7 +303,6 @@ export function CourseNotebook({
     setReviewFilter('all')
     setTagInput('')
     setTagInputOpen(false)
-    setSaveState('idle')
   }, [course.id])
 
   // Focus a specific note when requested via workflow jump or CommandPalette
@@ -328,7 +317,6 @@ export function CourseNotebook({
   }, [focusNoteId, onFocusNoteHandled])
 
   // Sync draft only when activeNote identity changes (never overwrite live edits on autosave)
-  const activeNoteId = activeNote?.id ?? null
   const activeNoteRef = useRef(activeNote)
   activeNoteRef.current = activeNote
   const lastSyncedNoteRef = useRef<StudyNote | null>(null)
@@ -340,14 +328,13 @@ export function CourseNotebook({
     lastSyncedNoteRef.current = current
     if (!current) {
       setDraft(null)
-      setSaveState('idle')
       return
     }
-    setDraft(draftFromNote(current))
-    setSaveState('idle')
     setTagInput('')
     setTagInputOpen(false)
-  }, [activeNoteId])
+    // 未确认写入的草稿优先于数据库快照，切回时恢复编辑。
+    setDraft(dirtyDrafts.get(current.id)?.draft ?? draftFromNote(current))
+  }, [activeNoteId, dirtyDrafts])
 
   // Adopt newer snapshots of the open note (e.g. writes coming from the local MCP interface)
   // while never clobbering local typing or an in-flight save.
@@ -357,6 +344,8 @@ export function CourseNotebook({
     if (!current || !synced || synced.id !== current.id) return
     if (synced.updatedAt === current.updatedAt) return
     if (pendingSaveRef.current) return
+    // 存在未确认写入的草稿时，绝不能用外部快照覆盖用户编辑。
+    if (dirtyDrafts.has(current.id)) return
     if (saveState === 'dirty' || saveState === 'saving') return
     if (draft && draftEqualsNote(draft, current)) {
       // Draft already matches the newest snapshot (e.g. right after our own save): only re-anchor.
@@ -366,8 +355,7 @@ export function CourseNotebook({
     if (draft && !isDraftClean(draft, synced)) return
     lastSyncedNoteRef.current = current
     setDraft(draftFromNote(current))
-    setSaveState('idle')
-  }, [activeNote, draft, saveState])
+  }, [activeNote, dirtyDrafts, draft, saveState])
 
   // Flush pending autosave on window close and component unmount
   useEffect(() => {
@@ -384,7 +372,7 @@ export function CourseNotebook({
   }, [])
 
   const scheduleAutoSave = useCallback(
-    (note: StudyNote, nextDraft: NoteDraft) => {
+    (note: StudyNote, nextDraft: NoteDraft, revision: number) => {
       if (readOnly) return
       if (autoSaveTimerRef.current !== null) {
         window.clearTimeout(autoSaveTimerRef.current)
@@ -394,15 +382,16 @@ export function CourseNotebook({
         noteId: note.id,
         courseId: targetCourseId,
         draft: nextDraft,
-        note
+        note,
+        revision
       }
-      setSaveState('dirty')
       autoSaveTimerRef.current = window.setTimeout(() => {
         autoSaveTimerRef.current = null
         const pending = pendingSaveRef.current
         if (!pending || pending.noteId !== note.id) return
         pendingSaveRef.current = null
-        void persistNote(pending.noteId, pending.courseId, pending.draft)
+        // 脏草稿保留在 dirtyDrafts 中，直到对应 revision 的保存成功。
+        void persistNote(pending.noteId, pending.courseId, pending.draft, pending.revision)
       }, 650)
     },
     [course.id, persistNote, readOnly]
@@ -413,18 +402,20 @@ export function CourseNotebook({
       if (!activeNote || !draft || readOnly) return
       const next: NoteDraft = { ...draft, ...patch }
       setDraft(next)
+      const targetCourseId = activeNote.courseId ?? course.id
+      const revision = dirtyDrafts.record(activeNote.id, targetCourseId, next)
       if (immediate) {
         if (autoSaveTimerRef.current !== null) {
           window.clearTimeout(autoSaveTimerRef.current)
           autoSaveTimerRef.current = null
         }
         pendingSaveRef.current = null
-        void persistNote(activeNote.id, activeNote.courseId ?? course.id, next)
+        void persistNote(activeNote.id, targetCourseId, next, revision)
       } else {
-        scheduleAutoSave(activeNote, next)
+        scheduleAutoSave(activeNote, next, revision)
       }
     },
-    [activeNote, course.id, draft, persistNote, readOnly, scheduleAutoSave]
+    [activeNote, course.id, dirtyDrafts, draft, persistNote, readOnly, scheduleAutoSave]
   )
 
   const selectNote = (noteId: string): void => {
@@ -487,6 +478,10 @@ export function CourseNotebook({
           reviewState: 'none'
         }
       }
+      if (isNoteContentTooLong(input.content)) {
+        notify('error', '生成的笔记正文超过 100,000 字。请新建空白笔记，分篇整理课程内容。')
+        return
+      }
       const created = await onCreateNote(input)
       setKindFilter('all')
       setReviewFilter('all')
@@ -512,6 +507,7 @@ export function CourseNotebook({
       if (pendingSaveRef.current?.noteId === confirmDeleteNote.id) {
         pendingSaveRef.current = null
       }
+      dirtyDrafts.delete(confirmDeleteNote.id)
       await onDeleteNote(confirmDeleteNote.id)
       setConfirmDeleteNote(null)
       setSelectedNoteId(null)
@@ -598,7 +594,9 @@ export function CourseNotebook({
           autoSaveTimerRef.current = null
         }
         pendingSaveRef.current = null
-        void persistNote(activeNote.id, activeNote.courseId ?? course.id, draft)
+        const targetCourseId = activeNote.courseId ?? course.id
+        const revision = dirtyDrafts.record(activeNote.id, targetCourseId, draft)
+        void persistNote(activeNote.id, targetCourseId, draft, revision)
       }
       return
     }
@@ -642,21 +640,24 @@ export function CourseNotebook({
     patchDraft({ reviewState: next }, true)
   }
 
+  const handleRetrySave = (): void => {
+    if (readOnly || !activeNote) return
+    const preserved = dirtyDrafts.get(activeNote.id)
+    const nextDraft = preserved?.draft ?? draft
+    if (!nextDraft) return
+    const targetCourseId = activeNote.courseId ?? course.id
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current)
+      autoSaveTimerRef.current = null
+    }
+    pendingSaveRef.current = null
+    const revision = dirtyDrafts.record(activeNote.id, targetCourseId, nextDraft)
+    void persistNote(activeNote.id, targetCourseId, nextDraft, revision)
+  }
+
   const handleExportCurrent = async (): Promise<void> => {
     if (!activeNote || !draft) return
-    const merged: StudyNote = {
-      ...activeNote,
-      title: draft.title.trim() || activeNote.title,
-      content: draft.content,
-      kind: draft.kind,
-      chapterId: draft.chapterId,
-      taskId: draft.taskId,
-      examId: draft.examId,
-      materialId: draft.materialId,
-      tags: draft.tags,
-      pinned: draft.pinned,
-      reviewState: draft.reviewState
-    }
+    const merged = mergeDraftIntoNote(activeNote, draft)
     const markdown = formatNoteExportMarkdown(merged, {
       courses: [course],
       chapters,
@@ -668,7 +669,13 @@ export function CourseNotebook({
   }
 
   const handleExportCourseCompilation = async (): Promise<void> => {
-    const markdown = formatCourseNotesExportMarkdown(course, courseNotes, {
+    // 导出前把编辑器中的实时草稿与其它未持久化的脏草稿覆盖到快照上，避免丢编辑。
+    const snapshot = overlayDirtyDrafts(
+      courseNotes,
+      dirtyDrafts.entries(),
+      activeNote && draft ? { noteId: activeNote.id, draft } : null
+    )
+    const markdown = formatCourseNotesExportMarkdown(course, snapshot, {
       courses: [course],
       chapters,
       tasks,
@@ -677,6 +684,21 @@ export function CourseNotebook({
     })
     await onExportMarkdown(`${course.name}-学习笔记汇总`, markdown)
   }
+
+  // 列表派生数据只依赖笔记快照，不依赖编辑器草稿：输入时不再重算整列 Markdown 摘要与清单。
+  const noteListMeta = useMemo(() => {
+    const meta = new Map<
+      string,
+      { checklist: { checked: number; total: number }; preview: string }
+    >()
+    for (const note of filteredNotes) {
+      meta.set(note.id, {
+        checklist: countMarkdownCheckboxes(note.content),
+        preview: extractMarkdownPlainText(note.content, 68)
+      })
+    }
+    return meta
+  }, [filteredNotes])
 
   const activeChecklist = useMemo(
     () => (draft ? countMarkdownCheckboxes(draft.content) : { checked: 0, total: 0 }),
@@ -729,7 +751,7 @@ export function CourseNotebook({
           />
         </div>
       ) : (
-        <div className="nb-shell">
+        <div className={`nb-shell notebook-shell${isFocused ? ' is-focused' : ''}`}>
           <aside className="nb-list-pane" aria-label="本课学习笔记列表">
             <div className="nb-list-head">
               <Button
@@ -829,10 +851,11 @@ export function CourseNotebook({
               ) : (
                 filteredNotes.map((note) => {
                   const isSelected = activeNote?.id === note.id
-                  const checklist = countMarkdownCheckboxes(note.content)
+                  const meta = noteListMeta.get(note.id)
+                  const checklist = meta?.checklist ?? { checked: 0, total: 0 }
                   const chapter = note.chapterId ? chapterById.get(note.chapterId) : null
                   const task = note.taskId ? taskById.get(note.taskId) : null
-                  const preview = extractMarkdownPlainText(note.content, 68)
+                  const preview = meta?.preview ?? ''
                   return (
                     <button
                       key={note.id}
@@ -925,6 +948,26 @@ export function CourseNotebook({
                                 ? '保存失败'
                                 : relativeTime(activeNote.updatedAt)}
                     </span>
+                    {saveState === 'error' && !readOnly && !isNoteContentTooLong(draft.content) ? (
+                      <button
+                        type="button"
+                        className="nb-save-retry"
+                        title="立即重新保存这篇笔记的未保存修改"
+                        onClick={handleRetrySave}
+                      >
+                        保存失败 · 重试
+                      </button>
+                    ) : null}
+
+                    <button
+                      type="button"
+                      className="studio-action-pill nb-focus-toggle"
+                      aria-label={isFocused ? '退出专注写作' : '专注写作'}
+                      aria-pressed={isFocused}
+                      onClick={() => setIsFocused((focused) => !focused)}
+                    >
+                      {isFocused ? '退出专注' : '专注'}
+                    </button>
 
                     <div className="nb-mode-switch" role="group" aria-label="编辑视图切换">
                       <button
@@ -1097,19 +1140,10 @@ export function CourseNotebook({
                           title="将当前笔记正文带入该作业的本地提交准备区"
                           onClick={() => {
                             void flushPendingSave()
-                            onSendNoteToHomeworkSubmission(linkedTask, {
-                              ...activeNote,
-                              title: draft.title.trim() || activeNote.title,
-                              content: draft.content,
-                              kind: draft.kind,
-                              chapterId: draft.chapterId,
-                              taskId: draft.taskId,
-                              examId: draft.examId,
-                              materialId: draft.materialId,
-                              tags: draft.tags,
-                              pinned: draft.pinned,
-                              reviewState: draft.reviewState
-                            })
+                            onSendNoteToHomeworkSubmission(
+                              linkedTask,
+                              mergeDraftIntoNote(activeNote, draft)
+                            )
                           }}
                         >
                           <UploadCloud size={12} /> 发送到作业提交区
@@ -1282,6 +1316,12 @@ export function CourseNotebook({
                   </div>
                 ) : null}
 
+                {isNoteContentTooLong(draft.content) ? (
+                  <p className="field-hint" role="alert" id="nb-content-limit">
+                    正文最多 {NOTE_CONTENT_MAX_LENGTH.toLocaleString('zh-CN')}{' '}
+                    字。请删减超出的内容，删减后会自动保存。
+                  </p>
+                ) : null}
                 <div className={`nb-workspace is-${mode}`}>
                   {mode !== 'preview' ? (
                     <textarea
@@ -1292,6 +1332,9 @@ export function CourseNotebook({
                       spellCheck={false}
                       placeholder="用 Markdown 记录课堂要点、公式推导、作业草稿或复习清单…&#10;&#10;支持 - [ ] 交互式待办清单、代码块、表格与 Ctrl+S 立即保存。"
                       aria-label="笔记正文编辑器"
+                      aria-describedby={
+                        isNoteContentTooLong(draft.content) ? 'nb-content-limit' : undefined
+                      }
                       onChange={(event) => patchDraft({ content: event.target.value })}
                       onKeyDown={handleEditorKeyDown}
                     />
@@ -1302,6 +1345,7 @@ export function CourseNotebook({
                         content={draft.content}
                         readOnly={readOnly}
                         onToggleCheckbox={handleToggleCheckbox}
+                        onExternalLinkError={(message) => notify('error', message)}
                       />
                     </div>
                   ) : null}

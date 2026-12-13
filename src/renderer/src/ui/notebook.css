@@ -328,6 +328,23 @@
   color: var(--ds-danger);
 }
 
+.nb-save-retry {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+  font-size: 11px;
+  font-weight: 560;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nb-save-retry:hover {
+  border-color: var(--ds-danger);
+}
+
 .nb-mode-switch {
   display: inline-flex;
   align-items: center;
@@ -469,17 +486,36 @@
 }
 
 .nb-tag-remove {
+  position: relative;
   border: 0;
   background: transparent;
   color: var(--ds-text-muted);
   padding: 0;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   cursor: pointer;
+}
+
+/* 保持 10px 图标的紧凑观感，用伪元素把可点击热区扩到 18×18。 */
+.nb-tag-remove::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  transform: translate(-50%, -50%);
 }
 
 .nb-tag-remove:hover {
   color: var(--ds-danger);
+}
+
+.nb-tag-remove:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
 }
 
 .nb-add-tag-btn {
@@ -736,16 +772,28 @@
   margin: 14px 0;
 }
 
+/* 全局 reset（styles.css `ol, ul { list-style: none }`）会吃掉 Markdown 预览的列表符号，
+   这里按标签显式恢复；任务清单（md-task-list）必须继续无符号。 */
 .md-list {
   margin: 6px 0 10px;
-  padding-left: 18px;
+}
+
+ul.md-list {
+  list-style: disc;
+  padding-left: 20px;
+}
+
+ol.md-list {
+  list-style: decimal;
+  padding-left: 22px;
 }
 
 .md-list li {
   margin: 4px 0;
 }
 
-.md-task-list {
+ul.md-task-list,
+ol.md-task-list {
   list-style: none;
   padding-left: 0;
 }
@@ -763,6 +811,7 @@
 }
 
 .md-task-toggle {
+  position: relative;
   border: 0;
   background: transparent;
   padding: 2px 0 0;
@@ -771,6 +820,18 @@
   align-items: center;
   cursor: pointer;
   flex-shrink: 0;
+}
+
+/* 14px 图标不变，用伪元素把清单勾选热区扩到 20×20。 */
+.md-task-toggle::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  transform: translate(-50%, -50%);
 }
 
 .md-task-toggle:disabled {
@@ -790,6 +851,48 @@
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
+}
+
+.md-external-alert {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-sm);
+  background: color-mix(in srgb, var(--ds-warning) 12%, var(--ds-surface));
+  color: var(--ds-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.md-external-alert svg {
+  color: var(--ds-warning);
+  flex-shrink: 0;
+}
+
+.md-external-alert span {
+  flex: 1;
+  min-width: 0;
+}
+
+.md-external-alert-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  cursor: pointer;
+}
+
+.md-external-alert-close:hover {
+  background: var(--ds-surface-hover);
 }
 
 .md-table-wrap {
@@ -1005,4 +1108,53 @@
   .nb-note-list {
     max-height: 200px;
   }
+}
+
+/* ==========================================================================
+   Distraction-Free Focus Mode
+   `.notebook-shell.is-focused`（由 TSX 协调变更提供）展开为铺满标题栏以下区域的
+   沉浸写作面：浅色 / 深色均使用实体表面，保证长文阅读与书写的对比度。
+   ========================================================================== */
+
+.notebook-shell.is-focused,
+.nb-shell.is-focused {
+  position: fixed;
+  inset: var(--titlebar-height) 0 0 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  grid-template-columns: minmax(0, 1fr);
+  width: auto;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  box-shadow: none;
+  overflow: auto;
+}
+
+.notebook-shell.is-focused .nb-list-pane,
+.nb-shell.is-focused .nb-list-pane {
+  display: none;
+}
+
+.notebook-shell.is-focused .nb-editor-pane,
+.nb-shell.is-focused .nb-editor-pane {
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  flex: 1;
+  min-height: 0;
+  padding: 12px 28px 24px;
+}
+
+.notebook-shell.is-focused .nb-workspace,
+.nb-shell.is-focused .nb-workspace {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
 }

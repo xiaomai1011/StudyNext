@@ -14,10 +14,12 @@ import {
 } from '@shared/homework-submission'
 import type {
   HomeworkDraftQuestionAnswer,
+  HomeworkDraftSummary,
   HomeworkPageProbeResult,
   HomeworkSubmissionDraftUpsertInput,
   StudyNote
 } from '@shared/types'
+import { summarizeHomeworkDraft } from '@shared/task-state'
 import { errorMessage } from '../../lib/format'
 import { buildClearedAnswers, buildHydratedDraftState, hasAnswerPayload } from './reconcile'
 
@@ -35,6 +37,9 @@ export interface UseHomeworkDraftOptions {
   readOnly: boolean
   notify: (type: 'success' | 'error' | 'info', text: string) => void
   onResetTaskState: () => void
+  onDraftSummaryChange?:
+    | ((taskId: string, summary: HomeworkDraftSummary | null) => void)
+    | undefined
 }
 
 export interface UseHomeworkDraftResult {
@@ -73,7 +78,8 @@ export function useHomeworkDraft({
   initialImportNote,
   readOnly,
   notify,
-  onResetTaskState
+  onResetTaskState,
+  onDraftSummaryChange
 }: UseHomeworkDraftOptions): UseHomeworkDraftResult {
   const [answers, setAnswers] = useState<HomeworkDraftQuestionAnswer[]>(() => [
     createEmptyDefaultQuestionAnswer()
@@ -178,7 +184,11 @@ export function useHomeworkDraft({
       }
       const run = async (): Promise<boolean> => {
         try {
-          await window.studynext.homeworkSubmission.saveDraft(snapshot.taskId, payload)
+          const saved = await window.studynext.homeworkSubmission.saveDraft(
+            snapshot.taskId,
+            payload
+          )
+          onDraftSummaryChange?.(snapshot.taskId, summarizeHomeworkDraft(saved))
           // Only mark the draft clean when nothing was edited during the save.
           if (editVersionRef.current === versionAtStart) {
             dirtyRef.current = false
@@ -209,7 +219,7 @@ export function useHomeworkDraft({
         }
       }
     },
-    [notify]
+    [notify, onDraftSummaryChange]
   )
 
   // Hydrate saved draft on mount or when task changes
@@ -325,6 +335,7 @@ export function useHomeworkDraft({
       setSavingLocal(true)
       try {
         await window.studynext.homeworkSubmission.clearDraft(taskId)
+        onDraftSummaryChange?.(taskId, null)
         const cleared = buildClearedAnswers(probe)
         setAnswers(cleared.answers)
         setActiveQuestionKey(cleared.activeQuestionKey)
@@ -340,7 +351,7 @@ export function useHomeworkDraft({
         setSavingLocal(false)
       }
     },
-    [notify, taskId]
+    [notify, onDraftSummaryChange, taskId]
   )
 
   const flushPendingDraftForClose = useCallback(async (): Promise<boolean> => {

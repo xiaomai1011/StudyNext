@@ -93,6 +93,7 @@ function insertNote(
   const courseId = resolveExistingForeignId(db, 'courses', input.courseId)
   const chapterId = resolveExistingForeignId(db, 'course_chapters', input.chapterId ?? null)
   const taskId = resolveExistingForeignId(db, 'tasks', input.taskId ?? null)
+  if (agentManaged) validateAgentNoteLinks(db, input)
   const examId = input.examId ?? null
   const materialId = input.materialId ?? null
   const tags = normalizeStudyNoteTags(input.tags)
@@ -173,6 +174,7 @@ function updateNote(
     input.taskId !== undefined
       ? resolveExistingForeignId(db, 'tasks', input.taskId)
       : existing.taskId
+  if (agentManaged) validateAgentNoteLinks(db, input)
   const examId = input.examId !== undefined ? input.examId : existing.examId
   const materialId = input.materialId !== undefined ? input.materialId : existing.materialId
   const tags = input.tags === undefined ? existing.tags : normalizeStudyNoteTags(input.tags)
@@ -210,6 +212,18 @@ export function deleteStudyNote(db: DatabaseSync, id: string): void {
     throw new UserFacingError('NOTE_NOT_FOUND', '笔记不存在或已被删除')
   }
   db.prepare('DELETE FROM study_notes WHERE id = ?').run(id)
+}
+
+function validateAgentNoteLinks(
+  db: DatabaseSync,
+  { examId, materialId }: StudyNotePatchInput
+): void {
+  if (examId != null && !db.prepare('SELECT 1 FROM exams WHERE id = ?').get(examId)) {
+    throw new UserFacingError('EXAM_NOT_FOUND', '关联的考试不存在或已被删除。')
+  }
+  if (materialId != null && !db.prepare('SELECT 1 FROM materials WHERE id = ?').get(materialId)) {
+    throw new UserFacingError('MATERIAL_NOT_FOUND', '关联的资料不存在或已被删除。')
+  }
 }
 
 function resolveExistingForeignId(

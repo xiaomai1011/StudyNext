@@ -180,17 +180,38 @@ export function weekInSchedule(spec: string, week: number): boolean {
   return matchesScheduleWeek(text, week)
 }
 
-/** 以学期第 1 周周一（YYYY-MM-DD，北京时间）为锚点计算某天是第几周。 */
+// setUTCFullYear avoids Date.UTC's remapping of years 0–99 to 1900–1999.
+function utcCivilDate(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0)
+  date.setUTCFullYear(year, monthIndex, day)
+  return date
+}
+
+/** 仅接受真实的 YYYY-MM-DD 日期；UTC 午夜只用于比较日历日期，不代表本地时刻。 */
+export function parseCivilDateUtcMs(value: string | null | undefined): number | null {
+  if (!value || value.length !== 10) return null
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (!parts) return null
+  const year = Number(parts[1])
+  const monthIndex = Number(parts[2]) - 1
+  const day = Number(parts[3])
+  const date = utcCivilDate(year, monthIndex, day)
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === monthIndex &&
+    date.getUTCDate() === day
+    ? date.getTime()
+    : null
+}
+
+/** 以学期第 1 周的日期（YYYY-MM-DD）为锚点，按课表显示的本地日历日期计算周次。 */
 export function semesterWeekOf(
   date: Date,
   semesterStart: string | null | undefined
 ): number | null {
-  if (!semesterStart) return null
-  const start = new Date(`${semesterStart}T00:00:00+08:00`)
-  if (!Number.isFinite(start.getTime())) return null
-  const day = new Date(date)
-  day.setHours(0, 0, 0, 0)
-  return Math.floor((day.getTime() - start.getTime()) / 604_800_000) + 1
+  const start = parseCivilDateUtcMs(semesterStart)
+  if (start === null || !Number.isFinite(date.getTime())) return null
+  const day = utcCivilDate(date.getFullYear(), date.getMonth(), date.getDate())
+  return Math.floor((day.getTime() - start) / 604_800_000) + 1
 }
 
 /** 同一课程可能对应多个教学班，课表节次完全相同时界面只展示一次。 */

@@ -3,6 +3,7 @@ import { Download, History, Search, Star, X } from 'lucide-react'
 import { getCourseClassLabel } from '@shared/course-identity'
 import { resolveGlobalLastStudiedCourse } from '@shared/course-workflow'
 import { listSemesterOptions } from '@shared/semesters'
+import { isTaskActionable } from '@shared/task-state'
 import { getCourseProgress } from '@shared/study-progress'
 import { SourceFilterPills, SourcePill } from '../../components/SourceBadges'
 import {
@@ -46,7 +47,7 @@ export function CourseRail({
     [chapters, courses, resumeMap]
   )
 
-  const showSourceFilter = useMemo(() => shouldShowSourceFilter(filteredCourses), [filteredCourses])
+  const showSourceFilter = useMemo(() => shouldShowSourceFilter(courses), [courses])
   const visibleCourses = useMemo(
     () => filterBySource(filteredCourses, sourceFilter),
     [filteredCourses, sourceFilter]
@@ -58,10 +59,7 @@ export function CourseRail({
       // 传入完整 course：U校园 课程在没有任务点明细时使用教材汇总进度。
       const prog = getCourseProgress(course, chapters, points)
       const pendingTasks = tasks.filter(
-        (task) =>
-          task.courseId === course.id &&
-          task.status !== 'done' &&
-          !['submitted', 'pending_review', 'reviewed', 'done'].includes(task.platformStatusKind)
+        (task) => task.courseId === course.id && isTaskActionable(task)
       ).length
       const materialCount = materials.filter((item) => item.courseId === course.id).length
       map.set(course.id, {
@@ -74,6 +72,20 @@ export function CourseRail({
     }
     return map
   }, [chapters, courses, materials, points, tasks])
+
+  const hasFilters =
+    Boolean(query.trim()) ||
+    semester !== '全部学期' ||
+    favoritesOnly ||
+    attentionOnly ||
+    sourceFilter !== DEFAULT_SOURCE_FILTER
+  const clearFilters = (): void => {
+    onQueryChange('')
+    onSemesterChange('全部学期')
+    if (favoritesOnly) onToggleFavoritesOnly()
+    if (attentionOnly) onToggleAttentionOnly()
+    setSourceFilter(DEFAULT_SOURCE_FILTER)
+  }
 
   return (
     <aside className="course-rail" aria-label="课程列表">
@@ -160,7 +172,14 @@ export function CourseRail({
 
       <div className="course-rail-list">
         {visibleCourses.length === 0 ? (
-          <div className="course-rail-empty">没有匹配的课程</div>
+          <div className="course-rail-empty">
+            <div>没有匹配的课程</div>
+            {hasFilters ? (
+              <button type="button" className="btn small" onClick={clearFilters}>
+                清除全部筛选
+              </button>
+            ) : null}
+          </div>
         ) : (
           visibleCourses.map((course) => {
             const stats = courseStatsMap.get(course.id)

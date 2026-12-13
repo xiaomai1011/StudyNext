@@ -1,6 +1,7 @@
 import type { SyncProgressEvent } from '@shared/types'
 import { UserFacingError } from '../../lib/errors'
 import type { UnipusClient } from './client'
+import { preferredUnipusCoursewareBaseUrl } from './course-routes'
 import {
   parseUnipusChapters,
   parseUnipusContentChapters,
@@ -11,7 +12,8 @@ import {
   parseUnipusMaterials,
   parseUnipusNotices,
   parseUnipusPage,
-  parseUnipusScoreOverview
+  parseUnipusScoreOverview,
+  unipusPageItemId
 } from './parsers'
 import type {
   UnipusAuthContext,
@@ -27,21 +29,43 @@ export function isUnipusAuthExpired(error: unknown): boolean {
   return error instanceof UserFacingError && error.code === 'UNIPUS_AUTH_EXPIRED'
 }
 
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        )
+      : item
+  )
+}
+
 async function readPages(
   signal: AbortSignal,
   kind: 'homework' | 'notices',
   readPage: (pageNum: number, pageSize: number) => Promise<unknown>
 ): Promise<{ items: unknown[]; incomplete: boolean }> {
   const items: unknown[] = []
+  const seen = new Set<string>()
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     signal.throwIfAborted()
     try {
       const result = parseUnipusPage(await readPage(page, PAGE_SIZE), kind)
-      items.push(...result.items)
-      if (result.total !== null ? items.length >= result.total : result.items.length < PAGE_SIZE) {
+      const previousCount = seen.size
+      for (const item of result.items) {
+        const id = unipusPageItemId(item, kind)
+        const key = id === null ? `json:${canonicalJson(item)}` : `id:${id}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        items.push(item)
+      }
+      if (result.total !== null && seen.size >= result.total) {
         return { items, incomplete: false }
       }
-      if (!result.items.length) break
+      if (result.items.length > 0 && seen.size === previousCount) break
+      if (result.total === null && result.items.length < PAGE_SIZE) {
+        return { items, incomplete: false }
+      }
+      if (seen.size === previousCount) break
     } catch (error) {
       if (signal.aborted || isUnipusAuthExpired(error) || page === 1) throw error
       break
@@ -56,6 +80,7 @@ export async function pullUnipusData(options: {
   signal: AbortSignal
   checkedAt: string
   onProgress: (event: SyncProgressEvent) => void
+  getCoursewareBaseUrl?: (courseExternalId: string, resourceId: string) => string | undefined
 }): Promise<{ data: UnipusSyncData; warnings: string[]; succeeded: number; failed: number }> {
   const { client, auth, signal, checkedAt, onProgress } = options
   const data: UnipusSyncData = { courses: [], tasks: [], exams: [], notices: [] }
@@ -150,6 +175,20 @@ export async function pullUnipusData(options: {
               )
             )
           : null
+      const launch = continueStudy?.launchContext
+      const coursewareBaseUrl = preferredUnipusCoursewareBaseUrl(
+        courseResourceId,
+        course.clazzId,
+        courseInstanceId,
+        launch && launch.courseInstanceId === courseInstanceId ? launch.baseUrl : null,
+        options.getCoursewareBaseUrl?.(course.externalId, courseResourceId)
+      )
+      if (coursewareBaseUrl) {
+        course.learningProgress.courseResourceCoursewareUrls = {
+          ...course.learningProgress.courseResourceCoursewareUrls,
+          [courseResourceId]: coursewareBaseUrl
+        }
+      }
       course.learningProgress.continueStudyUrl ??= continueStudy?.url ?? null
       const chapters = strategyId
         ? await section('学习策略', async () =>
@@ -172,7 +211,12 @@ export async function pullUnipusData(options: {
         ...parseUnipusContentChapters(
           outline,
           progress,
-          { courseResourceId, courseInstanceId, classId: course.clazzId ?? null },
+          {
+            courseResourceId,
+            courseInstanceId,
+            classId: course.clazzId ?? null,
+            coursewareBaseUrl
+          },
           chapters ?? []
         )
       )

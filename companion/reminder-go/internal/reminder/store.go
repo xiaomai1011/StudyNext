@@ -2,6 +2,7 @@ package reminder
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -14,7 +15,8 @@ import (
 )
 
 type Store struct {
-	db *sql.DB
+	db        *sql.DB
+	hasLeases bool
 }
 
 func OpenStore(ctx context.Context, path string, readOnly bool) (*Store, error) {
@@ -48,7 +50,84 @@ func OpenStore(ctx context.Context, path string, readOnly bool) (*Store, error) 
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	store := &Store{db: db}
+	if err := store.initDeliveryLeases(ctx, readOnly); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+var deliveryLeaseColumns = [...]struct{ name, definition string }{
+	{"status", "TEXT NOT NULL DEFAULT 'delivered'"},
+	{"claim_token", "TEXT"},
+	{"lease_expires_at", "TEXT"},
+}
+
+type schemaQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func missingLeaseColumns(ctx context.Context, db schemaQuerier) ([]string, error) {
+	rows, err := db.QueryContext(ctx, "PRAGMA table_info(notification_deliveries)")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := map[string]bool{}
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, dataType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &pk); err != nil {
+			return nil, err
+		}
+		columns[name] = true
+	}
+	var missing []string
+	for _, column := range deliveryLeaseColumns {
+		if !columns[column.name] {
+			missing = append(missing, column.name+" "+column.definition)
+		}
+	}
+	return missing, rows.Err()
+}
+
+func (s *Store) initDeliveryLeases(ctx context.Context, readOnly bool) error {
+	missing, err := missingLeaseColumns(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	s.hasLeases = len(missing) == 0
+	if s.hasLeases || readOnly {
+		// Legacy previews must never alter the schema; all legacy rows are delivered.
+		return nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Electron or a second companion could have migrated since the initial read.
+	missing, err = missingLeaseColumns(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, definition := range missing {
+		if _, err := tx.ExecContext(ctx, "ALTER TABLE notification_deliveries ADD COLUMN "+definition); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_delivery_claimed
+		ON notification_deliveries(lease_expires_at) WHERE status = 'claimed'`); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.hasLeases = true
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -70,26 +149,38 @@ func (s *Store) notificationsEnabled(ctx context.Context) (bool, error) {
 }
 
 type rule struct {
-	taskID        string
-	title         string
-	courseName    string
-	dueAt         string
-	ruleID        string
-	offsetMinutes int
-	delivered     bool
-	attemptCount  sql.NullInt64
-	nextRetryAt   sql.NullString
+	taskID         string
+	title          string
+	courseName     string
+	dueAt          string
+	ruleID         string
+	offsetMinutes  int
+	delivered      bool
+	claimed        bool
+	leaseExpiresAt sql.NullString
+	claimedFor     sql.NullString
+	attemptCount   sql.NullInt64
+	nextRetryAt    sql.NullString
 }
 
 func (s *Store) listRules(ctx context.Context) ([]rule, error) {
+	delivered, leaseFields, leaseJoin := "d.dedupe_key IS NOT NULL", "0, NULL, NULL", ""
+	if s.hasLeases {
+		delivered = "d.status IS 'delivered'"
+		leaseFields = "l.dedupe_key IS NOT NULL, l.lease_expires_at, l.scheduled_for"
+		leaseJoin = `LEFT JOIN notification_deliveries l
+		  ON l.dedupe_key = t.id || ':' || r.id || ':' || t.due_at AND l.status = 'claimed'`
+	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT t.id, t.title, COALESCE(c.name, ''), t.due_at, r.id, r.offset_minutes,
 		       EXISTS(SELECT 1 FROM notification_deliveries d
-		              WHERE d.task_id = t.id AND d.rule_id = r.id AND d.due_at = t.due_at),
-		       f.attempt_count, f.next_retry_at
+		              WHERE d.task_id = t.id AND d.rule_id = r.id AND d.due_at = t.due_at
+		                AND `+delivered+`),
+		       `+leaseFields+`, f.attempt_count, f.next_retry_at
 		FROM tasks t
 		JOIN task_reminders r ON r.task_id = t.id AND r.enabled = 1
 		LEFT JOIN courses c ON c.id = t.course_id
+		`+leaseJoin+`
 		LEFT JOIN notification_delivery_failures f
 		  ON f.dedupe_key = t.id || ':' || r.id || ':' || t.due_at
 		WHERE t.status = 'todo' AND t.submission_closed = 0 AND t.archived_at IS NULL
@@ -102,7 +193,7 @@ func (s *Store) listRules(ctx context.Context) ([]rule, error) {
 	for rows.Next() {
 		var r rule
 		if err := rows.Scan(&r.taskID, &r.title, &r.courseName, &r.dueAt, &r.ruleID, &r.offsetMinutes,
-			&r.delivered, &r.attemptCount, &r.nextRetryAt); err != nil {
+			&r.delivered, &r.claimed, &r.leaseExpiresAt, &r.claimedFor, &r.attemptCount, &r.nextRetryAt); err != nil {
 			return nil, err
 		}
 		rules = append(rules, r)
@@ -142,8 +233,10 @@ func (s *Store) listDueFailures(ctx context.Context, now string) ([]deliveryFail
 
 func (s *Store) nextRetry(ctx context.Context) (sql.NullString, error) {
 	var next sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT MIN(next_retry_at) FROM notification_delivery_failures
-		WHERE next_retry_at IS NOT NULL`).Scan(&next)
+	err := s.db.QueryRowContext(ctx, `SELECT MIN(f.next_retry_at) FROM notification_delivery_failures f
+		WHERE f.next_retry_at IS NOT NULL AND NOT EXISTS (
+		  SELECT 1 FROM notification_deliveries d WHERE d.dedupe_key = f.dedupe_key
+		)`).Scan(&next)
 	return next, err
 }
 
@@ -160,55 +253,128 @@ func (s *Store) LatestDeliveryError(ctx context.Context) (*string, error) {
 	return &last, nil
 }
 
-func (s *Store) claim(ctx context.Context, c candidate, now time.Time) (bool, int, error) {
+const deliveryLease = time.Minute
+
+type deliveryClaim struct {
+	key              string
+	token            string
+	previousAttempts int
+}
+
+func currentSchedule(ctx context.Context, tx *sql.Tx, c candidate) (bool, error) {
+	var found int
+	err := tx.QueryRowContext(ctx, `
+		SELECT 1 FROM tasks t JOIN task_reminders r ON r.task_id = t.id
+		WHERE t.id = ? AND r.id = ? AND t.due_at = ? AND r.offset_minutes = ? AND r.enabled = 1
+		  AND t.status = 'todo' AND t.submission_closed = 0 AND t.archived_at IS NULL`,
+		c.taskID, c.ruleID, c.dueAt, c.offsetMinutes).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func failureState(ctx context.Context, tx *sql.Tx, key string) (sql.NullInt64, sql.NullString, error) {
+	var attempts sql.NullInt64
+	var retryAt sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT attempt_count, next_retry_at
+		FROM notification_delivery_failures WHERE dedupe_key = ?`, key).Scan(&attempts, &retryAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return attempts, retryAt, err
+}
+
+func (s *Store) claim(ctx context.Context, c candidate, now time.Time) (*deliveryClaim, error) {
+	if !c.due.After(now) {
+		return nil, nil
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, 0, err
+		return nil, err
 	}
 	defer tx.Rollback()
 
-	// Recheck the schedule and retry under the same write lock as the claim.
-	// Another process may have delivered, backed off, or edited the task.
-	var attempts sql.NullInt64
-	var retryAt sql.NullString
-	err = tx.QueryRowContext(ctx, `
-		SELECT f.attempt_count, f.next_retry_at
-		FROM tasks t JOIN task_reminders r ON r.task_id = t.id
-		LEFT JOIN notification_delivery_failures f ON f.dedupe_key = ?
-		WHERE t.id = ? AND r.id = ? AND t.due_at = ? AND r.offset_minutes = ? AND r.enabled = 1
-		  AND t.status = 'todo' AND t.submission_closed = 0 AND t.archived_at IS NULL
-		  AND NOT EXISTS(SELECT 1 FROM notification_deliveries d
-		                 WHERE d.task_id = t.id AND d.rule_id = r.id AND d.due_at = t.due_at)`,
-		c.key, c.taskID, c.ruleID, c.dueAt, c.offsetMinutes).Scan(&attempts, &retryAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, 0, nil
+	// BEGIN IMMEDIATE serializes the recheck, retry lookup and lease write.
+	current, err := currentSchedule(ctx, tx, c)
+	if err != nil || !current {
+		return nil, err
 	}
+	attempts, retryAt, err := failureState(ctx, tx, c.key)
 	if err != nil || retryBlocked(attempts, retryAt, now) {
-		return false, 0, err
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT status, lease_expires_at FROM notification_deliveries
+		WHERE dedupe_key = ? OR (task_id = ? AND rule_id = ? AND due_at = ?)`, c.key, c.taskID, c.ruleID, c.dueAt)
+	if err != nil {
+		return nil, err
+	}
+	blocked := false
+	for rows.Next() {
+		var status string
+		var expiresAt sql.NullString
+		if err := rows.Scan(&status, &expiresAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		blocked = blocked || status != "claimed" || parseTime(expiresAt.String).After(now)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || blocked {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM notification_deliveries
+		WHERE task_id = ? AND rule_id = ? AND due_at = ? AND dedupe_key <> ?`, c.taskID, c.ruleID, c.dueAt, c.key); err != nil {
+		return nil, err
 	}
 
-	result, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO notification_deliveries
-		(dedupe_key, task_id, rule_id, due_at, scheduled_for, delivered_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, c.key, c.taskID, c.ruleID, c.dueAt, c.scheduledFor, isoTime(now))
+	claim := &deliveryClaim{key: c.key, token: rand.Text(), previousAttempts: int(attempts.Int64)}
+	_, err = tx.ExecContext(ctx, `INSERT INTO notification_deliveries
+		(dedupe_key, task_id, rule_id, due_at, scheduled_for, delivered_at, status, claim_token, lease_expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, 'claimed', ?, ?)
+		ON CONFLICT(dedupe_key) DO UPDATE SET scheduled_for = excluded.scheduled_for,
+		  delivered_at = excluded.delivered_at, claim_token = excluded.claim_token,
+		  lease_expires_at = excluded.lease_expires_at`,
+		c.key, c.taskID, c.ruleID, c.dueAt, c.scheduledFor, isoTime(now), claim.token, isoTime(now.Add(deliveryLease)))
 	if err != nil {
-		return false, 0, err
+		return nil, err
 	}
-	changes, err := result.RowsAffected()
-	if err != nil || changes == 0 {
-		return false, 0, err
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
-	return true, int(attempts.Int64), tx.Commit()
+	return claim, nil
 }
 
-func (s *Store) clearFailure(ctx context.Context, key string) error {
-	_, err := s.db.ExecContext(ctx, "DELETE FROM notification_delivery_failures WHERE dedupe_key = ?", key)
-	return err
+func (s *Store) confirm(ctx context.Context, claim *deliveryClaim, now time.Time) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	updated, err := tx.ExecContext(ctx, `UPDATE notification_deliveries
+		SET status = 'delivered', delivered_at = ?, claim_token = NULL, lease_expires_at = NULL
+		WHERE dedupe_key = ? AND claim_token = ? AND status = 'claimed'`, isoTime(now), claim.key, claim.token)
+	if err != nil {
+		return false, err
+	}
+	changes, err := updated.RowsAffected()
+	if err != nil || changes != 1 {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM notification_delivery_failures WHERE dedupe_key = ?", claim.key); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Store) clearDeliveredFailure(ctx context.Context, c candidate) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM notification_delivery_failures WHERE dedupe_key = ?
 		AND EXISTS(SELECT 1 FROM notification_deliveries
-		           WHERE task_id = ? AND rule_id = ? AND due_at = ?)`, c.key, c.taskID, c.ruleID, c.dueAt)
+		           WHERE task_id = ? AND rule_id = ? AND due_at = ? AND status = 'delivered')`, c.key, c.taskID, c.ruleID, c.dueAt)
 	return err
 }
 
@@ -218,24 +384,36 @@ func (s *Store) exhaustFailure(ctx context.Context, failure deliveryFailure) err
 	return err
 }
 
-func (s *Store) recordFailure(ctx context.Context, c candidate, attempts int, deliveryErr error, now time.Time, retryAt *string) error {
+func (s *Store) recordFailure(ctx context.Context, c candidate, claim *deliveryClaim, deliveryErr error, now time.Time) (bool, *string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 	defer tx.Rollback()
 
-	// Publish the retry and release its claim together. A deadline edit or
-	// task deletion may already have cleared the claim while the toast ran.
+	// A previous owner cannot release a renewed lease or write its backoff.
 	released, err := tx.ExecContext(ctx, `DELETE FROM notification_deliveries
-		WHERE dedupe_key = ? AND delivered_at = ?`, c.key, isoTime(now))
+		WHERE dedupe_key = ? AND claim_token = ? AND status = 'claimed'`, claim.key, claim.token)
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 	changes, err := released.RowsAffected()
-	if err != nil || changes == 0 {
-		return err
+	if err != nil || changes != 1 {
+		return false, nil, err
 	}
+	current, err := currentSchedule(ctx, tx, c)
+	if err != nil {
+		return false, nil, err
+	}
+	if !current {
+		return false, nil, tx.Commit()
+	}
+	previousAttempts, _, err := failureState(ctx, tx, claim.key)
+	if err != nil {
+		return false, nil, err
+	}
+	attempts := int(previousAttempts.Int64) + 1
+	retryAt := decideRetry(attempts, c.due, now)
 	_, err = tx.ExecContext(ctx, `INSERT INTO notification_delivery_failures
 		(dedupe_key, task_id, rule_id, due_at, scheduled_for, attempt_count,
 		 last_error, last_attempt_at, next_retry_at)
@@ -244,10 +422,13 @@ func (s *Store) recordFailure(ctx context.Context, c candidate, attempts int, de
 		  task_id = excluded.task_id, rule_id = excluded.rule_id, due_at = excluded.due_at,
 		  scheduled_for = excluded.scheduled_for, attempt_count = excluded.attempt_count,
 		  last_error = excluded.last_error, last_attempt_at = excluded.last_attempt_at,
-		  next_retry_at = excluded.next_retry_at`, c.key, c.taskID, c.ruleID, c.dueAt,
+		  next_retry_at = excluded.next_retry_at`, claim.key, c.taskID, c.ruleID, c.dueAt,
 		c.scheduledFor, attempts, deliveryErr.Error(), isoTime(now), retryAt)
 	if err != nil {
-		return err
+		return false, nil, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, nil, err
+	}
+	return true, retryAt, nil
 }

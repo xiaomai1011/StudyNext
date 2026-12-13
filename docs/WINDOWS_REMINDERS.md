@@ -49,9 +49,10 @@ StudyNext 的提醒分两层：
 
 `src/main/notifications/headless.ts` 的 `runHeadlessReminderCheck()`：
 
-- 供 `StudyNext.exe --check-reminders` 调用，不创建窗口/Renderer/Portal。
+- 供 `StudyNext.exe --check-reminders` 调用，不创建窗口/Renderer/Portal。只读解析工作区注册表，不消费账号切换请求；仅打开已有数据库，用于更新提醒投递状态。
 - 无头窗口：`HEADLESS_CATCH_UP_MS = 30 * 60_000`、`HEADLESS_LATE_WINDOW_MS = 30 * 60_000`。
-- 处理普通到期候选与持久化失败重试；先 `claimDelivery`，成功清理失败记录，失败 `releaseDelivery` 后写 `notification_delivery_failures` 并计算下一次重试。
+- Electron 与 Go 处理普通候选、持久化重试和到期租约。领取时在 SQLite 写事务内复核任务、规则和退避；其他进程持有的 60 秒租约未到期时不重复发送。租约到期后，只要任务仍符合条件且未到截止时间，下次检查可恢复投递，即使已过普通补发窗口。
+- Electron 等待系统通知的 `show` 或 `failed` 事件，最长 4 秒；应用内广播失败不触发系统通知重试。确认成功或记录失败都校验租约令牌；失败退避与释放租约在同一事务写入。系统已接收通知、但进程在数据库确认前退出时，恢复后仍可能再显示一次。
 - 返回 `checkedAt/candidates/delivered/failed/retriesScheduled/retriesExhausted/errors/nextReminderAt`，主进程据此移动下一次任务。
 
 ## 4. 设置与用户可见状态

@@ -1,4 +1,5 @@
 import type { ComponentProps, JSX } from 'react'
+import { FolderOpen } from 'lucide-react'
 import type { NoticeTaskDraft } from '@shared/notes'
 import type { ManualSyncResult } from '@shared/sync-controller'
 import type {
@@ -6,6 +7,7 @@ import type {
   BootstrapData,
   Course,
   Exam,
+  HomeworkDraftSummary,
   HomeworkStageResult,
   Material,
   StudyNote,
@@ -14,11 +16,13 @@ import type {
 } from '@shared/types'
 import { CommandPalette } from '../components/CommandPalette'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+import { DownloadQueue } from '../components/DownloadQueue'
 import { HomeworkSubmissionModal } from '../components/HomeworkSubmissionModal'
 import { LoginDialog } from '../components/LoginDialog'
 import { Modal } from '../components/Modal'
 import { PdfPreviewModal, type PdfPreviewTarget } from '../components/PdfPreviewModal'
 import { QuickStartGuide } from '../components/QuickStartGuide'
+import { ShortcutsModal } from '../components/ShortcutsModal'
 import { TaskDetail } from '../components/TaskDetail'
 import { TaskEditor } from '../components/TaskEditor'
 import { ToastStack, type ToastItem, type ToastKind } from '../components/ToastStack'
@@ -52,6 +56,8 @@ export interface AppPanels {
   setCommandOpen: (open: boolean) => void
   quickStartOpen: boolean
   setQuickStartOpen: (open: boolean) => void
+  shortcutsOpen: boolean
+  setShortcutsOpen: (open: boolean) => void
   materialDownloadsOpen: boolean
   setMaterialDownloadsOpen: (open: boolean) => void
   pdfPreviewTarget: PdfPreviewTarget | null
@@ -112,10 +118,27 @@ interface AppModalsProps {
     | 'closePortal'
     | 'handleOpenTaskInPortal'
     | 'openPortalUrlWithFeedback'
+    | 'downloads'
+    | 'materialLocalFiles'
+    | 'refreshDownloads'
+    | 'handleOpenDownloadDirectory'
+    | 'handleOpenDownload'
+    | 'handleRevealDownload'
+    | 'handleCancelDownload'
+    | 'handleRetryDownload'
+    | 'handleRetryAllFailedDownloads'
+    | 'handleDeleteDownload'
+    | 'handleClearDownloads'
   >
   portalSuspended: boolean
   portalStagedBanner: PortalStagedBanner | null
   setPortalStagedBanner: (banner: PortalStagedBanner | null) => void
+  /** 统一下载管理：全局弹窗开关（Portal 打开时始终为关闭）。 */
+  globalDownloadsOpen: boolean
+  setGlobalDownloadsOpen: (open: boolean) => void
+  /** Portal 内置下载抽屉开关（由 App 持有，保证顶栏状态同步）。 */
+  portalDownloadsOpen: boolean
+  setPortalDownloadsOpen: (open: boolean) => void
   panels: Omit<AppPanels, 'materialDownloadsOpen'>
   chaoxingConnected: boolean
   unipusConnected: boolean
@@ -131,9 +154,15 @@ interface AppModalsProps {
   taskActions: AppTaskActions
   courseFocus: Pick<
     CourseFocusProps,
-    'setStudyCourseId' | 'setCourseFocusId' | 'setStudyFocusChapterId' | 'setCourseFocusTab'
+    | 'studyCourseId'
+    | 'courseFocusId'
+    | 'setStudyCourseId'
+    | 'setCourseFocusId'
+    | 'setCourseFocusMaterialId'
+    | 'setStudyFocusChapterId'
+    | 'setCourseFocusTab'
   >
-  navigation: Pick<AppNavigation, 'navigate'>
+  navigation: Pick<AppNavigation, 'navigate' | 'isCourseRoute'>
   handlePaletteCourse: (course: Course) => void
   handlePaletteMaterial: (material: Material) => void
   handlePaletteNotice: (notice: AppNotice) => void
@@ -146,6 +175,7 @@ interface AppModalsProps {
   handleChaoxingSync: (force: boolean) => Promise<ManualSyncResult>
   handleSaveTask: (input: TaskUpsertInput) => Promise<void>
   handleTaskRefreshed: (task: Task) => void
+  handleDraftSummaryChange: (taskId: string, summary: HomeworkDraftSummary | null) => void
   handleSubmissionStaged: (result: HomeworkStageResult, task: Task) => void
   refreshBootstrap: () => Promise<BootstrapData>
   confirmDelete: () => Promise<void>
@@ -172,17 +202,33 @@ export function AppModals({
     handleLaunchHandled,
     closePortal,
     handleOpenTaskInPortal,
-    openPortalUrlWithFeedback
+    openPortalUrlWithFeedback,
+    downloads,
+    materialLocalFiles,
+    refreshDownloads,
+    handleOpenDownloadDirectory,
+    handleOpenDownload,
+    handleRevealDownload,
+    handleCancelDownload,
+    handleRetryDownload,
+    handleRetryAllFailedDownloads,
+    handleDeleteDownload,
+    handleClearDownloads
   },
   portalSuspended,
   portalStagedBanner,
   setPortalStagedBanner,
+  globalDownloadsOpen,
+  setGlobalDownloadsOpen,
+  portalDownloadsOpen,
+  setPortalDownloadsOpen,
   panels: {
     commandOpen,
     setCommandOpen,
     quickStartOpen,
     setQuickStartOpen,
-    setMaterialDownloadsOpen,
+    shortcutsOpen,
+    setShortcutsOpen,
     pdfPreviewTarget,
     setPdfPreviewTarget
   },
@@ -206,8 +252,16 @@ export function AppModals({
     handleArchiveTask,
     requestDelete
   },
-  courseFocus: { setStudyCourseId, setCourseFocusId, setStudyFocusChapterId, setCourseFocusTab },
-  navigation: { navigate },
+  courseFocus: {
+    studyCourseId,
+    courseFocusId,
+    setStudyCourseId,
+    setCourseFocusId,
+    setCourseFocusMaterialId,
+    setStudyFocusChapterId,
+    setCourseFocusTab
+  },
+  navigation: { navigate, isCourseRoute },
   handlePaletteCourse,
   handlePaletteMaterial,
   handlePaletteNotice,
@@ -220,6 +274,7 @@ export function AppModals({
   handleChaoxingSync,
   handleSaveTask,
   handleTaskRefreshed,
+  handleDraftSummaryChange,
   handleSubmissionStaged,
   refreshBootstrap,
   confirmDelete,
@@ -243,6 +298,25 @@ export function AppModals({
     ? data.studyNotes.filter((note) => note.taskId === submissionTask.id)
     : []
 
+  // ── 统一下载管理（任意页面可用）───────────────────────────────────────────
+  const downloadActiveCount = downloads.filter((item) => item.state === 'progressing').length
+  const downloadFailedCount = downloads.filter(
+    (item) => item.state === 'interrupted' || item.state === 'cancelled'
+  ).length
+  const downloadManagerSubtitle =
+    downloads.length === 0
+      ? '暂无下载记录；文件默认保存在系统下载目录 / StudyNext'
+      : `共 ${downloads.length} 项记录 · ${downloadActiveCount} 项进行中 · ${downloadFailedCount} 项失败或中断`
+  const downloadManagerCourseId = isCourseRoute ? (courseFocusId ?? studyCourseId) : null
+
+  const openDownloadManager = (): void => {
+    if (portalOverlayOpen) {
+      setPortalDownloadsOpen(true)
+      return
+    }
+    setGlobalDownloadsOpen(true)
+  }
+
   return (
     <>
       <CommandPalette
@@ -256,6 +330,9 @@ export function AppModals({
         notices={data.notices}
         activities={activitiesSnapshot?.activities}
         chapters={data.chapters}
+        studyPoints={data.studyPoints}
+        homeworkDraftSummaries={data.homeworkDraftSummaries ?? {}}
+        workspaceId={data.appInfo.workspace.id}
         onNavigate={navigate}
         onOpenTask={(task) => setSelectedTaskId(task.id)}
         onOpenCourse={handlePaletteCourse}
@@ -273,17 +350,17 @@ export function AppModals({
         onOpenActivity={handleOpenActivity}
         scheduleAdjustments={data.settings.scheduleAdjustments}
         onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
+        onOpenSubmissionWorkbench={(task) => setSubmissionModal({ taskId: task.id })}
+        onToggleTask={(task) => void handleToggleTask(task)}
         onOpenOfficialUrl={(url, message) => void openPortalUrlWithFeedback(url, message)}
         onCreateTask={() => openNewTaskEditor()}
         onCreateNote={handlePaletteCreateNote}
-        onOpenDownloads={() => {
-          setMaterialDownloadsOpen(true)
-          navigate('courses')
-        }}
+        onOpenDownloads={openDownloadManager}
         onRefresh={() => void handleChaoxingSync(true).catch(() => undefined)}
         onExportIcs={() => void handleExportScheduleIcs()}
         onRefreshActivities={() => void handleRefreshActivities()}
         onOpenQuickStart={() => setQuickStartOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onToggleTheme={handlePaletteTheme}
         onZoomIn={onZoomIn}
         onZoomOut={onZoomOut}
@@ -303,6 +380,9 @@ export function AppModals({
             stagedBanner={portalStagedBanner}
             onDismissStagedBanner={() => setPortalStagedBanner(null)}
             onLaunchHandled={handleLaunchHandled}
+            downloadsOpen={portalDownloadsOpen}
+            onDownloadsOpenChange={setPortalDownloadsOpen}
+            onDownloadsChanged={refreshDownloads}
             onClose={() => {
               setPortalStagedBanner(null)
               closePortal()
@@ -311,6 +391,54 @@ export function AppModals({
             notify={notify}
           />
         </div>
+      ) : null}
+
+      {globalDownloadsOpen && !portalOverlayOpen ? (
+        <Modal
+          wide
+          title="下载管理"
+          subtitle={downloadManagerSubtitle}
+          onClose={() => setGlobalDownloadsOpen(false)}
+          footer={
+            <div className="download-manager-footer">
+              <button
+                type="button"
+                className="btn subtle"
+                onClick={handleOpenDownloadDirectory}
+                title="在系统文件管理器中打开下载保存目录"
+              >
+                <FolderOpen size={13} /> 打开下载文件夹
+              </button>
+              <button type="button" className="btn" onClick={() => setGlobalDownloadsOpen(false)}>
+                完成
+              </button>
+            </div>
+          }
+        >
+          <DownloadQueue
+            downloads={downloads}
+            localFiles={materialLocalFiles}
+            courses={data.courses}
+            materials={data.materials}
+            activeCourseId={downloadManagerCourseId}
+            downloadDirectory={data.settings.downloadDirectory || null}
+            onLocateMaterial={(courseId, materialId) => {
+              setGlobalDownloadsOpen(false)
+              setCourseFocusId(courseId)
+              setCourseFocusMaterialId(materialId)
+              navigate('courses')
+            }}
+            onRetryAllFailed={(courseId, items) =>
+              void handleRetryAllFailedDownloads(courseId, items)
+            }
+            onOpen={handleOpenDownload}
+            onReveal={handleRevealDownload}
+            onCancel={handleCancelDownload}
+            onRetry={handleRetryDownload}
+            onDelete={handleDeleteDownload}
+            onClear={handleClearDownloads}
+          />
+        </Modal>
       ) : null}
 
       {loginDialogOpen ? (
@@ -404,6 +532,7 @@ export function AppModals({
             : {})}
           readOnly={isWorkspaceReadOnly}
           onClose={() => setSubmissionModal(null)}
+          onDraftSummaryChange={handleDraftSummaryChange}
           onStaged={handleSubmissionStaged}
           onNeedsLogin={() => {
             setSubmissionModal(null)
@@ -428,7 +557,11 @@ export function AppModals({
       ) : null}
 
       {pdfPreviewTarget ? (
-        <PdfPreviewModal target={pdfPreviewTarget} onClose={() => setPdfPreviewTarget(null)} />
+        <PdfPreviewModal
+          target={pdfPreviewTarget}
+          onClose={() => setPdfPreviewTarget(null)}
+          onNotify={notify}
+        />
       ) : null}
 
       {quickStartOpen ? (
@@ -459,6 +592,8 @@ export function AppModals({
           />
         </Modal>
       ) : null}
+
+      {shortcutsOpen ? <ShortcutsModal onClose={() => setShortcutsOpen(false)} /> : null}
     </>
   )
 }

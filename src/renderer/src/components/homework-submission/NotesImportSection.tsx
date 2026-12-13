@@ -1,4 +1,5 @@
-import { useEffect, useRef, type JSX } from 'react'
+import { useEffect, useLayoutEffect, useRef, type JSX } from 'react'
+import { registerModalEscapeRegion } from '../modal-focus'
 import { ChevronDown, NotebookPen, X } from 'lucide-react'
 import { STUDY_NOTE_KIND_LABEL } from '@shared/notes'
 import type { StudyNote } from '@shared/types'
@@ -68,7 +69,16 @@ export function NotesImportPicker({
 }: NotesImportPickerProps): JSX.Element | null {
   const noteMenuRef = useRef<HTMLDivElement | null>(null)
 
-  // Close linked-note import popover on outside click or Escape
+  useLayoutEffect(() => {
+    const picker = noteMenuRef.current
+    if (!open || !picker) return
+    return registerModalEscapeRegion(picker, () => {
+      onOpenChange(false)
+      picker.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus()
+    })
+  }, [linkedNotes.length, open, onOpenChange])
+
+  // Pointer dismissal does not steal focus from the clicked control.
   useEffect(() => {
     if (!open) return
     const handlePointerDown = (event: MouseEvent) => {
@@ -76,17 +86,9 @@ export function NotesImportPicker({
       if (target instanceof Node && noteMenuRef.current?.contains(target)) return
       onOpenChange(false)
     }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        onOpenChange(false)
-      }
-    }
     document.addEventListener('mousedown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
     return () => {
       document.removeEventListener('mousedown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
     }
   }, [open, onOpenChange])
 

@@ -75,7 +75,28 @@ export function dashboardReviewTasks(tasks: Task[]): Task[] {
   )
 }
 
+export interface DashboardReviewSummary {
+  reviewTasks: Task[]
+  pendingReviewCount: number
+}
+
+function countPendingReview(reviewTasks: readonly Task[]): number {
+  return reviewTasks.filter((task) => task.platformStatusKind === 'pending_review').length
+}
+
+/**
+ * Single source of truth for the review block: the badge count and the rendered
+ * list come from the very same `reviewTasks` computation.
+ */
+export function dashboardReviewSummary(tasks: Task[]): DashboardReviewSummary {
+  const reviewTasks = dashboardReviewTasks(tasks)
+  return { reviewTasks, pendingReviewCount: countPendingReview(reviewTasks) }
+}
+
 /** Only pending_review is "待审核"; submitted, reviewed and done must not inflate this count. */
-export function dashboardPendingReviewCount(tasks: Task[]): number {
-  return tasks.filter((task) => task.platformStatusKind === 'pending_review').length
+export function dashboardPendingReviewCount(
+  tasks: Task[],
+  reviewTasks: readonly Task[] = dashboardReviewTasks(tasks)
+): number {
+  return countPendingReview(reviewTasks)
 }

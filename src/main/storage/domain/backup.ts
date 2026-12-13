@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   PERSONAL_BACKUP_FORMAT,
@@ -122,6 +123,10 @@ function resolveCourseIdForBackup(
   return null
 }
 
+function manualTaskFingerprint(courseId: string | null, title: string, dueAt: string): string {
+  return JSON.stringify([courseId ?? '', title.trim(), dueAt])
+}
+
 function mergeScheduleAdjustments(
   existing: readonly ScheduleAdjustment[],
   incoming: readonly ScheduleAdjustment[]
@@ -203,19 +208,27 @@ export function importPersonalBackup(
 
     const existingTasks = listTasks(db)
     const existingTaskIds = new Set(existingTasks.map((t) => t.id))
+    const manualTasks = existingTasks.filter((t) => t.source === 'manual')
+    const existingManualExternalIds = new Set(manualTasks.map((t) => t.externalId))
     const existingManualFingerprints = new Set(
-      existingTasks.filter((t) => t.source === 'manual').map((t) => `${t.title.trim()}|${t.dueAt}`)
+      manualTasks.map((t) => manualTaskFingerprint(t.courseId, t.title, t.dueAt))
     )
 
     for (const task of payload.manualTasks) {
       const dueIso = new Date(task.dueAt).toISOString()
       const title = redactCredentialText(task.title)
-      const fingerprint = `${title.trim()}|${dueIso}`
-      if (existingTaskIds.has(task.id) || existingManualFingerprints.has(fingerprint)) {
+      const courseId = resolveCourseIdForBackup(courses, task.courseExternalId, task.courseName)
+      const fingerprint = manualTaskFingerprint(courseId, title, dueIso)
+      // Preserve the backup identity without using arbitrary imported IDs as local task IDs.
+      const externalId = `personal-backup:${createHash('sha256').update(task.id).digest('hex')}`
+      if (
+        existingTaskIds.has(task.id) ||
+        existingManualExternalIds.has(externalId) ||
+        existingManualFingerprints.has(fingerprint)
+      ) {
         skippedTasks += 1
         continue
       }
-      const courseId = resolveCourseIdForBackup(courses, task.courseExternalId, task.courseName)
       createTask(
         db,
         (work) => work(),
@@ -231,9 +244,11 @@ export function importPersonalBackup(
         },
         {
           source: 'manual',
+          externalId,
           archivedAt: task.status === 'todo' ? task.archivedAt : null
         }
       )
+      existingManualExternalIds.add(externalId)
       existingManualFingerprints.add(fingerprint)
       importedTasks += 1
     }

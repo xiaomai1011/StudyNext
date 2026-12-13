@@ -96,7 +96,7 @@ describe('U校园 response parsers', () => {
     expect(() => parseUnipusCourses({ code: 1, data: {} })).toThrow('无法识别')
   })
 
-  it('derives the resume unit from a live-shaped courseware path and preserves the official hash route', () => {
+  it('derives the resume unit but rejects the obsolete course-v3 legacy shell', () => {
     const url =
       '/_explorationpc_default/pc.html?cid=42&appid=116#/course-v3:Unipus+xsldxyyzhdxjc1+20260506/courseware/u5/u5g565/u5g596/u5g599'
     const continueStudyData = {
@@ -108,23 +108,70 @@ describe('U校园 response parsers', () => {
     const response = { code: 1, msg: 'SUCCESS', value: { continueStudyData }, success: true }
     expect(parseUnipusContinueStudy(response)).toEqual({
       unitId: 'u5',
-      url: `https://ucontent.unipus.cn${url}`
+      launchContext: null,
+      url: null
     })
+    const legacy = url.replace('course-v3:', 'course-v2:')
+    expect(
+      parseUnipusContinueStudy({ continueStudyData: { ...continueStudyData, url: legacy } })
+    ).toMatchObject({ unitId: 'u5', url: `https://ucontent.unipus.cn${legacy}` })
     expect(
       parseUnipusContinueStudy({ continueStudyData: { ...continueStudyData, unitId: 'u2' } }).unitId
     ).toBe('u2')
     expect(
       parseUnipusContinueStudy({
-        continueStudyData: { ...continueStudyData, url: `${url}?u-openid=PRIVATE` }
+        continueStudyData: { ...continueStudyData, url: `${legacy}?u-openid=PRIVATE` }
       }).url
     ).toBeNull()
+  })
+
+  it('rebuilds continue-study shell URLs with only safe routing parameters and path segments', () => {
+    const base = 'https://ucontent.unipus.cn/_ipublishpc_default/pc.html'
+    const route = '#/course-v3:fixture/courseware/u5/u5g2'
+    const url = `${base}?theme=blue&cid=9&opaque=fixture-nonce&transient=fixture-extra${route}`
+    expect(parseUnipusContinueStudy({ continueStudyData: { url } }).url).toBe(
+      `${base}?cid=9&theme=blue${route}`
+    )
+    expect(parseUnipusContinueStudy({ continueStudyData: { url: `${url}/%2Fbad` } }).url).toBeNull()
+    expect(
+      parseUnipusContinueStudy({ continueStudyData: { url: `${url}?opaque=value` } }).url
+    ).toBeNull()
+  })
+
+  it('accepts an iPublish courseware root as a launch context but not a unit link', () => {
+    const baseUrl = 'https://ucontent.unipus.cn/_ipublishpc_default/pc.html?cid=9'
+    const url = `${baseUrl}#/course-v3:fixture/courseware`
+    const parse = (url: string) =>
+      parseUnipusContinueStudy({ continueStudyData: { url, path: 'u5' } })
+    expect(parse(url)).toMatchObject({
+      unitId: 'u5',
+      url: null,
+      launchContext: {
+        baseUrl,
+        shell: 'ipublish',
+        classId: '9',
+        courseInstanceId: 'course-v3:fixture'
+      }
+    })
+    for (const invalid of [
+      url.replace('ucontent.unipus.cn', 'ucontent.unipus.cn.invalid'),
+      url.replace('cid=9', 'cid=9&cid=10'),
+      url.replace('cid=9', 'cid=9&sourceCallBackUrl=https%3A%2F%2Finvalid.example'),
+      url.replace('course-v3:fixture', 'bad%2Finstance')
+    ]) {
+      expect(parse(invalid)).toMatchObject({ url: null, launchContext: null })
+    }
   })
 
   it('maps ordered units, required/elective strategy, exact deadlines and official continue links', () => {
     const detail = parseUnipusContinueStudy({
       data: { continueStudyData: { unitId: 1, url: '//ucontent.unipus.cn/course/123?unit=1' } }
     })
-    expect(detail).toEqual({ unitId: '1', url: 'https://ucontent.unipus.cn/course/123?unit=1' })
+    expect(detail).toEqual({
+      unitId: '1',
+      url: 'https://ucontent.unipus.cn/course/123?unit=1',
+      launchContext: null
+    })
     const chapters = parseUnipusChapters(
       {
         code: 1,
@@ -242,7 +289,7 @@ describe('U校园 response parsers', () => {
   })
 
   it('parses courseware titles, kinds and routes, using completion only where available', () => {
-    const courseInstanceId = 'course-v3:fixture+textbook+20260506'
+    const courseInstanceId = 'course-v2:fixture+textbook+20260506'
     const route = { courseResourceId: 'book', courseInstanceId, classId: '9' }
     const baseUrl = `https://ucontent.unipus.cn/_explorationpc_default/pc.html?cid=9&appid=116#/${courseInstanceId}/courseware/u1`
     const strategy = parseUnipusChapters(
@@ -430,7 +477,7 @@ describe('U校园 response parsers', () => {
         {
           title: 'Global reading',
           completed: false,
-          sourceUrl: `https://ucontent.unipus.cn/_explorationpc_default/pc.html?cid=9&appid=116#/${courseInstanceId}/courseware/u5/u5g2/reading`
+          sourceUrl: 'https://uai.unipus.cn/app/cmgt/resource-detail/book'
         },
         { title: 'Part III Writing', completed: true }
       ],

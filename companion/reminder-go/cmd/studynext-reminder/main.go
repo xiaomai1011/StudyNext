@@ -130,7 +130,11 @@ func run(ctx context.Context, o options, result *summary) error {
 	if o.dryRun {
 		notifier = toast.DiscardNotifier{}
 	}
-	check, checkErr := reminder.Check(ctx, store, reminder.Options{Now: now, Preview: preview, Notifier: notifier})
+	checkOptions := reminder.Options{Now: now, Preview: preview, Notifier: notifier}
+	if o.now == "" {
+		checkOptions.Clock = time.Now
+	}
+	check, checkErr := reminder.Check(ctx, store, checkOptions)
 	result.Result = check
 	if preview {
 		return checkErr

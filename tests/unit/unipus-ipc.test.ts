@@ -110,9 +110,18 @@ describe('Unipus IPC contract', () => {
 
     sendUnipusLoginDetected(window, input)
     expect(send).toHaveBeenCalledExactlyOnceWith('event:unipus-login-detected', event)
+    const recovered: UnipusLoginDetectedEvent = {
+      source: 'view',
+      outcome: 'authenticated',
+      accountBound: true,
+      status: { ...status, authState: 'authenticated', accountBound: true }
+    }
+    sendUnipusLoginDetected(window, recovered)
+    expect(send).toHaveBeenLastCalledWith('event:unipus-login-detected', recovered)
+
     isDestroyed.mockReturnValue(true)
     sendUnipusLoginDetected(window, event)
-    expect(send).toHaveBeenCalledOnce()
+    expect(send).toHaveBeenCalledTimes(2)
   })
 
   it.each([

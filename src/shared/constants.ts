@@ -150,6 +150,9 @@ export const BUILTIN_ENTRIES = [
 
 export const UNIPUS_PORTAL_URL = 'https://ucloud.unipus.cn/portal'
 export const UNIPUS_LOGIN_URL = 'https://ucloud.unipus.cn/portal/sso/login'
+export const UNIPUS_CONTENT_ORIGIN = 'https://ucontent.unipus.cn'
+export const UNIPUS_IPUBLISH_COURSEWARE_PATH = '/_ipublishpc_default/pc.html'
+export const UNIPUS_LEGACY_COURSEWARE_PATH = '/_explorationpc_default/pc.html'
 export const UNIPUS_EXAM_LIST_URL = 'https://itestcloud.unipus.cn/utest/itest/s/exam'
 
 export const UNIPUS_BUILTIN_ENTRIES = [
@@ -166,7 +169,7 @@ export const UNIPUS_BUILTIN_ENTRIES = [
   {
     id: 'entry-unipus-courses',
     label: 'U校园课程',
-    description: '查看课程和数字教材',
+    description: '查看课程和数字教材（包括 U校园 5.0）',
     url: 'https://uai.unipus.cn/app/cmgt/course-management',
     kind: 'course' as const,
     enabled: true,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   BootstrapData,
   Chapter,
@@ -10,11 +10,18 @@ import type {
   Task
 } from '@shared/types'
 import { getChapterOfficialUrl } from '@shared/course-context'
+import { resolveChapterOfficialDestination } from '@shared/course-workflow'
 import { materialPreviewKind, materialTarget } from '@shared/materials'
 import { normalizePortalTargetUrl } from '@shared/portal-url'
 import { buildRecentOpenedTaskContext, type RecentOpenedTaskContext } from '@shared/sync-feedback'
 import { getTaskPortalAction, resolveTaskPortalOpenFeedback } from '@shared/task-state'
+import type { PdfPreviewTarget } from '../components/PdfPreviewModal'
 import type { ToastKind } from '../components/ToastStack'
+import {
+  createChapterResourceIntent,
+  createChapterResourceOpener
+} from '../lib/chapter-resource-preview'
+import { openPortalDownloadDirectory } from '../lib/download-directory'
 import { errorMessage } from '../lib/format'
 
 export interface UsePortalAndDownloadsOptions {
@@ -23,6 +30,7 @@ export interface UsePortalAndDownloadsOptions {
   notify: (kind: ToastKind, message: string) => void
   onBeforePortalOpen: () => Promise<void> | void
   onCloseTaskDetail: () => void
+  onOpenPdfPreview?: (target: PdfPreviewTarget) => void
 }
 
 export interface UsePortalAndDownloadsResult {
@@ -36,12 +44,26 @@ export interface UsePortalAndDownloadsResult {
   portalOverlayOpenRef: React.MutableRefObject<boolean>
   lastOpenedTaskRef: React.MutableRefObject<RecentOpenedTaskContext | null>
   refreshMaterialLocalFiles: () => void
+  /** 重新拉取下载记录，保证顶栏角标与 Portal / 课程页的下载列表一致。 */
+  refreshDownloads: () => void
   recordTrackedDownload: (item: PortalDownload) => void
   closePortal: () => void
   openPortal: (entryId: string) => void
   handleLaunchHandled: () => void
   handleMaterialDownload: (material: Material) => void
   handleDownloadAction: (label: string, action: () => Promise<void>) => Promise<void>
+  /** 打开下载保存目录（全局弹窗、课程页与作业页共用）。 */
+  handleOpenDownloadDirectory: () => void
+  handleOpenDownload: (download: PortalDownload) => void
+  handleRevealDownload: (download: PortalDownload) => void
+  handleCancelDownload: (download: PortalDownload) => void
+  handleRetryDownload: (download: PortalDownload) => void
+  handleRetryAllFailedDownloads: (
+    courseId: string | null,
+    failedDownloads: PortalDownload[]
+  ) => Promise<void>
+  handleDeleteDownload: (download: PortalDownload) => void
+  handleClearDownloads: () => void
   openPortalUrlWithFeedback: (
     rawUrl: string,
     successMessage: string,
@@ -50,7 +72,12 @@ export interface UsePortalAndDownloadsResult {
   handlePreviewMaterial: (material: Material) => Promise<void>
   handleOpenTaskInPortal: (task: Task, course?: Course | null) => Promise<void>
   handleOpenChapterInPortal: (course: Course, chapter: Chapter) => Promise<void>
-  handleOpenResourceInPortal: (resource: ChapterResource) => Promise<void>
+  handleOpenResourceInPortal: (
+    resource: ChapterResource,
+    fallbackSectionUrl?: string | null
+  ) => Promise<void>
+  /** 作废在途的章节附件预览请求（关闭弹窗、打开其它预览、离开当前页签/课程时调用）。 */
+  invalidateChapterResourceIntent: () => void
 }
 
 export function usePortalAndDownloads({
@@ -58,7 +85,8 @@ export function usePortalAndDownloads({
   dataRef,
   notify,
   onBeforePortalOpen,
-  onCloseTaskDetail
+  onCloseTaskDetail,
+  onOpenPdfPreview
 }: UsePortalAndDownloadsOptions): UsePortalAndDownloadsResult {
   const [downloads, setDownloads] = useState<PortalDownload[]>([])
   const [materialLocalFiles, setMaterialLocalFiles] = useState<MaterialLocalFile[]>([])
@@ -113,6 +141,17 @@ export function usePortalAndDownloads({
   const recordTrackedDownload = useCallback((item: PortalDownload): void => {
     setDownloads((previous) => [item, ...previous.filter((entry) => entry.id !== item.id)])
   }, [])
+
+  const refreshDownloads = useCallback((): void => {
+    void api.portal
+      .downloads()
+      .then((items) => {
+        setDownloads(items)
+      })
+      .catch(() => {
+        // 下载记录是辅助信息，不应阻塞主流程。
+      })
+  }, [api.portal])
 
   useEffect(() => {
     let alive = true
@@ -193,6 +232,93 @@ export function usePortalAndDownloads({
     },
     [notify]
   )
+
+  const handleOpenDownloadDirectory = useCallback((): void => {
+    void openPortalDownloadDirectory(api.portal, downloads)
+      .then(() => notify('success', '已打开下载文件夹'))
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+  }, [api.portal, downloads, notify])
+
+  const handleOpenDownload = useCallback(
+    (download: PortalDownload): void => {
+      void handleDownloadAction('已打开文件', () => api.portal.openDownload(download.id))
+    },
+    [api.portal, handleDownloadAction]
+  )
+
+  const handleRevealDownload = useCallback(
+    (download: PortalDownload): void => {
+      void handleDownloadAction('已在文件夹中定位', () => api.portal.revealDownload(download.id))
+    },
+    [api.portal, handleDownloadAction]
+  )
+
+  const handleCancelDownload = useCallback(
+    (download: PortalDownload): void => {
+      void handleDownloadAction('已取消下载', async () => api.portal.cancelDownload(download.id))
+    },
+    [api.portal, handleDownloadAction]
+  )
+
+  const handleRetryDownload = useCallback(
+    (download: PortalDownload): void => {
+      notify('info', '正在重新发起下载')
+      void api.portal
+        .retryDownload(download.id)
+        .catch((error: unknown) => notify('error', errorMessage(error)))
+    },
+    [api.portal, notify]
+  )
+
+  const handleRetryAllFailedDownloads = useCallback(
+    async (courseId: string | null, failedDownloads: PortalDownload[]): Promise<void> => {
+      if (failedDownloads.length === 0) return
+      try {
+        const result = await api.portal.retryFailedDownloads({
+          courseId,
+          downloadIds: failedDownloads.map((item) => item.id)
+        })
+        const started = result.startedDownloadIds.length
+        const failed = result.failed.length
+        const skipped = result.skipped.length
+        if (started === 0 && failed === 0) {
+          notify('info', '没有需要重试的失败任务（已排除进行中、已恢复或已有本地副本的记录）')
+        } else if (failed === 0) {
+          notify(
+            'info',
+            `已重新发起 ${started} 项失败下载${skipped > 0 ? `（跳过 ${skipped} 项无需重试）` : ''}`
+          )
+        } else if (started > 0) {
+          notify(
+            'error',
+            `已重试 ${started} 项，仍有 ${failed} 项发起失败：${result.failed[0]?.error ?? ''}`
+          )
+        } else {
+          notify('error', `重试发起失败：${result.failed[0]?.error ?? '请稍后再试'}`)
+        }
+      } catch (error) {
+        notify('error', errorMessage(error))
+      }
+    },
+    [api.portal, notify]
+  )
+
+  const handleDeleteDownload = useCallback(
+    (download: PortalDownload): void => {
+      void handleDownloadAction('已删除下载记录', async () => {
+        await api.portal.deleteDownload(download.id)
+        setDownloads((previous) => previous.filter((item) => item.id !== download.id))
+      })
+    },
+    [api.portal, handleDownloadAction]
+  )
+
+  const handleClearDownloads = useCallback((): void => {
+    void handleDownloadAction('已清除未进行中的下载记录', async () => {
+      await api.portal.clearDownloads()
+      setDownloads((previous) => previous.filter((item) => item.state === 'progressing'))
+    })
+  }, [api.portal, handleDownloadAction])
 
   const openPortalUrlWithFeedback = useCallback(
     async (
@@ -291,7 +417,10 @@ export function usePortalAndDownloads({
 
   const handleOpenChapterInPortal = useCallback(
     async (course: Course, chapter: Chapter): Promise<void> => {
-      const target = getChapterOfficialUrl(course, chapter)
+      const target =
+        course.source === 'unipus'
+          ? resolveChapterOfficialDestination(course, chapter).url
+          : getChapterOfficialUrl(course, chapter)
       if (!target) {
         notify('error', '该章节没有可用的学习通页面地址，请先同步课程')
         return
@@ -305,38 +434,30 @@ export function usePortalAndDownloads({
     [notify, openPortalUrlWithFeedback]
   )
 
-  const handleOpenResourceInPortal = useCallback(
-    async (resource: ChapterResource): Promise<void> => {
-      const extension = resource.type?.startsWith('.')
-        ? resource.type
-        : resource.type
-          ? `.${resource.type}`
-          : (resource.name.match(/\.[^.]+$/)?.[0] ?? '')
-      const target =
-        resource.url ??
-        (resource.objectId && extension
-          ? `https://p.ananas.chaoxing.com/star3/origin/${resource.objectId}${extension}`
-          : null)
-      if (!target) {
-        notify('info', '平台只返回了文件信息，没有可打开的下载地址')
-        return
-      }
-      if (!normalizePortalTargetUrl(target)) {
-        try {
-          await api.app.openExternal(target)
-          notify('info', `已在系统浏览器中打开 ${resource.name}`)
-        } catch (error) {
-          notify('error', errorMessage(error))
-        }
-        return
-      }
-      await openPortalUrlWithFeedback(
-        target,
-        `已在应用内打开 ${resource.name}`,
-        '学习通登录状态已失效，已跳转至登录页；请先登录后再查看章节附件'
-      )
-    },
-    [api.app, notify, openPortalUrlWithFeedback]
+  const pdfPreview = api.chaoxing?.pdfPreview
+  const { openExternal } = api.app
+  const chapterResourceIntent = useMemo(() => createChapterResourceIntent(), [])
+  const invalidateChapterResourceIntent = useCallback((): void => {
+    chapterResourceIntent.invalidate()
+  }, [chapterResourceIntent])
+  const handleOpenResourceInPortal = useMemo(
+    () =>
+      createChapterResourceOpener({
+        pdfPreview,
+        onOpenPdfPreview,
+        openPortalUrlWithFeedback,
+        openExternal,
+        notify,
+        intent: chapterResourceIntent
+      }),
+    [
+      pdfPreview,
+      onOpenPdfPreview,
+      openPortalUrlWithFeedback,
+      openExternal,
+      notify,
+      chapterResourceIntent
+    ]
   )
 
   return {
@@ -350,16 +471,26 @@ export function usePortalAndDownloads({
     portalOverlayOpenRef,
     lastOpenedTaskRef,
     refreshMaterialLocalFiles,
+    refreshDownloads,
     recordTrackedDownload,
     closePortal,
     openPortal,
     handleLaunchHandled,
     handleMaterialDownload,
     handleDownloadAction,
+    handleOpenDownloadDirectory,
+    handleOpenDownload,
+    handleRevealDownload,
+    handleCancelDownload,
+    handleRetryDownload,
+    handleRetryAllFailedDownloads,
+    handleDeleteDownload,
+    handleClearDownloads,
     openPortalUrlWithFeedback,
     handlePreviewMaterial,
     handleOpenTaskInPortal,
     handleOpenChapterInPortal,
-    handleOpenResourceInPortal
+    handleOpenResourceInPortal,
+    invalidateChapterResourceIntent
   }
 }

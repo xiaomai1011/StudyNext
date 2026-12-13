@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { app } from 'electron'
 import { IPC } from '../../src/shared/ipc'
 import type { SyncStatus } from '../../src/shared/types'
 import { SyncService } from '../../src/main/integrations/sync'
 
-const { handlers } = vi.hoisted(() => ({
-  handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
+const { handlers, listeners } = vi.hoisted(() => ({
+  handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
+  listeners: new Map<string, (event: unknown) => void>()
 }))
 
 vi.mock('electron', () => ({
@@ -12,7 +14,9 @@ vi.mock('electron', () => ({
     handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => {
       handlers.set(channel, handler)
     },
-    on: vi.fn()
+    on: (channel: string, listener: (event: unknown) => void) => {
+      listeners.set(channel, listener)
+    }
   },
   app: { quit: vi.fn() },
   Notification: { isSupported: () => false },
@@ -74,7 +78,8 @@ function install(
       | null
     detail?: string | null
     userDisconnected?: boolean
-  }
+  },
+  getWindow: () => unknown = () => ({ isDestroyed: () => false, webContents: { id: 1 } })
 ) {
   const store = {
     readOnly: false,
@@ -103,6 +108,8 @@ function install(
     installUpdateAndRestart: vi.fn()
   }
   handlers.clear()
+  listeners.clear()
+  const onRendererReady = vi.fn()
   registerIpc({
     store,
     scheduler: { refresh: vi.fn() },
@@ -110,7 +117,8 @@ function install(
     chaoxing,
     workspaces: {},
     portal: {},
-    getWindow: () => ({ isDestroyed: () => false, webContents: { id: 1 } }),
+    getWindow,
+    onRendererReady,
     appInfo: {},
     appUpdater,
     notices: [],
@@ -123,8 +131,71 @@ function install(
     onDemoReset: vi.fn()
   } as never)
 
-  return { getCurrent: () => sync.getStatus(), sync, appUpdater }
+  return { getCurrent: () => sync.getStatus(), sync, appUpdater, onRendererReady }
 }
+
+describe('main window IPC authorization', () => {
+  it('rejects other senders, subframes, detached frames and unavailable main windows', async () => {
+    const mainFrame = {}
+    const window = {
+      isDestroyed: vi.fn(() => false),
+      webContents: { id: 1, mainFrame },
+      minimize: vi.fn(),
+      maximize: vi.fn(),
+      unmaximize: vi.fn(),
+      isMaximized: vi.fn(() => false),
+      close: vi.fn()
+    }
+    const getWindow = vi.fn<() => typeof window | null>(() => window)
+    const { appUpdater, onRendererReady } = install(
+      null,
+      {
+        authState: 'logged_out',
+        message: '',
+        lastSyncAt: null,
+        lastCompleteSyncAt: null
+      },
+      getWindow
+    )
+    vi.mocked(app.quit).mockClear()
+    const controls = [
+      [IPC.appRendererReady, onRendererReady],
+      [IPC.windowMinimize, window.minimize],
+      [IPC.windowToggleMaximize, window.maximize],
+      [IPC.windowClose, window.close],
+      [IPC.windowQuit, app.quit]
+    ] as const
+    const invoke = handlers.get(IPC.appUpdateState)
+    if (!invoke) throw new Error('No app update state handler')
+    const authorized = { sender: { id: 1 }, senderFrame: mainFrame }
+    const checkRejected = async (event: unknown): Promise<void> => {
+      for (const [channel, action] of controls) {
+        const listener = listeners.get(channel)
+        if (!listener) throw new Error(`No listener for ${channel}`)
+        listener(event)
+        expect(action).not.toHaveBeenCalled()
+      }
+      await expect(invoke(event)).rejects.toThrow('请求来源无效')
+      expect(appUpdater.getState).not.toHaveBeenCalled()
+    }
+    await checkRejected({ sender: { id: 2 }, senderFrame: mainFrame })
+    await checkRejected({ sender: { id: 1 }, senderFrame: {} })
+    await checkRejected({ sender: { id: 1 }, senderFrame: null })
+    getWindow.mockReturnValueOnce(null)
+    listeners.get(IPC.windowQuit)?.(authorized)
+    expect(app.quit).not.toHaveBeenCalled()
+    window.isDestroyed.mockReturnValue(true)
+    await checkRejected(authorized)
+    window.isDestroyed.mockReturnValue(false)
+
+    for (const [channel, action] of controls) {
+      listeners.get(channel)?.(authorized)
+      expect(action).toHaveBeenCalledOnce()
+    }
+    await expect(invoke(authorized)).resolves.toBeUndefined()
+    expect(appUpdater.getState).toHaveBeenCalledOnce()
+  })
+})
 
 describe('app update IPC', () => {
   it.each([

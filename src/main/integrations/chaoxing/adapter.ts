@@ -58,6 +58,7 @@ import {
   ChaoxingAccessError,
   DETAIL_GAP_MS,
   MAX_CONCURRENT_REQUESTS,
+  MAX_COURSES,
   REQUEST_GAP_MS,
   type ChaoxingCheckResult,
   type ChaoxingCourseChapters,
@@ -263,13 +264,14 @@ export class ChaoxingSessionAdapter {
       const uid = await this.resolveRunUid(run, options)
       ctx = this.createPullContext(run, options, uid)
       const runCtx: PullContext = ctx
-      const bundles = await loadCourses(this.runtime, runCtx)
+      const { courses: bundles, observedCourseCount } = await loadCourses(this.runtime, runCtx)
+      const omittedCourseCount = observedCourseCount - bundles.length
       throwIfCancelled(runCtx.signal)
       this.runtime.emit({
         phase: 'courses',
         message: `已获取 ${bundles.length} 门课程`,
         current: bundles.length,
-        total: bundles.length
+        total: observedCourseCount
       })
       // 课程集一旦就绪立即推给调用方：后面的课表/作业/资料逐段落地，
       // 调用方不需要等整轮同步结束才能看到课程。
@@ -470,6 +472,11 @@ export class ChaoxingSessionAdapter {
         warnings: courseWarnings
       } = collectCourseResults(courseResults)
       const warnings = [...scheduleWarnings, ...examWarnings, ...noticeWarnings, ...courseWarnings]
+      if (omittedCourseCount > 0) {
+        warnings.unshift(
+          `课程总数（${observedCourseCount} 门）超出单次同步上限（${MAX_COURSES} 门），其余 ${omittedCourseCount} 门课程未刷新`
+        )
+      }
       this.runtime.emit({ phase: 'done', message: '学习通数据读取完成', current: 1, total: 1 })
       return {
         courses: bundles,
@@ -532,7 +539,7 @@ export class ChaoxingSessionAdapter {
       const uid = await this.resolveRunUid(run, options)
       ctx = this.createPullContext(run, options, uid)
       const runCtx: PullContext = ctx
-      const courses = await loadCourses(this.runtime, runCtx)
+      const { courses } = await loadCourses(this.runtime, runCtx)
       throwIfCancelled(runCtx.signal)
       const course = courses.find((item) => item.externalId === courseExternalId)
       if (!course) {

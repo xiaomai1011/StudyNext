@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { app, dialog, ipcMain, Notification, shell } from 'electron'
-import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
+import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { IPC } from '@shared/ipc'
 import { encodeIpcErrorMessage } from '@shared/ipc-error'
@@ -384,13 +384,21 @@ export function registerIpc(options: RegisterIpcOptions): void {
     onDemoReset
   } = options
 
+  const isAuthorizedMainWindowEvent = (
+    event: IpcMainEvent | IpcMainInvokeEvent,
+    window = getWindow()
+  ): boolean => {
+    if (!window || window.isDestroyed() || event.sender.id !== window.webContents.id) return false
+    const mainFrame = window.webContents.mainFrame
+    return !mainFrame || event.senderFrame === mainFrame
+  }
+
   const handle = (
     channel: string,
     handler: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
   ): void => {
     ipcMain.handle(channel, async (event, ...args: unknown[]) => {
-      const window = getWindow()
-      if (!window || window.isDestroyed() || event.sender.id !== window.webContents.id) {
+      if (!isAuthorizedMainWindowEvent(event)) {
         throw new Error('请求来源无效')
       }
       if (isInstallingUpdate()) {
@@ -541,6 +549,7 @@ export function registerIpc(options: RegisterIpcOptions): void {
       exams: store.listExams(),
       materials: store.listMaterials(),
       studyNotes: store.listStudyNotes(),
+      homeworkDraftSummaries: store.listHomeworkDraftSummaries(),
       settings: store.getSettings(),
       notices: (() => {
         const providerNotices = store.listNotices()
@@ -610,6 +619,7 @@ export function registerIpc(options: RegisterIpcOptions): void {
     const adjustments = store.getSettings().scheduleAdjustments
     const exported = exportCoursesScheduleToIcs(store.listCourses(), {
       ...(parsed?.courseId !== undefined ? { courseId: parsed.courseId } : {}),
+      ...(parsed?.semester !== undefined ? { semester: parsed.semester } : {}),
       ...(parsed?.reminderMinutes !== undefined ? { reminderMinutes: parsed.reminderMinutes } : {}),
       ...(adjustments && adjustments.length > 0 ? { adjustments } : {})
     })
@@ -1195,19 +1205,15 @@ export function registerIpc(options: RegisterIpcOptions): void {
             : {})
         }
       })
-      return runBatchMaterialDownloads(
-        plan,
-        (material) => {
-          const source = resolveMaterialDownloadSource(store, material.id)
-          return portal.downloadFile(
-            source.url,
-            source.materialName,
-            source.referer,
-            source.materialId
-          )
-        },
-        { concurrency: 2 }
-      )
+      return runBatchMaterialDownloads(plan, (material) => {
+        const source = resolveMaterialDownloadSource(store, material.id)
+        return portal.downloadFile(
+          source.url,
+          source.materialName,
+          source.referer,
+          source.materialId
+        )
+      })
     }
   )
   handle(IPC.materialsLocalFiles, () => portal.listMaterialLocalFiles())
@@ -1495,22 +1501,18 @@ export function registerIpc(options: RegisterIpcOptions): void {
     await shell.openExternal(url)
   })
 
-  ipcMain.on(IPC.appRendererReady, (event) => {
-    const window = getWindow()
-    if (window && !window.isDestroyed() && event.sender.id === window.webContents.id) {
-      options.onRendererReady()
-    }
-  })
-
-  ipcMain.on(IPC.windowMinimize, () => getWindow()?.minimize())
-  ipcMain.on(IPC.windowToggleMaximize, () => {
-    const window = getWindow()
-    if (!window) return
+  const onMainWindowEvent = (channel: string, listener: (window: BrowserWindow) => void): void => {
+    ipcMain.on(channel, (event) => {
+      const window = getWindow()
+      if (window && isAuthorizedMainWindowEvent(event, window)) listener(window)
+    })
+  }
+  onMainWindowEvent(IPC.appRendererReady, () => options.onRendererReady())
+  onMainWindowEvent(IPC.windowMinimize, (window) => window.minimize())
+  onMainWindowEvent(IPC.windowToggleMaximize, (window) => {
     if (window.isMaximized()) window.unmaximize()
     else window.maximize()
   })
-  ipcMain.on(IPC.windowClose, () => getWindow()?.close())
-  ipcMain.on(IPC.windowQuit, () => {
-    app.quit()
-  })
+  onMainWindowEvent(IPC.windowClose, (window) => window.close())
+  onMainWindowEvent(IPC.windowQuit, () => app.quit())
 }

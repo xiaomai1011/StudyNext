@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Course, CourseSession } from '../../src/shared/types'
 import { exportCoursesScheduleToIcs, sanitizeIcsFilename } from '../../src/shared/ics-export'
+import { scheduleIcsExportSchema } from '../../src/shared/validation'
 
 function session(overrides: Partial<CourseSession> = {}): CourseSession {
   return {
@@ -55,6 +56,39 @@ function propertyValue(content: string, name: string): string | null {
 }
 
 describe('ICS 课程表导出', () => {
+  it('只导出选中学期，缺省、null 或 all 仍导出全部学期', () => {
+    const courses = [
+      course({ id: 'autumn', name: '秋季课', semester: ' 2026 秋 ' }),
+      course({ id: 'spring', name: '春季课', semester: '2027 春' }),
+      course({ id: 'unknown', name: '无开学日', semester: '2027 春', semesterStart: null })
+    ]
+    const selected = exportCoursesScheduleToIcs(courses, { semester: '2026 秋', now: FIXED_NOW })
+    expect(selected.courseCount).toBe(1)
+    expect(selected.eventCount).toBe(16)
+    expect(selected.content).toContain('SUMMARY:秋季课')
+    expect(selected.content).not.toContain('SUMMARY:春季课')
+    expect(selected.skippedCourses).toEqual([])
+    expect(
+      exportCoursesScheduleToIcs(courses, { semester: '2026 秋', courseId: 'spring' }).eventCount
+    ).toBe(0)
+
+    const all = exportCoursesScheduleToIcs(courses, { now: FIXED_NOW })
+    expect(all.eventCount).toBe(32)
+    expect(exportCoursesScheduleToIcs(courses, { semester: null, now: FIXED_NOW })).toEqual(all)
+    expect(exportCoursesScheduleToIcs(courses, { semester: 'all', now: FIXED_NOW })).toEqual(all)
+  })
+
+  it('IPC 校验接受学期、全部学期和缺省值，拒绝空值及非字符串', () => {
+    expect(scheduleIcsExportSchema.parse({ semester: ' 2026 秋 ' })).toEqual({
+      semester: '2026 秋'
+    })
+    expect(scheduleIcsExportSchema.parse({ semester: null })).toEqual({ semester: null })
+    expect(scheduleIcsExportSchema.parse({ semester: 'all' })).toEqual({ semester: 'all' })
+    expect(scheduleIcsExportSchema.parse(undefined)).toBeUndefined()
+    expect(scheduleIcsExportSchema.safeParse({ semester: ' ' }).success).toBe(false)
+    expect(scheduleIcsExportSchema.safeParse({ semester: 2026 }).success).toBe(false)
+  })
+
   it('按学期开始日期展开周次并换算为 UTC 时间', () => {
     const result = exportCoursesScheduleToIcs(
       [
@@ -94,7 +128,9 @@ describe('ICS 课程表导出', () => {
     expect(content).not.toContain('20260923T000000Z')
 
     const first = events(result.content)[0] ?? ''
-    expect(first).toContain('UID:studynext-100-200-w1-d3-0800@studynext.local')
+    expect(propertyValue(first, 'UID')).toMatch(
+      /^studynext-[A-Za-z0-9_.-]+\.w1-d3-0800-0940\.[A-Za-z0-9_-]+@studynext\.local$/
+    )
     expect(first).toContain('SUMMARY:数据结构')
     expect(first).toContain('LOCATION:教学楼 A101')
     expect(first).toContain('DESCRIPTION:教师：张老师\\n第1周 · 周三 08:00-09:40')
@@ -285,7 +321,9 @@ describe('ICS 课程表导出', () => {
 
     expect(first.content).toBe(second.content)
     expect(propertyValue(first.content, 'DTSTAMP')).toBe('20260102T030405Z')
-    expect(first.content).toContain('UID:studynext-100-200-w1-d1-0800@studynext.local')
+    expect(propertyValue(first.content, 'UID')).toMatch(
+      /^studynext-[A-Za-z0-9_.-]+@studynext\.local$/
+    )
   })
 
   it('timeZone 决定墙上时间换算，非法时区回退北京时间', () => {
@@ -300,6 +338,66 @@ describe('ICS 课程表导出', () => {
       timeZone: 'Not/A-Time-Zone'
     })
     expect(unfold(fallback.content)).toContain('DTSTART:20260907T000000Z')
+  })
+
+  it('reuses timezone rules without losing the offset change across spring DST', () => {
+    const result = exportCoursesScheduleToIcs(
+      [
+        course({
+          id: 'dst',
+          name: 'DST',
+          semesterStart: '2026-02-23',
+          schedule: [session({ weekday: 7, startTime: '03:30', endTime: '04:30', weeks: '1-2' })]
+        })
+      ],
+      { now: FIXED_NOW, timeZone: 'America/Los_Angeles' }
+    )
+
+    expect(events(result.content).map((event) => propertyValue(event, 'DTSTART'))).toEqual([
+      '20260301T113000Z',
+      '20260308T103000Z'
+    ])
+  })
+
+  it('exports colliding legacy course keys and identical external IDs with stable distinct UIDs', () => {
+    const courses = ['A/B', 'A-B', 'A/B'].map((externalId, index) =>
+      course({
+        id: `course-${index}`,
+        name: `Course ${index}`,
+        externalId,
+        schedule: [session({ weeks: '1' })]
+      })
+    )
+    const options = { now: FIXED_NOW }
+    const first = exportCoursesScheduleToIcs(courses, options)
+    const uids = events(first.content).map((event) => propertyValue(event, 'UID'))
+
+    expect(first.eventCount).toBe(3)
+    expect(first.courseCount).toBe(3)
+    expect(first.skippedCourses).toEqual([])
+    expect(new Set(uids).size).toBe(3)
+    expect(exportCoursesScheduleToIcs(courses, options).content).toBe(first.content)
+    for (const [index, item] of courses.entries()) {
+      expect(uids[index]).toMatch(/^studynext-[A-Za-z0-9_.-]+@studynext\.local$/)
+      const scoped = exportCoursesScheduleToIcs(courses, { ...options, courseId: item.id })
+      expect(propertyValue(scoped.content, 'UID')).toBe(uids[index])
+    }
+  })
+
+  it('retains simultaneous sessions of a course when end time or location differs', () => {
+    const base = session({ weeks: '1' })
+    const result = exportCoursesScheduleToIcs(
+      [
+        course({
+          id: 'overlap',
+          name: 'Overlap',
+          schedule: [base, { ...base, endTime: '10:00' }, { ...base, location: 'A-101' }]
+        })
+      ],
+      { now: FIXED_NOW }
+    )
+    expect(result.eventCount).toBe(3)
+    expect(new Set(events(result.content).map((event) => propertyValue(event, 'UID'))).size).toBe(3)
   })
 
   it('同一课程的重复节次按稳定 UID 去重', () => {

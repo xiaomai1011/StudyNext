@@ -101,6 +101,54 @@ function makeTask(overrides: Partial<Task> & { id: string; courseId: string }): 
 }
 
 describe('course-workflow', () => {
+  it('resumes the correct Unipus book for stale v3 links and missing chapter URLs', () => {
+    const fallback = (book: string): string =>
+      `https://uai.unipus.cn/app/cmgt/resource-detail/${book}`
+    const course = makeCourse({
+      id: 'course',
+      name: 'Books',
+      source: 'unipus',
+      sourceUrl: fallback('book-a')
+    })
+    const stale =
+      'https://ucontent.unipus.cn/_explorationpc_default/pc.html?cid=9#/course-v3:fixture/courseware/unit'
+    const bookB = makeChapter({
+      id: 'chapter',
+      courseId: course.id,
+      title: 'Book B',
+      source: 'unipus',
+      externalId: 'unipus:unit:book-b:unit',
+      sourceUrl: stale,
+      sections: [
+        {
+          number: '1',
+          title: 'Section',
+          pendingCount: 1,
+          locked: false,
+          completed: false,
+          sourceUrl: `${stale}/lesson`,
+          resources: []
+        }
+      ]
+    })
+    expect(resolveCourseResumeTarget(course, [bookB], new Map(), null)).toMatchObject({
+      officialUrl: fallback('book-b')
+    })
+    expect(resolveChapterOfficialDestination(course, { ...bookB, sections: [] }).url).toBe(
+      fallback('book-b')
+    )
+    expect(
+      resolveChapterOfficialDestination(course, { ...bookB, sourceUrl: null, sections: [] }).url
+    ).toBe(fallback('book-b'))
+    expect(resolveChapterOfficialDestination(course, { ...bookB, externalId: null }).url).toBe(
+      fallback('book-a')
+    )
+    const valid = stale.replace('_explorationpc_default', '_ipublishpc_default')
+    expect(
+      resolveChapterOfficialDestination(course, { ...bookB, sourceUrl: valid, sections: [] }).url
+    ).toBe(valid)
+  })
+
   it('distinguishes incomplete, unknown outline, locked, and completed chapter states honestly', () => {
     // 1. Empty directory chapter -> unknown
     const emptyChapter = makeChapter({ id: 'ch-empty', courseId: 'c1', title: '目录章节' })

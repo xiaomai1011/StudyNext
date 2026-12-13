@@ -6,6 +6,7 @@ import type {
   CourseActivitiesSnapshot,
   CourseScoreOverviewDto,
   Exam,
+  HomeworkDraftSummary,
   Material,
   MaterialLocalFile,
   PortalDownload,
@@ -33,6 +34,7 @@ import type {
 } from '@shared/materials'
 import type { CourseProgress } from '@shared/study-progress'
 import type { PdfPreviewTarget } from '../../components/PdfPreviewModal'
+import type { NoteDraftStore } from '../../lib/note-drafts'
 import type { ToastKind } from '../../components/ToastStack'
 
 export type CourseWorkspaceTab =
@@ -50,8 +52,10 @@ export interface CourseWorkspaceProps {
   chapters: Chapter[]
   points: StudyPoint[]
   tasks: Task[]
+  homeworkDraftSummaries?: Readonly<Record<string, HomeworkDraftSummary>> | undefined
   materials: Material[]
   studyNotes?: StudyNote[] | undefined
+  noteDrafts: NoteDraftStore
   exams: Exam[]
   notices: AppNotice[]
   downloads: PortalDownload[]
@@ -86,9 +90,12 @@ export interface CourseWorkspaceProps {
   onRetryCourse: (course: Course) => Promise<void>
   onTogglePoint: (point: StudyPoint, completed: boolean) => Promise<void>
   onOpenChapter: (course: Course, chapter: Chapter) => Promise<void>
-  onOpenResource: (resource: ChapterResource) => Promise<void>
+  onOpenResource: (resource: ChapterResource, fallbackSectionUrl?: string | null) => Promise<void>
+  /** 切换页签/课程时作废在途的章节附件预览请求，避免慢请求随后弹出过期预览。 */
+  onChapterIntentInvalidate?: (() => void) | undefined
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal: (task: Task) => void
+  onOpenSubmissionWorkbench?: ((task: Task) => void) | undefined
   onToggleTask: (task: Task) => void
   onArchiveTask?: ((task: Task, archived: boolean) => void) | undefined
   onCreateTaskForCourse?: (courseId: string) => void
@@ -136,6 +143,7 @@ export interface CourseRailProps {
   chapters: Chapter[]
   points: StudyPoint[]
   tasks: Task[]
+  homeworkDraftSummaries?: Readonly<Record<string, HomeworkDraftSummary>> | undefined
   materials: Material[]
   downloads: PortalDownload[]
   query: string
@@ -217,7 +225,7 @@ export interface CourseChaptersTabProps {
     chapter: Chapter,
     destination: ChapterOfficialDestination
   ) => Promise<void>
-  onOpenResource: (resource: ChapterResource) => Promise<void>
+  onOpenResource: (resource: ChapterResource, fallbackSectionUrl?: string | null) => Promise<void>
   onRecordStudyActivity: (
     courseId: string,
     chapterId: string,
@@ -228,12 +236,14 @@ export interface CourseChaptersTabProps {
 export interface CourseTasksTabProps {
   course: Course
   tasks: Task[]
+  homeworkDraftSummaries?: Readonly<Record<string, HomeworkDraftSummary>> | undefined
   readOnly?: boolean | undefined
   taskFilter: CourseTaskFilter
   onTaskFilterChange: (filter: CourseTaskFilter) => void
   onCreateTaskForCourse?: ((courseId: string) => void) | undefined
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal: (task: Task) => void
+  onOpenSubmissionWorkbench?: ((task: Task) => void) | undefined
   onToggleTask: (task: Task) => void
   onArchiveTask?: ((task: Task, archived: boolean) => void) | undefined
 }

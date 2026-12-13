@@ -1,11 +1,11 @@
 import type { Course, CourseSession } from './types'
 import { matchesScheduleWeek, parseScheduleWeekNumbers } from './schedule-rules'
 import type { ScheduleAdjustment } from './schedule-rules'
+import { getCourseSemester } from './semesters'
+import type { ScheduleIcsExportOptions } from './types'
 
-export interface IcsExportOptions {
+export interface IcsExportOptions extends ScheduleIcsExportOptions {
   calendarName?: string | undefined
-  courseId?: string | null | undefined
-  reminderMinutes?: number | null | undefined
   now?: Date | undefined
   timeZone?: string | undefined
   /** 放假 / 调休规则；缺省时导出行为与历史版本完全一致。 */
@@ -91,14 +91,26 @@ function formatUtcTimestamp(date: Date): string {
   )
 }
 
-function resolveValidTimeZone(raw?: string): string {
-  const candidate = raw?.trim()
-  if (!candidate) return DEFAULT_TIME_ZONE
+function createOffsetFormatter(timeZone: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  })
+}
+
+function resolveTimeZone(raw?: string): { timeZone: string; formatter: Intl.DateTimeFormat } {
+  const candidate = raw?.trim() || DEFAULT_TIME_ZONE
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: candidate })
-    return candidate
-  } catch {
-    return DEFAULT_TIME_ZONE
+    return { timeZone: candidate, formatter: createOffsetFormatter(candidate) }
+  } catch (error) {
+    if (!(error instanceof RangeError) || candidate === DEFAULT_TIME_ZONE) throw error
+    return { timeZone: DEFAULT_TIME_ZONE, formatter: createOffsetFormatter(DEFAULT_TIME_ZONE) }
   }
 }
 
@@ -164,17 +176,7 @@ function normalizeAdjustments(
   return result
 }
 
-function getTimeZoneOffsetMs(utcDate: Date, timeZone: string): number {
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false
-  })
+function getTimeZoneOffsetMs(utcDate: Date, formatter: Intl.DateTimeFormat): number {
   const parts = formatter.formatToParts(utcDate)
   const read = (type: string): number =>
     Number(parts.find((item) => item.type === type)?.value ?? 0)
@@ -197,19 +199,28 @@ function zonedWallTimeToUtc(
   day: number,
   hour: number,
   minute: number,
-  timeZone: string
+  formatter: Intl.DateTimeFormat
 ): Date {
   const naiveUtcMs = Date.UTC(year, month - 1, day, hour, minute, 0)
   const firstGuess = new Date(naiveUtcMs)
-  const offset1 = getTimeZoneOffsetMs(firstGuess, timeZone)
+  const offset1 = getTimeZoneOffsetMs(firstGuess, formatter)
   const refined = new Date(naiveUtcMs - offset1)
-  const offset2 = getTimeZoneOffsetMs(refined, timeZone)
+  const offset2 = getTimeZoneOffsetMs(refined, formatter)
   return new Date(naiveUtcMs - offset2)
 }
 
-function normalizeCourseUidKey(course: Course): string {
-  const raw = course.externalId?.trim() || course.id
-  return raw.replace(/[^a-zA-Z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'course'
+// Escape each non-safe UTF-16 code unit, including the escape marker and field delimiter.
+function encodeUidPart(value: string): string {
+  return value.replace(
+    /[^a-zA-Z0-9-]/g,
+    (ch) => `_${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+  )
+}
+
+function courseUidKey(course: Course): string {
+  const identity = encodeUidPart(course.externalId?.trim() || course.id)
+  // Always include the local ID so a course has the same UID in full and filtered exports.
+  return `${identity}.${encodeUidPart(course.id)}`
 }
 
 function formatClockCompact(hour: number, minute: number): string {
@@ -237,7 +248,7 @@ export function exportCoursesScheduleToIcs(
   options: IcsExportOptions = {}
 ): IcsExportResult {
   const calendarName = options.calendarName?.trim() || DEFAULT_CALENDAR_NAME
-  const timeZone = resolveValidTimeZone(options.timeZone)
+  const { timeZone, formatter } = resolveTimeZone(options.timeZone)
   const dtstamp = formatUtcTimestamp(options.now ?? new Date())
   const reminderMinutes =
     options.reminderMinutes === undefined
@@ -246,9 +257,12 @@ export function exportCoursesScheduleToIcs(
         ? Math.round(options.reminderMinutes)
         : null
 
-  const scopedCourses = options.courseId
-    ? courses.filter((course) => course.id === options.courseId)
-    : [...courses]
+  const { courseId, semester } = options
+  const scopedCourses = courses.filter(
+    (course) =>
+      (!courseId || course.id === courseId) &&
+      (!semester || semester === 'all' || getCourseSemester(course) === semester)
+  )
 
   const adjustments = normalizeAdjustments(options.adjustments)
   const adjustmentByDate = new Map<string, ScheduleAdjustment>()
@@ -293,7 +307,7 @@ export function exportCoursesScheduleToIcs(
     const baseDateUtc = new Date(Date.UTC(startParts.year, startParts.month - 1, startParts.day))
     const baseDow = baseDateUtc.getUTCDay() === 0 ? 7 : baseDateUtc.getUTCDay()
     const week1MondayMs = baseDateUtc.getTime() - (baseDow - 1) * 86_400_000
-    const courseUidKey = normalizeCourseUidKey(course)
+    const uidKey = courseUidKey(course)
     let courseEvents = 0
 
     const emitEvent = (spec: {
@@ -304,11 +318,15 @@ export function exportCoursesScheduleToIcs(
       day: number
       startClock: { hour: number; minute: number }
       endClock: { hour: number; minute: number }
-      uid: string
+      occurrenceKey: string
       descriptionPrefix: string | null
     }): void => {
-      if (seenUids.has(spec.uid)) return
-      seenUids.add(spec.uid)
+      const location = spec.session.location.trim()
+      const start = formatClockCompact(spec.startClock.hour, spec.startClock.minute)
+      const end = formatClockCompact(spec.endClock.hour, spec.endClock.minute)
+      const uid = `studynext-${uidKey}.${spec.occurrenceKey}-${start}-${end}.${encodeUidPart(location)}@studynext.local`
+      if (seenUids.has(uid)) return
+      seenUids.add(uid)
 
       const dtStart = zonedWallTimeToUtc(
         spec.year,
@@ -316,7 +334,7 @@ export function exportCoursesScheduleToIcs(
         spec.day,
         spec.startClock.hour,
         spec.startClock.minute,
-        timeZone
+        formatter
       )
       const dtEnd = zonedWallTimeToUtc(
         spec.year,
@@ -324,16 +342,15 @@ export function exportCoursesScheduleToIcs(
         spec.day,
         spec.endClock.hour,
         spec.endClock.minute,
-        timeZone
+        formatter
       )
 
       lines.push('BEGIN:VEVENT')
-      lines.push(`UID:${spec.uid}`)
+      lines.push(`UID:${uid}`)
       lines.push(`DTSTAMP:${dtstamp}`)
       lines.push(`DTSTART:${formatUtcTimestamp(dtStart)}`)
       lines.push(`DTEND:${formatUtcTimestamp(dtEnd)}`)
       lines.push(`SUMMARY:${escapeIcsText(course.name)}`)
-      const location = spec.session.location.trim()
       if (location) lines.push(`LOCATION:${escapeIcsText(location)}`)
       lines.push(
         `DESCRIPTION:${escapeIcsText(
@@ -382,7 +399,7 @@ export function exportCoursesScheduleToIcs(
           day: d,
           startClock,
           endClock,
-          uid: `studynext-${courseUidKey}-w${week}-d${session.weekday}-${formatClockCompact(startClock.hour, startClock.minute)}@studynext.local`,
+          occurrenceKey: `w${week}-d${session.weekday}`,
           descriptionPrefix: null
         })
       }
@@ -427,7 +444,7 @@ export function exportCoursesScheduleToIcs(
           day: swapParts.day,
           startClock,
           endClock,
-          uid: `studynext-${courseUidKey}-swap-${formatDateCompact(swapParts.year, swapParts.month, swapParts.day)}-w${week}-d${sourceWeekday}-${formatClockCompact(startClock.hour, startClock.minute)}@studynext.local`,
+          occurrenceKey: `swap-${formatDateCompact(swapParts.year, swapParts.month, swapParts.day)}-w${week}-d${sourceWeekday}`,
           descriptionPrefix: `[调休：${adjustment.label}]`
         })
       }

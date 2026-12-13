@@ -31,11 +31,15 @@ import {
   buildPortalWebPreferences,
   denyPortalPermissions,
   detectPortalPlatform,
+  extractPortalDownloadFilename,
+  isAllowedChaoxingSubframeUrl,
   isAllowedPortalUrl,
   isPortalNavigationAllowed,
   isTrustedSsoUrl,
   portalPartition,
+  resolveChaoxingPortalDownloadHandoffUrl,
   safeDisplayUrl,
+  upgradeChaoxingResourceHttpUrl,
   upgradePortalHttpUrl
 } from './security'
 import { describeUploadCompletion, describeUploadError } from './upload-events'
@@ -76,6 +80,7 @@ import {
   executeBatchRetryDownloads,
   fetchAttachmentDownloadUrl,
   normalizeDownloadUrl,
+  normalizeFilenameKey,
   openLocalDownloadFile,
   openVerifiedMaterialLocalFile,
   resolveDownloadDirectory,
@@ -88,7 +93,11 @@ import {
 } from './download-helpers'
 import { isHomeworkOperationActive } from './homework-staging'
 import { waitForPortalSessionCookiePersistence } from './session-cookies'
-import { UnipusPortalController } from './unipus-portal'
+import {
+  UnipusPortalController,
+  type UnipusRestoreResult,
+  type UnipusViewSessionKind
+} from './unipus-portal'
 
 export {
   collectAssignmentIdentityParams,
@@ -156,6 +165,23 @@ interface ActiveCloudDraftCapture {
   timer: NodeJS.Timeout | null
 }
 
+function waitForLoadingToSettle(contents: Electron.WebContents, timeout: number): Promise<void> {
+  if (contents.isDestroyed() || !contents.isLoading()) return Promise.resolve()
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer)
+      contents.removeListener('did-stop-loading', done)
+      contents.removeListener('did-finish-load', done)
+      contents.removeListener('destroyed', done)
+      resolve()
+    }
+    const timer = setTimeout(done, timeout)
+    contents.once('did-stop-loading', done)
+    contents.once('did-finish-load', done)
+    contents.once('destroyed', done)
+  })
+}
+
 export class PortalService {
   private view: WebContentsView | null = null
   private viewPlatform: PlatformId = 'chaoxing'
@@ -182,11 +208,15 @@ export class PortalService {
   private bounds: Rect = { x: 0, y: 0, width: 0, height: 0 }
   private portalSurfaceActive = false
   private sessionConfigured = false
+  private unipusDownloadHandlerAttached = false
+  private readonly detachSessionDownloadHandlers: Array<() => void> = []
   private currentUrl = ''
   private readonly downloads = new Map<string, PortalDownload>()
   private readonly downloadListeners = new Set<(item: PortalDownload) => void>()
   private readonly downloadItems = new Map<string, Electron.DownloadItem>()
   private readonly downloadRequests = new Map<string, { abort: () => void }>()
+  private readonly queuedDownloadStarts = new Map<string, () => void>()
+  private readonly maxActiveNetworkDownloads: number
   private readonly cancelledDownloads = new Set<string>()
   private readonly downloadRetryUrls = new Map<string, string>()
   private readonly cdnReferers = new Map<string, string>()
@@ -200,7 +230,7 @@ export class PortalService {
   private syncNavigationStartedAt = 0
   private syncNavigationVersion = 0
   private syncUserInteracted = false
-  private activeUploads = 0
+  private readonly activeUploadRequestIds = new Set<number>()
   private writesSuspended = false
   private activeUploadCapture: ActiveUploadCapture | null = null
   private activeCloudDraftSaveWindow = false
@@ -214,6 +244,8 @@ export class PortalService {
    */
   suspendWritesForAccountSwitch(): void {
     this.writesSuspended = true
+    this.cancelUploadTracking()
+    for (const id of this.queuedDownloadStarts.keys()) this.cancelDownload(id)
     for (const request of this.downloadRequests.values()) {
       try {
         request.abort()
@@ -228,7 +260,6 @@ export class PortalService {
         // The item may already have completed.
       }
     }
-    this.downloadRequests.clear()
     this.downloadItems.clear()
     this.cancelledDownloads.clear()
     this.downloads.clear()
@@ -241,8 +272,12 @@ export class PortalService {
 
   constructor(
     private readonly store: StudyNextStore,
-    private readonly getWindow: () => BrowserWindow | null
+    private readonly getWindow: () => BrowserWindow | null,
+    { maxActiveNetworkDownloads = 2 }: { maxActiveNetworkDownloads?: number } = {}
   ) {
+    this.maxActiveNetworkDownloads = Number.isFinite(maxActiveNetworkDownloads)
+      ? Math.max(1, Math.trunc(maxActiveNetworkDownloads))
+      : 2
     this.unipusPortal = new UnipusPortalController(getWindow)
     this.hydrateDownloads()
   }
@@ -276,7 +311,7 @@ export class PortalService {
         reason: '当前页面包含官方作业编辑器，可能有未保存内容；请先保存或离开作业页后再切换账号。'
       }
     }
-    if (this.activeUploads > 0) {
+    if (this.activeUploadRequestIds.size > 0) {
       return { ok: false, reason: '当前有附件正在上传，请等待上传完成后再切换账号。' }
     }
     return { ok: true, reason: null }
@@ -516,6 +551,7 @@ export class PortalService {
       return this.openPage(target, null, {}, platform)
     }
     this.noteUserNavigation()
+    const startNavVersion = this.userNavigationVersion
     const contents = view.webContents
     if (contents.isDestroyed()) {
       throw new UserFacingError('PORTAL_NOT_OPEN', '官方页面尚未打开')
@@ -526,13 +562,54 @@ export class PortalService {
     this.portalSurfaceActive = true
     if (this.bounds.width > 0 && this.bounds.height > 0) view.setBounds(this.bounds)
     this.showPortalView(view)
+    const superseded = (): boolean =>
+      this.userNavigationVersion !== startNavVersion || this.view !== view || contents.isDestroyed()
+    const loadFailed = (): UserFacingError =>
+      new UserFacingError(
+        'PORTAL_LOAD_FAILED',
+        platform === 'unipus' ? '无法加载 U校园官方页面。' : '无法加载学习通官方页面。'
+      )
+    let committedUrl: string | null = null
+    const onNavigate = (_event: Electron.Event, url: string): void => {
+      committedUrl = url
+    }
+    const onInPage = (event: Electron.Event, url: string, mainFrame: boolean): void => {
+      if (mainFrame) onNavigate(event, url)
+    }
+    const onFailLoad = (
+      _event: Electron.Event,
+      code: number,
+      _description: string,
+      _url: string,
+      mainFrame: boolean
+    ): void => {
+      if (mainFrame && code !== -3) committedUrl = null
+    }
+    contents.on('did-navigate', onNavigate)
+    contents.on('did-navigate-in-page', onInPage)
+    contents.on('did-fail-load', onFailLoad)
     try {
       await contents.loadURL(target)
     } catch (error) {
-      if (platform === 'chaoxing') throw error
-      throw new UserFacingError('PORTAL_LOAD_FAILED', '无法加载 U校园官方页面。')
+      if (!(error instanceof Error ? error.message : String(error)).includes('ERR_ABORTED')) {
+        if (platform === 'unipus') throw loadFailed()
+        throw error
+      }
+      if (superseded()) return
+      await waitForLoadingToSettle(contents, 5_000)
+      if (superseded()) return
+      if (
+        committedUrl !== contents.getURL() ||
+        !committedUrl ||
+        !this.isNavigationAllowed(committedUrl)
+      )
+        throw loadFailed()
+    } finally {
+      contents.off('did-navigate', onNavigate)
+      contents.off('did-navigate-in-page', onInPage)
+      contents.off('did-fail-load', onFailLoad)
     }
-    if (this.view !== view || contents.isDestroyed()) return
+    if (superseded()) return
     const landedUrl = contents.getURL()
     if (landedUrl && landedUrl !== this.currentUrl) {
       this.applyNavigatedUrl(landedUrl, 'navigate')
@@ -666,6 +743,10 @@ export class PortalService {
     this.unipusPortal.setAuthInterruptedHandler(handler)
   }
 
+  setUnipusViewSessionReadyHandler(handler: (kind: UnipusViewSessionKind) => void): void {
+    this.unipusPortal.setViewSessionReadyHandler(handler)
+  }
+
   setUnipusCourseContentObservedHandler(
     handler: (observation: UnipusCourseContentObservation) => void
   ): void {
@@ -697,7 +778,7 @@ export class PortalService {
   restoreUnipusSessionViaPortal(
     cachedSchoolId: string | null,
     signal?: AbortSignal
-  ): Promise<UnipusAuthContext | null> {
+  ): Promise<UnipusRestoreResult> {
     return this.unipusPortal.restoreUnipusSessionViaPortal(cachedSchoolId, signal)
   }
 
@@ -811,24 +892,7 @@ export class PortalService {
       }
       // ERR_ABORTED 既可能是重定向链的正常结果，也可能是用户/同步操作抢走了
       // 导航。先等当前加载停稳，再统一核验最终落地点。
-      if (!contents.isDestroyed() && contents.isLoading()) {
-        await new Promise<void>((resolve) => {
-          let finished = false
-          const done = (): void => {
-            if (finished) return
-            finished = true
-            clearTimeout(timer)
-            contents.removeListener('did-stop-loading', done)
-            contents.removeListener('did-finish-load', done)
-            contents.removeListener('destroyed', done)
-            resolve()
-          }
-          const timer = setTimeout(done, 15_000)
-          contents.once('did-stop-loading', done)
-          contents.once('did-finish-load', done)
-          contents.once('destroyed', done)
-        })
-      }
+      await waitForLoadingToSettle(contents, 15_000)
     }
     if (contents.isDestroyed()) {
       throw new UserFacingError('PORTAL_NOT_OPEN', '官方页面在加载期间已关闭')
@@ -1321,6 +1385,8 @@ export class PortalService {
   }
 
   destroy(): void {
+    this.suspendWritesForAccountSwitch()
+    for (const detach of this.detachSessionDownloadHandlers.splice(0)) detach()
     this.destroyView()
     this.unipusPortal.destroy()
   }
@@ -1373,6 +1439,7 @@ export class PortalService {
     if (this.writesSuspended) {
       throw new UserFacingError('ACCOUNT_SWITCHING', '正在切换学习通账号，已停止下载')
     }
+    this.hydrateDownloads()
     assertNoActiveDownloadConflict(this.downloads.values(), materialId, options.attachment)
     const target = normalizeDownloadUrl(url, { allowCdn: options.allowCdn === true })
     const normalizedReferer = normalizeDownloadUrl(referer)
@@ -1387,7 +1454,8 @@ export class PortalService {
     // 显示“已开始下载”但队列里没有记录。
     mkdirSync(directory, { recursive: true })
     const filename = uniqueFilename(directory, suggestedName || 'download', this.reservedFilenames)
-    this.reservedFilenames.add(filename)
+    const reservation = normalizeFilenameKey(filename)
+    this.reservedFilenames.add(reservation)
     const savePath = join(directory, filename)
     const id = randomUUID()
     const record: PortalDownload = {
@@ -1410,33 +1478,51 @@ export class PortalService {
           }
         : {})
     }
-    this.recordDownload(record)
+    this.queuedDownloadStarts.set(id, () =>
+      startNetDownloadTransfer({
+        id,
+        target,
+        normalizedReferer,
+        directory,
+        filename,
+        cdnReferers: this.cdnReferers,
+        downloadRequests: this.downloadRequests,
+        reservedFilenames: this.reservedFilenames,
+        getDownload: (downloadId) => this.downloads.get(downloadId),
+        recordDownload: (item) => this.recordDownload(item),
+        finishDownload: (state, receivedBytes, failureReason, published) =>
+          this.finishDownload(id, state, receivedBytes, failureReason, published)
+      })
+    )
     this.downloadRetryUrls.set(id, target)
     this.downloadRetryReferers.set(id, normalizedReferer)
-    startNetDownloadTransfer({
-      id,
-      target,
-      normalizedReferer,
-      directory,
-      filename,
-      savePath,
-      cdnReferers: this.cdnReferers,
-      downloadRequests: this.downloadRequests,
-      downloadRetryUrls: this.downloadRetryUrls,
-      downloadRetryReferers: this.downloadRetryReferers,
-      reservedFilenames: this.reservedFilenames,
-      getDownload: (downloadId) => this.downloads.get(downloadId),
-      recordDownload: (item) => this.recordDownload(item),
-      finishDownload: (downloadId, state, receivedBytes, failureReason) =>
-        this.finishDownload(downloadId, state, receivedBytes, failureReason)
-    })
+    try {
+      this.recordDownload(record)
+    } catch (error) {
+      this.queuedDownloadStarts.delete(id)
+      this.reservedFilenames.delete(reservation)
+      this.downloadRetryUrls.delete(id)
+      this.downloadRetryReferers.delete(id)
+      this.downloads.delete(id)
+      throw error
+    }
+    this.startQueuedDownloads()
     return record
+  }
+
+  private startQueuedDownloads(): void {
+    while (!this.writesSuspended && this.downloadRequests.size < this.maxActiveNetworkDownloads) {
+      const next = this.queuedDownloadStarts.entries().next()
+      if (next.done) return
+      const [id, start] = next.value
+      this.queuedDownloadStarts.delete(id)
+      start()
+    }
   }
 
   /**
    * 作业附件下载。先通过 Portal 会话读取官方预览页，再解析平台签发的
-   * cldisk 下载链接；仅此内部路径允许 cldisk 初始目标，公开下载接口仍受
-   * Portal 域名白名单约束。
+   * cldisk 下载链接；公开下载接口仍受 Portal 域名白名单约束。
    */
   async downloadAttachment(
     taskId: string,
@@ -1450,8 +1536,7 @@ export class PortalService {
       fileName,
       referer
     )
-    // downloadFile 现在只等待目录、记录和请求初始化，不等待整段传输；
-    // 初始化失败会向上抛给 IPC，传输阶段由下载队列继续更新。
+    // downloadFile 只创建并返回下载记录；网络传输由共享下载队列执行。
     return await this.downloadFile(downloadUrl, fileName, previewUrl, null, {
       allowCdn: true,
       attachment: {
@@ -1493,10 +1578,15 @@ export class PortalService {
   }
 
   cancelDownload(id: string): void {
+    if (this.queuedDownloadStarts.delete(id)) {
+      const current = this.downloads.get(id)
+      if (current) this.reservedFilenames.delete(normalizeFilenameKey(current.filename))
+      this.finishDownload(id, 'cancelled')
+      return
+    }
     const item = this.downloadItems.get(id)
     const request = this.downloadRequests.get(id)
-    const progressing = this.downloads.get(id)?.state === 'progressing'
-    if (!item && !request && !progressing) return
+    if (!item && !request) return
     // Both Electron DownloadItem.cancel() and net.request.abort() may report
     // as interrupted. Remember the explicit user intent so the final record is
     // persisted as cancelled rather than as a failed download.
@@ -1557,7 +1647,7 @@ export class PortalService {
 
   deleteDownload(id: string): void {
     const item = this.downloads.get(id)
-    if (item?.state === 'progressing') {
+    if (item?.state === 'progressing' || this.isLiveDownload(id)) {
       throw new UserFacingError('DOWNLOAD_BUSY', '该下载仍在进行中，不能删除记录')
     }
     this.downloads.delete(id)
@@ -1567,10 +1657,18 @@ export class PortalService {
     this.store.deleteDownload(id)
   }
 
+  private isLiveDownload(id: string): boolean {
+    return (
+      this.downloadItems.has(id) ||
+      this.downloadRequests.has(id) ||
+      this.queuedDownloadStarts.has(id)
+    )
+  }
+
   clearDownloads(): void {
     const removable: string[] = []
     for (const [id, item] of this.downloads) {
-      if (item.state === 'progressing') continue
+      if (item.state === 'progressing' || this.isLiveDownload(id)) continue
       this.downloads.delete(id)
       this.cancelledDownloads.delete(id)
       this.downloadRetryUrls.delete(id)
@@ -1678,14 +1776,21 @@ export class PortalService {
     id: string,
     state: PortalDownload['state'],
     receivedBytes?: number,
-    failureReason?: string | null
+    failureReason?: string | null,
+    published?: Pick<PortalDownload, 'filename' | 'savePath'>
   ): void {
     const current = this.downloads.get(id)
     const cancelledByUser = this.cancelledDownloads.delete(id)
-    this.downloadRequests.delete(id)
-    if (!current) return
+    if (this.downloadRequests.delete(id) && !this.writesSuspended) {
+      queueMicrotask(() => this.startQueuedDownloads())
+    }
+    if (!current || this.writesSuspended) return
+    if (state === 'completed' || state === 'cancelled' || cancelledByUser) {
+      this.downloadRetryUrls.delete(id)
+      this.downloadRetryReferers.delete(id)
+    }
     const next = buildFinishedDownloadRecord(
-      current,
+      published ? { ...current, ...published } : current,
       state,
       cancelledByUser,
       receivedBytes,
@@ -1696,6 +1801,15 @@ export class PortalService {
       recordCompletedMaterialLocalFile(this.store, next)
       this.emitMaterialLocalFiles()
     }
+  }
+
+  private cancelUploadTracking(): void {
+    this.activeUploadRequestIds.clear()
+    this.cloudDraftSaveRequestIds.clear()
+    this.activeCloudDraftSaveWindow = false
+    if (this.activeUploadCapture) this.finishUploadCapture(this.activeUploadCapture, null)
+    if (this.activeCloudDraftCapture)
+      this.finishCloudDraftCapture(this.activeCloudDraftCapture, null)
   }
 
   private configureSession(): void {
@@ -1712,38 +1826,52 @@ export class PortalService {
       'https://*.chaoxing.com/upload-ans/ueditorupload/*',
       'https://*.chaoxing.com/upload-ans/*'
     ]
-    portalSession.webRequest.onBeforeRequest({ urls: workAndUploadUrls }, (details, callback) => {
-      if (details.method === 'POST') {
-        if (isWorkSaveOrSubmitUrl(details.url)) {
-          // 只有“暂时保存”窗口内发起的 POST 才属于云端草稿保存；窗口外的
-          // 同 URL 请求仍是用户手动提交，必须继续触发提交检测。
-          if (this.activeCloudDraftSaveWindow) {
-            this.cloudDraftSaveRequestIds.add(details.id)
-            this.cloudDraftSaveObservedCount += 1
-            this.activeCloudDraftCapture?.requestIds.add(details.id)
-          }
-        } else if (isUploadUrl(details.url)) {
-          this.activeUploads += 1
-          this.activeUploadCapture?.requestIds.add(details.id)
-          this.emitUpload({
-            state: 'started',
-            url: safeDisplayUrl(details.url),
-            statusCode: null,
-            message: '附件上传中…',
-            detectedAt: new Date().toISOString()
-          })
+    const httpResourceUrls = ['chaoxing.com', 'xuexitong.com', 'cldisk.com'].flatMap((host) => [
+      `http://${host}/*`,
+      `http://*.${host}/*`
+    ])
+    // Like the completion hooks, onBeforeRequest has only one listener per session.
+    portalSession.webRequest.onBeforeRequest(
+      { urls: [...workAndUploadUrls, ...httpResourceUrls] },
+      (details, callback) => {
+        if (details.url.startsWith('http:')) {
+          const upgraded = upgradeChaoxingResourceHttpUrl(details.url)
+          callback(upgraded ? { redirectURL: upgraded } : {})
+          return
         }
+        if (
+          !this.writesSuspended &&
+          details.url.startsWith('https://') &&
+          details.method === 'POST'
+        ) {
+          if (isWorkSaveOrSubmitUrl(details.url)) {
+            // 只有“暂时保存”窗口内发起的 POST 才属于云端草稿保存；窗口外的
+            // 同 URL 请求仍是用户手动提交，必须继续触发提交检测。
+            if (this.activeCloudDraftSaveWindow) {
+              this.cloudDraftSaveRequestIds.add(details.id)
+              this.cloudDraftSaveObservedCount += 1
+              this.activeCloudDraftCapture?.requestIds.add(details.id)
+            }
+          } else if (isUploadUrl(details.url) && !this.activeUploadRequestIds.has(details.id)) {
+            this.activeUploadRequestIds.add(details.id)
+            this.activeUploadCapture?.requestIds.add(details.id)
+            this.emitUpload({
+              state: 'started',
+              url: safeDisplayUrl(details.url),
+              statusCode: null,
+              message: '附件上传中…',
+              detectedAt: new Date().toISOString()
+            })
+          }
+        }
+        callback({})
       }
-      callback({})
-    })
-    portalSession.webRequest.onCompleted({ urls: workAndUploadUrls }, (details) => {
-      if (details.method !== 'POST') return
-      if (isWorkSaveOrSubmitUrl(details.url)) {
-        this.handleWorkSaveOrSubmitCompletion(details.id, details.url, details.statusCode)
-        return
-      }
-      if (isUploadUrl(details.url)) {
-        this.activeUploads = Math.max(0, this.activeUploads - 1)
+    )
+    // Redirects can change both the URL and HTTP method, but keep the request ID.
+    const terminalFilter = { urls: ['*://*/*'] }
+    portalSession.webRequest.onCompleted(terminalFilter, (details) => {
+      if (this.writesSuspended) return
+      if (this.activeUploadRequestIds.delete(details.id)) {
         const outcome = describeUploadCompletion(details.statusCode)
         const event: PortalUploadEvent = {
           state: outcome.state,
@@ -1754,16 +1882,16 @@ export class PortalService {
         }
         this.emitUpload(event)
         this.resolveUploadCapture(details.id, event)
+      } else if (
+        this.cloudDraftSaveRequestIds.has(details.id) ||
+        (details.method === 'POST' && isWorkSaveOrSubmitUrl(details.url))
+      ) {
+        this.handleWorkSaveOrSubmitCompletion(details.id, details.url, details.statusCode)
       }
     })
-    portalSession.webRequest.onErrorOccurred({ urls: workAndUploadUrls }, (details) => {
-      if (details.method !== 'POST') return
-      if (isWorkSaveOrSubmitUrl(details.url)) {
-        this.handleWorkSaveOrSubmitCompletion(details.id, details.url, 0)
-        return
-      }
-      if (isUploadUrl(details.url)) {
-        this.activeUploads = Math.max(0, this.activeUploads - 1)
+    portalSession.webRequest.onErrorOccurred(terminalFilter, (details) => {
+      if (this.writesSuspended) return
+      if (this.activeUploadRequestIds.delete(details.id)) {
         const outcome = describeUploadError(details.error)
         const event: PortalUploadEvent = {
           state: outcome.state,
@@ -1774,24 +1902,53 @@ export class PortalService {
         }
         this.emitUpload(event)
         this.resolveUploadCapture(details.id, event)
+      } else if (
+        this.cloudDraftSaveRequestIds.has(details.id) ||
+        (details.method === 'POST' && isWorkSaveOrSubmitUrl(details.url))
+      ) {
+        this.handleWorkSaveOrSubmitCompletion(details.id, details.url, 0)
       }
     })
     portalSession.webRequest.onBeforeSendHeaders(
       { urls: ['https://cldisk.com/*', 'https://*.cldisk.com/*'] },
       (details, callback) => {
-        details.requestHeaders.Referer =
-          this.cdnReferers.get(details.url) ?? 'https://mooc1.chaoxing.com/'
+        const referer = this.cdnReferers.get(details.url)
+        const refererKeys = Object.keys(details.requestHeaders).filter(
+          (key) => key.toLowerCase() === 'referer'
+        )
+        if (
+          referer !== undefined ||
+          !refererKeys.some((key) => details.requestHeaders[key]?.trim())
+        ) {
+          for (const key of refererKeys) delete details.requestHeaders[key]
+          details.requestHeaders.Referer = referer ?? 'https://mooc1.chaoxing.com/'
+        }
         callback({ requestHeaders: details.requestHeaders })
       }
     )
-    attachSessionWillDownloadHandler(portalSession, {
-      resolveDirectory: () => this.resolveDownloadDirectory(),
+    this.attachNativeDownloads(portalSession)
+  }
+
+  private attachNativeDownloads(portalSession: Electron.Session): void {
+    const detach = attachSessionWillDownloadHandler(portalSession, {
+      canStart: () => !this.writesSuspended,
+      resolveDirectory: () => {
+        this.hydrateDownloads()
+        return this.resolveDownloadDirectory()
+      },
       reservedFilenames: this.reservedFilenames,
       downloads: this.downloads,
       downloadItems: this.downloadItems,
       cancelledDownloads: this.cancelledDownloads,
       recordDownload: (item) => this.recordDownload(item)
     })
+    this.detachSessionDownloadHandlers.push(detach)
+  }
+
+  private ensureUnipusDownloadHandler(): void {
+    if (this.unipusDownloadHandlerAttached) return
+    this.attachNativeDownloads(this.unipusPortal.configureSession())
+    this.unipusDownloadHandlerAttached = true
   }
 
   private attachSecurityHandlers(view: WebContentsView): void {
@@ -1815,23 +1972,75 @@ export class PortalService {
     }
 
     if (platform === 'unipus') {
-      this.unipusPortal.guardNavigation(contents, 'view', () => {
-        this.updateState({ state: 'blocked', error: '已拦截非 U校园官方域名的跳转。' })
-      })
+      this.ensureUnipusDownloadHandler()
+      this.unipusPortal.guardNavigation(
+        contents,
+        'view',
+        () => this.updateState({ state: 'blocked', error: '已拦截非 U校园官方域名的跳转。' }),
+        (url) => this.appendNavigation('blocked', url, false, '子框架跳转目标不在允许范围内')
+      )
     } else {
-      contents.on('will-navigate', (event, url) => {
-        if (upgradeHttpNavigation(url)) {
-          event.preventDefault()
+      const tryTakeoverPortalDownload = (destination: string, referer?: string): boolean => {
+        const handoffUrl = resolveChaoxingPortalDownloadHandoffUrl(destination)
+        if (!handoffUrl) return false
+        const safeReferer =
+          [referer, this.currentUrl]
+            .map((url) => (url ? (upgradePortalHttpUrl(url) ?? url) : ''))
+            .find((url) => isAllowedPortalUrl(url) && !new URL(url).port) ??
+          'https://mooc1.chaoxing.com/'
+        const suggestedName = extractPortalDownloadFilename(handoffUrl, safeReferer)
+        this.appendNavigation('open', handoffUrl, true, '已自动接管至应用内下载管理')
+        this.updateState({
+          state:
+            this.state.state === 'loading' || this.state.state === 'blocked'
+              ? 'ready'
+              : this.state.state,
+          error: null
+        })
+        void this.downloadFile(handoffUrl, suggestedName, safeReferer, null, {
+          allowCdn: true
+        }).catch((error) => {
+          if (this.view === view) this.updateState({ error: errorMessage(error) })
+        })
+        return true
+      }
+      const guardSubframe = (event: Electron.Event, destination: string): void => {
+        if (
+          isAllowedChaoxingSubframeUrl(destination, this.store.getSettings().trustedSsoDomains) ||
+          upgradeChaoxingResourceHttpUrl(destination)
+        )
           return
-        }
-        if (blockNavigation(url)) event.preventDefault()
+        event.preventDefault()
+        this.appendNavigation('blocked', destination, false, '子框架跳转目标不在允许范围内')
+      }
+      contents.on('will-frame-navigate', (event) => {
+        if (!event.isMainFrame) guardSubframe(event, event.url)
       })
-      contents.on('will-redirect', (event, url) => {
-        if (upgradeHttpNavigation(url)) {
+      contents.on('will-navigate', (event, url) => {
+        const destination = event.url ?? url
+        if (
+          upgradeHttpNavigation(destination) ||
+          tryTakeoverPortalDownload(destination, contents.getURL()) ||
+          blockNavigation(destination)
+        ) {
           event.preventDefault()
+        }
+      })
+      contents.on('will-redirect', (event, url, _isInPlace, isMainFrameArg) => {
+        const mainFrame =
+          typeof event.isMainFrame === 'boolean' ? event.isMainFrame : isMainFrameArg !== false
+        const destination = event.url ?? url
+        if (!mainFrame) {
+          guardSubframe(event, destination)
           return
         }
-        if (blockNavigation(url)) event.preventDefault()
+        if (
+          upgradeHttpNavigation(destination) ||
+          tryTakeoverPortalDownload(destination, contents.getURL()) ||
+          blockNavigation(destination)
+        ) {
+          event.preventDefault()
+        }
       })
       contents.on('will-attach-webview', (event) => {
         event.preventDefault()
@@ -1844,7 +2053,7 @@ export class PortalService {
         } else if (this.isNavigationAllowed(url)) {
           this.appendNavigation('open', url, true, null)
           void contents.loadURL(url)
-        } else {
+        } else if (!tryTakeoverPortalDownload(url, contents.getURL())) {
           this.appendNavigation('blocked', url, false, '弹窗目标域名未授权')
           this.updateState({
             state: 'blocked',

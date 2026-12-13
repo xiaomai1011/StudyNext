@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { CourseSession } from '@shared/types'
-import { buildWeekPeriods, sessionMatchesPeriod, weekPeriodKey } from '@shared/week-timetable'
+import {
+  buildWeekPeriods,
+  partitionWeekTimelineSessions,
+  sessionMatchesPeriod,
+  weekPeriodKey
+} from '@shared/week-timetable'
 
 function session(id: string, startTime: string, endTime: string): CourseSession {
   return {
@@ -77,5 +82,117 @@ describe('week timetable period assignment', () => {
     expect(periods).toHaveLength(5)
     expect(periods[0]).toMatchObject({ key: 'fixed-0', start: '08:00', end: '09:40' })
     expect(periods[1]).toMatchObject({ key: 'fixed-1', start: '10:00', end: '11:40' })
+  })
+})
+
+describe('week timeline session clipping & overflow', () => {
+  const HOUR_START = 8
+  const HOUR_END = 21
+  const HOUR_HEIGHT = 52
+  const GRID_HEIGHT = (HOUR_END - HOUR_START) * HOUR_HEIGHT
+
+  function partition(sessions: CourseSession[]) {
+    return partitionWeekTimelineSessions(
+      sessions,
+      (item) => item,
+      HOUR_START,
+      HOUR_END,
+      HOUR_HEIGHT
+    )
+  }
+
+  it('07:30–09:00 的课程被裁剪到 08:00–09:00 而不是被丢弃', () => {
+    const early = session('early', '07:30', '09:00')
+    const { visible, overflow } = partition([early])
+
+    expect(overflow).toHaveLength(0)
+    expect(visible).toHaveLength(1)
+    const block = visible[0]!
+    expect(block.item).toBe(early)
+    // 真实起止时间保留在 session 上，供标签展示
+    expect(block.session.startTime).toBe('07:30')
+    expect(block.session.endTime).toBe('09:00')
+    expect(block.top).toBe(0)
+    expect(block.height).toBeGreaterThan(0)
+    expect(block.height).toBeCloseTo(HOUR_HEIGHT - 2, 6)
+    expect(block.top + block.height).toBeLessThanOrEqual(GRID_HEIGHT)
+  })
+
+  it('20:30–22:00 的课程被裁剪到 20:30–21:00 且不越出网格底部', () => {
+    const late = session('late', '20:30', '22:00')
+    const { visible, overflow } = partition([late])
+
+    expect(overflow).toHaveLength(0)
+    expect(visible).toHaveLength(1)
+    const block = visible[0]!
+    expect(block.top).toBeCloseTo(((20 * 60 + 30 - HOUR_START * 60) / 60) * HOUR_HEIGHT, 6)
+    expect(block.height).toBeGreaterThan(0)
+    expect(block.top + block.height).toBeLessThanOrEqual(GRID_HEIGHT)
+  })
+
+  it('完全在网格之外的课程进入 overflow 而不是被丢弃', () => {
+    const before = session('before', '06:30', '07:30')
+    const after = session('after', '21:15', '22:30')
+    const { visible, overflow } = partition([before, after])
+
+    expect(visible).toHaveLength(0)
+    expect(overflow.map((item) => item.id)).toEqual(['before', 'after'])
+  })
+
+  it('08:00–09:40 的常规课程保持原有布局', () => {
+    const normal = session('normal', '08:00', '09:40')
+    const { visible, overflow } = partition([normal])
+
+    expect(overflow).toHaveLength(0)
+    const block = visible[0]!
+    expect(block.top).toBe(0)
+    expect(block.height).toBeCloseTo((100 / 60) * HOUR_HEIGHT - 2, 6)
+  })
+
+  it('无效或零长度时间的课程进入 overflow', () => {
+    const zeroLength = session('zero', '10:00', '10:00')
+    const reversed = session('reversed', '11:00', '10:00')
+    const broken = session('broken', '不是时间', '也不是时间')
+    const { visible, overflow } = partition([zeroLength, reversed, broken])
+
+    expect(visible).toHaveLength(0)
+    expect(overflow.map((item) => item.id)).toEqual(['zero', 'reversed', 'broken'])
+  })
+
+  it('同时保留网格内课程与溢出课程，顺序不乱', () => {
+    const items = [
+      session('before', '06:30', '07:30'),
+      session('clipped-start', '07:30', '09:00'),
+      session('normal', '08:00', '09:40'),
+      session('clipped-end', '20:30', '22:00'),
+      session('after', '21:15', '22:30')
+    ]
+    const { visible, overflow } = partition(items)
+
+    expect(visible.map((block) => block.item.id)).toEqual([
+      'clipped-start',
+      'normal',
+      'clipped-end'
+    ])
+    expect(overflow.map((item) => item.id)).toEqual(['before', 'after'])
+    for (const block of visible) {
+      expect(block.top).toBeGreaterThanOrEqual(0)
+      expect(block.height).toBeGreaterThan(0)
+      expect(block.top + block.height).toBeLessThanOrEqual(GRID_HEIGHT)
+    }
+  })
+
+  it('网格参数非法时全部进入 overflow，不会静默丢弃', () => {
+    const items = [session('normal', '08:00', '09:40')]
+    const { visible, overflow } = partitionWeekTimelineSessions(
+      items,
+      (item) => item,
+      HOUR_END,
+      HOUR_START,
+      HOUR_HEIGHT
+    )
+
+    expect(visible).toHaveLength(0)
+    expect(overflow).toHaveLength(1)
   })
 })

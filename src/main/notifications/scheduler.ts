@@ -1,8 +1,9 @@
 import { REMINDER_PRESETS } from '@shared/constants'
 import { isDueAtUnknown } from '@shared/domain'
 import type { ReminderFiredEvent, Task } from '@shared/types'
-import type { NotificationDeliveryFailure, StudyNextStore } from '../storage/store'
-import { decideDeliveryRetry, earliestIso } from './retry-policy'
+import type { DeliverySchedule } from '../storage/domain/deliveries'
+import type { StudyNextStore } from '../storage/store'
+import { earliestIso } from './retry-policy'
 
 export interface ReminderCandidate {
   task: Task
@@ -14,7 +15,7 @@ export interface ReminderCandidate {
 
 export interface ReminderSchedulerOptions {
   store: StudyNextStore
-  notify: (event: ReminderFiredEvent) => void
+  notify: (event: ReminderFiredEvent, signal: AbortSignal) => void | Promise<void>
   onSchedulerEvent?: (event: ReminderFiredEvent) => void
   /**
    * Called after at least one notification attempt settled. The main process
@@ -64,8 +65,8 @@ export function reminderCandidateKey(candidate: ReminderCandidate): string {
  * deadline are re-read from SQLite: an external activation ID or a stale retry
  * row is never trusted on its own.
  */
-export function reminderCandidateFromFailure(
-  failure: NotificationDeliveryFailure,
+export function reminderCandidateFromSchedule(
+  failure: DeliverySchedule,
   tasks: Map<string, Task>,
   now: Date
 ): ReminderCandidate | null {
@@ -145,7 +146,8 @@ export function findNextReminderAt(tasks: Task[], now = new Date()): string | nu
  */
 export class ReminderScheduler implements NotificationScheduler {
   private timer: NodeJS.Timeout | null = null
-  private running = false
+  private runAbort: AbortController | null = null
+  private delivering = false
   private startupCatchUpCount = 0
   private readonly now: () => Date
   private readonly tickMs: number
@@ -160,19 +162,17 @@ export class ReminderScheduler implements NotificationScheduler {
   }
 
   start(): number {
-    if (this.running) return this.startupCatchUpCount
-    this.running = true
-    const settings = this.options.store.getSettings()
-    if (!settings.notificationsEnabled) {
-      this.startupCatchUpCount = 0
-    } else {
-      this.startupCatchUpCount = this.deliver(
-        this.collectCandidates(this.now(), settings.catchUpMissedReminders),
-        true
-      )
-    }
+    if (this.runAbort) return this.startupCatchUpCount
+    this.runAbort = new AbortController()
+    this.startupCatchUpCount = 0
     this.timer = setInterval(() => this.tick(), this.tickMs)
     this.timer.unref?.()
+    try {
+      this.tick(true)
+    } catch (error) {
+      this.stop()
+      throw error
+    }
     return this.startupCatchUpCount
   }
 
@@ -181,12 +181,14 @@ export class ReminderScheduler implements NotificationScheduler {
       clearInterval(this.timer)
       this.timer = null
     }
-    this.running = false
+    const stopped = this.runAbort
+    this.runAbort = null
+    this.delivering = false
+    stopped?.abort()
   }
 
   /** Wake the scheduler after task or settings changes. */
   refresh(): void {
-    if (!this.running) return
     this.tick()
   }
 
@@ -195,16 +197,23 @@ export class ReminderScheduler implements NotificationScheduler {
   }
 
   getNextReminderAt(): string | null {
+    if (this.options.store.readOnly) return null
+    const now = this.now()
     return earliestIso([
-      findNextReminderAt(this.options.store.listTasks(), this.now()),
-      this.options.store.nextDeliveryRetryAt()
+      findNextReminderAt(this.options.store.listTasks(), now),
+      this.options.store.nextDeliveryRetryAt(now)
     ])
   }
 
-  private tick(): void {
+  private tick(startup = false): void {
+    if (!this.runAbort || this.delivering) return
     const settings = this.options.store.getSettings()
     if (!settings.notificationsEnabled) return
-    this.deliver(this.collectCandidates(this.now(), false), false)
+    const candidates = this.collectCandidates(
+      this.now(),
+      startup && settings.catchUpMissedReminders
+    )
+    this.deliver(candidates, startup)
   }
 
   private collectCandidates(now: Date, catchUp: boolean): ReminderCandidate[] {
@@ -220,75 +229,101 @@ export class ReminderScheduler implements NotificationScheduler {
     }
     for (const failure of this.options.store.listDueDeliveryFailures(now.toISOString())) {
       if (candidates.has(failure.dedupeKey)) continue
-      const candidate = reminderCandidateFromFailure(failure, tasksById, now)
+      const candidate = reminderCandidateFromSchedule(failure, tasksById, now)
       if (!candidate) {
-        this.options.store.markDeliveryFailureExhausted(failure.dedupeKey)
+        this.options.store.markDeliveryFailureExhausted(failure)
         continue
       }
       candidates.set(reminderCandidateKey(candidate), candidate)
     }
+    for (const lease of this.options.store.listDueDeliveryLeases(now)) {
+      if (candidates.has(lease.dedupeKey)) continue
+      const candidate = reminderCandidateFromSchedule(lease, tasksById, now)
+      if (candidate) candidates.set(lease.dedupeKey, candidate)
+    }
     return [...candidates.values()]
   }
 
-  private deliver(candidates: ReminderCandidate[], startup: boolean): number {
-    let delivered = 0
-    let attempted = false
-    for (const candidate of candidates) {
-      const existing = this.options.store.hasDelivery(
-        candidate.task.id,
-        candidate.ruleId,
-        candidate.dueAt
-      )
-      if (existing) continue
-      const key = reminderCandidateKey(candidate)
-      const failure = this.options.store.getDeliveryFailure(key)
-      if (failure?.nextRetryAt === null) continue
-      if (failure?.nextRetryAt && Date.parse(failure.nextRetryAt) > this.now().getTime()) {
-        continue
-      }
-      const claim = this.options.store.claimDelivery({
-        taskId: candidate.task.id,
-        ruleId: candidate.ruleId,
-        dueAt: candidate.dueAt,
-        scheduledFor: candidate.scheduledFor
-      })
-      if (!claim) continue
-      attempted = true
-      const firedAt = this.now()
-      const event: ReminderFiredEvent = {
-        taskId: candidate.task.id,
-        taskTitle: candidate.task.title,
-        dueAt: candidate.dueAt,
-        offsetMinutes: candidate.offsetMinutes,
-        firedAt: firedAt.toISOString()
-      }
-      try {
-        this.options.notify(event)
-        this.options.onSchedulerEvent?.(event)
-        this.options.store.clearDeliveryFailure(key)
-        delivered += 1
-      } catch (error) {
-        this.options.store.releaseDelivery(claim)
-        const attemptCount = (this.options.store.getDeliveryFailure(key)?.attemptCount ?? 0) + 1
-        const retry = decideDeliveryRetry({
-          attemptCount,
-          dueAt: candidate.dueAt,
-          now: firedAt
-        })
-        this.options.store.recordDeliveryFailure({
-          dedupeKey: key,
+  private deliver(candidates: ReminderCandidate[], startup: boolean): void {
+    const signal = this.runAbort?.signal
+    if (!signal) return
+    const isCurrent = (): boolean => !signal.aborted
+    const iterator = candidates.values()
+    const finish = (): void => {
+      if (isCurrent()) this.delivering = false
+    }
+
+    const drain = (): void | Promise<void> => {
+      for (const candidate of iterator) {
+        if (!isCurrent()) break
+        const firedAt = this.now()
+        const claim = this.options.store.claimDelivery({
           taskId: candidate.task.id,
           ruleId: candidate.ruleId,
           dueAt: candidate.dueAt,
           scheduledFor: candidate.scheduledFor,
-          error: error instanceof Error ? error.message : String(error),
-          at: firedAt.toISOString(),
-          nextRetryAt: retry.nextRetryAt
+          offsetMinutes: candidate.offsetMinutes,
+          now: firedAt
         })
+        if (!claim) continue
+        const event: ReminderFiredEvent = {
+          taskId: candidate.task.id,
+          taskTitle: candidate.task.title,
+          dueAt: candidate.dueAt,
+          offsetMinutes: candidate.offsetMinutes,
+          firedAt: firedAt.toISOString()
+        }
+        try {
+          this.options.onSchedulerEvent?.(event)
+        } catch (error) {
+          console.warn('[notifications] In-app reminder broadcast failed', error)
+        }
+        if (!isCurrent()) break
+        const confirmed = (): void => {
+          if (!isCurrent()) return
+          if (this.options.store.confirmDelivery(claim, this.now()) && startup) {
+            this.startupCatchUpCount += 1
+          }
+          this.options.onSchedulerSettled?.()
+        }
+        const failed = (error: unknown): void => {
+          if (!isCurrent()) return
+          this.options.store.failDeliveryClaim(
+            claim,
+            error instanceof Error ? error.message : String(error),
+            this.now()
+          )
+          this.options.onSchedulerSettled?.()
+        }
+        let pending: void | Promise<void>
+        try {
+          pending = this.options.notify(event, signal)
+        } catch (error) {
+          failed(error)
+          continue
+        }
+        // Do not yield for synchronous notifiers: start() still returns the
+        // deliveries confirmed during this call, with later acks counted on settle.
+        if (pending) return pending.then(confirmed, failed).then(drain)
+        confirmed()
       }
     }
-    if (attempted) this.options.onSchedulerSettled?.()
-    if (startup) return delivered
-    return delivered
+
+    this.delivering = true
+    try {
+      const pending = drain()
+      if (pending) {
+        void pending
+          .catch((error: unknown) => {
+            console.error('[notifications] Could not settle reminder delivery', error)
+          })
+          .finally(finish)
+      } else {
+        finish()
+      }
+    } catch (error) {
+      finish()
+      throw error
+    }
   }
 }
