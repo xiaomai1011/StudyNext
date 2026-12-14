@@ -1,7 +1,12 @@
 import type { JSX } from 'react'
 import { AlertTriangle, LogIn, X } from 'lucide-react'
 import type { DataSource } from '@shared/types'
-import { SOURCE_FILTER_OPTIONS, isUnipusSource, type SourceFilter } from '../lib/platform-filter'
+import {
+  sourceFilterOptions,
+  isUnipusSource,
+  type SourceFilter,
+  type SourceLike
+} from '../lib/platform-filter'
 
 /** 第三方平台来源标签：仅在 U校园 数据上渲染，样式走 `--ds-*` token（明暗一致）。 */
 export function SourcePill({
@@ -24,13 +29,15 @@ export function SourcePill({
 
 export interface SourceFilterPillsProps {
   value: SourceFilter
+  items: readonly SourceLike[]
   onChange: (next: SourceFilter) => void
   className?: string | undefined
 }
 
-/** 行内来源筛选（全部 / 学习通 / U校园）。仅在两类数据同时存在时由调用方渲染。 */
+/** 展示有数据的来源，并保留当前条件，直到用户清除。 */
 export function SourceFilterPills({
   value,
+  items,
   onChange,
   className
 }: SourceFilterPillsProps): JSX.Element {
@@ -40,7 +47,7 @@ export function SourceFilterPills({
       role="group"
       aria-label="按来源筛选"
     >
-      {SOURCE_FILTER_OPTIONS.map((option) => (
+      {sourceFilterOptions(items, value).map((option) => (
         <button
           key={option.value}
           type="button"

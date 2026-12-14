@@ -82,7 +82,7 @@ test('课程工作台提供第 6 个课堂活动标签，只读监测提示清�
   await expect(tabs.nth(2)).toContainText('课堂活动')
   await expect(tabs.nth(3)).toContainText('课件资料')
   await expect(tabs.nth(4)).toContainText('学习笔记')
-  await expect(tabs.nth(5)).toContainText('考试与通知')
+  await expect(tabs.nth(5)).toContainText('成绩与动态')
 
   const activitiesTab = page.getByRole('tab', { name: /课堂活动/ })
   await activitiesTab.click()
@@ -95,15 +95,15 @@ test('课程工作台提供第 6 个课堂活动标签，只读监测提示清�
   await expectNoHorizontalOverflow(page, '课程-课堂活动')
 })
 
-test('考试与通知标签页完整渲染且无横向溢出', async () => {
-  const updatesTab = page.getByRole('tab', { name: /考试与通知/ })
+test('成绩与动态标签页完整渲染且无横向溢出', async () => {
+  const updatesTab = page.getByRole('tab', { name: /成绩与动态/ })
   await updatesTab.click()
   await expect(updatesTab).toHaveAttribute('aria-selected', 'true')
 
   const updatesPane = page.locator('.course-updates-pane')
   await expect(updatesPane).toBeVisible()
   await expect(page.locator('.course-activities-pane')).toHaveCount(0)
-  await expectNoHorizontalOverflow(page, '课程-考试与通知')
+  await expectNoHorizontalOverflow(page, '课程-成绩与动态')
 })
 
 test('今天课表提供导出 .ics 日历入口', async () => {

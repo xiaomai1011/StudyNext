@@ -1,4 +1,14 @@
-import { useEffect, useMemo, useState, type CSSProperties, type JSX } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type JSX,
+  type KeyboardEvent
+} from 'react'
+import '../ui/today-tasks-polish.css'
 import {
   AlertTriangle,
   Archive,
@@ -74,6 +84,7 @@ import { Exams } from './Exams'
 import { Badge, Button, DdlBurnLine, EmptyState, TaskCheckMark } from '../ui/primitives'
 import { platformStatusTone } from '../ui/status'
 import { DownloadQueue } from '../components/DownloadQueue'
+import { READ_ONLY_WORKSPACE_HINT, type WorkspaceCapabilities } from '../lib/workspace-capabilities'
 import { SourceFilterPills, SourcePill } from '../components/SourceBadges'
 import {
   DEFAULT_SOURCE_FILTER,
@@ -91,6 +102,43 @@ type SortMode = TaskSortMode
 type TaskFilter = TaskStatusFilter
 export type TasksHubView = 'list' | 'records' | 'exams' | 'downloads'
 
+/** 作业枢纽页签顺序：与下方 tablist 按钮顺序严格一致，供方向键导航使用。 */
+const HUB_TAB_VIEWS: readonly TasksHubView[] = ['list', 'records', 'exams', 'downloads']
+
+interface SliderRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/** 测量分段器内当前激活按钮的位置，驱动共享滑动指示器（纯装饰，aria-hidden）。 */
+function measureActiveThumb(root: HTMLElement): SliderRect | null {
+  const active = root.querySelector<HTMLElement>('button.active')
+  if (!active) return null
+  const width = active.offsetWidth
+  const height = active.offsetHeight
+  const maxLeft = Math.max(0, root.clientWidth - width)
+  const maxTop = Math.max(0, root.clientHeight - height)
+  return {
+    left: Math.min(Math.max(0, active.offsetLeft - root.scrollLeft), maxLeft),
+    top: Math.min(Math.max(0, active.offsetTop - root.scrollTop), maxTop),
+    width,
+    height
+  }
+}
+
+function sameRect(current: SliderRect | null, next: SliderRect | null): boolean {
+  if (current === next) return true
+  if (!current || !next) return false
+  return (
+    current.left === next.left &&
+    current.top === next.top &&
+    current.width === next.width &&
+    current.height === next.height
+  )
+}
+
 interface TasksProps {
   workspaceId: string
   openOverdue?: boolean
@@ -101,6 +149,7 @@ interface TasksProps {
   exams?: Exam[]
   authenticated?: boolean
   readOnly?: boolean
+  capabilities?: WorkspaceCapabilities
   dataUpdatedAt?: string | null
   syncStatus?: SyncStatus | null
   chaoxing?: ChaoxingSessionStatus | null
@@ -110,6 +159,7 @@ interface TasksProps {
   focusedExamId?: string | null | undefined
   onConsumeFocusedExam?: (() => void) | undefined
   initialView?: TasksHubView
+  onViewChange?: (view: TasksHubView) => void
   onFocusHandled?: () => void
   onCreate: () => void
   onOpen: (task: Task) => void
@@ -150,7 +200,8 @@ export function Tasks({
   courses,
   exams = [],
   authenticated = false,
-  readOnly = false,
+  capabilities,
+  readOnly = capabilities?.readOnly ?? false,
   dataUpdatedAt,
   syncStatus = null,
   chaoxing = null,
@@ -160,6 +211,7 @@ export function Tasks({
   focusedExamId,
   onConsumeFocusedExam,
   initialView = 'list',
+  onViewChange,
   onFocusHandled,
   onCreate,
   onOpen,
@@ -190,6 +242,15 @@ export function Tasks({
   onOpenDownloadDirectory
 }: TasksProps) {
   const [hubView, setHubView] = useState<TasksHubView>(initialView)
+  const hubTablistRef = useRef<HTMLDivElement>(null)
+  const statusTabsRef = useRef<HTMLDivElement>(null)
+  const [hubSlider, setHubSlider] = useState<SliderRect | null>(null)
+  const [statusSlider, setStatusSlider] = useState<SliderRect | null>(null)
+  const [justCompletedId, setJustCompletedId] = useState<string | null>(null)
+  const celebrateTimerRef = useRef<number | null>(null)
+  const hubViewIndex = HUB_TAB_VIEWS.indexOf(hubView)
+  const prevHubIndexRef = useRef(hubViewIndex)
+  const [hubDirection, setHubDirection] = useState<'next' | 'prev' | 'none'>('none')
   const [query, setQuery] = useState('')
   const [initialFilters] = useState(() =>
     openOverdue ? overdueTaskFilterSession() : readTaskFilterSession(workspaceId)
@@ -216,6 +277,63 @@ export function Tasks({
   useEffect(() => {
     setHubView(initialView)
   }, [initialView])
+  useEffect(() => {
+    onViewChange?.(hubView)
+  }, [hubView, onViewChange])
+
+  useEffect(() => {
+    const previous = prevHubIndexRef.current
+    prevHubIndexRef.current = hubViewIndex
+    if (hubViewIndex === previous) return
+    setHubDirection(hubViewIndex > previous ? 'next' : 'prev')
+  }, [hubViewIndex])
+
+  useEffect(() => {
+    return () => {
+      if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current)
+    }
+  }, [])
+
+  /**
+   * 手动完成本地任务时的克制微庆祝：仅附加 `is-celebrating` 类，由纯 CSS 触发涟漪与微光点；
+   * 平台任务永远不参与，避免任何「本地完成」误标。
+   */
+  const handleToggleTask = (task: Task): void => {
+    if (!isPlatformTask(task) && task.status !== 'done') {
+      setJustCompletedId(task.id)
+      if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current)
+      celebrateTimerRef.current = window.setTimeout(() => {
+        setJustCompletedId(null)
+        celebrateTimerRef.current = null
+      }, 450)
+    }
+    onToggle(task)
+  }
+
+  /**
+   * WAI-ARIA Tabs 键盘模型：左右方向键循环切换，Home/End 跳首尾，焦点跟随选中项。
+   * 不改变任何点击行为与测试选择器。
+   */
+  const handleHubTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    const count = HUB_TAB_VIEWS.length
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (index + 1) % count
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (index - 1 + count) % count
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = count - 1
+    }
+    if (nextIndex === null) return
+    event.preventDefault()
+    const target = HUB_TAB_VIEWS[nextIndex]
+    if (!target) return
+    setHubView(target)
+    const buttons = hubTablistRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    buttons?.[nextIndex]?.focus()
+  }
 
   useEffect(() => {
     if (!focusedExamId) return
@@ -255,6 +373,22 @@ export function Tasks({
       downloads.filter((item) => item.state === 'interrupted' || item.state === 'cancelled').length,
     [downloads]
   )
+
+  // 视图分段器共享滑动指示器：useLayoutEffect + ResizeObserver 保证首帧与缩放都不越界。
+  useLayoutEffect(() => {
+    const root = hubTablistRef.current
+    if (!root) return
+    const measure = (): void => {
+      const next = measureActiveThumb(root)
+      setHubSlider((current) => (sameRect(current, next) ? current : next))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    for (const child of Array.from(root.children)) observer.observe(child)
+    return () => observer.disconnect()
+  }, [hubView, exams.length, activeDownloadCount, failedDownloadCount, downloads.length])
   const duplicateCourseNames = useMemo(() => {
     const seen = new Map<string, number>()
     for (const course of courses) {
@@ -268,7 +402,10 @@ export function Tasks({
       : course.name
 
   const workflowSummary = useMemo(() => summarizeTaskWorkflow(tasks, now), [tasks, now])
-  const showSourceFilter = useMemo(() => shouldShowSourceFilter(tasks), [tasks])
+  const showSourceFilter = useMemo(
+    () => shouldShowSourceFilter(tasks, sourceFilter),
+    [tasks, sourceFilter]
+  )
   const sourceScopedTasks = useMemo(
     () => filterBySource(tasks, sourceFilter),
     [tasks, sourceFilter]
@@ -388,12 +525,23 @@ export function Tasks({
         {showTaskCheck ? (
           <button
             type="button"
-            className={task.status === 'done' ? 'task-check checked' : 'task-check'}
+            className={[
+              'task-check',
+              task.status === 'done' ? 'checked' : '',
+              task.id === justCompletedId ? 'is-celebrating' : ''
+            ]
+              .filter(Boolean)
+              .join(' ')}
             aria-label={task.status === 'done' ? '标记为待完成' : '标记为完成'}
             aria-pressed={task.status === 'done'}
-            onClick={() => onToggle(task)}
+            onClick={() => handleToggleTask(task)}
+            disabled={readOnly}
+            title={readOnly ? READ_ONLY_WORKSPACE_HINT : undefined}
           >
             <TaskCheckMark />
+            {task.id === justCompletedId ? (
+              <span className="task-check-burst" aria-hidden="true" />
+            ) : null}
           </button>
         ) : (
           <span
@@ -574,6 +722,7 @@ export function Tasks({
             className="task-row-action"
             onClick={() => onEdit(task)}
             aria-label="编辑任务"
+            disabled={readOnly}
           >
             <Pencil />
           </button>
@@ -581,7 +730,7 @@ export function Tasks({
             type="button"
             className="task-row-action danger"
             onClick={() => onDelete(task)}
-            disabled={isPlatformTask(task)}
+            disabled={readOnly || isPlatformTask(task)}
             title={
               isPlatformTask(task) ? '平台任务不能本地删除，请在平台处理或保留记录' : '删除任务'
             }
@@ -605,6 +754,22 @@ export function Tasks({
       ? [{ value: 'archived' as const, label: '已截止归档', count: counts.archived }]
       : [])
   ]
+
+  // 状态筛选分段条共享滑动指示器：换行/缩放时自动重测，且不越界。
+  useLayoutEffect(() => {
+    const root = statusTabsRef.current
+    if (!root) return
+    const measure = (): void => {
+      const next = measureActiveThumb(root)
+      setStatusSlider((current) => (sameRect(current, next) ? current : next))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    for (const child of Array.from(root.children)) observer.observe(child)
+    return () => observer.disconnect()
+  }, [status, tabs.length, hubView])
 
   const lastCompleteSyncAt =
     syncStatus && chaoxing
@@ -642,40 +807,61 @@ export function Tasks({
       <header className="studio-page-head">
         <div className="studio-tasks-title-group">
           <h1 className="page-title">作业</h1>
-          <div className="segmented" role="tablist" aria-label="作业视图切换">
+          <div
+            className={`segmented tasks-hub-tabs${hubSlider ? ' is-slider-ready' : ''}`}
+            role="tablist"
+            aria-label="作业视图切换"
+            ref={hubTablistRef}
+          >
             <button
               type="button"
               role="tab"
+              id="tasks-hub-tab-list"
+              aria-controls="tasks-hub-panel"
+              tabIndex={hubView === 'list' ? 0 : -1}
               aria-selected={hubView === 'list'}
               className={hubView === 'list' ? 'active' : ''}
               onClick={() => setHubView('list')}
+              onKeyDown={(event) => handleHubTabKeyDown(event, 0)}
             >
               作业清单
             </button>
             <button
               type="button"
               role="tab"
+              id="tasks-hub-tab-records"
+              aria-controls="tasks-hub-panel"
+              tabIndex={hubView === 'records' ? 0 : -1}
               aria-selected={hubView === 'records'}
               className={hubView === 'records' ? 'active' : ''}
               onClick={() => setHubView('records')}
+              onKeyDown={(event) => handleHubTabKeyDown(event, 1)}
             >
               成绩与批语
             </button>
             <button
               type="button"
               role="tab"
+              id="tasks-hub-tab-exams"
+              aria-controls="tasks-hub-panel"
+              tabIndex={hubView === 'exams' ? 0 : -1}
               aria-selected={hubView === 'exams'}
               className={hubView === 'exams' ? 'active' : ''}
               onClick={() => setHubView('exams')}
+              onKeyDown={(event) => handleHubTabKeyDown(event, 2)}
             >
               考试安排{exams.length > 0 ? ` (${exams.length})` : ''}
             </button>
             <button
               type="button"
               role="tab"
+              id="tasks-hub-tab-downloads"
+              aria-controls="tasks-hub-panel"
+              tabIndex={hubView === 'downloads' ? 0 : -1}
               aria-selected={hubView === 'downloads'}
               className={hubView === 'downloads' ? 'active' : ''}
               onClick={() => setHubView('downloads')}
+              onKeyDown={(event) => handleHubTabKeyDown(event, 3)}
             >
               <Download size={13} aria-hidden="true" />
               <span>下载管理</span>
@@ -692,6 +878,17 @@ export function Tasks({
                 <span className="tasks-downloads-tab-count">({downloads.length})</span>
               ) : null}
             </button>
+            {hubSlider ? (
+              <span
+                className="tasks-hub-slider"
+                aria-hidden="true"
+                style={{
+                  transform: `translate3d(${hubSlider.left}px, ${hubSlider.top}px, 0)`,
+                  width: `${hubSlider.width}px`,
+                  height: `${hubSlider.height}px`
+                }}
+              />
+            ) : null}
           </div>
           {hubView === 'list' && overdueCount > 0 ? (
             <button
@@ -728,6 +925,7 @@ export function Tasks({
                 {isSyncing ? '同步中…' : '刷新作业'}
               </Button>
             ) : null}
+            {/* 只读工作区：保持可点击，由上层 openNewTaskEditor 给出诚实提示（不打开编辑器、不泄露 IPC 原文）。 */}
             <Button variant="primary" size="sm" onClick={onCreate}>
               <Plus size={14} /> 新建任务
             </Button>
@@ -796,47 +994,82 @@ export function Tasks({
       ) : null}
 
       {hubView === 'records' ? (
-        <Records
-          tasks={sourceScopedTasks}
-          courses={courses}
-          dataUpdatedAt={lastCompleteSyncAt}
-          onOpenTask={onOpen}
-          onOpenInPortal={onOpenInPortal ?? onOpen}
-          embedded
-        />
-      ) : hubView === 'exams' ? (
-        <Exams
-          exams={exams}
-          courses={courses}
-          authenticated={authenticated}
-          noteCountByExamId={noteCountByExamId}
-          focusedExamId={focusedExamId}
-          onConsumeFocusedExam={onConsumeFocusedExam}
-          {...(onConnectChaoxing ? { onConnectChaoxing } : {})}
-          embedded
-          onOpenCourse={(course) => onOpenCourse?.(course)}
-          onOpenExamReviewNote={onOpenExamReviewNote}
-        />
-      ) : hubView === 'downloads' ? (
-        <div className="studio-downloads-page-card">
-          <DownloadQueue
-            downloads={downloads}
-            localFiles={materialLocalFiles}
+        <div
+          className="tasks-hub-panel"
+          id="tasks-hub-panel"
+          role="tabpanel"
+          key={hubView}
+          data-hub-dir={hubDirection}
+          aria-labelledby="tasks-hub-tab-records"
+        >
+          <Records
+            tasks={tasks}
             courses={courses}
-            materials={materials}
-            downloadDirectory={downloadDirectory}
-            onLocateMaterial={onLocateMaterial}
-            onRetryAllFailed={onRetryAllFailedDownloads}
-            onOpen={onOpenDownload}
-            onReveal={onRevealDownload}
-            onCancel={onCancelDownload}
-            onRetry={onRetryDownload}
-            onDelete={onDeleteDownload}
-            onClear={onClearDownloads}
+            dataUpdatedAt={lastCompleteSyncAt}
+            onOpenTask={onOpen}
+            onOpenInPortal={onOpenInPortal ?? onOpen}
+            embedded
           />
         </div>
+      ) : hubView === 'exams' ? (
+        <div
+          className="tasks-hub-panel"
+          id="tasks-hub-panel"
+          role="tabpanel"
+          key={hubView}
+          data-hub-dir={hubDirection}
+          aria-labelledby="tasks-hub-tab-exams"
+        >
+          <Exams
+            exams={exams}
+            courses={courses}
+            authenticated={authenticated}
+            noteCountByExamId={noteCountByExamId}
+            focusedExamId={focusedExamId}
+            onConsumeFocusedExam={onConsumeFocusedExam}
+            {...(onConnectChaoxing ? { onConnectChaoxing } : {})}
+            embedded
+            onOpenCourse={(course) => onOpenCourse?.(course)}
+            onOpenExamReviewNote={onOpenExamReviewNote}
+          />
+        </div>
+      ) : hubView === 'downloads' ? (
+        <div
+          className="tasks-hub-panel"
+          id="tasks-hub-panel"
+          role="tabpanel"
+          key={hubView}
+          data-hub-dir={hubDirection}
+          aria-labelledby="tasks-hub-tab-downloads"
+        >
+          <div className="studio-downloads-page-card">
+            <DownloadQueue
+              readOnly={readOnly}
+              downloads={downloads}
+              localFiles={materialLocalFiles}
+              courses={courses}
+              materials={materials}
+              downloadDirectory={downloadDirectory}
+              onLocateMaterial={onLocateMaterial}
+              onRetryAllFailed={onRetryAllFailedDownloads}
+              onOpen={onOpenDownload}
+              onReveal={onRevealDownload}
+              onCancel={onCancelDownload}
+              onRetry={onRetryDownload}
+              onDelete={onDeleteDownload}
+              onClear={onClearDownloads}
+            />
+          </div>
+        </div>
       ) : (
-        <>
+        <div
+          className="tasks-hub-panel"
+          id="tasks-hub-panel"
+          role="tabpanel"
+          key={hubView}
+          data-hub-dir={hubDirection}
+          aria-labelledby="tasks-hub-tab-list"
+        >
           {nextTask ? (
             <div
               className={`n7-ddl-next${nextOverdue ? ' is-overdue' : ''}`}
@@ -900,7 +1133,7 @@ export function Tasks({
             </div>
           ) : null}
 
-          <div className="task-filter-dock">
+          <div className="task-filter-dock tasks-control-dock">
             {tasks.length > 0 ? (
               <section className="n7-ddl-strip" aria-label="截止时间规划">
                 <div className="n7-ddl-top">
@@ -1009,7 +1242,12 @@ export function Tasks({
             ) : null}
 
             <section className="b2-task-toolbar" aria-label="任务筛选">
-              <div className="b2-status-tabs" role="group" aria-label="按状态筛选">
+              <div
+                className={`b2-status-tabs${statusSlider ? ' is-slider-ready' : ''}`}
+                role="group"
+                aria-label="按状态筛选"
+                ref={statusTabsRef}
+              >
                 {tabs.map((tab) => (
                   <button
                     key={tab.value}
@@ -1027,6 +1265,17 @@ export function Tasks({
                     <span className="b2-tab-count">{tab.count}</span>
                   </button>
                 ))}
+                {statusSlider ? (
+                  <span
+                    className="tasks-status-slider"
+                    aria-hidden="true"
+                    style={{
+                      transform: `translate3d(${statusSlider.left}px, ${statusSlider.top}px, 0)`,
+                      width: `${statusSlider.width}px`,
+                      height: `${statusSlider.height}px`
+                    }}
+                  />
+                ) : null}
               </div>
               <div className="b2-task-filters">
                 <label className="search-box">
@@ -1073,11 +1322,15 @@ export function Tasks({
                   <option value="created">按创建时间排序</option>
                 </select>
                 {showSourceFilter ? (
-                  <SourceFilterPills value={sourceFilter} onChange={setSourceFilter} />
+                  <SourceFilterPills
+                    items={tasks}
+                    value={sourceFilter}
+                    onChange={setSourceFilter}
+                  />
                 ) : null}
                 {hasActiveFilters ? (
                   <button type="button" className="n7-reset-filters" onClick={resetAllFilters}>
-                    <RotateCcw size={12} /> 重置筛选
+                    <RotateCcw size={12} /> 清除全部筛选
                   </button>
                 ) : null}
               </div>
@@ -1123,7 +1376,7 @@ export function Tasks({
               filtered.map(renderRow)
             )}
           </div>
-        </>
+        </div>
       )}
     </div>
   )

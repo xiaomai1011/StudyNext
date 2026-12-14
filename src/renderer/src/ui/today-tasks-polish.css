@@ -1,0 +1,534 @@
+/* StudyNext — 「今天」工作台 & 作业枢纽 旗舰打磨层
+   仅做视觉与动效的增量覆盖：不改动任何结构语义、按钮文案与可访问性契约。
+   本文件由 Dashboard.tsx / Tasks.tsx 直接引入，优先级低于 craft-delight.css，
+   因此所有覆盖都使用更高特异性选择器，绝不依赖文件顺序。 */
+
+/* ==========================================================================
+   1. 近 7 天节拍 — 首绘平滑入场 + 光晕跟手插值
+   ========================================================================== */
+
+.today-rhythm-card .today-rhythm-line {
+  animation: today-rhythm-line-in 560ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
+}
+
+.today-rhythm-card .today-rhythm-area {
+  animation: today-rhythm-area-in 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes today-rhythm-line-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes today-rhythm-area-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* Apple Health 式跟手：光晕在 7 天之间平滑插值，而不是瞬移。 */
+.today-rhythm-card .today-rhythm-halo {
+  transition:
+    left 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ==========================================================================
+   2. 今日课程丝带 — 按当日节数自适应铺满，消灭半空留白
+   ========================================================================== */
+
+.studio-shell
+  .studio-page.studio-today
+  .today-classes-ribbon[data-session-count='1']
+  .today-ribbon-cards,
+.studio-shell
+  .studio-page.studio-today
+  .today-classes-ribbon[data-session-count='2']
+  .today-ribbon-cards,
+.studio-shell
+  .studio-page.studio-today
+  .today-classes-ribbon[data-session-count='3']
+  .today-ribbon-cards {
+  display: grid;
+  align-items: stretch;
+  gap: 10px;
+  overflow: visible;
+}
+
+.studio-shell
+  .studio-page.studio-today
+  .today-classes-ribbon[data-session-count='1']
+  .today-ribbon-cards {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.studio-shell
+  .studio-page.studio-today
+  .today-classes-ribbon[data-session-count='2']
+  .today-ribbon-cards {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.studio-shell
+  .studio-page.studio-today
+  .today-classes-ribbon[data-session-count='3']
+  .today-ribbon-cards {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* 1–3 节：解除 290px 宽度上限，让卡片真正平分丝带宽度。 */
+.studio-shell
+  .studio-page.studio-today
+  .today-classes-ribbon:is(
+    [data-session-count='1'],
+    [data-session-count='2'],
+    [data-session-count='3']
+  )
+  .today-ribbon-card {
+  flex: initial;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+}
+
+/* 单节课：横向舒展的清爽宽卡 —— 时间/状态 · 课程名 · 地点/待交 一行排开。 */
+.studio-shell
+  .studio-page.studio-today
+  .today-classes-ribbon[data-session-count='1']
+  .today-ribbon-card {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 11px 16px;
+}
+
+.studio-shell
+  .studio-page.studio-today
+  .today-classes-ribbon[data-session-count='1']
+  .today-ribbon-card-top {
+  flex: 0 0 auto;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.studio-shell
+  .studio-page.studio-today
+  .today-classes-ribbon[data-session-count='1']
+  .today-ribbon-name {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.studio-shell
+  .studio-page.studio-today
+  .today-classes-ribbon[data-session-count='1']
+  .today-ribbon-foot {
+  flex: 0 0 auto;
+  margin-left: auto;
+  gap: 12px;
+}
+
+/* 窄屏：3 节回落到 2 列，再窄回落到单列，始终不产生横向滚动条。 */
+@media (max-width: 960px) {
+  .studio-shell
+    .studio-page.studio-today
+    .today-classes-ribbon[data-session-count='3']
+    .today-ribbon-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .studio-shell
+    .studio-page.studio-today
+    .today-classes-ribbon:is([data-session-count='2'], [data-session-count='3'])
+    .today-ribbon-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .studio-shell
+    .studio-page.studio-today
+    .today-classes-ribbon[data-session-count='1']
+    .today-ribbon-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .studio-shell
+    .studio-page.studio-today
+    .today-classes-ribbon[data-session-count='1']
+    .today-ribbon-foot {
+    margin-left: 0;
+  }
+}
+
+/* ==========================================================================
+   3. 同步提示横幅 — 与下方陶瓷卡片视觉一体，不再像突兀的系统灰条
+   ========================================================================== */
+
+.studio-shell .studio-page.studio-today .today-sync-strip {
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+.studio-shell .studio-page.studio-today .today-sync-strip .today-sync-strip-label {
+  color: var(--ds-text);
+}
+
+.studio-shell .studio-page.studio-today .today-sync-strip .today-sync-strip-detail {
+  color: var(--ds-text-secondary);
+}
+
+/* ==========================================================================
+   4. 今日 DDL 清空 — 呼吸间距与极简晨光
+   ========================================================================== */
+
+.studio-shell .studio-today .today-clear-serene {
+  gap: 18px;
+  padding: 36px 28px;
+  border-color: var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+.studio-shell .studio-today .today-clear-serene::before {
+  width: 360px;
+  height: 220px;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--ds-accent) 11%, transparent),
+    transparent
+  );
+}
+
+.studio-shell .studio-today .today-clear-serene.is-inline {
+  gap: 14px;
+  padding: 15px 18px;
+}
+
+/* ==========================================================================
+   5. 任务行微触感 — 悬停只提对比与微光，绝不移动行位置
+   ========================================================================== */
+
+.studio-shell .studio-today .today-work-list .today-task-row:hover {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ds-accent) 5%, transparent),
+    transparent 46%
+  );
+}
+
+.studio-shell .studio-today .today-work-list .today-task-row:is(.is-urgent, .is-overdue):hover {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ds-danger) 7%, transparent),
+    transparent 46%
+  );
+}
+
+.studio-shell .studio-page .task-row.b2-task-row:hover {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ds-accent) 5%, transparent),
+    transparent 46%
+  );
+}
+
+.studio-shell .studio-page .task-row.b2-task-row.is-overdue:hover {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ds-danger) 7%, transparent),
+    transparent 46%
+  );
+}
+
+/* ==========================================================================
+   6. 手动完成微庆祝 — 强调色涟漪环 + 6 颗微型光点
+   ========================================================================== */
+
+.task-check.is-celebrating {
+  z-index: 1;
+}
+
+.task-check-burst {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.task-check-burst::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--ds-accent);
+  opacity: 0;
+  animation: task-burst-ring 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.task-check-burst::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 999px;
+  background: var(--ds-accent);
+  opacity: 0;
+  box-shadow:
+    11px 0 0 0 var(--ds-accent),
+    5.5px 9.53px 0 0 var(--ds-accent),
+    -5.5px 9.53px 0 0 var(--ds-accent),
+    -11px 0 0 0 var(--ds-accent),
+    -5.5px -9.53px 0 0 var(--ds-accent),
+    5.5px -9.53px 0 0 var(--ds-accent);
+  animation: task-burst-dots 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes task-burst-ring {
+  from {
+    opacity: 0.72;
+    transform: scale(0.85);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+}
+
+@keyframes task-burst-dots {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+
+  24% {
+    opacity: 0.92;
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+/* ==========================================================================
+   7. 作业枢纽 — 视图分段器共享滑动指示器 + 方向感入场
+   ========================================================================== */
+
+.studio-shell .segmented.tasks-hub-tabs {
+  position: relative;
+}
+
+.studio-shell .segmented.tasks-hub-tabs button {
+  position: relative;
+  z-index: 1;
+}
+
+/* 指示器就绪后，激活态由共享滑块统一承担，避免出现「双拇指」。 */
+.studio-shell .segmented.tasks-hub-tabs.is-slider-ready button.active {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tasks-hub-slider,
+.tasks-status-slider {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border: 1px solid var(--craft-border);
+  border-radius: var(--craft-radius-thumb, 7px);
+  background: var(--craft-pill-thumb);
+  box-shadow: var(--craft-pill-thumb-shadow);
+  pointer-events: none;
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tasks-status-slider {
+  border-radius: 7.5px;
+}
+
+.studio-shell .tasks-hub-panel[data-hub-dir='next'] {
+  animation: tasks-hub-enter-next 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.studio-shell .tasks-hub-panel[data-hub-dir='prev'] {
+  animation: tasks-hub-enter-prev 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes tasks-hub-enter-next {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes tasks-hub-enter-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* ==========================================================================
+   8. 作业枢纽 — 状态筛选分段条共享滑动指示器
+   ========================================================================== */
+
+.studio-shell .tasks-control-dock .b2-status-tabs {
+  position: relative;
+}
+
+.studio-shell .tasks-control-dock .b2-status-tabs button {
+  position: relative;
+  z-index: 1;
+}
+
+.studio-shell .tasks-control-dock .b2-status-tabs.is-slider-ready button.active {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* ==========================================================================
+   9. 作业枢纽 — 连续陶瓷控制坞（统计条 + 筛选工具栏）
+   ========================================================================== */
+
+.studio-shell .task-filter-dock.tasks-control-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 2px 16px;
+  border: 1px solid var(--craft-border);
+  border-radius: 14px;
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+  overflow: hidden;
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-strip {
+  margin: 0;
+  padding: 13px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.studio-shell .tasks-control-dock .b2-task-toolbar {
+  margin: 0;
+  padding: 13px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  gap: 12px;
+}
+
+/* 上下两层之间只用一道柔和的 1px 细分隔线。 */
+.studio-shell .tasks-control-dock .n7-ddl-strip + .b2-task-toolbar {
+  border-top: 1px solid var(--craft-divider);
+}
+
+/* 统计胶囊：取消杂乱独立阴影，数字等宽。 */
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill,
+.studio-shell .tasks-control-dock .n7-ddl-shortcut {
+  box-shadow: none;
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 选中态：精致强调底色 + 清晰边界，保留语义色。 */
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.active {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  box-shadow: none;
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.tone-danger.active {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.tone-warning.active {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+/* 「下一步优先」保持唯一强视觉焦点：微调课程色微洗与光感层次。 */
+.studio-shell .tasks-hub-panel .n7-ddl-next {
+  --craft-focus-wash-pct: 11%;
+  border-color: color-mix(in srgb, var(--craft-focus-tone) 18%, var(--craft-border));
+}
+
+.studio-shell .tasks-hub-panel .n7-ddl-next:hover {
+  border-color: var(--craft-border-strong);
+  box-shadow: var(--craft-card-shadow-hover);
+}
+
+html[data-theme='dark'] .studio-shell .tasks-hub-panel .n7-ddl-next {
+  --craft-focus-wash-pct: 17%;
+}
+
+/* ==========================================================================
+   10. prefers-reduced-motion — 收敛位移与粒子，保留即时状态反馈
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .today-rhythm-card .today-rhythm-line,
+  .today-rhythm-card .today-rhythm-area,
+  .task-check-burst::before,
+  .task-check-burst::after,
+  .studio-shell .tasks-hub-panel[data-hub-dir='next'],
+  .studio-shell .tasks-hub-panel[data-hub-dir='prev'] {
+    animation: none;
+  }
+
+  .today-rhythm-card .today-rhythm-halo,
+  .tasks-hub-slider,
+  .tasks-status-slider {
+    transition: none;
+  }
+}

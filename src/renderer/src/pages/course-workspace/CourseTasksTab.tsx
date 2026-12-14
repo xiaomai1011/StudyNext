@@ -33,7 +33,8 @@ export function CourseTasksTab({
   course,
   tasks,
   homeworkDraftSummaries,
-  readOnly = false,
+  capabilities,
+  readOnly = capabilities?.readOnly ?? false,
   taskFilter,
   onTaskFilterChange,
   onCreateTaskForCourse,
@@ -103,7 +104,12 @@ export function CourseTasksTab({
           ) : null}
         </div>
         {onCreateTaskForCourse ? (
-          <Button variant="secondary" size="sm" onClick={() => onCreateTaskForCourse(course.id)}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onCreateTaskForCourse(course.id)}
+            disabled={readOnly}
+          >
             <Plus size={13} /> 新建本课任务
           </Button>
         ) : null}
@@ -120,6 +126,7 @@ export function CourseTasksTab({
                 variant="secondary"
                 size="sm"
                 onClick={() => onCreateTaskForCourse(course.id)}
+                disabled={readOnly}
               >
                 <Plus size={13} /> 新建本课任务
               </Button>
@@ -176,6 +183,7 @@ export function CourseTasksTab({
                     aria-label={task.status === 'done' ? '标记为待完成' : '标记为完成'}
                     aria-pressed={task.status === 'done'}
                     onClick={() => onToggleTask(task)}
+                    disabled={readOnly}
                   >
                     <TaskCheckMark />
                   </button>

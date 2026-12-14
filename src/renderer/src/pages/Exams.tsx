@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
-import { CalendarClock, ExternalLink, FileText, LogIn, NotebookPen, Timer } from 'lucide-react'
+import { ExternalLink, FileText, LogIn, NotebookPen, Timer } from 'lucide-react'
 import type { Course, Exam } from '@shared/types'
 import { findUniqueCourseByName } from '@shared/course-context'
 import {
@@ -7,7 +7,8 @@ import {
   normalizeExamScore,
   type ExamScheduleBucket
 } from '@shared/today-schedule'
-import { formatDateTime, formatOptionalDateTime, type DdlBurnDown } from '../lib/format'
+import { useMinuteClock } from '../hooks/useMinuteClock'
+import { formatDateTime, formatOptionalDateTime, formatTime, type DdlBurnDown } from '../lib/format'
 import { Button, DdlBurnLine } from '../ui/primitives'
 
 interface ExamsProps {
@@ -54,7 +55,7 @@ function startOfLocalDay(value: number): number {
 }
 
 /** 准考证式倒计时：进行中 / 今天 / 明天 / N 天后，24 小时内带燃尽环。 */
-function examCountdown(exam: Exam, bucket: ExamBucket, now: number): ExamCountdown | null {
+export function examCountdown(exam: Exam, bucket: ExamBucket, now: number): ExamCountdown | null {
   const start = exam.startAt ? Date.parse(exam.startAt) : Number.NaN
   if (!Number.isFinite(start)) return null
   if (bucket === 'ongoing') return { text: '进行中', burn: null, tone: 'live' }
@@ -71,7 +72,14 @@ function examCountdown(exam: Exam, bucket: ExamBucket, now: number): ExamCountdo
         }
       : null
   const dayDiff = Math.round((startOfLocalDay(start) - startOfLocalDay(now)) / DAY_MS)
-  if (dayDiff <= 0) return { text: '今天', burn, tone: 'calm' }
+  if (dayDiff === 0) {
+    const minutes = Math.max(1, Math.ceil(diff / MINUTE_MS))
+    return {
+      text: diff < HOUR_MS ? `还有 ${minutes} 分钟` : `今天 ${formatTime(exam.startAt!)}`,
+      burn,
+      tone: 'soon'
+    }
+  }
   if (diff <= DAY_MS) {
     const text =
       diff < HOUR_MS
@@ -145,7 +153,7 @@ export function Exams({
   const [highlightedExamId, setHighlightedExamId] = useState<string | null>(null)
   const highlightTimerRef = useRef<number | null>(null)
   const lastFocusedExamRef = useRef<string | null>(null)
-  const now = Date.now()
+  const now = useMinuteClock().getTime()
   const courseFilterNames = useMemo(() => {
     const names = new Set<string>()
     for (const course of courses) {
@@ -297,12 +305,49 @@ export function Exams({
 
       {visible.length === 0 ? (
         <div className="card exam-empty">
-          <CalendarClock size={26} />
-          <h2>{exams.length === 0 ? '学习通当前没有返回考试安排' : '没有匹配的考试'}</h2>
+          <svg
+            className="exam-empty-illustration"
+            viewBox="0 0 72 72"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect
+              x="10"
+              y="16"
+              width="40"
+              height="42"
+              rx="8"
+              stroke="currentColor"
+              strokeWidth="2"
+            />
+            <path d="M10 29h40" stroke="currentColor" strokeWidth="2" />
+            <path
+              d="M20 11v10M40 11v10"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+            <path
+              d="M20 41.5l5.5 5.5L35 36"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M43 31h18v28l-9-6.5-9 6.5V31z"
+              fill="currentColor"
+              fillOpacity="0.12"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <h2>{exams.length === 0 ? '眼下没有考试安排' : '没有匹配的考试'}</h2>
           <p>
             {exams.length === 0
               ? authenticated
-                ? '当前学期尚未同步到考试记录；平台发布考试后会自动展示在这里。'
+                ? '本学期还没有同步到考试记录。平台发布考试后，会自动出现在这里；这段时间可以安心推进复习与作业。'
                 : '登录学习通并同步课程后，各科考试时间、考场方式与状态会集中展示在这里。'
               : '换一个关键词，或清空搜索条件。'}
           </p>

@@ -753,7 +753,7 @@ test('单题作业：醒目入口 → 授权附件跨重开保留 → 一键上�
   ].join('\n')
   await editor.fill(singleDraft)
   await page.getByRole('button', { name: '保存草稿' }).click()
-  await expect(page.locator('.hw-saved-hint')).toHaveText('本地草稿已保存')
+  await expect(page.locator('.hw-saved-hint')).toHaveText('草稿已保存到本机')
 
   // 5. 关闭后重开确认草稿与附件都被保留
   await page.locator('.modal-close').click()
@@ -977,6 +977,31 @@ test('多题作业：老师模板 needs_review、分题展示、载入模板与�
     ['### 实验结论', '', `${SECOND_DRAFT_MARKER} 结论：先序遍历与线性结构无关。`].join('\n')
   )
   await expect(page.locator('.hw-question-tab').nth(1)).toContainText('已填')
+
+  // 本题清空只影响第 2 题；撤销后再验证整份清空的取消 / 确认 / 恢复。
+  const secondDraftBeforeClear = await editor.inputValue()
+  await page.getByRole('button', { name: '清空本题', exact: true }).click()
+  await expect(editor).toHaveValue('')
+  await tabs.nth(0).click()
+  await expect(editor).toHaveValue(/实验目的：请填写/)
+  await page.getByRole('button', { name: '撤销清空' }).click()
+  await tabs.nth(1).click()
+  await expect(editor).toHaveValue(secondDraftBeforeClear)
+
+  await page.getByRole('button', { name: '清空整份草稿' }).click()
+  const confirmClear = page.getByRole('dialog', { name: '清空整份草稿？' })
+  await expect(confirmClear).toContainText('涉及 2 题 · 有正文 2 题')
+  await expect(confirmClear.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+  await confirmClear.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(editor).toHaveValue(secondDraftBeforeClear)
+
+  await page.getByRole('button', { name: '清空整份草稿' }).click()
+  await confirmClear.getByRole('button', { name: '确认清空' }).click()
+  await expect(page.getByText('已清空整份作业本地草稿').first()).toBeVisible()
+  await expect(editor).toHaveValue('')
+  await page.getByRole('button', { name: '撤销清空' }).click()
+  await tabs.nth(1).click()
+  await expect(editor).toHaveValue(secondDraftBeforeClear)
 
   // 5. 确认上传并暂存（带 reviewedFingerprint，指纹未变所以直接通过）
   await page.getByRole('button', { name: '确认上传并暂存，去提交' }).click()

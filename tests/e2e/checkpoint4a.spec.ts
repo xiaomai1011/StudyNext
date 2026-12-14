@@ -130,23 +130,20 @@ test('课程空间官方入口缺少可靠 URL 时禁用', async () => {
   await expect(officialBtn).toBeDisabled()
 })
 
-test('首页课表时间轴课程块支持点击与键盘打开对应课程空间', async () => {
+test('首页周课表课程块支持点击与键盘打开对应课程空间', async () => {
   await page.locator('.studio-pill-item', { hasText: '今天' }).click()
-  await expect(page.locator('.studio-today')).toBeVisible()
-  await page.getByRole('button', { name: '时间轴', exact: true }).click()
-  const block = page.locator('.week-course-block').first()
+  const block = page.locator('.studio-full-week-table .week-session').first()
   await expect(block).toBeVisible()
-  const courseName = (await block.locator('strong').innerText()).trim()
+  const courseName = (await block.locator('.week-session-name').innerText()).trim()
 
   await block.click()
   await expect(page.locator('.studio-course-shell')).toBeVisible()
   await expect(page.locator('.course-hero-title')).toHaveText(courseName)
 
   await page.locator('.studio-pill-item', { hasText: '今天' }).click()
-  await page.getByRole('button', { name: '时间轴', exact: true }).click()
-  const keyboardBlock = page.locator('.week-course-block').first()
-  await expect(keyboardBlock).toBeVisible()
-  await keyboardBlock.focus()
+  await expect(block).toBeVisible()
+  await block.focus()
+  await expect(block).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.locator('.studio-course-shell')).toBeVisible()
   await expect(page.locator('.course-hero-title')).toHaveText(courseName)

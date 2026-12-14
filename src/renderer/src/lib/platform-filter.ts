@@ -1,7 +1,7 @@
 import type { DataSource } from '@shared/types'
 
 /** 行内来源筛选：默认始终展示全部数据。 */
-export type SourceFilter = 'all' | 'chaoxing' | 'unipus'
+export type SourceFilter = 'all' | 'chaoxing' | 'unipus' | 'local'
 
 /** 行内筛选的默认值。 */
 export const DEFAULT_SOURCE_FILTER: SourceFilter = 'all'
@@ -9,7 +9,8 @@ export const DEFAULT_SOURCE_FILTER: SourceFilter = 'all'
 export const SOURCE_FILTER_OPTIONS: ReadonlyArray<{ value: SourceFilter; label: string }> = [
   { value: 'all', label: '全部' },
   { value: 'chaoxing', label: '学习通' },
-  { value: 'unipus', label: 'U校园' }
+  { value: 'unipus', label: 'U校园' },
+  { value: 'local', label: '本地与导入' }
 ]
 
 export interface SourceLike {
@@ -31,27 +32,36 @@ export function hasNonUnipusItems(items: readonly SourceLike[]): boolean {
   return items.some((item) => !isUnipusSource(item.source))
 }
 
-/**
- * 只有当前列表同时包含 U校园 与非 U校园 数据时才展示行内来源筛选；
- * 未接入 U校园 时绝不渲染任何筛选控件。
- */
-export function shouldShowSourceFilter(items: readonly SourceLike[]): boolean {
-  return hasUnipusItems(items) && hasNonUnipusItems(items)
+export function sourceGroup(source: SourceLike['source']): Exclude<SourceFilter, 'all'> {
+  return source === 'chaoxing' || source === 'unipus' ? source : 'local'
 }
 
-/**
- * 单条数据是否命中当前来源筛选。
- * - `all`：全部保留。
- * - `unipus`：仅 U校园。
- * - `chaoxing`：除 U校园 外的全部来源（学习通 / 本地 / 导入 / 演示）。
- */
+export function sourceGroupLabel(source: SourceLike['source']): string {
+  return (
+    SOURCE_FILTER_OPTIONS.find((option) => option.value === sourceGroup(source))?.label ??
+    '本地与导入'
+  )
+}
+
+export function sourceFilterOptions(items: readonly SourceLike[], active: SourceFilter) {
+  const available = new Set(items.map((item) => sourceGroup(item.source)))
+  return SOURCE_FILTER_OPTIONS.filter(
+    ({ value }) => value === 'all' || value === active || available.has(value)
+  )
+}
+
+export function shouldShowSourceFilter(
+  items: readonly SourceLike[],
+  active: SourceFilter = 'all'
+): boolean {
+  return active !== 'all' || sourceFilterOptions(items, active).length > 2
+}
+
 export function matchesSourceFilter(
   source: DataSource | null | undefined,
   filter: SourceFilter
 ): boolean {
-  if (filter === 'all') return true
-  if (filter === 'unipus') return isUnipusSource(source)
-  return !isUnipusSource(source)
+  return filter === 'all' || sourceGroup(source) === filter
 }
 
 /** 按来源筛选列表；`all` 时原样返回同一个数组引用，避免无谓重渲染。 */

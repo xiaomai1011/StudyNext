@@ -233,7 +233,7 @@ test('资料行展示下载状态，中断任务在重启后恢复为可重试�
   await expect(queue.getByRole('button', { name: '重试下载' })).toHaveCount(2)
   await expect(queue.getByRole('button', { name: '再次下载' })).toHaveCount(1)
 
-  await queue.getByRole('button', { name: '清除已结束' }).click()
+  await queue.getByRole('button', { name: '清除全部已结束记录' }).click()
   await expect(page.locator('.download-queue-empty')).toBeVisible()
 })
 

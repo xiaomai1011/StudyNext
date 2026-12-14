@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { BellRing, ExternalLink, LogIn, NotebookPen, Plus, RefreshCw, Search } from 'lucide-react'
 import type { AppNotice, Course } from '@shared/types'
 import { findUniqueCourseByName } from '@shared/course-context'
@@ -8,6 +8,8 @@ import {
   DEFAULT_SOURCE_FILTER,
   filterBySource,
   shouldShowSourceFilter,
+  matchesSourceFilter,
+  sourceGroupLabel,
   type SourceFilter
 } from '../lib/platform-filter'
 
@@ -66,6 +68,12 @@ export function Notices({
   const [highlightedNoticeId, setHighlightedNoticeId] = useState<string | null>(null)
   const highlightTimerRef = useRef<number | null>(null)
   const lastFocusedNoticeRef = useRef<string | null>(null)
+  const filterSwitchRef = useRef<HTMLDivElement | null>(null)
+  const [filterSlider, setFilterSlider] = useState<{
+    left: number
+    width: number
+    ready: boolean
+  }>({ left: 0, width: 0, ready: false })
 
   useEffect(() => {
     if (!focusCourseName) return
@@ -74,7 +82,10 @@ export function Notices({
     onFocusHandled?.()
   }, [focusCourseName, onFocusHandled])
 
-  const showSourceFilter = useMemo(() => shouldShowSourceFilter(allNotices), [allNotices])
+  const showSourceFilter = useMemo(
+    () => shouldShowSourceFilter(allNotices, sourceFilter),
+    [allNotices, sourceFilter]
+  )
 
   const notices = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -99,7 +110,7 @@ export function Notices({
     if (!target) return
 
     if (filter === 'unread' && target.read !== false) setFilter('all')
-    if (sourceFilter !== 'all' && target.source !== sourceFilter) setSourceFilter('all')
+    if (!matchesSourceFilter(target.source, sourceFilter)) setSourceFilter('all')
     const pendingQuery = focusCourseName ?? query
     if (!noticeMatchesKeyword(target, pendingQuery.trim().toLowerCase())) setQuery('')
 
@@ -139,6 +150,32 @@ export function Notices({
 
   const unread = allNotices.filter((notice) => notice.read === false).length
 
+  // 「全部 / 未读」分段器的平滑滑动底板：纯装饰，不参与命中测试。
+  useLayoutEffect(() => {
+    const root = filterSwitchRef.current
+    if (!root) return
+    const measure = (): void => {
+      const active = root.querySelector<HTMLElement>('button.active')
+      if (!active) {
+        setFilterSlider((prev) => (prev.ready ? { ...prev, ready: false } : prev))
+        return
+      }
+      const left = active.offsetLeft
+      const width = active.offsetWidth
+      setFilterSlider((prev) =>
+        prev.ready && prev.left === left && prev.width === width
+          ? prev
+          : { left, width, ready: true }
+      )
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    root.querySelectorAll('button').forEach((button) => observer.observe(button))
+    return () => observer.disconnect()
+  }, [filter, allNotices.length, unread])
+
   return (
     <section className="page notices-page">
       <header className="page-header ds-page-header">
@@ -171,7 +208,24 @@ export function Notices({
             aria-label="搜索通知"
           />
         </label>
-        <div className="segmented">
+        <div
+          className={
+            filterSlider.ready
+              ? 'segmented notice-filter-switch has-slider'
+              : 'segmented notice-filter-switch'
+          }
+          ref={filterSwitchRef}
+        >
+          <span
+            className={
+              filterSlider.ready ? 'notice-filter-slider is-ready' : 'notice-filter-slider'
+            }
+            style={{
+              transform: `translateX(${filterSlider.left}px)`,
+              width: `${filterSlider.width}px`
+            }}
+            aria-hidden="true"
+          />
           <button
             type="button"
             className={filter === 'all' ? 'active' : ''}
@@ -188,7 +242,20 @@ export function Notices({
           </button>
         </div>
         {showSourceFilter ? (
-          <SourceFilterPills value={sourceFilter} onChange={setSourceFilter} />
+          <SourceFilterPills items={allNotices} value={sourceFilter} onChange={setSourceFilter} />
+        ) : null}
+        {sourceFilter !== 'all' ? (
+          <button
+            type="button"
+            className="notices-reset-filters"
+            onClick={() => {
+              setSourceFilter('all')
+              setFilter('all')
+              setQuery('')
+            }}
+          >
+            清除全部筛选
+          </button>
         ) : null}
       </div>
 
@@ -236,7 +303,7 @@ export function Notices({
               <article
                 className={[
                   'notice-row',
-                  notice.read === false ? 'unread' : '',
+                  notice.read === false ? 'unread' : 'is-read',
                   isHighlighted ? 'is-focused' : ''
                 ]
                   .filter(Boolean)
@@ -244,6 +311,11 @@ export function Notices({
                 key={notice.id}
                 data-notice-id={notice.id}
                 data-focused={isHighlighted ? 'true' : 'false'}
+                style={
+                  {
+                    '--notice-accent': course?.color ?? 'var(--ds-accent)'
+                  } as CSSProperties
+                }
               >
                 <span className="notice-marker" aria-hidden="true" />
                 <div className="notice-main">
@@ -255,7 +327,7 @@ export function Notices({
                   <p className="notice-body">{notice.body}</p>
                   <div className="notice-meta">
                     <span>{notice.courseName || '课程通知'}</span>
-                    <span>{notice.sender || '学习通'}</span>
+                    <span>{notice.sender?.trim() || sourceGroupLabel(notice.source)}</span>
                     <span>{formatTime(notice.publishedAt)}</span>
                   </div>
                 </div>

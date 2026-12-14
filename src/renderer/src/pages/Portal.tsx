@@ -36,6 +36,8 @@ interface PortalProps {
   launchEntryId: string | null
   uiZoom?: number
   suspended?: boolean
+  readOnly?: boolean
+  onOpenAccountSettings?: () => void
   /** U校园 已接入（已绑定或会话有效）时，在工具栏展示学习通 / U校园 快速切换。 */
   unipusConnected?: boolean | undefined
   stagedBanner?:
@@ -52,7 +54,8 @@ interface PortalProps {
     | null
     | undefined
   onDismissStagedBanner?: (() => void) | undefined
-  onLaunchHandled: () => void
+  onLaunchHandled: (entryId: string) => void
+  onSuspend?: () => void
   onClose: () => void
   onLogout: () => Promise<void>
   /** 受控的下载抽屉开关；省略时回退到组件内部状态。 */
@@ -89,10 +92,13 @@ export function Portal({
   launchEntryId,
   uiZoom = 1,
   suspended = false,
+  readOnly = false,
+  onOpenAccountSettings,
   unipusConnected = false,
   stagedBanner = null,
   onDismissStagedBanner,
   onLaunchHandled,
+  onSuspend,
   onClose,
   onLogout,
   downloadsOpen,
@@ -228,6 +234,7 @@ export function Portal({
 
   useLayoutEffect(() => {
     if (suspended) {
+      onSuspend?.()
       void api.portal.hide().catch(() => undefined)
       return
     }
@@ -269,16 +276,14 @@ export function Portal({
     uploadStatus,
     stagedBanner,
     uiZoom,
-    suspended
+    suspended,
+    onSuspend
   ])
 
   useEffect(() => {
     if (!launchEntryId || !boundsReady || suspended) return
-    onLaunchHandled()
-    void api.portal
-      .open(launchEntryId)
-      .catch((error: unknown) => notify('error', errorMessage(error)))
-  }, [launchEntryId, boundsReady, suspended, api.portal, notify, onLaunchHandled])
+    onLaunchHandled(launchEntryId)
+  }, [launchEntryId, boundsReady, suspended, onLaunchHandled])
 
   const active = state.url.length > 0 && state.state !== 'idle'
   // 实际平台始终以当前 URL 为准：*.unipus.cn 自动展示 U校园 内置入口，否则展示学习通入口。
@@ -313,6 +318,7 @@ export function Portal({
   }
 
   const runAction = async (action: () => Promise<void>): Promise<void> => {
+    onSuspend?.()
     setBusy(true)
     try {
       await action()
@@ -413,6 +419,11 @@ export function Portal({
           </div>
         ) : null}
 
+        {onOpenAccountSettings ? (
+          <button type="button" className="text-link" onClick={onOpenAccountSettings}>
+            账号与同步
+          </button>
+        ) : null}
         <div className="studio-portal-omnibox" title={state.url || `${platformLabel}隔离会话`}>
           <ShieldCheck
             size={13}
@@ -503,7 +514,7 @@ export function Portal({
             <span>
               <strong>
                 {stagedIsWarning ? '已部分填入' : '已填入'}「{stagedBanner.taskTitle}」提交区
-                {stagedBanner.cloudDraftSaved ? '并暂时保存' : ''}
+                {stagedBanner.cloudDraftSaved ? '并暂时保存' : ''}（未提交）
               </strong>{' '}
               {stagedBanner.message}
               {stagedBanner.failedCount > 0
@@ -616,7 +627,8 @@ export function Portal({
               <button
                 type="button"
                 className="text-link"
-                disabled={downloads.every((item) => item.state === 'progressing')}
+                disabled={readOnly || downloads.every((item) => item.state === 'progressing')}
+                title="不删除本地文件"
                 onClick={() => {
                   void api.portal
                     .clearDownloads()
@@ -624,7 +636,7 @@ export function Portal({
                     .catch((error: unknown) => notify('error', errorMessage(error)))
                 }}
               >
-                清空已完成
+                清除全部已结束记录（{downloads.length - activeDownloadCount}）
               </button>
               <button
                 type="button"
@@ -698,6 +710,7 @@ export function Portal({
                         <button
                           type="button"
                           className="text-link"
+                          disabled={readOnly}
                           onClick={() =>
                             void api.portal
                               .cancelDownload(item.id)
@@ -710,6 +723,7 @@ export function Portal({
                         <button
                           type="button"
                           className="text-link"
+                          disabled={readOnly}
                           onClick={() => {
                             void api.portal
                               .retryDownload(item.id)
@@ -724,6 +738,7 @@ export function Portal({
                         <button
                           type="button"
                           className="text-link danger-link"
+                          disabled={readOnly}
                           onClick={() => {
                             void api.portal
                               .deleteDownload(item.id)
@@ -780,7 +795,12 @@ export function Portal({
                   </button>
                 </>
               ) : (
-                <button type="button" className="btn small" onClick={() => setConfirmClear(true)}>
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={readOnly}
+                  onClick={() => setConfirmClear(true)}
+                >
                   <Trash2 size={12} /> 退出登录 / 切换账号
                 </button>
               )}

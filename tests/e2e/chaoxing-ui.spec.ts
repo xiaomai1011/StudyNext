@@ -52,7 +52,7 @@ test.afterAll(async () => {
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 })
 
-test('课程空间与合并在首页的课表/月视图/时间轴可用', async () => {
+test('课程空间与合并在首页的课表/日视图/月视图可用', async () => {
   await page.locator('.studio-pill-item', { hasText: '课程' }).click()
   await expect(page.locator('.studio-course-shell')).toBeVisible()
   await expect(page.locator('.course-rail-item')).toHaveCount(5)
@@ -61,10 +61,11 @@ test('课程空间与合并在首页的课表/月视图/时间轴可用', async 
 
   await page.locator('.studio-pill-item', { hasText: '今天' }).click()
   await expect(page.locator('.studio-full-week-table')).toBeVisible()
-  await page.getByRole('button', { name: '月视图', exact: true }).click()
+  const views = page.locator('.today-timetable-head .segmented')
+  await views.getByRole('button', { name: '日视图', exact: true }).click()
+  await expect(page.locator('.studio-day-wrap')).toBeVisible()
+  await views.getByRole('button', { name: '月视图', exact: true }).click()
   await expect(page.locator('.calendar-month-grid')).toBeVisible()
-  await page.getByRole('button', { name: '时间轴', exact: true }).click()
-  await expect(page.locator('.week-grid')).toBeVisible()
   await page.screenshot({ path: test.info().outputPath('chaoxing-calendar.png') })
 })
 
@@ -104,8 +105,8 @@ test('任务筛选计数、逾期统计与新建逾期任务保持一致', async
 test('设置页使用官方登录与隔离会话', async () => {
   await page.locator('button[aria-label="设置"]').click()
   await expect(page.locator('.page-title')).toHaveText('偏好与数据')
-  await page.locator('.settings-nav').getByRole('button', { name: '学习通与同步' }).click()
-  const panel = page.getByRole('region', { name: '学习通与同步' })
+  await page.locator('.settings-nav').getByRole('button', { name: '账号与同步' }).click()
+  const panel = page.getByRole('region', { name: '账号与同步' })
   await expect(panel.locator('.chaoxing-credentials, input[type="password"]')).toHaveCount(0)
   await expect(panel.getByText('学习通连接', { exact: true })).toBeVisible()
   await expect(panel).toContainText('Web Session')

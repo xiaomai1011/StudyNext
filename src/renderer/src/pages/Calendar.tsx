@@ -1,4 +1,13 @@
-import { Fragment, useMemo, useState, type CSSProperties, type JSX } from 'react'
+import {
+  Fragment,
+  useLayoutEffect,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type JSX
+} from 'react'
 import {
   addDays,
   addMonths,
@@ -27,7 +36,6 @@ import {
   MapPin
 } from 'lucide-react'
 import type { Course, Exam, Task } from '@shared/types'
-import { addLocalDays, startOfLocalDay } from '@shared/domain'
 import { coursesForSemester, getSemesterWindow, listSemesterOptions } from '@shared/semesters'
 import {
   getTaskPortalAction,
@@ -47,18 +55,12 @@ import {
   groupTasksByLocalDay,
   isCalendarTaskOverdue,
   parseTimeToMinutes,
-  partitionTimelineTasks,
   resolveEffectiveCalendarSemesterKey,
   sliceMonthCellEvents,
   type DayExamItem,
   type ExamScheduleBucket
 } from '@shared/today-schedule'
-import {
-  buildWeekPeriods,
-  partitionWeekTimelineSessions,
-  sessionMatchesPeriod,
-  weekPeriodKey
-} from '@shared/week-timetable'
+import { buildWeekPeriods, sessionMatchesPeriod, weekPeriodKey } from '@shared/week-timetable'
 import {
   findAdjustmentForDate,
   formatWeekParityBadge,
@@ -66,7 +68,7 @@ import {
 } from '@shared/schedule-rules'
 import { useMinuteClock } from '../hooks/useMinuteClock'
 import { formatTime, sessionClockState } from '../lib/format'
-import { Badge } from '../ui/primitives'
+import { Badge, SessionStatePill } from '../ui/primitives'
 import { platformStatusTone } from '../ui/status'
 import '../ui/calendar.css'
 
@@ -82,16 +84,51 @@ interface CalendarProps {
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal?: (task: Task) => void
   onOpenCourse: (course: Course) => void
-  onNavigateExams?: () => void
+  onNavigateExams?: ((exam: Exam) => void) | undefined
   onExportIcs?: ((semester: string | null) => void) | undefined
 }
 
-type CalendarView = 'timetable' | 'day' | 'month' | 'week'
+type CalendarView = 'timetable' | 'day' | 'month'
+/** 课表视图分段器顺序：与下方按钮顺序严格一致，供方向感衔接动效判断前后关系。 */
+const CALENDAR_VIEW_ORDER: readonly CalendarView[] = ['timetable', 'day', 'month']
+/** 视图切换方向：next / prev 触发方向感入场，none 表示无过渡（首次加载或同视图）。 */
+type CalendarViewDir = 'next' | 'prev' | 'none'
 
 const WEEKDAY_NAMES = ['日', '一', '二', '三', '四', '五', '六']
-const HOUR_START = 8
-const HOUR_END = 21
-const HOUR_HEIGHT = 52
+
+interface SliderRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/** 测量分段器内当前激活按钮的位置，驱动共享滑动指示器（纯装饰，aria-hidden）。 */
+function measureActiveThumb(root: HTMLElement): SliderRect | null {
+  const active = root.querySelector<HTMLElement>('button.active')
+  if (!active) return null
+  const width = active.offsetWidth
+  const height = active.offsetHeight
+  const maxLeft = Math.max(0, root.clientWidth - width)
+  const maxTop = Math.max(0, root.clientHeight - height)
+  return {
+    left: Math.min(Math.max(0, active.offsetLeft - root.scrollLeft), maxLeft),
+    top: Math.min(Math.max(0, active.offsetTop - root.scrollTop), maxTop),
+    width,
+    height
+  }
+}
+
+function sameRect(current: SliderRect | null, next: SliderRect | null): boolean {
+  if (current === next) return true
+  if (!current || !next) return false
+  return (
+    current.left === next.left &&
+    current.top === next.top &&
+    current.width === next.width &&
+    current.height === next.height
+  )
+}
 
 const EXAM_BUCKET_LABEL: Record<ExamScheduleBucket, string> = {
   ongoing: '进行中',
@@ -121,6 +158,10 @@ export function Calendar({
   onExportIcs
 }: CalendarProps): JSX.Element {
   const [view, setView] = useState<CalendarView>('timetable')
+  const [viewDir, setViewDir] = useState<CalendarViewDir>('none')
+  const viewTabsRef = useRef<HTMLDivElement>(null)
+  const [viewSlider, setViewSlider] = useState<SliderRect | null>(null)
+  const [sliderIsInitial, setSliderIsInitial] = useState(true)
   const [hoveredCourseId, setHoveredCourseId] = useState<string | null>(null)
   const [focusedCourseId, setFocusedCourseId] = useState<string | null>(null)
   const [hoveredDayKey, setHoveredDayKey] = useState<string | null>(null)
@@ -160,22 +201,59 @@ export function Calendar({
   const examsByDay = useMemo(() => groupExamsByLocalDay(exams, courses, now), [exams, courses, now])
 
   const openExamItem = (item: DayExamItem): void => {
-    if (item.course) {
-      onOpenCourse(item.course)
-    } else {
-      onNavigateExams?.()
-    }
+    onNavigateExams?.(item.exam)
+  }
+
+  const resolveViewDir = (nextView: CalendarView): CalendarViewDir => {
+    const from = CALENDAR_VIEW_ORDER.indexOf(view)
+    const to = CALENDAR_VIEW_ORDER.indexOf(nextView)
+    if (from === to) return 'none'
+    return to > from ? 'next' : 'prev'
   }
 
   /** Unified date navigation helper keeping selectedDate & anchor synchronized across views. */
   const focusDate = (nextDate: Date, nextView?: CalendarView): void => {
     setManualDate(nextDate)
-    if (nextView) setView(nextView)
+    if (nextView) {
+      setViewDir(resolveViewDir(nextView))
+      setView(nextView)
+    }
   }
 
   const switchView = (nextView: CalendarView): void => {
+    setViewDir(resolveViewDir(nextView))
     setView(nextView)
   }
+
+  // 三视图分段器共享滑动指示器：useLayoutEffect + ResizeObserver 保证首帧与缩放都不越界。
+  useLayoutEffect(() => {
+    const root = viewTabsRef.current
+    if (!root) return
+    const measure = (): void => {
+      const next = measureActiveThumb(root)
+      setViewSlider((current) => (sameRect(current, next) ? current : next))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    for (const child of Array.from(root.children)) observer.observe(child)
+    return () => observer.disconnect()
+  }, [view])
+
+  // 首帧以 is-initial（无 transition）静默落位；待该帧绘制完成后解除，
+  // 之后（含用户第一次点击）每次切换都走顺滑过渡。
+  useEffect(() => {
+    if (!viewSlider || !sliderIsInitial) return
+    let inner = 0
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => setSliderIsInitial(false))
+    })
+    return () => {
+      cancelAnimationFrame(outer)
+      cancelAnimationFrame(inner)
+    }
+  }, [viewSlider, sliderIsInitial])
 
   const openDayView = (date: Date): void => {
     focusDate(date, 'day')
@@ -236,19 +314,13 @@ export function Calendar({
 
   const todayWeekday = now.getDay() === 0 ? 7 : now.getDay()
   const isCurrentWeekAnchor = isSameDay(
-    addLocalDays(
-      startOfLocalDay(anchor),
-      -(((anchor.getDay() === 0 ? 7 : anchor.getDay()) + 6) % 7)
-    ),
-    addLocalDays(startOfLocalDay(now), -((todayWeekday + 6) % 7))
+    startOfWeek(anchor, { weekStartsOn }),
+    startOfWeek(now, { weekStartsOn })
   )
 
   const timetableDays = useMemo(() => {
-    const anchorWd = anchor.getDay() === 0 ? 7 : anchor.getDay()
-    const monday = addLocalDays(startOfLocalDay(anchor), -((anchorWd + 6) % 7))
-    return Array.from({ length: 7 }, (_, index) => {
-      const date = addLocalDays(monday, index)
-      const dayWeekday = (index + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7
+    return weekDays.map((date) => {
+      const dayWeekday = date.getDay() || 7
       const key = formatLocalDateKey(date)
       return {
         weekday: dayWeekday,
@@ -260,7 +332,7 @@ export function Calendar({
         exams: examsByDay.get(key) ?? []
       }
     })
-  }, [anchor, semesterCourses, tasksByDay, examsByDay, scheduleAdjustments])
+  }, [weekDays, semesterCourses, tasksByDay, examsByDay, scheduleAdjustments])
 
   const hasTimetableAgenda = useMemo(
     () => timetableDays.some((day) => day.tasks.length > 0 || day.exams.length > 0),
@@ -274,12 +346,12 @@ export function Calendar({
   )
   const nowMinutes = now.getHours() * 60 + now.getMinutes()
 
-  /** 当前时间落入的节次行；不在任何节次内（课间/晚间）时不渲染时间针。 */
+  /** 当前时间落入的节次行；不在任何节次内（课间/晚间）时无当前时段指示。 */
   const activePeriod = useMemo(() => {
     if (!isCurrentWeekAnchor) return null
-    const liveSession = timetableDays[todayWeekday - 1]?.sessions.find(
-      ({ session }) => sessionClockState(session, nowMinutes) === 'ongoing'
-    )
+    const liveSession = timetableDays
+      .find((day) => day.weekday === todayWeekday)
+      ?.sessions.find(({ session }) => sessionClockState(session, nowMinutes) === 'ongoing')
     const livePeriodKey = liveSession ? weekPeriodKey(liveSession.session) : null
     const period = livePeriodKey
       ? timetablePeriods.find(({ key }) => key === livePeriodKey)
@@ -305,14 +377,20 @@ export function Calendar({
 
   const isSpotlightMatch = (courseId: string | null | undefined): boolean =>
     spotlightCourseId !== null && spotlightCourseId === courseId
-  const satEmpty =
-    (timetableDays[5]?.sessions.length ?? 0) === 0 &&
-    (timetableDays[5]?.tasks.length ?? 0) === 0 &&
-    (timetableDays[5]?.exams.length ?? 0) === 0
-  const sunEmpty =
-    (timetableDays[6]?.sessions.length ?? 0) === 0 &&
-    (timetableDays[6]?.tasks.length ?? 0) === 0 &&
-    (timetableDays[6]?.exams.length ?? 0) === 0
+  const isEmptyWeekday = (weekday: number): boolean => {
+    const day = timetableDays.find((entry) => entry.weekday === weekday)
+    return !day || day.sessions.length + day.tasks.length + day.exams.length === 0
+  }
+  const satEmpty = isEmptyWeekday(6)
+  const sunEmpty = isEmptyWeekday(7)
+  /** 仅以周一为周首时周末列才参与收窄（周日起始时周末在首尾，保持完整列宽）。 */
+  const narrowWeekend = weekStartsOn === 1
+  /**
+   * 语义类：没有任何课程/截止/考试的周末表头。
+   * 与列位置无关，因此 weekStartsOn === 1 与 0 两种场景都由 CSS 统一纵向排布，不会溢出。
+   */
+  const isEmptyWeekendDay = (weekday: number): boolean =>
+    (weekday === 6 || weekday === 7) && isEmptyWeekday(weekday)
 
   const move = (direction: -1 | 1): void => {
     const base = selectedDate
@@ -374,18 +452,19 @@ export function Calendar({
 
       <div
         className={`week-table studio-full-week-table${spotlightCourseId ? ' has-spotlight' : ''}`}
-        data-sat-empty={satEmpty ? 'true' : 'false'}
-        data-sun-empty={sunEmpty ? 'true' : 'false'}
+        data-sat-empty={narrowWeekend && satEmpty ? 'true' : 'false'}
+        data-sun-empty={narrowWeekend && sunEmpty ? 'true' : 'false'}
       >
         <div className="week-table-corner" />
         {timetableDays.map((day) => {
           const dayLabel = ['一', '二', '三', '四', '五', '六', '日'][day.weekday - 1]
           const isDayToday = isCurrentWeekAnchor && day.weekday === todayWeekday
           const actionableTaskCount = day.tasks.filter(isTaskActionable).length
+          const isEmptyWeekend = isEmptyWeekendDay(day.weekday)
           return (
             <button
               type="button"
-              className={`week-table-day${isDayToday ? ' today' : ''}`}
+              className={`week-table-day${isDayToday ? ' today' : ''}${isEmptyWeekend ? ' is-empty-weekend' : ''}`}
               key={day.weekday}
               onClick={() => openDayView(day.date)}
               title={`查看周${dayLabel}（${day.date.getMonth() + 1}/${day.date.getDate()}）完整日程${day.adjustment ? ` · ${day.adjustment.label}` : ''}`}
@@ -511,99 +590,128 @@ export function Calendar({
           </>
         ) : null}
 
-        {timetablePeriods.map((period) => (
-          <Fragment key={period.key}>
-            <div className="week-table-time">
-              {period.fixed ? (
-                <>
-                  <strong>{period.label}</strong>
-                  <span>
-                    {period.start}–{period.end}
+        {timetablePeriods.map((period) => {
+          const isCurrentPeriod = activePeriod?.key === period.key
+          return (
+            <Fragment key={period.key}>
+              <div className={`week-table-time${isCurrentPeriod ? ' is-current-period' : ''}`}>
+                {period.fixed ? (
+                  <>
+                    <strong>{period.label}</strong>
+                    <span>
+                      {period.start}–{period.end}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <strong>{period.start}</strong>
+                    <span>{period.end}</span>
+                  </>
+                )}
+                {isCurrentPeriod ? (
+                  <span
+                    className="week-period-now-pill"
+                    aria-label={`当前时间 ${format(now, 'HH:mm')}`}
+                  >
+                    <span className="week-period-now-dot" aria-hidden="true" />
+                    {format(now, 'HH:mm')}
                   </span>
-                </>
-              ) : (
-                <>
-                  <strong>{period.start}</strong>
-                  <span>{period.end}</span>
-                </>
-              )}
-            </div>
-            {timetableDays.map((day) => {
-              const isDayToday = isCurrentWeekAnchor && day.weekday === todayWeekday
-              const entries = day.sessions.filter((item) =>
-                sessionMatchesPeriod(item.session, period)
-              )
-              const needle = isDayToday && activePeriod?.key === period.key ? activePeriod : null
-              const matchesSpotlight = entries.some(({ course }) => isSpotlightMatch(course.id))
-              return (
-                <div
-                  className={`week-table-cell${isDayToday ? ' today' : ''}${needle ? ' has-now' : ''}${matchesSpotlight ? ' is-spotlight-match' : ''}`}
-                  key={day.dateKey}
-                >
-                  {needle ? (
-                    <span
-                      className="week-now-needle"
-                      style={{ top: `${needle.ratio * 100}%` }}
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                  {entries.map((entry) => {
-                    const pendingCount = pendingByCourse.get(entry.course.id) ?? 0
-                    const identity = courseDisplay(entry.course)
-                    const parityBadge = formatWeekParityBadge(entry.session.weeks)
-                    const clock = isDayToday ? sessionClockState(entry.session, nowMinutes) : null
-                    return (
-                      <button
-                        type="button"
-                        className={[
-                          'week-session',
-                          isSpotlightMatch(entry.course.id) ? 'is-spotlight-match' : '',
-                          clock === 'ongoing' ? 'is-ongoing' : ''
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                        key={entry.session.id}
-                        onClick={() => onOpenCourse(entry.course)}
-                        style={{ '--course-color': entry.course.color } as CSSProperties}
-                        title={`${identity.fullLabel} · ${entry.session.startTime}-${entry.session.endTime}${entry.session.location ? ` · ${entry.session.location}` : ''}${pendingCount > 0 ? ` · ${pendingCount} 项待交作业` : ''}`}
-                        {...spotlightHandlers(entry.course.id)}
-                      >
-                        <span className="week-session-head">
-                          <span className="week-session-title-wrap">
-                            <span className="week-session-dot" aria-hidden="true" />
-                            <span className="week-session-name">{identity.title}</span>
+                ) : null}
+              </div>
+              {timetableDays.map((day) => {
+                const isDayToday = isCurrentWeekAnchor && day.weekday === todayWeekday
+                const entries = day.sessions.filter((item) =>
+                  sessionMatchesPeriod(item.session, period)
+                )
+                const matchesSpotlight = entries.some(({ course }) => isSpotlightMatch(course.id))
+                return (
+                  <div
+                    className={`week-table-cell${isDayToday ? ' today' : ''}${matchesSpotlight ? ' is-spotlight-match' : ''}`}
+                    key={day.dateKey}
+                  >
+                    {entries.map((entry) => {
+                      const pendingCount = pendingByCourse.get(entry.course.id) ?? 0
+                      const identity = courseDisplay(entry.course)
+                      const parityBadge = formatWeekParityBadge(entry.session.weeks)
+                      const clock = isDayToday ? sessionClockState(entry.session, nowMinutes) : null
+                      // 进度基于课程自身的真实起止时间（可能跨非标准节次），绝不用 period 代替。
+                      const startMin = parseTimeToMinutes(entry.session.startTime)
+                      const endMin = parseTimeToMinutes(entry.session.endTime)
+                      const ratio =
+                        endMin > startMin
+                          ? Math.min(1, Math.max(0, (nowMinutes - startMin) / (endMin - startMin)))
+                          : 0
+                      return (
+                        <button
+                          type="button"
+                          className={[
+                            'week-session',
+                            isSpotlightMatch(entry.course.id) ? 'is-spotlight-match' : '',
+                            clock === 'ongoing' ? 'is-ongoing' : ''
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                          key={entry.session.id}
+                          onClick={() => onOpenCourse(entry.course)}
+                          style={
+                            {
+                              '--course-color': entry.course.color,
+                              ...(clock === 'ongoing'
+                                ? { '--ongoing-progress': `${Math.round(ratio * 100)}%` }
+                                : {})
+                            } as CSSProperties
+                          }
+                          title={`${identity.fullLabel} · ${entry.session.startTime}-${entry.session.endTime}${entry.session.location ? ` · ${entry.session.location}` : ''}${pendingCount > 0 ? ` · ${pendingCount} 项待交作业` : ''}`}
+                          {...spotlightHandlers(entry.course.id)}
+                        >
+                          <span className="week-session-head">
+                            <span className="week-session-title-wrap">
+                              <span className="week-session-dot" aria-hidden="true" />
+                              <span className="week-session-name">{identity.title}</span>
+                            </span>
+                            <span className="week-session-tags">
+                              {clock === 'ongoing' ? (
+                                <span className="week-session-live">
+                                  <span className="week-session-live-dot" aria-hidden="true" />
+                                  上课中
+                                </span>
+                              ) : null}
+                              {parityBadge ? (
+                                <span className="week-parity-badge">{parityBadge}</span>
+                              ) : null}
+                              {pendingCount > 0 ? (
+                                <span className="week-session-pending">{pendingCount} 待交</span>
+                              ) : null}
+                            </span>
                           </span>
-                          <span className="week-session-tags">
-                            {parityBadge ? (
-                              <span className="week-parity-badge">{parityBadge}</span>
+                          {identity.classTag ? (
+                            <span className="week-session-class">{identity.classTag}</span>
+                          ) : null}
+                          <span className="week-session-meta">
+                            <span className="week-session-place">
+                              {entry.session.location || '地点待确认'}
+                            </span>
+                            {entry.session.startTime !== period.start ||
+                            entry.session.endTime !== period.end ? (
+                              <span className="week-session-time">
+                                {entry.session.startTime}–{entry.session.endTime}
+                              </span>
                             ) : null}
-                            {pendingCount > 0 ? (
-                              <span className="week-session-pending">{pendingCount} 待交</span>
-                            ) : null}
                           </span>
-                        </span>
-                        {identity.classTag ? (
-                          <span className="week-session-class">{identity.classTag}</span>
-                        ) : null}
-                        <span className="week-session-meta">
-                          <span className="week-session-place">
-                            {entry.session.location || '地点待确认'}
-                          </span>
-                          {entry.session.startTime !== period.start ||
-                          entry.session.endTime !== period.end ? (
-                            <span className="week-session-time">
-                              {entry.session.startTime}–{entry.session.endTime}
+                          {clock === 'ongoing' ? (
+                            <span className="week-session-progress" aria-hidden="true">
+                              <span className="week-session-progress-fill" />
                             </span>
                           ) : null}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )
-            })}
-          </Fragment>
-        ))}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )
+              })}
+            </Fragment>
+          )
+        })}
       </div>
     </section>
   )
@@ -698,7 +806,12 @@ export function Calendar({
                           {parityBadge ? (
                             <span className="week-parity-badge">{parityBadge}</span>
                           ) : null}
-                          <span className={`today-ribbon-state ${state}`}>{timeHint}</span>
+                          <SessionStatePill
+                            session={session}
+                            state={state}
+                            timeHint={timeHint}
+                            nowMinutes={nowMinutes}
+                          />
                           {pendingTaskCount > 0 ? (
                             <span className="today-ribbon-pending">{pendingTaskCount} 项待交</span>
                           ) : null}
@@ -1070,234 +1183,6 @@ export function Calendar({
     </>
   )
 
-  const renderWeek = (): JSX.Element => {
-    const weekData = weekDays.map((day) => {
-      const key = formatLocalDateKey(day)
-      const dayTasks = tasksByDay.get(key) ?? []
-      const dayExams = examsByDay.get(key) ?? []
-      const partitioned = partitionTimelineTasks(dayTasks, HOUR_START, HOUR_END)
-      const sessions = getSessionsForDate(semesterCourses, day, scheduleAdjustments)
-      const { visible: visibleSessions, overflow: overflowSessions } =
-        partitionWeekTimelineSessions(
-          sessions,
-          (entry) => entry.session,
-          HOUR_START,
-          HOUR_END,
-          HOUR_HEIGHT
-        )
-      // 仅与“实际渲染在时间轴内”的裁剪后课程块做碰撞判断，避免任务被不可见部分挤到顶部。
-      const sessionWindows = visibleSessions.map(({ session }) => ({
-        start: parseTimeToMinutes(session.startTime) - 15,
-        end: parseTimeToMinutes(session.endTime) + 15
-      }))
-      const topTasks = [...partitioned.afterHours]
-      const freeTimed: Task[] = []
-      for (const task of partitioned.timed) {
-        const due = new Date(task.dueAt)
-        const dueMinutes = due.getHours() * 60 + due.getMinutes()
-        const collidesWithClass = sessionWindows.some(
-          (win) => dueMinutes >= win.start && dueMinutes <= win.end
-        )
-        if (collidesWithClass) {
-          topTasks.push(task)
-        } else {
-          freeTimed.push(task)
-        }
-      }
-      return {
-        day,
-        key,
-        visibleSessions,
-        overflowSessions,
-        dayExams,
-        afterHours: topTasks,
-        timed: freeTimed
-      }
-    })
-    const hasAllDayOrAfterHours = weekData.some(
-      (item) =>
-        item.dayExams.length > 0 || item.afterHours.length > 0 || item.overflowSessions.length > 0
-    )
-
-    return (
-      <div className="week-timeline-scroll">
-        <div className="week-grid week-timeline-grid">
-          <div className="week-corner">时间</div>
-          {weekData.map(({ day, key }) => {
-            const adjustment = findAdjustmentForDate(scheduleAdjustments, key)
-            return (
-              <button
-                type="button"
-                key={`head-${key}`}
-                data-date-key={key}
-                className={[
-                  'week-day-head',
-                  isToday(day) ? 'today' : '',
-                  isSameDay(day, selectedDate) ? 'selected' : ''
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                onClick={() => focusDate(day)}
-                title={`查看 ${format(day, 'M月d日')} 当日日程${adjustment ? ` · 来自本地调休规则：${adjustment.label}` : ''}`}
-              >
-                <div>周{WEEKDAY_NAMES[day.getDay()]}</div>
-                <div style={{ marginTop: 2, fontSize: 12, color: 'inherit', fontWeight: 720 }}>
-                  {day.getDate()}
-                </div>
-                {adjustment ? (
-                  <span
-                    className={`schedule-adj-badge ${adjustment.kind === 'holiday' ? 'is-holiday' : 'is-makeup'}`}
-                    title={`来自本地调休规则：${adjustment.label}`}
-                  >
-                    {adjustment.kind === 'holiday' ? '停课' : '调休'}
-                  </span>
-                ) : null}
-              </button>
-            )
-          })}
-
-          {hasAllDayOrAfterHours ? (
-            <>
-              <div className="week-allday-label">
-                截止/
-                <br />
-                考试
-              </div>
-              {weekData.map(({ key, dayExams, overflowSessions, afterHours }) => (
-                <div className="week-allday-cell" key={`allday-${key}`} data-date-key={key}>
-                  {dayExams.map((item) => (
-                    <button
-                      type="button"
-                      key={item.exam.id}
-                      className="week-agenda-chip is-exam"
-                      onClick={() => openExamItem(item)}
-                      title={`考试：${item.exam.title}${item.exam.startAt ? ` · ${formatTime(item.exam.startAt)}` : ''}`}
-                    >
-                      考 · {item.exam.title}
-                    </button>
-                  ))}
-                  {overflowSessions.map(({ course, session }) => {
-                    const identity = courseDisplay(course)
-                    return (
-                      <button
-                        type="button"
-                        key={`overflow-${course.id}-${session.id}`}
-                        className="week-agenda-chip is-session"
-                        style={{ ['--chip-color' as string]: course.color }}
-                        onClick={() => onOpenCourse(course)}
-                        title={`${identity.fullLabel} ${session.startTime}-${session.endTime} ${session.location}`}
-                      >
-                        {session.startTime} {identity.title}
-                      </button>
-                    )
-                  })}
-                  {afterHours.map((task) => {
-                    const overdue = isCalendarTaskOverdue(task, now)
-                    const closedOrArchived = isTaskClosedOrArchived(task)
-                    const settled = !isTaskActionable(task) && !closedOrArchived
-                    return (
-                      <button
-                        type="button"
-                        key={task.id}
-                        className={[
-                          'week-agenda-chip',
-                          overdue ? 'is-overdue' : '',
-                          settled ? 'is-done' : '',
-                          closedOrArchived ? 'is-archived' : ''
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                        style={{ ['--chip-color' as string]: taskColor(task, courseById) }}
-                        onClick={() => onOpenTask(task)}
-                        title={`${task.title} · ${formatTime(task.dueAt)} 截止`}
-                      >
-                        {formatTime(task.dueAt)} {task.title}
-                      </button>
-                    )
-                  })}
-                </div>
-              ))}
-            </>
-          ) : null}
-
-          <div className="week-time-col">
-            {Array.from({ length: HOUR_END - HOUR_START }, (_, index) => (
-              <div className="week-time-label" key={index}>
-                {String(HOUR_START + index).padStart(2, '0')}:00
-              </div>
-            ))}
-          </div>
-
-          {weekData.map(({ day, key, visibleSessions, timed }) => {
-            const nowMinutes = now.getHours() * 60 + now.getMinutes()
-            const needleTop = ((nowMinutes - HOUR_START * 60) / 60) * HOUR_HEIGHT
-            const showNeedle =
-              isToday(day) && nowMinutes >= HOUR_START * 60 && nowMinutes <= HOUR_END * 60
-            return (
-              <div
-                className="week-day-col"
-                key={`col-${key}`}
-                data-date-key={key}
-                style={{ height: (HOUR_END - HOUR_START) * HOUR_HEIGHT }}
-              >
-                {Array.from({ length: HOUR_END - HOUR_START }, (_, index) => (
-                  <div className="week-hour-cell" key={index} />
-                ))}
-                {showNeedle ? (
-                  <span className="week-now-needle" style={{ top: needleTop }} aria-hidden="true" />
-                ) : null}
-                {visibleSessions.map(({ item: { course }, session, top, height }) => {
-                  const identity = courseDisplay(course)
-                  return (
-                    <button
-                      type="button"
-                      key={`${course.id}-${session.id}`}
-                      className="week-course-block"
-                      style={{
-                        top,
-                        height,
-                        ['--block-color' as string]: course.color
-                      }}
-                      title={`${identity.fullLabel} ${session.startTime}-${session.endTime} ${session.location}`}
-                      aria-label={`打开课程 ${course.name}`}
-                      onClick={() => onOpenCourse(course)}
-                    >
-                      <strong>{identity.title}</strong>
-                      {identity.classTag ? (
-                        <span className="week-session-class">{identity.classTag}</span>
-                      ) : null}
-                      <span>
-                        {session.startTime}–{session.endTime}
-                      </span>
-                      <br />
-                      <span>{session.location}</span>
-                    </button>
-                  )
-                })}
-                {timed.map((task) => {
-                  const due = new Date(task.dueAt)
-                  const minutes = due.getHours() * 60 + due.getMinutes()
-                  return (
-                    <button
-                      type="button"
-                      key={task.id}
-                      className="week-task-chip"
-                      style={{ top: Math.max(0, ((minutes - HOUR_START * 60) / 60) * HOUR_HEIGHT) }}
-                      onClick={() => onOpenTask(task)}
-                      title={`${task.title} · ${formatTime(task.dueAt)} 截止`}
-                    >
-                      {formatTime(task.dueAt)} {task.title}
-                    </button>
-                  )
-                })}
-              </div>
-            )
-          })}
-        </div>
-      </div>
-    )
-  }
-
   const controls = (
     <div className="header-actions">
       {semesterOptions.length > 1 ? (
@@ -1328,7 +1213,10 @@ export function Calendar({
           <Download size={13} aria-hidden="true" /> 导出 .ics
         </button>
       ) : null}
-      <div className="segmented">
+      <div
+        className={`segmented calendar-view-tabs${viewSlider ? ' is-slider-ready' : ''}`}
+        ref={viewTabsRef}
+      >
         <button
           type="button"
           className={view === 'timetable' ? 'active' : ''}
@@ -1350,13 +1238,17 @@ export function Calendar({
         >
           月视图
         </button>
-        <button
-          type="button"
-          className={view === 'week' ? 'active' : ''}
-          onClick={() => switchView('week')}
-        >
-          时间轴
-        </button>
+        {viewSlider ? (
+          <span
+            className={`calendar-view-slider${sliderIsInitial ? ' is-initial' : ''}`}
+            aria-hidden="true"
+            style={{
+              transform: `translate3d(${viewSlider.left}px, ${viewSlider.top}px, 0)`,
+              width: `${viewSlider.width}px`,
+              height: `${viewSlider.height}px`
+            }}
+          />
+        ) : null}
       </div>
     </div>
   )
@@ -1394,12 +1286,10 @@ export function Calendar({
             <div className="calendar-title">{title}</div>
             <span className="spacer" style={{ flex: 1 }} />
             <span style={{ color: 'var(--text-faint)', fontSize: 10 }}>
-              {view === 'month'
-                ? '课程以圆点显示，红标为考试'
-                : '考试、晚间及与课表重合的截止置顶显示'}
+              课程以圆点显示，红标为考试
             </span>
           </div>
-          {view === 'month' ? renderMonth() : renderWeek()}
+          {renderMonth()}
         </section>
 
         <aside className="card agenda-panel">
@@ -1565,25 +1455,24 @@ export function Calendar({
       </div>
     )
 
+  /** 视图主体：key={view} 触发方向感衔接动效（data-view-dir 决定入场方向）。 */
+  const stagedBody = (
+    <div className="calendar-view-stage" key={view} data-view-dir={viewDir}>
+      {body}
+    </div>
+  )
+
   if (embedded) {
     return (
       <section className="today-timetable-section" aria-label="本周课表">
         <div className="today-timetable-head">
           <div className="today-timetable-title-group">
-            <h2>
-              {view === 'timetable'
-                ? '本周课表'
-                : view === 'day'
-                  ? '日视图'
-                  : view === 'month'
-                    ? '月视图'
-                    : '时间轴'}
-            </h2>
+            <h2>{view === 'timetable' ? '本周课表' : view === 'day' ? '日视图' : '月视图'}</h2>
             {headerBadge}
           </div>
           {controls}
         </div>
-        {body}
+        {stagedBody}
       </section>
     )
   }
@@ -1596,7 +1485,7 @@ export function Calendar({
         </div>
         {controls}
       </header>
-      {body}
+      {stagedBody}
     </div>
   )
 }

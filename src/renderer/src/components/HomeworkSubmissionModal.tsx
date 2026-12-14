@@ -72,7 +72,10 @@ export function HomeworkSubmissionModal({
   const [editorView, setEditorView] = useState<'edit' | 'preview'>('edit')
   const [closing, setClosing] = useState(false)
   const [noteMenuOpen, setNoteMenuOpen] = useState(false)
+  const [clearScope, setClearScope] = useState<'question' | 'all' | null>(null)
+  const cancelClearRef = useRef<HTMLButtonElement>(null)
   const closeLockRef = useRef(false)
+  const draftMutationEpochRef = useRef(0)
   const isUnipusTask = task.source === 'unipus'
   const platformName = isUnipusTask ? 'U校园' : '学习通'
 
@@ -117,6 +120,8 @@ export function HomeworkSubmissionModal({
     reloadDraft,
     persistDraftNow,
     clearLocalDraft,
+    clearing,
+    clearingRef,
     flushPendingDraftForClose
   } = draft
 
@@ -134,7 +139,7 @@ export function HomeworkSubmissionModal({
     stagingLockRef
   } = portal
 
-  const busy = probing || staging || closing
+  const busy = probing || staging || closing || clearing
 
   const activeProbedQuestion: HomeworkProbedQuestion | null = useMemo(() => {
     if (!probe || probe.questions.length === 0) return null
@@ -143,7 +148,14 @@ export function HomeworkSubmissionModal({
 
   const updateActiveAnswer = useCallback(
     (updater: (current: HomeworkDraftQuestionAnswer) => HomeworkDraftQuestionAnswer) => {
-      if (readOnly || !hydrated || closeLockRef.current || stagingLockRef.current) return
+      if (
+        readOnly ||
+        !hydrated ||
+        closeLockRef.current ||
+        stagingLockRef.current ||
+        clearingRef.current
+      )
+        return
       markDirty()
       const targetKey = activeAnswer.questionKey
       setAnswers((prev) => {
@@ -154,7 +166,7 @@ export function HomeworkSubmissionModal({
         return prev.map((item, idx) => (idx === index ? updater(item) : item))
       })
     },
-    [activeAnswer, hydrated, markDirty, readOnly, setAnswers, stagingLockRef]
+    [activeAnswer, hydrated, markDirty, readOnly, setAnswers, stagingLockRef, clearingRef]
   )
 
   const handleContentChange = (value: string) => {
@@ -333,9 +345,10 @@ export function HomeworkSubmissionModal({
       notify('info', `单题最多添加 ${MAX_HOMEWORK_FILES_PER_QUESTION} 个本地附件`)
       return
     }
+    const epoch = draftMutationEpochRef.current
     try {
       const picked = await window.studynext.homeworkSubmission.pickFiles()
-      if (picked.length === 0) return
+      if (epoch !== draftMutationEpochRef.current || picked.length === 0) return
 
       const { oversized, valid } = partitionLocalFilesBySize(picked)
       if (oversized.length > 0) {
@@ -376,9 +389,11 @@ export function HomeworkSubmissionModal({
   const handleDropFiles = async (dropped: File[]): Promise<void> => {
     if (readOnly || busy || !hydrated || dropped.length === 0) return
 
+    const epoch = draftMutationEpochRef.current
     try {
       // Electron 45 removed `File.path`; resolve real paths through the preload bridge.
       const registered = await window.studynext.homeworkSubmission.registerDroppedFiles(dropped)
+      if (epoch !== draftMutationEpochRef.current) return
       if (registered.length === 0) {
         notify('info', '未识别到本地文件路径，请点击「选择本地文件」按钮添加')
         return
@@ -411,16 +426,30 @@ export function HomeworkSubmissionModal({
     }
   }
 
-  const handleClearDraft = async (): Promise<void> => {
-    if (readOnly || busy || !hydrated) return
-    await clearLocalDraft(probe, () => {
-      setCarryoverDraft(null)
-      setStageError(null)
-    })
+  const multipleQuestions = answers.length > 1 || (probe?.questions.length ?? 0) > 1
+  const clearQuestion = (): void => {
+    draftMutationEpochRef.current += 1
+    draft.clearCurrentQuestion(activeAnswer.questionKey)
+    setCarryoverDraft(null)
+    setStageError(null)
+  }
+  const affectedAnswers = clearScope === 'question' ? [activeAnswer] : answers
+  const confirmClear = (): void => {
+    if (readOnly || busy || !hydrated || !clearScope) return
+    setClearScope(null)
+    if (clearScope === 'question') {
+      clearQuestion()
+    } else {
+      draftMutationEpochRef.current += 1
+      void clearLocalDraft(probe, () => {
+        setCarryoverDraft(null)
+        setStageError(null)
+      })
+    }
   }
 
   const handleRequestClose = async (): Promise<void> => {
-    if (closeLockRef.current) return
+    if (closeLockRef.current || clearingRef.current) return
     if (stagingLockRef.current || probingLockRef.current) {
       notify(
         'info',
@@ -449,13 +478,14 @@ export function HomeworkSubmissionModal({
       wide
       title="作业准备与一键上传"
       subtitle={isUnipusTask ? UNIPUS_MODAL_SUBTITLE : MODAL_SUBTITLE}
-      closeOnEscape={!busy}
+      dismissible={!busy}
       onClose={() => void handleRequestClose()}
       footer={
         <StageProgressFooter
           busy={busy}
           staging={staging}
           closing={closing}
+          clearing={clearing}
           probing={probing}
           readOnly={readOnly}
           hydrated={hydrated}
@@ -468,9 +498,13 @@ export function HomeworkSubmissionModal({
             markDirty()
             setAutoSaveCloudDraft(checked)
           }}
-          onClearDraft={() => void handleClearDraft()}
+          onClearQuestion={() => (multipleQuestions ? clearQuestion() : setClearScope('question'))}
+          onClearDraft={multipleQuestions ? () => setClearScope('all') : undefined}
+          onUndoClear={draft.canUndoClear ? draft.undoClear : undefined}
           onSaveDraft={() => void persistDraftNow(false)}
-          onStageToPortal={() => void portal.stageToPortal(draft)}
+          onStageToPortal={() => {
+            if (!clearingRef.current) void portal.stageToPortal(draft)
+          }}
           onRequestClose={() => void handleRequestClose()}
           platformName={platformName}
         />
@@ -575,6 +609,39 @@ export function HomeworkSubmissionModal({
           />
         )}
       </div>
+      {clearScope ? (
+        <Modal
+          title={clearScope === 'all' ? '清空整份草稿？' : '清空本题？'}
+          onClose={() => setClearScope(null)}
+          initialFocus={cancelClearRef}
+          footer={
+            <div className="hw-confirm-footer">
+              <button
+                type="button"
+                className="btn hw-confirm-cancel"
+                ref={cancelClearRef}
+                onClick={() => setClearScope(null)}
+              >
+                取消
+              </button>
+              <button type="button" className="btn danger hw-confirm-danger" onClick={confirmClear}>
+                确认清空
+              </button>
+            </div>
+          }
+        >
+          <div className="hw-confirm-body">
+            <p className="hw-confirm-scope">
+              涉及 {affectedAnswers.length} 题 · 有正文{' '}
+              {affectedAnswers.filter((answer) => answer.contentMarkdown.trim()).length} 题 ·{' '}
+              {affectedAnswers.reduce((sum, answer) => sum + answer.files.length, 0)} 个附件
+            </p>
+            <p className="hw-confirm-note">
+              仅清空本机草稿，不影响官方网页已保存内容。关闭窗口前可撤销一次。
+            </p>
+          </div>
+        </Modal>
+      ) : null}
     </Modal>
   )
 }

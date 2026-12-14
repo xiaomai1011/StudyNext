@@ -298,9 +298,9 @@ test('真实 125%/150% 缩放：布局、active 可见性和 Light/Dark 截图',
   const baseDpr = await page.evaluate(() => window.devicePixelRatio)
   await page
     .locator('.settings-nav')
-    .getByRole('button', { name: '学习通与同步', exact: true })
+    .getByRole('button', { name: '账号与同步', exact: true })
     .click()
-  await expectActive('学习通与同步')
+  await expectActive('账号与同步')
 
   await setContentSizeAndZoom(1600, 1000, 1.25)
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280)
@@ -418,7 +418,7 @@ test('导入结果和同步事件跨导航保持；文件 input 按现有行为�
       document.querySelector('#settings-import input[type=file]')
   })
 
-  await nav.getByRole('button', { name: '学习通与同步', exact: true }).click()
+  await nav.getByRole('button', { name: '账号与同步', exact: true }).click()
   await nav.getByRole('button', { name: '手动导入', exact: true }).click()
   await expect(page.locator('#settings-import .import-result')).toContainText(
     '已导入 1 个任务、1 门新课程'
@@ -439,11 +439,11 @@ test('导入结果和同步事件跨导航保持；文件 input 按现有行为�
       total: 3
     })
   })
-  await nav.getByRole('button', { name: '学习通与同步', exact: true }).click()
+  await nav.getByRole('button', { name: '账号与同步', exact: true }).click()
   await expect(page.locator('.chaoxing-progress')).toContainText('C1 模拟同步')
   await expect(page.locator('.chaoxing-progress')).toContainText('1/3')
   await nav.getByRole('button', { name: '外观', exact: true }).click()
-  await nav.getByRole('button', { name: '学习通与同步', exact: true }).click()
+  await nav.getByRole('button', { name: '账号与同步', exact: true }).click()
   await expect(page.locator('.chaoxing-progress')).toContainText('C1 模拟同步')
 })
 
@@ -451,7 +451,7 @@ test('首次平滑滚动到达目标并保持 active 与几何位置一致', asy
   await resetSettingsView()
   const nav = page.locator('.settings-nav')
 
-  await nav.getByRole('button', { name: '学习通与同步', exact: true }).click()
+  await nav.getByRole('button', { name: '账号与同步', exact: true }).click()
   await waitForSectionAtActivation('settings-portal')
   const geometry = await readSettingsGeometry()
 
@@ -486,7 +486,7 @@ test('重复点击后 Scroll-spy 仍能响应布局变化', async () => {
     await restoreSection('settings-appearance', snapshot)
   }
 
-  await nav.getByRole('button', { name: '学习通与同步', exact: true }).click()
+  await nav.getByRole('button', { name: '账号与同步', exact: true }).click()
   await nav.getByRole('button', { name: '手动导入', exact: true }).click()
   await nav.getByRole('button', { name: '数据与关于', exact: true }).click()
   await expectActive('数据与关于')
@@ -496,7 +496,7 @@ test('重复点击后 Scroll-spy 仍能响应布局变化', async () => {
     window.studynext.bootstrap().then((data) => data.settings)
   )
   await nav.getByRole('button', { name: '外观', exact: true }).click()
-  await nav.getByRole('button', { name: '学习通与同步', exact: true }).click()
+  await nav.getByRole('button', { name: '账号与同步', exact: true }).click()
   await nav.getByRole('button', { name: '数据与关于', exact: true }).click()
   const afterSettings = await page.evaluate(() =>
     window.studynext.bootstrap().then((data) => data.settings)
@@ -549,7 +549,7 @@ test('连续导航在首次滚动未完成时切换到邻近 Section', async () 
   await resetSettingsView()
   const nav = page.locator('.settings-nav')
 
-  await nav.getByRole('button', { name: '学习通与同步', exact: true }).click()
+  await nav.getByRole('button', { name: '账号与同步', exact: true }).click()
   const target = await targetScrollFor('settings-portal')
   await expect
     .poll(

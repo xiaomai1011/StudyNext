@@ -1,4 +1,10 @@
-import type { StudyNote, StudyNoteKind, StudyNoteReviewState } from '@shared/types'
+import { hasIpcErrorCode } from '@shared/ipc-error'
+import type {
+  StudyNote,
+  StudyNoteKind,
+  StudyNoteReviewState,
+  StudyNoteUpsertInput
+} from '@shared/types'
 
 export const NOTE_CONTENT_MAX_LENGTH = 100_000
 
@@ -128,6 +134,73 @@ export function createNoteDraftStore(): NoteDraftStore {
     entries: () => [...entries.entries()]
   }
   return store
+}
+
+/** 主进程在笔记版本冲突时抛出带 `[SN_ERR:NOTE_CONFLICT]` 前缀的错误。 */
+export function isNoteConflictError(error: unknown): boolean {
+  return hasIpcErrorCode(error, 'NOTE_CONFLICT')
+}
+
+/**
+ * 常规保存携带基准版本（expectedRevision），由主进程做乐观并发校验；
+ * 用户明确选择「以我的编辑覆盖保存」时不携带，确保这是一次显式拍板的覆盖写入。
+ */
+export function noteRevisionPayload(
+  baseRevision: number | undefined,
+  forceOverwrite = false
+): Pick<StudyNoteUpsertInput, 'expectedRevision'> {
+  if (forceOverwrite) return {}
+  if (typeof baseRevision !== 'number' || !Number.isSafeInteger(baseRevision) || baseRevision < 1) {
+    return {}
+  }
+  return { expectedRevision: baseRevision }
+}
+
+/** 冲突处理始终以用户草稿为准：优先取脏草稿仓库里的最新编辑，其次是编辑器里的实时草稿。 */
+export function resolveConflictDraft(
+  preserved: DirtyNoteDraft | undefined,
+  liveDraft: NoteDraft | null
+): NoteDraft | null {
+  return preserved?.draft ?? liveDraft
+}
+
+export const NOTE_CONFLICT_MESSAGE =
+  '这篇笔记刚刚被外部更新（如本机 MCP 接口），当前未覆盖你的编辑。'
+
+/** 按 noteId 隔离的基准版本表：每篇笔记各自记录乐观并发基准，互不影响。 */
+export type NoteBaseRevisions = Map<string, number | undefined>
+
+/** 只锚定/更新指定笔记的基准版本，绝不影响其它笔记。 */
+export function anchorNoteBaseRevision(
+  baseRevisions: NoteBaseRevisions,
+  note: { id: string; revision?: number | undefined }
+): void {
+  baseRevisions.set(note.id, note.revision)
+}
+
+/** 读取指定笔记的基准版本；从未锚定过则返回 undefined（保存时不携带 expectedRevision）。 */
+export function readNoteBaseRevision(
+  baseRevisions: NoteBaseRevisions,
+  noteId: string
+): number | undefined {
+  return baseRevisions.get(noteId)
+}
+
+/** 笔记被删除后丢弃其基准版本，避免条目泄漏。 */
+export function forgetNoteBaseRevision(baseRevisions: NoteBaseRevisions, noteId: string): void {
+  baseRevisions.delete(noteId)
+}
+
+/**
+ * 切入笔记时是否允许把基准版本重锚到最新远端 revision。
+ * 冲突未解决或仍有未确认写入的草稿时必须保留原基准，
+ * 否则下一次自动保存会带着最新 revision 静默覆盖外部修改。
+ */
+export function shouldReanchorNoteBaseRevision(state: {
+  inConflict: boolean
+  hasUnconfirmedDraft: boolean
+}): boolean {
+  return !state.inConflict && !state.hasUnconfirmedDraft
 }
 
 export function draftFromNote(note: StudyNote): NoteDraft {

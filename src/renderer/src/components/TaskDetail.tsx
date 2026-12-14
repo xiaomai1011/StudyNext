@@ -25,6 +25,7 @@ import {
   UploadCloud
 } from 'lucide-react'
 import type { Course, HomeworkSubmissionDraft, StudyNote, Task, TaskChange } from '@shared/types'
+import { formatRemainingCompact } from '@shared/domain'
 import { countMarkdownCheckboxes } from '@shared/markdown'
 import { STUDY_NOTE_KIND_LABEL, STUDY_NOTE_REVIEW_LABEL } from '@shared/notes'
 import {
@@ -46,12 +47,16 @@ import { Modal } from './Modal'
 import { errorMessage, formatDateTime, formatDueAt, kindLabel, priorityLabel } from '../lib/format'
 import { Badge, Button } from '../ui/primitives'
 import { platformStatusTone, scoreTone } from '../ui/status'
+import { useMinuteClock } from '../hooks/useMinuteClock'
+
+import { READ_ONLY_WORKSPACE_HINT, type WorkspaceCapabilities } from '../lib/workspace-capabilities'
 
 interface TaskDetailProps {
   task: Task
   course: Course | null
   linkedNotes?: StudyNote[] | undefined
   readOnly?: boolean | undefined
+  capabilities?: WorkspaceCapabilities
   onClose: () => void
   onEdit: () => void
   onOpenInPortal: () => void
@@ -86,11 +91,21 @@ function scoreRingTier(percent: number): ScoreRingTier {
   return 'crimson'
 }
 
+/** 附件类型辨识度：只展示真实扩展名，不猜测、不补全。 */
+function attachmentTypeLabel(name: string): string {
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0 || dot === name.length - 1) return '文件'
+  const ext = name.slice(dot + 1).trim()
+  if (!ext || ext.length > 5 || !/^[\da-z]+$/i.test(ext)) return '文件'
+  return ext.toUpperCase()
+}
+
 export function TaskDetail({
   task,
   course,
   linkedNotes = [],
-  readOnly = false,
+  capabilities,
+  readOnly = capabilities?.readOnly ?? false,
   onClose,
   onEdit,
   onOpenInPortal,
@@ -117,6 +132,7 @@ export function TaskDetail({
   const [submissionDraft, setSubmissionDraft] = useState<HomeworkSubmissionDraft | null>(null)
   const [copiedShare, setCopiedShare] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
+  const now = useMinuteClock()
 
   useEffect(() => {
     return () => {
@@ -299,6 +315,12 @@ export function TaskDetail({
             body: '该入口指向所属课程，进入课程后请在平台内自行定位作业。'
           }
         : null
+  const confirmedOfficialSubmission =
+    platformTask &&
+    Boolean(
+      task.submittedAt ||
+      ['submitted', 'pending_review', 'reviewed', 'done'].includes(task.platformStatusKind)
+    )
   const showScoreFact = platformTask || scoreView.state === 'graded' || Boolean(task.fullScore)
   const factColumns = 1 + (task.submittedAt ? 1 : 0) + (showScoreFact ? 1 : 0)
 
@@ -316,6 +338,7 @@ export function TaskDetail({
   return (
     <Modal
       title="任务详情"
+      {...(readOnly ? { subtitle: READ_ONLY_WORKSPACE_HINT } : {})}
       onClose={onClose}
       footer={
         <>
@@ -332,6 +355,7 @@ export function TaskDetail({
               size="sm"
               className="b2-detail-delete"
               onClick={onDelete}
+              disabled={readOnly}
               title="删除本地任务"
               aria-label="删除任务"
             >
@@ -341,7 +365,7 @@ export function TaskDetail({
           <span className="spacer" />
           {platformTask ? (
             <>
-              <Button variant="secondary" size="sm" onClick={onEdit}>
+              <Button variant="secondary" size="sm" onClick={onEdit} disabled={readOnly}>
                 <Pencil size={14} /> 编辑提醒与备注
               </Button>
               {!showActionStage ? (
@@ -382,14 +406,14 @@ export function TaskDetail({
             </>
           ) : (
             <>
-              <Button variant="secondary" size="sm" onClick={onEdit}>
+              <Button variant="secondary" size="sm" onClick={onEdit} disabled={readOnly}>
                 <Pencil size={14} /> 编辑
               </Button>
               <Button
                 variant={done ? 'secondary' : 'primary'}
                 size="sm"
                 onClick={() => void toggle()}
-                disabled={busy}
+                disabled={busy || readOnly}
               >
                 {done ? <Circle size={14} /> : <CheckCircle2 size={14} />}
                 {done ? '标记为待完成' : '标记为完成'}
@@ -407,12 +431,18 @@ export function TaskDetail({
           <div className="b2-detail-hero-main">
             <h2 className="b2-detail-title">{task.title}</h2>
             <div className="b2-detail-pills">
+              {confirmedOfficialSubmission ? <Badge tone="success">官方已确认提交</Badge> : null}
               {showSeparatePlatformPill ? (
                 <Badge tone={platformStatusTone(task.platformStatusKind)}>{platformLabel}</Badge>
               ) : !platformTask ? (
                 <Badge tone={done ? 'success' : 'neutral'}>{done ? '已完成' : '未完成'}</Badge>
               ) : null}
               <span className={`b2-detail-due is-${dueBanner.tone}`}>{dueBanner.label}</span>
+              {actionable && dueLabel ? (
+                <span className="b2-detail-countdown">
+                  {formatRemainingCompact(task.dueAt, now)}
+                </span>
+              ) : null}
               <span className="b2-detail-kind-pill">{kindLabel(task.kind)}</span>
               {task.priority === 'high' ? (
                 <Badge tone="danger">{priorityLabel(task.priority)}</Badge>
@@ -636,7 +666,12 @@ export function TaskDetail({
               <div className="b2-fact-reminder">
                 <Bell size={11} aria-hidden="true" />
                 <span>{reminderLine.label}</span>
-                <button type="button" className="b2-inline-link" onClick={onEdit}>
+                <button
+                  type="button"
+                  className="b2-inline-link"
+                  onClick={onEdit}
+                  disabled={readOnly}
+                >
                   {reminderLine.actionLabel}
                 </button>
               </div>
@@ -696,6 +731,9 @@ export function TaskDetail({
                   >
                     <div className="b2-attachment-info">
                       <Download size={13} aria-hidden="true" />
+                      <span className="b2-attachment-type">
+                        {attachmentTypeLabel(attachment.name)}
+                      </span>
                       <span className="b2-attachment-name">{attachment.name}</span>
                       {attachment.size ? (
                         <span className="b2-attachment-size">{attachment.size}</span>

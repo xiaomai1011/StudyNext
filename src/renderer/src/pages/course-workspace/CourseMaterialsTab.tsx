@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import {
   ChevronRight,
   Download,
@@ -57,6 +57,7 @@ function materialFileExtension(name: string): string {
 }
 
 export function useCourseMaterialsController({
+  readOnly = false,
   course,
   materials,
   downloads,
@@ -78,6 +79,29 @@ export function useCourseMaterialsController({
   const materialFocusTimerRef = useRef<number | null>(null)
 
   const courseId = course?.id ?? null
+  const batchIdRef = useRef(0)
+  const batchInFlightRef = useRef(false)
+  const materialsCourseRef = useRef(courseId)
+  useLayoutEffect(() => {
+    materialsCourseRef.current = courseId
+    batchInFlightRef.current = false
+    setBatchDownloading(false)
+    setBatchSession(null)
+    return () => {
+      batchIdRef.current += 1
+    }
+  }, [courseId])
+  const beginBatch = (owner: string): (() => boolean) => {
+    const id = ++batchIdRef.current
+    batchInFlightRef.current = true
+    setBatchDownloading(true)
+    return () => id === batchIdRef.current && owner === materialsCourseRef.current
+  }
+  const finishBatch = (isCurrent: () => boolean): void => {
+    if (!isCurrent()) return
+    batchInFlightRef.current = false
+    setBatchDownloading(false)
+  }
 
   useEffect(() => {
     setQuery('')
@@ -161,8 +185,8 @@ export function useCourseMaterialsController({
   ])
 
   const visibleDownloadableMaterials = useMemo(
-    () => courseMaterials.filter((item) => canDownloadMaterial(item)),
-    [courseMaterials]
+    () => (readOnly ? [] : courseMaterials.filter((item) => canDownloadMaterial(item))),
+    [courseMaterials, readOnly]
   )
 
   const visibleUndownloadedMaterials = useMemo(
@@ -227,8 +251,8 @@ export function useCourseMaterialsController({
     targets: Material[],
     meta: { skippedCompletedCount: number; skippedInProgressCount: number }
   ): Promise<void> => {
-    if (!course || targets.length === 0 || batchDownloading) return
-    setBatchDownloading(true)
+    if (readOnly || !course || targets.length === 0 || batchInFlightRef.current) return
+    const isCurrent = beginBatch(course.id)
     const dispatchFailed: BatchDispatchFailure[] = []
     const trackedDownloads: BatchTrackedItem[] = []
     try {
@@ -257,6 +281,7 @@ export function useCourseMaterialsController({
         }
       }
 
+      if (!isCurrent()) return
       setBatchSession({
         courseId: course.id,
         trackedDownloads,
@@ -294,7 +319,7 @@ export function useCourseMaterialsController({
         setSelectedMaterialIds(new Set(dispatchFailed.map((item) => item.materialId)))
       }
     } finally {
-      setBatchDownloading(false)
+      finishBatch(isCurrent)
     }
   }
 
@@ -319,7 +344,7 @@ export function useCourseMaterialsController({
   }
 
   const handleRetryBatchFailed = async (): Promise<void> => {
-    if (!course || !activeBatchSummary || batchDownloading) return
+    if (readOnly || !course || !activeBatchSummary || batchInFlightRef.current) return
     const downloadsById = new Map(downloads.map((item) => [item.id, item]))
     const transferRetryIds = activeBatchSummary.retryableTransferFailed
       .filter((item) => downloadsById.has(item.downloadId))
@@ -337,7 +362,7 @@ export function useCourseMaterialsController({
       return
     }
 
-    setBatchDownloading(true)
+    const isCurrent = beginBatch(course.id)
     const nextTracked: BatchTrackedItem[] = []
     const nextDispatchFailed: BatchDispatchFailure[] = []
     const alreadyHandledMaterialIds = new Set<string>()
@@ -427,6 +452,7 @@ export function useCourseMaterialsController({
         }
       }
 
+      if (!isCurrent()) return
       if (nextTracked.length === 0 && nextDispatchFailed.length === 0) {
         notify('info', '本批失败资料已恢复、已有可用本地副本或正在下载中，无需重复下载')
         return
@@ -451,9 +477,9 @@ export function useCourseMaterialsController({
         notify('error', `重试发起失败：${nextDispatchFailed[0]?.error ?? '请检查登录状态'}`)
       }
     } catch (error) {
-      notify('error', errorMessage(error))
+      if (isCurrent()) notify('error', errorMessage(error))
     } finally {
-      setBatchDownloading(false)
+      finishBatch(isCurrent)
     }
   }
 
@@ -488,7 +514,13 @@ export function useCourseMaterialsController({
   }
 
   const handleDownloadCurrentFolderUndownloaded = async (): Promise<void> => {
-    if (!course || batchDownloading || visibleUndownloadedMaterials.length === 0) return
+    if (
+      readOnly ||
+      !course ||
+      batchInFlightRef.current ||
+      visibleUndownloadedMaterials.length === 0
+    )
+      return
     const downloadBatchApi = window.studynext?.materials?.downloadBatch
     if (!downloadBatchApi) {
       await dispatchBatchMaterials(visibleUndownloadedMaterials, {
@@ -497,7 +529,7 @@ export function useCourseMaterialsController({
       })
       return
     }
-    setBatchDownloading(true)
+    const isCurrent = beginBatch(course.id)
     try {
       const targetIds = visibleUndownloadedMaterials.map((item) => item.id)
       const MAX_BATCH_IDS = 50
@@ -549,6 +581,7 @@ export function useCourseMaterialsController({
         if (item.reason === 'already_local') skippedCompletedCount += 1
         else if (item.reason === 'in_progress') skippedInProgressCount += 1
       }
+      if (!isCurrent()) return
       if (trackedDownloads.length === 0 && dispatchFailed.length === 0) {
         notify('info', '当前目录没有需要下载的资料')
         return
@@ -581,9 +614,9 @@ export function useCourseMaterialsController({
         )
       }
     } catch (error) {
-      notify('error', errorMessage(error))
+      if (isCurrent()) notify('error', errorMessage(error))
     } finally {
-      setBatchDownloading(false)
+      finishBatch(isCurrent)
     }
   }
 
@@ -649,6 +682,7 @@ function resolveLocalFolderPath(item: Material): string {
 }
 
 export function CourseMaterialsTab({
+  readOnly = false,
   course,
   controller,
   downloads,
@@ -705,17 +739,36 @@ export function CourseMaterialsTab({
   }, [notes])
 
   const [previewingId, setPreviewingId] = useState<string | null>(null)
+  const previewRequestSeq = useRef(0)
+  const mountedRef = useRef(false)
+  const previewCourseId = course?.id
+  const previewCourseRef = useRef(previewCourseId)
+  useLayoutEffect(() => {
+    mountedRef.current = true
+    previewCourseRef.current = previewCourseId
+    setPreviewingId(null)
+    return () => {
+      mountedRef.current = false
+      previewRequestSeq.current += 1
+    }
+  }, [previewCourseId])
 
   const handleOnlinePdfPreview = async (item: Material, hasLocalCopy: boolean): Promise<void> => {
-    if (!item.objectId || previewingId) return
+    if (!item.objectId || item.courseId !== previewCourseId) return
     const pdfPreview = window.studynext?.chaoxing?.pdfPreview
     if (!pdfPreview) {
       notify('info', '当前版本暂不支持在线 PDF 预览，请下载后查看')
       return
     }
+    const seq = ++previewRequestSeq.current
+    const isCurrent = (): boolean =>
+      mountedRef.current &&
+      seq === previewRequestSeq.current &&
+      previewCourseRef.current === item.courseId
     setPreviewingId(item.id)
     try {
       const result = await pdfPreview(item.objectId)
+      if (!isCurrent()) return
       if (result && result.status === 'success' && result.pdfUrl) {
         const pdfUrl = result.pdfUrl
         const pageSuffix = result.pageCount ? `（共 ${result.pageCount} 页）` : ''
@@ -724,14 +777,14 @@ export function CourseMaterialsTab({
             title: item.name,
             pdfUrl,
             pageCount: result.pageCount,
-            canDownload: canDownloadMaterial(item) && !hasLocalCopy,
+            canDownload: !readOnly && canDownloadMaterial(item) && !hasLocalCopy,
             onDownload: () => onDownloadMaterial(item)
           })
         } else if (onOpenPortalUrl && normalizePortalTargetUrl(pdfUrl)) {
           onOpenPortalUrl(pdfUrl, `已打开「${item.name}」在线 PDF 预览${pageSuffix}`)
         } else {
           await window.studynext?.app?.openExternal(pdfUrl)
-          notify('info', `已在系统浏览器打开「${item.name}」PDF 预览${pageSuffix}`)
+          if (isCurrent()) notify('info', `已在系统浏览器打开「${item.name}」PDF 预览${pageSuffix}`)
         }
       } else {
         notify(
@@ -742,9 +795,9 @@ export function CourseMaterialsTab({
         )
       }
     } catch (error) {
-      notify('error', errorMessage(error))
+      if (isCurrent()) notify('error', errorMessage(error))
     } finally {
-      setPreviewingId(null)
+      if (isCurrent()) setPreviewingId(null)
     }
   }
 
@@ -1146,7 +1199,7 @@ export function CourseMaterialsTab({
             const target = materialTarget(item)
             const previewKind = materialPreviewKind(item)
             const opensInPortal = Boolean(target && normalizePortalTargetUrl(target))
-            const downloadable = canDownloadMaterial(item)
+            const downloadable = !readOnly && canDownloadMaterial(item)
             const folderUrl = materialFolderOpenUrl(item, officialUrl)
             const trimmedFolderPath = item.folderPath?.trim() ?? ''
             const showFolderContext =
@@ -1233,7 +1286,9 @@ export function CourseMaterialsTab({
                 <div className="studio-work-tail">
                   {download ? (
                     <span
-                      className={`download-inline-state ${download.state}`}
+                      className={`download-inline-state ${download.state}${
+                        download.state === 'completed' && !hasLocalCopy ? ' is-missing-local' : ''
+                      }`}
                       title={
                         download.state === 'completed' && !hasLocalCopy
                           ? '历史下载记录已完成，但本地文件已被移动或删除，请重新下载'
@@ -1257,6 +1312,7 @@ export function CourseMaterialsTab({
                       type="button"
                       className="studio-action-pill"
                       onClick={() => onCancelDownload(dlState.active!)}
+                      disabled={readOnly}
                     >
                       <X size={11} /> 取消
                     </button>
@@ -1317,6 +1373,7 @@ export function CourseMaterialsTab({
                       type="button"
                       className="studio-action-pill"
                       onClick={() => onRetryDownload(download)}
+                      disabled={readOnly}
                     >
                       <RotateCcw size={11} /> 重试
                     </button>
@@ -1461,6 +1518,7 @@ export function CourseMaterialsTab({
 }
 
 export function CourseDownloadsSheet({
+  readOnly = false,
   downloads,
   localFiles,
   courses,
@@ -1526,6 +1584,7 @@ export function CourseDownloadsSheet({
         </button>
       </div>
       <DownloadQueue
+        readOnly={readOnly}
         downloads={downloads}
         localFiles={localFiles}
         courses={courses}

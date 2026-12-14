@@ -88,11 +88,6 @@ export interface DayAgenda {
   adjustment?: ScheduleAdjustment | null
 }
 
-export interface PartitionedTimelineTasks {
-  timed: Task[]
-  afterHours: Task[]
-}
-
 export interface MonthCellEventsSlice<E, T> {
   visibleExams: E[]
   visibleTasks: T[]
@@ -737,35 +732,6 @@ export function sliceMonthCellEvents<E, T>(
     visibleTasks,
     hiddenCount: Math.max(0, totalCount - renderedCount)
   }
-}
-
-/**
- * Splits a day's deadline tasks so evening deadlines (e.g. 22:00 / 23:59) or
- * early-morning deadlines outside the hourly timeline window are surfaced in
- * the dedicated all-day / evening rail instead of being silently dropped.
- */
-export function partitionTimelineTasks(
-  dayTasks: readonly Task[],
-  hourStart = 8,
-  hourEnd = 21
-): PartitionedTimelineTasks {
-  const timed: Task[] = []
-  const afterHours: Task[] = []
-  const minMinutes = hourStart * 60
-  const maxMinutes = hourEnd * 60
-
-  for (const task of dayTasks) {
-    const due = new Date(task.dueAt)
-    if (!Number.isFinite(due.getTime())) continue
-    const minutes = due.getHours() * 60 + due.getMinutes()
-    if (minutes >= minMinutes && minutes <= maxMinutes) {
-      timed.push(task)
-    } else {
-      afterHours.push(task)
-    }
-  }
-
-  return { timed, afterHours }
 }
 
 /** Helper to check if a task on a calendar day is an actionable overdue deadline. */

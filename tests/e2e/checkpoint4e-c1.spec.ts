@@ -69,7 +69,7 @@ test.afterAll(async () => {
 test('六个 section 常驻，点击导航滚动并同步 active 状态', async () => {
   await openSettings()
   const nav = page.locator('.settings-nav')
-  for (const label of ['外观', '应用行为', 'DDL 提醒', '学习通与同步', '手动导入', '数据与关于']) {
+  for (const label of ['外观', '应用行为', 'DDL 提醒', '账号与同步', '手动导入', '数据与关于']) {
     await expect(nav.getByRole('button', { name: label, exact: true })).toHaveAttribute(
       'aria-controls',
       /settings-/
@@ -78,8 +78,8 @@ test('六个 section 常驻，点击导航滚动并同步 active 状态', async 
   await expect(page.locator('.settings-section')).toHaveCount(6)
   await expectActive('外观')
 
-  await nav.getByRole('button', { name: '学习通与同步', exact: true }).click()
-  await expectActive('学习通与同步')
+  await nav.getByRole('button', { name: '账号与同步', exact: true }).click()
+  await expectActive('账号与同步')
   await expect
     .poll(async () =>
       page.locator('#settings-portal').evaluate((element) => {
@@ -106,7 +106,7 @@ test('六个 section 常驻，点击导航滚动并同步 active 状态', async 
 test('导航不卸载 section，未保存表单值和 DOM 节点保持', async () => {
   await openSettings()
   const nav = page.locator('.settings-nav')
-  await nav.getByRole('button', { name: '学习通与同步', exact: true }).click()
+  await nav.getByRole('button', { name: '账号与同步', exact: true }).click()
   const sso = page.locator('#sso-domains')
   await sso.fill('sso.c1.example.test')
   await sso.evaluate((element) => element.setAttribute('data-c1-probe', 'kept'))
@@ -119,7 +119,7 @@ test('导航不卸载 section，未保存表单值和 DOM 节点保持', async (
   })
 
   await nav.getByRole('button', { name: '外观', exact: true }).click()
-  await nav.getByRole('button', { name: '学习通与同步', exact: true }).click()
+  await nav.getByRole('button', { name: '账号与同步', exact: true }).click()
   await expect(sso).toHaveValue('sso.c1.example.test')
   await expect(sso).toHaveAttribute('data-c1-probe', 'kept')
   await expect(fileInput).toHaveAttribute('data-c1-file', 'kept')

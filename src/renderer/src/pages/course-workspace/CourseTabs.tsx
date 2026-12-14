@@ -1,4 +1,4 @@
-import type { JSX } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import {
   BellRing,
   BookMarked,
@@ -12,8 +12,30 @@ import {
 } from 'lucide-react'
 import { formatRemainingCompact } from '@shared/domain'
 import { formatMinutes, relativeTime } from '../../lib/format'
+import type { CourseHeroDial as CourseHeroDialModel } from '../../lib/course-schedule-display'
 import { Button } from '../../ui/primitives'
 import type { CourseResumeBannerProps, CourseTabsProps, CourseWorkspaceTab } from './types'
+
+/** SSR（单元测试的 renderToStaticMarkup）下 useLayoutEffect 只会告警，退回 useEffect。 */
+const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+
+interface CourseTabSliderState {
+  left: number
+  top: number
+  width: number
+  height: number
+  ready: boolean
+  animated: boolean
+}
+
+const IDLE_SLIDER: CourseTabSliderState = {
+  left: 0,
+  top: 0,
+  width: 0,
+  height: 0,
+  ready: false,
+  animated: false
+}
 
 interface CourseTabDefinition {
   id: CourseWorkspaceTab
@@ -45,28 +67,172 @@ export function CourseTabs({
     { id: 'notes', label: '学习笔记', icon: <NotebookPen size={13} />, count: counts.notes },
     {
       id: 'updates',
-      label: '考试与通知',
+      label: '成绩与动态',
       icon: <BellRing size={13} />,
       count: counts.updates
     }
   ]
 
+  const tablistRef = useRef<HTMLDivElement>(null)
+  const [slider, setSlider] = useState<CourseTabSliderState>(IDLE_SLIDER)
+
+  /**
+   * 共享横向滑块：测量当前激活页签的 offsetLeft / offsetTop / offsetWidth / offsetHeight，
+   * 驱动一个 aria-hidden 的装饰层滑行；首次落位不做过渡，避免从左上角飞入。
+   */
+  useIsomorphicLayoutEffect(() => {
+    const list = tablistRef.current
+    if (!list) return
+    const measure = (): void => {
+      const active = list.querySelector<HTMLElement>('.course-tab.active')
+      if (!active) {
+        setSlider((prev) => (prev.ready ? { ...prev, ready: false } : prev))
+        return
+      }
+      const left = active.offsetLeft
+      const top = active.offsetTop
+      const width = active.offsetWidth
+      const height = active.offsetHeight
+      setSlider((prev) => {
+        if (!prev.ready) return { left, top, width, height, ready: true, animated: false }
+        if (
+          prev.left === left &&
+          prev.top === top &&
+          prev.width === width &&
+          prev.height === height
+        ) {
+          return prev
+        }
+        return { left, top, width, height, ready: true, animated: true }
+      })
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    list.querySelectorAll<HTMLElement>('.course-tab').forEach((item) => observer.observe(item))
+    return () => observer.disconnect()
+  }, [activeTab, tabs.length])
+
+  /**
+   * WAI-ARIA Tabs 键盘模型：左右方向键循环切换，Home/End 跳首尾。
+   * 激活与焦点同步跟随（roving tabindex），不改变任何点击行为与选择器。
+   */
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (index + 1) % tabs.length
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (index - 1 + tabs.length) % tabs.length
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = tabs.length - 1
+    }
+    if (nextIndex === null) return
+    event.preventDefault()
+    const target = tabs[nextIndex]
+    if (!target) return
+    onSelect(target.id)
+    const buttons = tablistRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    buttons?.[nextIndex]?.focus()
+  }
+
   return (
-    <div className="course-tabs" role="tablist" aria-label="课程内容视图">
-      {tabs.map((tab) => (
+    <div
+      className={slider.ready ? 'course-tabs has-slider' : 'course-tabs'}
+      role="tablist"
+      aria-label="课程内容视图"
+      ref={tablistRef}
+    >
+      <span
+        className={[
+          'course-tabs-slider',
+          slider.ready ? 'is-ready' : '',
+          slider.animated ? 'is-animated' : ''
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        style={{
+          transform: `translate(${slider.left}px, ${slider.top}px)`,
+          width: `${slider.width}px`,
+          height: `${slider.height}px`
+        }}
+        aria-hidden="true"
+      />
+      {tabs.map((tab, index) => (
         <button
           key={tab.id}
           type="button"
           role="tab"
+          id={`course-tab-${tab.id}`}
           aria-selected={activeTab === tab.id}
+          aria-controls="course-tab-panel"
+          tabIndex={activeTab === tab.id ? 0 : -1}
           className={activeTab === tab.id ? 'course-tab active' : 'course-tab'}
           onClick={() => onSelect(tab.id)}
+          onKeyDown={(event) => handleTabKeyDown(event, index)}
         >
           {tab.icon}
           {tab.label}
           <span className="course-tab-count">{tab.count}</span>
         </button>
       ))}
+    </div>
+  )
+}
+
+const DIAL_SIZE = 88
+const DIAL_STROKE = 5
+const DIAL_RADIUS = (DIAL_SIZE - DIAL_STROKE) / 2
+const DIAL_CIRCUMFERENCE = 2 * Math.PI * DIAL_RADIUS
+
+/**
+ * 课程封面右侧 88px 表盘：只渲染 buildCourseHeroDial 给出的真实读数，
+ * ringRatio 为 null 时不画弧线（中性轨道），绝不伪造进度。
+ */
+export function CourseHeroDial({ dial }: { dial: CourseHeroDialModel }): JSX.Element {
+  const ratio = dial.ringRatio
+  const offset = ratio === null ? DIAL_CIRCUMFERENCE : DIAL_CIRCUMFERENCE * (1 - ratio)
+  const center = DIAL_SIZE / 2
+  return (
+    <div className={`course-hero-dial tone-${dial.tone}`}>
+      <div className="course-hero-dial-ring">
+        <svg
+          width={DIAL_SIZE}
+          height={DIAL_SIZE}
+          viewBox={`0 0 ${DIAL_SIZE} ${DIAL_SIZE}`}
+          aria-hidden="true"
+        >
+          <circle
+            className="course-hero-dial-track"
+            cx={center}
+            cy={center}
+            r={DIAL_RADIUS}
+            strokeWidth={DIAL_STROKE}
+            fill="none"
+          />
+          {ratio === null ? null : (
+            <circle
+              className="course-hero-dial-arc"
+              cx={center}
+              cy={center}
+              r={DIAL_RADIUS}
+              strokeWidth={DIAL_STROKE}
+              fill="none"
+              strokeLinecap="round"
+              strokeDasharray={DIAL_CIRCUMFERENCE}
+              strokeDashoffset={offset}
+              transform={`rotate(-90 ${center} ${center})`}
+            />
+          )}
+        </svg>
+        <span className="course-hero-dial-value">{dial.display}</span>
+      </div>
+      <div className="course-hero-dial-copy">
+        <span className="course-hero-dial-label">{dial.label}</span>
+        {dial.sub ? <span className="course-hero-dial-sub">{dial.sub}</span> : null}
+      </div>
     </div>
   )
 }

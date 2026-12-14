@@ -16,7 +16,11 @@ import {
 } from '@shared/constants'
 import { normalizeReminderOffsets, toDateTimeLocalValue } from '@shared/domain'
 import { isPlatformTask } from '@shared/task-state'
-import { getTaskEditorDueAt, getTaskEditorInitialDueLocal } from '../lib/task-editor-due'
+import {
+  getTaskEditorDueAt,
+  getTaskEditorInitialDueLocal,
+  parseCustomReminderMinutes
+} from '../lib/task-editor-due'
 import type { NoticeTaskDraft } from '@shared/notes'
 import { Modal } from './Modal'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -102,7 +106,7 @@ export function TaskEditor({
     dueEdited,
     offsets
   })
-  const dirty = currentSnapshot !== initialSnapshot
+  const dirty = currentSnapshot !== initialSnapshot || Boolean(customMinutes.trim())
 
   const allOffsets = useMemo(() => {
     const presets = REMINDER_PRESETS.map((preset) => preset.minutes)
@@ -118,8 +122,8 @@ export function TaskEditor({
   }
 
   const addCustomOffset = (): void => {
-    const value = Number.parseInt(customMinutes, 10)
-    if (!Number.isFinite(value) || value < REMINDER_MIN_MINUTES || value > REMINDER_MAX_MINUTES) {
+    const value = parseCustomReminderMinutes(customMinutes)
+    if (value === null) {
       setError(`自定义提醒需为 ${REMINDER_MIN_MINUTES}–${REMINDER_MAX_MINUTES} 分钟之间的整数`)
       return
     }
@@ -139,6 +143,12 @@ export function TaskEditor({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
+    if (busy) return
+    const custom = customMinutes.trim() ? parseCustomReminderMinutes(customMinutes) : null
+    if (customMinutes.trim() && custom === null) {
+      setError(`自定义提醒需为 ${REMINDER_MIN_MINUTES}–${REMINDER_MAX_MINUTES} 分钟之间的整数`)
+      return
+    }
     const trimmed = title.trim()
     if (!trimmed) {
       setError('请填写任务标题')
@@ -156,7 +166,7 @@ export function TaskEditor({
       priority,
       kind,
       dueAt,
-      reminderOffsets: normalizeReminderOffsets(offsets),
+      reminderOffsets: normalizeReminderOffsets(custom === null ? offsets : [...offsets, custom]),
       ...(platformTask ? {} : { status })
     }
     setBusy(true)
@@ -340,9 +350,13 @@ export function TaskEditor({
               <div className="custom-reminder">
                 <input
                   className="input"
-                  type="number"
-                  min={REMINDER_MIN_MINUTES}
-                  max={REMINDER_MAX_MINUTES}
+                  type="text"
+                  inputMode="numeric"
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                    event.preventDefault()
+                    addCustomOffset()
+                  }}
                   value={customMinutes}
                   onChange={(event) => setCustomMinutes(event.target.value)}
                   placeholder="自定义分钟"

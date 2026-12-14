@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { Loader2, UploadCloud } from 'lucide-react'
+import { Loader2, RotateCcw, UploadCloud } from 'lucide-react'
 import type { HomeworkStageProgressEvent } from '@shared/types'
 import { Button } from '../../ui/primitives'
 
@@ -7,6 +7,7 @@ export interface StageProgressFooterProps {
   busy: boolean
   staging: boolean
   closing: boolean
+  clearing: boolean
   probing: boolean
   readOnly: boolean
   hydrated: boolean
@@ -16,7 +17,9 @@ export interface StageProgressFooterProps {
   hasReviewOrProbe: boolean
   progress: HomeworkStageProgressEvent | null
   onAutoSaveCloudDraftChange: (checked: boolean) => void
-  onClearDraft: () => void
+  onClearQuestion: () => void
+  onClearDraft: (() => void) | undefined
+  onUndoClear: (() => void) | undefined
   onSaveDraft: () => void
   onStageToPortal: () => void
   onRequestClose: () => void
@@ -27,6 +30,7 @@ export function StageProgressFooter({
   busy,
   staging,
   closing,
+  clearing,
   probing,
   readOnly,
   hydrated,
@@ -36,7 +40,9 @@ export function StageProgressFooter({
   hasReviewOrProbe,
   progress,
   onAutoSaveCloudDraftChange,
+  onClearQuestion,
   onClearDraft,
+  onUndoClear,
   onSaveDraft,
   onStageToPortal,
   onRequestClose,
@@ -48,13 +54,14 @@ export function StageProgressFooter({
       ? '确认上传并暂存，去提交'
       : '一键上传到提交区并去确认'
 
-  const progressText =
-    progress?.message ||
-    (closing
+  const progressText = clearing
+    ? '正在清空本机草稿…'
+    : closing
       ? '正在保存本地草稿并关闭…'
-      : probing
-        ? `正在后台打开${platformName}作业页并读取题目与模板…`
-        : `正在将正文与附件填入${platformName}提交区，请稍候…`)
+      : progress?.message ||
+        (probing
+          ? `正在后台打开${platformName}作业页并读取题目与模板…`
+          : `正在将正文与附件填入${platformName}提交区，请稍候…`)
 
   const actionDisabled = busy || readOnly || !hydrated
 
@@ -92,9 +99,40 @@ export function StageProgressFooter({
         </div>
 
         <div className="hw-footer-actions">
-          <Button variant="ghost" size="sm" onClick={onClearDraft} disabled={actionDisabled}>
-            清空本地草稿
+          {/* 破坏性操作：克制的中性文字，仅 hover / focus 时才浮现危险色。 */}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="hw-clear-btn"
+            onClick={onClearQuestion}
+            disabled={actionDisabled}
+          >
+            清空本题
           </Button>
+          {onClearDraft ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="hw-clear-btn"
+              onClick={onClearDraft}
+              disabled={actionDisabled}
+            >
+              清空整份草稿
+            </Button>
+          ) : null}
+          {/* 撤销：恢复性操作，用柔和的强调色底与普通清空区分。 */}
+          {onUndoClear ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="hw-undo-btn"
+              onClick={onUndoClear}
+              disabled={actionDisabled}
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              撤销清空
+            </Button>
+          ) : null}
           <Button variant="secondary" size="sm" onClick={onSaveDraft} disabled={actionDisabled}>
             保存草稿
           </Button>
@@ -110,7 +148,7 @@ export function StageProgressFooter({
             variant="ghost"
             size="sm"
             onClick={onRequestClose}
-            disabled={savingLocal || closing}
+            disabled={savingLocal || closing || clearing}
           >
             关闭
           </Button>

@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -19,9 +20,11 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  Moon,
   RefreshCw,
   Search,
   Settings as SettingsIcon,
+  Sun,
   X
 } from 'lucide-react'
 import type {
@@ -87,6 +90,10 @@ interface AppTopbarProps {
   >
   accountAuthenticated: boolean
   handlePaletteTheme: () => void
+  /** 当前实际生效的明暗（跟随系统时已解析为系统偏好）。 */
+  resolvedTheme: 'light' | 'dark'
+  /** 顶栏一键翻转深/浅色：总是翻到与当前生效主题相反的明确主题。 */
+  handleQuickToggleTheme: () => void
   maximized: boolean
   zoomMenu: {
     zoomMenuOpen: boolean
@@ -137,6 +144,8 @@ export function AppTopbar({
   },
   accountAuthenticated,
   handlePaletteTheme,
+  resolvedTheme,
+  handleQuickToggleTheme,
   maximized,
   zoomMenu: { zoomMenuOpen, zoomMenuRef, setZoomMenuOpen, handleSetUiZoom },
   sync: {
@@ -201,6 +210,43 @@ export function AppTopbar({
     ready: false
   })
 
+  // 主题翻转的克制回弹：重置后重新触发，保证连续点击也能看到完整过渡。
+  const [themePopping, setThemePopping] = useState(false)
+  const themePopTimerRef = useRef<number | null>(null)
+  const themePopFrameRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (themePopTimerRef.current !== null) window.clearTimeout(themePopTimerRef.current)
+      if (themePopFrameRef.current !== null) window.cancelAnimationFrame(themePopFrameRef.current)
+    }
+  }, [])
+
+  const triggerThemePop = (): void => {
+    setThemePopping(false)
+    if (themePopTimerRef.current !== null) window.clearTimeout(themePopTimerRef.current)
+    if (themePopFrameRef.current !== null) window.cancelAnimationFrame(themePopFrameRef.current)
+    themePopFrameRef.current = window.requestAnimationFrame(() => {
+      themePopFrameRef.current = null
+      setThemePopping(true)
+    })
+    themePopTimerRef.current = window.setTimeout(() => {
+      themePopTimerRef.current = null
+      setThemePopping(false)
+    }, 300)
+  }
+
+  // 同步极光带：进行时常亮，完成后柔和消退，给等待以生命感。
+  const [auroraActive, setAuroraActive] = useState(false)
+  useEffect(() => {
+    if (syncBusy) {
+      setAuroraActive(true)
+      return
+    }
+    const timer = window.setTimeout(() => setAuroraActive(false), 420)
+    return () => window.clearTimeout(timer)
+  }, [syncBusy])
+
   useLayoutEffect(() => {
     const nav = navRef.current
     if (!nav) return
@@ -232,6 +278,18 @@ export function AppTopbar({
   const onCancelSyncClick = (): void => {
     handleTopCancelSync()
   }
+
+  const onQuickToggleThemeClick = (): void => {
+    handleQuickToggleTheme()
+    triggerThemePop()
+    // 主题翻转后立即收起缩放弹层，避免两个浮层同时停留在顶栏上。
+    if (zoomMenuOpen) setZoomMenuOpen(false)
+  }
+
+  const themeToggleLabel = resolvedTheme === 'dark' ? '切换为浅色主题' : '切换为深色主题'
+  const themeToggleTitle = `${themeToggleLabel}（当前：${
+    resolvedTheme === 'dark' ? '深色' : '浅色'
+  }${data.settings.theme === 'system' ? ' · 跟随系统' : ''}）`
 
   const syncProgressMessage = unipusBusy
     ? unipus.progress?.message || '正在后台同步 U校园 数据，你可继续浏览页面…'
@@ -368,13 +426,32 @@ export function AppTopbar({
             {syncBusy ? null : <span className={`studio-status-dot ${topbarSyncIndicator.tone}`} />}
           </button>
 
-          <TopbarZoomMenu
-            uiZoom={data.settings.uiZoom}
-            open={zoomMenuOpen}
-            menuRef={zoomMenuRef}
-            onToggleOpen={() => setZoomMenuOpen((open) => !open)}
-            onSetUiZoom={handleSetUiZoom}
-          />
+          <div className="titlebar-display-group" role="group" aria-label="外观与缩放">
+            <button
+              type="button"
+              className={[
+                'titlebar-theme-trigger',
+                resolvedTheme === 'dark' ? 'is-dark' : 'is-light',
+                themePopping ? 'is-popping' : ''
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              onClick={onQuickToggleThemeClick}
+              aria-label={themeToggleLabel}
+              title={themeToggleTitle}
+            >
+              <Sun size={13} className="titlebar-theme-icon sun" aria-hidden="true" />
+              <Moon size={13} className="titlebar-theme-icon moon" aria-hidden="true" />
+            </button>
+            <span className="titlebar-display-sep" aria-hidden="true" />
+            <TopbarZoomMenu
+              uiZoom={data.settings.uiZoom}
+              open={zoomMenuOpen}
+              menuRef={zoomMenuRef}
+              onToggleOpen={() => setZoomMenuOpen((open) => !open)}
+              onSetUiZoom={handleSetUiZoom}
+            />
+          </div>
 
           <TopbarAccountMenu
             open={accountMenuOpen}
@@ -458,9 +535,13 @@ export function AppTopbar({
           </div>
         </div>
 
+        <span
+          className={auroraActive ? 'topbar-sync-aurora is-active' : 'topbar-sync-aurora'}
+          aria-hidden="true"
+        />
+
         {syncBusy ? (
           <>
-            <span className="studio-topbar-aurora-line" aria-hidden="true" />
             <div className="studio-sync-progress-bar" role="status" aria-live="polite">
               <span className="studio-sync-progress-main">
                 <RefreshCw size={12} className="spin" aria-hidden="true" />

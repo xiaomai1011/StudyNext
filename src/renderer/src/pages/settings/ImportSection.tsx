@@ -4,32 +4,51 @@ import type { ImportResult, SnapshotImportResult } from '@shared/types'
 import type { ToastKind } from '../../components/ToastStack'
 import { errorMessage } from '../../lib/format'
 
+import {
+  READ_ONLY_WORKSPACE_HINT,
+  type WorkspaceCapabilities
+} from '../../lib/workspace-capabilities'
+
 export interface ImportSectionProps {
+  capabilities?: WorkspaceCapabilities
   onImported: () => Promise<void>
   notify: (kind: ToastKind, message: string) => void
 }
 
 /** 「手动导入」分区：CSV/ICS 任务文件与 JSON 学习快照。 */
-export function ImportSection({ onImported, notify }: ImportSectionProps): JSX.Element {
+export function ImportSection({
+  onImported,
+  notify,
+  capabilities
+}: ImportSectionProps): JSX.Element {
+  const canImport = capabilities?.canImport ?? true
   const [importing, setImporting] = useState(false)
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [snapshotImporting, setSnapshotImporting] = useState(false)
   const [snapshotResult, setSnapshotResult] = useState<SnapshotImportResult | null>(null)
+  const refreshImported = async (): Promise<void> => {
+    try {
+      await onImported()
+    } catch {
+      notify('error', '导入已成功入库，但刷新列表失败，请重试刷新')
+    }
+  }
   const fileInput = useRef<HTMLInputElement | null>(null)
   const snapshotInput = useRef<HTMLInputElement | null>(null)
 
   const handleImport = async (file: File): Promise<void> => {
+    if (!canImport || importing) return
     setImporting(true)
     setImportResult(null)
     try {
       const content = await file.text()
       const result = await window.studynext.imports.csvIcs({ fileName: file.name, content })
       setImportResult(result)
-      await onImported()
       notify(
         result.state === 'failure' ? 'error' : result.state === 'partial' ? 'info' : 'success',
         result.message
       )
+      if (result.state !== 'failure') await refreshImported()
     } catch (error) {
       const message = errorMessage(error)
       setImportResult({
@@ -48,17 +67,18 @@ export function ImportSection({ onImported, notify }: ImportSectionProps): JSX.E
   }
 
   const handleSnapshotImport = async (file: File): Promise<void> => {
+    if (!canImport || snapshotImporting) return
     setSnapshotImporting(true)
     setSnapshotResult(null)
     try {
       const content = await file.text()
       const result = await window.studynext.imports.snapshot({ fileName: file.name, content })
       setSnapshotResult(result)
-      await onImported()
       notify(
         result.state === 'failure' ? 'error' : result.state === 'partial' ? 'info' : 'success',
         result.message
       )
+      if (result.state !== 'failure') await refreshImported()
     } catch (error) {
       const message = errorMessage(error)
       notify('error', message)
@@ -76,6 +96,7 @@ export function ImportSection({ onImported, notify }: ImportSectionProps): JSX.E
     >
       <div className="settings-section-head">
         <h2 id="settings-import-title">手动导入</h2>
+        {!canImport ? <p role="status">{READ_ONLY_WORKSPACE_HINT}</p> : null}
         <p>
           不依赖学习通账号的稳定数据入口，支持 CSV、ICS 日历文件，以及从其他工具导出的 JSON
           学习快照。
@@ -105,7 +126,7 @@ export function ImportSection({ onImported, notify }: ImportSectionProps): JSX.E
             type="button"
             className="btn small primary"
             onClick={() => fileInput.current?.click()}
-            disabled={importing}
+            disabled={importing || !canImport}
           >
             <Download size={13} /> {importing ? '导入中…' : '选择文件'}
           </button>
@@ -146,7 +167,7 @@ export function ImportSection({ onImported, notify }: ImportSectionProps): JSX.E
             type="button"
             className="btn small ghost"
             onClick={() => snapshotInput.current?.click()}
-            disabled={snapshotImporting}
+            disabled={snapshotImporting || !canImport}
           >
             <Download size={13} /> {snapshotImporting ? '导入中…' : '选择 JSON'}
           </button>

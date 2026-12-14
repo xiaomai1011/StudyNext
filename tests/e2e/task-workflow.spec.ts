@@ -292,7 +292,7 @@ test('跨课程 DDL 规划条精确区分可处理逾期与待审核过期，支
   await expect(page.locator('.task-row').first()).toContainText('N7 今晚截止作业')
 
   // 一键重置筛选恢复全部 6 条
-  await page.getByRole('button', { name: /重置筛选/ }).click()
+  await page.getByRole('button', { name: /清除全部筛选/ }).click()
   await expect(page.locator('.task-row')).toHaveCount(6)
 })
 

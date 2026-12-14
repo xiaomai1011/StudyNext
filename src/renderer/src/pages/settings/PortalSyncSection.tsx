@@ -35,7 +35,10 @@ import {
   type SettingsUpdater
 } from './helpers'
 
+import { workspaceCapabilities, type WorkspaceCapabilities } from '../../lib/workspace-capabilities'
+
 export interface PortalSyncSectionProps {
+  capabilities?: WorkspaceCapabilities
   settings: AppSettings
   syncStatus: SyncStatus
   chaoxing: ChaoxingSessionStatus
@@ -57,6 +60,7 @@ export interface PortalSyncSectionProps {
 
 /** 「学习通与同步」分区：连接卡片、第三方接入、同步状态、SSO 域名与安全基线。 */
 export function PortalSyncSection({
+  capabilities,
   settings,
   syncStatus,
   chaoxing,
@@ -75,11 +79,13 @@ export function PortalSyncSection({
   onLogout,
   onOpenChaoxingHome
 }: PortalSyncSectionProps): JSX.Element {
+  const permissions = capabilities ?? workspaceCapabilities(appInfo.workspace.mode)
   const [security, setSecurity] = useState<PortalSecurityState | null>(null)
   const [busy, setBusy] = useState(false)
   const [syncingChaoxing, setSyncingChaoxing] = useState(false)
   const [syncProgress, setSyncProgress] = useState<SyncProgressEvent | null>(null)
-  const [ssoDomainsText, setSsoDomainsText] = useState(settings.trustedSsoDomains.join('\n'))
+  const [domainsDraft, setDomainsDraft] = useState<string | null>(null)
+  const ssoDomainsText = domainsDraft ?? settings.trustedSsoDomains.join('\n')
   const [ssoSaving, setSsoSaving] = useState(false)
 
   useEffect(() => {
@@ -101,10 +107,6 @@ export function PortalSyncSection({
     })
     return unsubscribe
   }, [])
-
-  useEffect(() => {
-    setSsoDomainsText(settings.trustedSsoDomains.join('\n'))
-  }, [settings.trustedSsoDomains])
 
   const runSync = async (): Promise<void> => {
     setBusy(true)
@@ -193,6 +195,7 @@ export function PortalSyncSection({
     setSsoSaving(true)
     try {
       await onUpdateSettings({ trustedSsoDomains: domains })
+      setDomainsDraft((current) => (current === domainsDraft ? null : current))
       notify('success', domains.length > 0 ? '校园 SSO 域名已保存' : '校园 SSO 域名已清空')
     } catch (error) {
       notify('error', errorMessage(error))
@@ -208,7 +211,7 @@ export function PortalSyncSection({
       aria-labelledby="settings-portal-title"
     >
       <div className="settings-section-head">
-        <h2 id="settings-portal-title">学习通与同步</h2>
+        <h2 id="settings-portal-title">账号与同步</h2>
         <p>
           使用学习通官方网页或扫码登录。StudyNext 保留隔离的 Web
           Session，不在本地保存登录密码。课程、任务和设置按学习通 UID 隔离。
@@ -309,7 +312,12 @@ export function PortalSyncSection({
               type="button"
               className="btn small"
               onClick={() => void syncChaoxing()}
-              disabled={busy || accountBusy || chaoxing.authState !== 'authenticated'}
+              disabled={
+                !permissions.canSync ||
+                busy ||
+                accountBusy ||
+                chaoxing.authState !== 'authenticated'
+              }
             >
               <RefreshCw size={13} /> 仅同步学习通
             </button>
@@ -348,6 +356,7 @@ export function PortalSyncSection({
             <select
               className="select"
               value={settings.autoRefreshMinutes}
+              disabled={!permissions.canWriteSettings}
               onChange={(event) =>
                 void onUpdateSettings({ autoRefreshMinutes: Number(event.target.value) })
               }
@@ -372,6 +381,7 @@ export function PortalSyncSection({
                 type="button"
                 className="btn small"
                 onClick={() => void chooseDownloadDirectory()}
+                disabled={!permissions.canDownload}
               >
                 <FolderOpen size={13} /> 选择目录
               </button>
@@ -380,6 +390,7 @@ export function PortalSyncSection({
                   type="button"
                   className="btn small"
                   onClick={() => void onUpdateSettings({ downloadDirectory: '' })}
+                  disabled={!permissions.canWriteSettings}
                 >
                   恢复默认
                 </button>
@@ -404,7 +415,7 @@ export function PortalSyncSection({
             aria-labelledby="agent-note-write-label"
             aria-checked={settings.agentNoteWriteEnabled}
             className={settings.agentNoteWriteEnabled ? 'switch on' : 'switch'}
-            disabled={appInfo.workspace.mode === 'readonly'}
+            disabled={!permissions.canWriteSettings}
             onClick={() => void update({ agentNoteWriteEnabled: !settings.agentNoteWriteEnabled })}
           />
         </div>
@@ -412,6 +423,7 @@ export function PortalSyncSection({
         <ThirdPartyConnectorsSection
           settings={settings}
           unipus={unipus}
+          capabilities={permissions}
           unipusActions={unipusActions}
           onUpdateSettings={onUpdateSettings}
         />
@@ -441,7 +453,7 @@ export function PortalSyncSection({
               className="btn small"
               style={{ marginLeft: 'auto' }}
               onClick={() => void runSync()}
-              disabled={busy}
+              disabled={busy || !permissions.canSync}
             >
               <RefreshCw size={13} /> 检查同步
             </button>
@@ -463,7 +475,8 @@ export function PortalSyncSection({
               className="textarea"
               rows={4}
               value={ssoDomainsText}
-              onChange={(event) => setSsoDomainsText(event.target.value)}
+              disabled={!permissions.canWriteSettings}
+              onChange={(event) => setDomainsDraft(event.target.value)}
               placeholder={'例如：sso.example.edu.cn\n多个域名可换行或逗号分隔'}
             />
             <div className="hint">
@@ -476,7 +489,7 @@ export function PortalSyncSection({
               type="button"
               className="btn small"
               onClick={() => void saveSsoDomains()}
-              disabled={ssoSaving}
+              disabled={ssoSaving || !permissions.canWriteSettings}
             >
               <Save size={13} /> {ssoSaving ? '保存中…' : '保存 SSO 域名'}
             </button>

@@ -8,6 +8,7 @@ interface ModalProps {
   subtitle?: string
   wide?: boolean
   closeOnEscape?: boolean
+  dismissible?: boolean
   initialFocus?: RefObject<HTMLElement | null>
   onClose: () => void
   children: ReactNode
@@ -19,6 +20,7 @@ export function Modal({
   subtitle,
   wide = false,
   closeOnEscape = true,
+  dismissible = true,
   initialFocus,
   onClose,
   children,
@@ -37,7 +39,7 @@ export function Modal({
   const closeOnEscapeRef = useRef(closeOnEscape)
   const initialFocusRef = useRef(initialFocus)
   onCloseRef.current = onClose
-  closeOnEscapeRef.current = closeOnEscape
+  closeOnEscapeRef.current = closeOnEscape && dismissible
   initialFocusRef.current = initialFocus
 
   useEffect(() => {
@@ -58,7 +60,7 @@ export function Modal({
       className="modal-backdrop c3-modal-backdrop"
       role="presentation"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
+        if (dismissible && event.target === event.currentTarget) onClose()
       }}
     >
       <section
@@ -81,7 +83,13 @@ export function Modal({
               </p>
             ) : null}
           </div>
-          <button type="button" className="modal-close" onClick={onClose} aria-label="关闭">
+          <button
+            type="button"
+            className="modal-close"
+            onClick={onClose}
+            disabled={!dismissible}
+            aria-label="关闭"
+          >
             <X size={16} />
           </button>
         </header>

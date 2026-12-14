@@ -116,7 +116,7 @@ const NON_DONE_TERMINAL_PLATFORM: ReadonlySet<PlatformStatusKind> = new Set([
 
 /** Local completion is a separate axis; reviewed/submitted/pending_review tasks must not leak into done. */
 export function isRecordTask(task: Pick<Task, 'source' | 'kind'>): boolean {
-  return task.source === 'chaoxing' && task.kind === 'homework'
+  return (task.source === 'chaoxing' || task.source === 'unipus') && task.kind === 'homework'
 }
 
 export function isTaskCompleted(task: Pick<Task, 'status' | 'platformStatusKind'>): boolean {

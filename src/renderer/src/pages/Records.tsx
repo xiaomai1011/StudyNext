@@ -17,6 +17,8 @@ import {
 } from '@shared/task-workflow'
 import { formatDueAt, formatOptionalDateTime } from '../lib/format'
 import { Badge, Button, EmptyState, PageHeader } from '../ui/primitives'
+import { SourceFilterPills } from '../components/SourceBadges'
+import { filterBySource, shouldShowSourceFilter, type SourceFilter } from '../lib/platform-filter'
 import { platformStatusTone } from '../ui/status'
 
 interface RecordsProps {
@@ -28,6 +30,29 @@ interface RecordsProps {
   onOpenInPortal: (task: Task) => void
 }
 
+const SCORE_NUMBER_RE = /-?\d+(?:\.\d+)?/
+
+/** 仅在能解析出 0–100 百分比时返回；「优秀」「—」等占位不参与均分。 */
+function recordScorePercent(score: string | null, fullScore: string | null): number | null {
+  const value = Number(SCORE_NUMBER_RE.exec(score ?? '')?.[0] ?? Number.NaN)
+  if (!Number.isFinite(value) || value < 0) return null
+  const full = Number(SCORE_NUMBER_RE.exec(fullScore ?? '')?.[0] ?? Number.NaN)
+  const percent = Number.isFinite(full) && full > 0 ? (value / full) * 100 : value
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return null
+  return percent
+}
+
+interface GradeAtelierSummary {
+  gradedCount: number
+  withFeedbackCount: number
+  numericCount: number
+  average: number
+  normalized: boolean
+  high: number
+  good: number
+  lift: number
+}
+
 export function Records({
   tasks,
   courses,
@@ -37,6 +62,7 @@ export function Records({
   onOpenInPortal
 }: RecordsProps): JSX.Element {
   const [keyword, setKeyword] = useState('')
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const [filter, setFilter] = useState<RecordFilter>('all')
   const [courseId, setCourseId] = useState('all')
   const [gradedOnly, setGradedOnly] = useState(false)
@@ -57,7 +83,11 @@ export function Records({
         ? `${course.name} · ${course.className}`
         : course.name
 
-  const homework = useMemo(() => tasks.filter(isRecordTask), [tasks])
+  const allRecords = useMemo(() => tasks.filter(isRecordTask), [tasks])
+  const homework = useMemo(
+    () => filterBySource(allRecords, sourceFilter),
+    [allRecords, sourceFilter]
+  )
   const counts = useMemo(
     () => ({
       all: homework.length,
@@ -71,6 +101,42 @@ export function Records({
     [homework]
   )
   const quickCounts = useMemo(() => summarizeRecordQuickCounts(homework), [homework])
+
+  // 成绩工坊概览：全部基于平台真实返回的成绩实时计算，绝不补全或估算。
+  const gradeAtelier = useMemo<GradeAtelierSummary>(() => {
+    let gradedCount = 0
+    let withFeedbackCount = 0
+    let numericCount = 0
+    let percentSum = 0
+    let normalized = false
+    let high = 0
+    let good = 0
+    let lift = 0
+    for (const task of homework) {
+      if (task.teacherFeedback && task.teacherFeedback.trim().length > 0) withFeedbackCount += 1
+      if (getTaskScoreView(task).state !== 'graded') continue
+      gradedCount += 1
+      const percent = recordScorePercent(task.score, task.fullScore)
+      if (percent === null) continue
+      const full = Number(SCORE_NUMBER_RE.exec(task.fullScore ?? '')?.[0] ?? Number.NaN)
+      if (Number.isFinite(full) && full > 0 && full !== 100) normalized = true
+      numericCount += 1
+      percentSum += percent
+      if (percent >= 85) high += 1
+      else if (percent >= 70) good += 1
+      else lift += 1
+    }
+    return {
+      gradedCount,
+      withFeedbackCount,
+      numericCount,
+      average: numericCount > 0 ? percentSum / numericCount : 0,
+      normalized,
+      high,
+      good,
+      lift
+    }
+  }, [homework])
 
   const rows = useMemo(
     () =>
@@ -86,8 +152,14 @@ export function Records({
   )
 
   const hasActiveFilters =
-    filter !== 'all' || courseId !== 'all' || keyword.trim() !== '' || gradedOnly || feedbackOnly
+    filter !== 'all' ||
+    courseId !== 'all' ||
+    keyword.trim() !== '' ||
+    gradedOnly ||
+    feedbackOnly ||
+    sourceFilter !== 'all'
   const resetFilters = (): void => {
+    setSourceFilter('all')
     setKeyword('')
     setFilter('all')
     setCourseId('all')
@@ -115,8 +187,68 @@ export function Records({
           eyebrow="作业记录"
           title="提交、成绩与批语"
           icon={<ClipboardList size={12} />}
-          subtitle={`只展示学习通实际返回的数据。零分保留为 0，未评分与未知不会混为一谈。已批阅只统计教师完成批阅，已完成单独统计。数据更新 ${formatOptionalDateTime(dataUpdatedAt ?? null)}。`}
+          subtitle={`只展示平台实际返回的数据。零分保留为 0，未评分与未知不会混为一谈。已批阅只统计教师完成批阅，已完成单独统计。数据更新 ${formatOptionalDateTime(dataUpdatedAt ?? null)}。`}
         />
+      ) : null}
+
+      {gradeAtelier.numericCount > 0 ? (
+        <section className="grade-atelier" aria-label="成绩概览">
+          <div className="grade-atelier-lead">
+            <span className="grade-atelier-label">已出分均分</span>
+            <span className="grade-atelier-average">
+              {gradeAtelier.average.toFixed(1)}
+              <small>{gradeAtelier.normalized ? '百分制折算' : '原始均分'}</small>
+            </span>
+          </div>
+          <div className="grade-atelier-stats">
+            <div className="grade-atelier-stat">
+              <span className="grade-atelier-stat-label">已出分 / 总记录</span>
+              <span className="grade-atelier-stat-value">
+                {gradeAtelier.gradedCount} / {homework.length}
+              </span>
+            </div>
+            <div className="grade-atelier-stat">
+              <span className="grade-atelier-stat-label">带批语</span>
+              <span className="grade-atelier-stat-value">{gradeAtelier.withFeedbackCount} 条</span>
+            </div>
+            <div className="grade-atelier-stat">
+              <span className="grade-atelier-stat-label">可折算成绩</span>
+              <span className="grade-atelier-stat-value">{gradeAtelier.numericCount} 项</span>
+            </div>
+          </div>
+          <div className="grade-atelier-bands">
+            <div className="grade-atelier-band-bar" aria-hidden="true">
+              <span
+                className="grade-atelier-band is-high"
+                style={{ flexGrow: gradeAtelier.high }}
+              />
+              <span
+                className="grade-atelier-band is-good"
+                style={{ flexGrow: gradeAtelier.good }}
+              />
+              <span
+                className="grade-atelier-band is-lift"
+                style={{ flexGrow: gradeAtelier.lift }}
+              />
+            </div>
+            <div className="grade-atelier-legend">
+              <span className="grade-atelier-legend-item">
+                <span className="grade-atelier-dot is-high" aria-hidden="true" />
+                高分 85 分及以上
+                <span className="grade-atelier-legend-count">{gradeAtelier.high}</span>
+              </span>
+              <span className="grade-atelier-legend-item">
+                <span className="grade-atelier-dot is-good" aria-hidden="true" />
+                良好 70–84 分<span className="grade-atelier-legend-count">{gradeAtelier.good}</span>
+              </span>
+              <span className="grade-atelier-legend-item">
+                <span className="grade-atelier-dot is-lift" aria-hidden="true" />
+                待提升 70 分以下
+                <span className="grade-atelier-legend-count">{gradeAtelier.lift}</span>
+              </span>
+            </div>
+          </div>
+        </section>
       ) : null}
 
       <div className="b2-records-summary" role="group" aria-label="按平台状态筛选作业记录">
@@ -184,6 +316,14 @@ export function Records({
             仅看有批语 <span className="n7-chip-count">{quickCounts.withFeedback}</span>
           </button>
         </div>
+        {shouldShowSourceFilter(allRecords, sourceFilter) ? (
+          <SourceFilterPills items={allRecords} value={sourceFilter} onChange={setSourceFilter} />
+        ) : null}
+        {hasActiveFilters ? (
+          <button type="button" className="n7-reset-filters" onClick={resetFilters}>
+            清除全部筛选
+          </button>
+        ) : null}
         <span className="b2-records-count">显示 {rows.length} 条</span>
         <span className="b2-records-scroll-hint">
           <span className="b2-scroll-line" aria-hidden="true" />

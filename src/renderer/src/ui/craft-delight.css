@@ -338,24 +338,26 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   background: var(--craft-surface-soft);
 }
 
-.session-progress {
-  position: absolute;
-  inset: auto 10px 4px;
-  height: 2px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ds-success) 20%, transparent);
-  pointer-events: none;
+/* 状态内嵌微型进度环：胶囊左侧 14px 环，进度从 12 点钟顺时针推进。 */
+.session-live-ring {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  transform: rotate(-90deg);
 }
 
-.session-progress::after {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--ds-success);
-  transform: scaleX(var(--session-progress, 0));
-  transform-origin: left;
-  transition: transform var(--craft-motion);
-  content: '';
+.session-live-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, currentColor 24%, transparent);
+  stroke-width: 2;
+}
+
+.session-live-ring-fill {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke-dashoffset var(--craft-motion);
 }
 
 /* Unified Elevated Task List — Things-3 / Linear Inbox style */
@@ -542,6 +544,38 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   color: var(--craft-green-ink);
 }
 
+/* 上课中胶囊：无硬边框的柔和软底 + 高对比前景绿，暗/亮主题均达标。 */
+.today-ribbon-state.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 5px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-success) 13%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 卡片顶行不折行、不挤压：时间、角标、胶囊均不收缩。 */
+.today-ribbon-card-top {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.today-ribbon-card-top > :is(.today-ribbon-time, .week-parity-badge, .today-ribbon-state) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 顶行内容（时间 70 + 角标 33 + 胶囊 120 + 间距 12 ≈ 235px）宽于 210px 卡片的内容区
+   （184px），卡片一旦被收缩到 min-width 就会把时间折成两行、胶囊溢出右缘。
+   因此卡片以自身 max-content 为基准且不收缩（上限仍由 max-width: 290px 兑现），
+   超宽时由 `.today-ribbon-cards` 的 overflow-x 滚动承载。 */
+.today-ribbon-card {
+  flex: 1 0 auto;
+  width: max-content;
+}
+
 /* ==========================================================================
    5. Tactile Pen-Stroke Checkmark & Strikethrough Sweep
    ========================================================================== */
@@ -690,13 +724,14 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   box-shadow: var(--craft-pill-thumb-shadow);
 }
 
-/* The grid sits edge-to-edge inside the sheet — no second border, radius or shadow. */
+/* The grid sits edge-to-edge inside the sheet — no second border, radius or shadow.
+   Layout geometry (grid tracks, min-width, overflow clipping) lives in studio.css;
+   this file only owns surface/ink so the two never fight over the same property. */
 .studio-full-week-table {
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  overflow: hidden;
 }
 
 /* Clean pure header / time-rail surfaces — no muddy gray bars. */
@@ -707,11 +742,6 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
 
 .studio-full-week-table .week-table-agenda-cell {
   background: var(--craft-surface);
-}
-
-.studio-full-week-table .week-table-cell {
-  position: relative;
-  min-width: 0;
 }
 
 /* Today column — an ultra-quiet whisper, never a stark blue fill. */
@@ -804,30 +834,6 @@ html[data-theme='dark']
   color: var(--ds-text-muted);
   opacity: 0.62;
   font-weight: 500;
-}
-
-/* Live time needle — 1px hairline + 5px jewel dot with a soft halo. */
-.week-now-needle {
-  position: absolute;
-  z-index: 2;
-  inset-inline: 4px 3px;
-  height: 10px;
-  transform: translateY(-5px);
-  background:
-    radial-gradient(circle at center, var(--ds-accent) 2.5px, transparent 3px) left center / 10px
-      10px no-repeat,
-    radial-gradient(
-        circle at center,
-        color-mix(in srgb, var(--ds-accent) 24%, transparent) 5px,
-        transparent 5.5px
-      )
-      left center / 10px 10px no-repeat,
-    linear-gradient(
-        color-mix(in srgb, var(--ds-accent) 55%, transparent),
-        color-mix(in srgb, var(--ds-accent) 55%, transparent)
-      )
-      center / calc(100% - 8px) 1px no-repeat;
-  pointer-events: none;
 }
 
 /* ==========================================================================
@@ -1322,7 +1328,6 @@ html[data-theme='dark']
    ========================================================================== */
 
 @media (max-width: 1024px) {
-  .studio-full-week-table .week-table-day,
   .studio-full-week-table .week-session-head {
     flex-wrap: wrap;
   }
@@ -1358,7 +1363,7 @@ html[data-theme='dark']
 
 @media (prefers-reduced-motion: reduce) {
   .studio-shell *,
-  .session-progress::after,
+  .session-live-ring-fill,
   .ddl-ring-arc {
     animation: none;
     transition: none;
@@ -2446,6 +2451,14 @@ html[data-theme='dark'] {
   content: none;
 }
 
+/* 键盘焦点环：页签与分段控件必须始终可见（roving tabindex 下焦点不落在激活项之外）。 */
+.studio-shell .segmented button:focus-visible,
+.studio-shell .course-tab:focus-visible,
+.studio-shell .nb-mode-switch button:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
 .studio-shell .course-tab.active svg {
   color: var(--craft-course-tone, var(--ds-accent));
 }
@@ -3289,161 +3302,6 @@ html[data-theme='dark'] .calendar-day.today {
 }
 
 /* --------------------------------------------------------------------------
-   19.3 Timeline View — same sheet, consistent rails, satin course blocks
-       Geometry guard: only colours / shadows change here. Every grid track,
-       border width and offset stays byte-identical so the 8-column alignment
-       and zero-overflow E2E invariants at 1440px / 1024px keep passing.
-   -------------------------------------------------------------------------- */
-
-.week-timeline-scroll,
-.week-grid.week-timeline-grid {
-  background: var(--craft-surface);
-}
-
-.week-timeline-grid .week-corner,
-.week-timeline-grid button.week-day-head {
-  border-right-color: var(--ds-hairline);
-  border-bottom-color: var(--craft-divider);
-  background: color-mix(in srgb, var(--ds-surface-soft) 50%, var(--ds-surface));
-  color: var(--ds-text-secondary);
-}
-
-.week-timeline-grid .week-corner {
-  border-right-color: var(--ds-hairline);
-}
-
-.week-timeline-grid button.week-day-head:hover {
-  background: var(--craft-surface-hover);
-  color: var(--ds-text);
-}
-
-.week-timeline-grid button.week-day-head.today {
-  background: var(--craft-surface);
-  color: var(--ds-accent);
-}
-
-.week-timeline-grid button.week-day-head.selected {
-  box-shadow: inset 0 -2px 0 var(--ds-accent);
-  color: var(--ds-accent);
-}
-
-.week-timeline-grid .week-time-col,
-.week-timeline-grid .week-day-col,
-.week-timeline-grid .week-allday-cell,
-.week-timeline-grid .week-allday-label {
-  border-right-color: var(--ds-hairline);
-}
-
-.week-timeline-grid .week-time-label {
-  border-bottom-color: var(--ds-hairline);
-  background: color-mix(in srgb, var(--ds-surface-soft) 50%, var(--ds-surface));
-  color: var(--ds-text-faint);
-}
-
-.week-timeline-grid .week-hour-cell {
-  border-bottom-color: var(--ds-hairline);
-}
-
-.week-timeline-grid .week-allday-label,
-.week-timeline-grid .week-allday-cell {
-  border-bottom-color: var(--craft-divider);
-}
-
-.week-timeline-grid .week-allday-label {
-  background: color-mix(in srgb, var(--ds-surface-soft) 50%, var(--ds-surface));
-}
-
-.week-timeline-grid .week-allday-cell {
-  background: var(--craft-surface);
-}
-
-/* Satin ceramic course block (light) + 6px course dot + oklab ink. */
-.week-timeline-grid .week-course-block {
-  --craft-session-tone: var(--block-color, var(--ds-accent));
-  padding: 5px 7px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--craft-session-tone) 16%, rgba(15, 23, 42, 0.065));
-  background: linear-gradient(
-    160deg,
-    color-mix(in srgb, var(--craft-session-tone) 11%, #ffffff),
-    color-mix(in srgb, var(--craft-session-tone) 4%, #ffffff)
-  );
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.035),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  color: color-mix(in oklab, var(--craft-session-tone) 30%, var(--ds-text-secondary));
-  font-size: 11px;
-  line-height: 1.36;
-  transition:
-    transform 170ms ease,
-    border-color 170ms ease,
-    box-shadow 170ms ease;
-}
-
-.week-timeline-grid .week-course-block:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--craft-session-tone) 34%, rgba(15, 23, 42, 0.1));
-  box-shadow:
-    0 2px 6px rgba(15, 23, 42, 0.055),
-    0 10px 20px -10px rgba(15, 23, 42, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
-}
-
-html[data-theme='dark'] .week-timeline-grid .week-course-block {
-  border-color: color-mix(in srgb, var(--craft-session-tone) 24%, rgba(255, 255, 255, 0.065));
-  background: linear-gradient(
-    160deg,
-    color-mix(in srgb, var(--craft-session-tone) 18%, #141925),
-    color-mix(in srgb, var(--craft-session-tone) 8%, #111622)
-  );
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.32),
-    inset 0 1px 0 rgba(255, 255, 255, 0.085);
-}
-
-html[data-theme='dark'] .week-timeline-grid .week-course-block:hover {
-  border-color: color-mix(in srgb, var(--craft-session-tone) 42%, rgba(255, 255, 255, 0.12));
-}
-
-/* 6px jewel dot inline before the course name — pseudo-element, zero DOM cost. */
-.week-timeline-grid .week-course-block strong {
-  color: color-mix(in oklab, var(--craft-session-tone) 38%, #111827);
-  font-size: 11px;
-  font-weight: 620;
-}
-
-.week-timeline-grid .week-course-block strong::before {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 5px;
-  border-radius: 50%;
-  background: var(--craft-session-tone);
-  content: '';
-  vertical-align: 1px;
-}
-
-html[data-theme='dark'] .week-timeline-grid .week-course-block strong {
-  color: color-mix(in oklab, var(--craft-session-tone) 24%, #f4f7fc);
-}
-
-/* Quiet deadline chips inside the hourly columns. */
-.week-timeline-grid .week-task-chip {
-  padding: 2px 6px;
-  border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--ds-warning) 24%, var(--craft-border));
-  background: color-mix(in srgb, var(--ds-warning) 9%, var(--craft-surface));
-  color: var(--craft-amber-ink);
-  font-size: 11px;
-  font-weight: 540;
-}
-
-/* Delicate 1px current-time needle. */
-.week-timeline-grid .week-day-col .week-now-needle {
-  inset-inline: 3px;
-}
-
-/* --------------------------------------------------------------------------
    19.4 Homework Submission Workbench — Apple Pages / Craft document sheet
    -------------------------------------------------------------------------- */
 
@@ -3899,8 +3757,6 @@ html[data-theme='dark'] .studio-today .today-ribbon-name {
 @media (prefers-reduced-motion: reduce) {
   .studio-day-session,
   .studio-day-session:hover,
-  .week-timeline-grid .week-course-block,
-  .week-timeline-grid .week-course-block:hover,
   .studio-today .today-ribbon-card,
   .studio-today .today-ribbon-card:hover,
   .hw-editor-card,
@@ -3913,7 +3769,6 @@ html[data-theme='dark'] .studio-today .today-ribbon-name {
   }
 
   .studio-day-session:hover,
-  .week-timeline-grid .week-course-block:hover,
   .studio-today .today-ribbon-card:hover {
     transform: none;
   }
@@ -4005,5 +3860,1054 @@ html[data-theme='dark'] .studio-today .today-ribbon-name {
 @media (prefers-reduced-motion: reduce) {
   .command-peek-progress-fill {
     transition: none;
+  }
+}
+
+/* ==========================================================================
+   20. V3 Chill · 留白 · 高级设计感 — Today Elevation
+   Whisper ambient light, floating hairline task list, progressive-disclosure
+   drawers, museum-grade rhythm centerpiece and a single architectural desk
+   surface. Tokens only (--ds-* / --craft-*), Light & Dark parity, WCAG AA,
+   11px CJK floor, prefers-reduced-motion neutralized.
+   ========================================================================== */
+
+/* ---------- 20.1 Ambient atmosphere & breathing room ---------- */
+
+.studio-today {
+  background-repeat: no-repeat;
+  background-image: radial-gradient(
+    640px 380px at 100% 0%,
+    color-mix(in srgb, var(--ds-accent) 6.5%, transparent),
+    transparent 72%
+  );
+}
+
+html[data-theme='dark'] .studio-today {
+  background-image: radial-gradient(
+    640px 380px at 100% 0%,
+    color-mix(in srgb, var(--ds-accent) 10%, transparent),
+    transparent 72%
+  );
+}
+
+.studio-today .today-hero {
+  padding-bottom: 22px;
+  margin-bottom: 26px;
+}
+
+.studio-today .today-grid.today-grid-compact {
+  gap: 28px;
+  margin-bottom: 28px;
+}
+
+.studio-today .today-side-col {
+  gap: 22px;
+}
+
+.today-chill-whisper {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ds-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 20.2 Floating hairline task list ---------- */
+
+.studio-today .today-work-list {
+  gap: 0;
+  margin-top: 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.studio-today .today-work-list .today-task-row {
+  min-height: 54px;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: background-color var(--craft-motion-fast);
+}
+
+.studio-today .today-work-list > .today-task-row:first-child {
+  border-top: 1px solid color-mix(in srgb, var(--ds-border) 62%, transparent);
+}
+
+.studio-today .today-work-list .today-task-row + .today-task-row,
+.studio-today .today-work-list .today-clear-state + .today-task-row {
+  border-top: 1px solid color-mix(in srgb, var(--ds-border) 62%, transparent);
+}
+
+.studio-today .today-work-list .today-task-row:hover {
+  background: color-mix(in srgb, var(--ds-text) 2.5%, transparent);
+}
+
+.studio-today .today-work-list .today-task-row:is(.is-urgent, .is-overdue) {
+  padding-left: 10px;
+  border-left: 2px solid color-mix(in srgb, var(--ds-danger) 52%, transparent);
+  background: color-mix(in srgb, var(--ds-danger) 3.5%, transparent);
+}
+
+.studio-today .today-work-list .today-task-row:is(.is-urgent, .is-overdue):hover {
+  background: color-mix(in srgb, var(--ds-danger) 6%, transparent);
+}
+
+/* Focus ring must stay last so it wins over the overdue accent. */
+.studio-today .today-work-list .today-task-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--ds-accent);
+}
+
+/* ---------- 20.3 Progressive-disclosure triggers ---------- */
+
+.today-work-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.today-whisper-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast);
+}
+
+.today-whisper-trigger:hover {
+  color: var(--ds-text);
+  background: color-mix(in srgb, var(--ds-text) 4%, transparent);
+}
+
+.today-whisper-trigger.is-open {
+  color: var(--ds-text);
+  background: color-mix(in srgb, var(--ds-text) 5%, transparent);
+  border-color: color-mix(in srgb, var(--ds-border) 90%, transparent);
+}
+
+.today-whisper-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ds-text-muted) 55%, transparent);
+}
+
+.today-whisper-trigger.is-forecast .today-whisper-dot {
+  background: color-mix(in srgb, var(--ds-warning) 74%, transparent);
+}
+
+.today-whisper-trigger.is-score .today-whisper-dot {
+  background: color-mix(in srgb, var(--ds-success) 74%, transparent);
+}
+
+/* ---------- 20.4 Seven-day forecast drawer ---------- */
+
+.today-forecast-drawer {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--ds-border) 80%, transparent);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+  animation: today-drawer-in var(--craft-motion);
+}
+
+.today-forecast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.today-forecast-title {
+  font-size: 12px;
+  font-weight: 620;
+  color: var(--ds-text-secondary);
+}
+
+.today-forecast-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast);
+}
+
+.today-forecast-close:hover {
+  color: var(--ds-text);
+  background: color-mix(in srgb, var(--ds-text) 5%, transparent);
+}
+
+.today-forecast-close:focus-visible {
+  outline: 0;
+  border-color: var(--ds-accent-border);
+  box-shadow: var(--ds-focus-ring);
+}
+
+@keyframes today-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.today-forecast-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.today-forecast-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast);
+}
+
+.today-forecast-day:hover {
+  background: color-mix(in srgb, var(--ds-text) 4%, transparent);
+}
+
+.today-forecast-day.is-selected {
+  background: color-mix(in srgb, var(--ds-accent) 8%, transparent);
+  border-color: var(--ds-accent-border);
+}
+
+.today-forecast-day:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.today-forecast-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 7px;
+}
+
+.today-forecast-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--ds-text-muted) 50%, transparent);
+  background: transparent;
+  transition:
+    transform var(--craft-motion-fast),
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast);
+}
+
+.today-forecast-dot.is-empty {
+  border-color: color-mix(in srgb, var(--ds-text-muted) 32%, transparent);
+}
+
+.today-forecast-day.is-busy .today-forecast-dot {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ds-text) 45%, transparent);
+}
+
+.today-forecast-day.is-crowded .today-forecast-dot {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ds-warning) 82%, transparent);
+}
+
+.today-forecast-day.is-selected .today-forecast-dot {
+  transform: scale(1.22);
+}
+
+.today-forecast-label {
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--ds-text-muted);
+}
+
+.today-forecast-day.is-crowded .today-forecast-label {
+  color: var(--ds-text);
+  font-weight: 620;
+}
+
+.today-forecast-day.is-selected .today-forecast-label {
+  color: var(--ds-accent);
+  font-weight: 620;
+}
+
+.today-forecast-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--ds-border) 62%, transparent);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ds-text-secondary);
+}
+
+.today-forecast-detail strong {
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--ds-text);
+}
+
+.today-forecast-detail span {
+  min-height: calc(1.55em * 2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.today-forecast-detail ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.today-forecast-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ds-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast);
+}
+
+.today-forecast-item:hover {
+  background: color-mix(in srgb, var(--ds-text) 4%, transparent);
+  border-color: color-mix(in srgb, var(--ds-border) 90%, transparent);
+}
+
+.today-forecast-item:focus-visible {
+  outline: 0;
+  border-color: var(--ds-accent-border);
+  box-shadow: var(--ds-focus-ring);
+}
+
+.today-forecast-item-kind {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-size: 11px;
+  font-weight: 620;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.today-forecast-item.is-exam .today-forecast-item-kind {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.today-forecast-item-time {
+  flex: none;
+  font-family: var(--ds-font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.today-forecast-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.today-forecast-item-hint {
+  flex: none;
+  min-height: 0;
+  font-size: 11px;
+  color: var(--ds-text-faint);
+  white-space: nowrap;
+}
+
+/* ---------- 20.5 Editorial score echo slip ---------- */
+
+.today-score-echo-slip {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--ds-border) 80%, transparent);
+  border-left: 2px solid color-mix(in srgb, var(--ds-success) 62%, transparent);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+  animation: today-drawer-in var(--craft-motion);
+}
+
+.today-score-echo-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.today-score-echo-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  min-width: 0;
+}
+
+.today-score-echo-kicker {
+  font-size: 11.5px;
+  letter-spacing: 0.03em;
+  color: var(--craft-green-ink);
+}
+
+.today-score-echo-title {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ds-text);
+  overflow-wrap: anywhere;
+}
+
+.today-score-echo-grade {
+  flex: none;
+  font-family: var(--ds-font-mono);
+  font-size: 14px;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text);
+}
+
+.today-score-echo-quote {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--ds-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.today-score-echo-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+}
+
+.today-score-echo-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+  transition:
+    color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast);
+}
+
+.today-score-echo-dismiss:hover {
+  color: var(--ds-text);
+  background: color-mix(in srgb, var(--ds-text) 5%, transparent);
+}
+
+/* ---------- 20.7 Serene clear state ---------- */
+
+.today-clear-serene {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 32px 24px;
+  border: 1px solid color-mix(in srgb, var(--ds-border) 70%, transparent);
+  border-radius: 18px;
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+  text-align: center;
+  overflow: hidden;
+}
+
+.today-clear-serene::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 320px;
+  height: 200px;
+  transform: translate(-50%, -34%);
+  pointer-events: none;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--ds-accent) 9%, transparent),
+    transparent
+  );
+}
+
+.today-clear-serene > * {
+  position: relative;
+}
+
+.today-clear-crest {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  color: var(--craft-green-ink);
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.today-clear-ring-outer {
+  opacity: 0.32;
+}
+
+.today-clear-ring {
+  opacity: 0.62;
+}
+
+.today-clear-tick {
+  stroke-dasharray: 26;
+  animation: today-clear-tick-draw 560ms 160ms var(--ds-ease-out) both;
+}
+
+@keyframes today-clear-tick-draw {
+  from {
+    stroke-dashoffset: 26;
+  }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.today-clear-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 440px;
+}
+
+.today-clear-headline {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.today-clear-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+  color: var(--ds-text);
+}
+
+.today-clear-whisper {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--ds-text-secondary);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.today-clear-hint {
+  margin-top: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ds-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.today-clear-cycle-btn {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: color-mix(in srgb, var(--ds-border-strong) 90%, transparent);
+  transition:
+    color var(--craft-motion-fast),
+    text-decoration-color var(--craft-motion-fast);
+}
+
+.today-clear-cycle-btn:hover {
+  color: var(--ds-text);
+  text-decoration-color: color-mix(in srgb, var(--ds-text-muted) 70%, transparent);
+}
+
+/* Compact horizontal strip when future tasks still appear directly below */
+.today-clear-serene.is-inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 14px 18px;
+  margin-bottom: 10px;
+  border-radius: 14px;
+  text-align: left;
+}
+
+.today-clear-serene.is-inline::before {
+  left: 0;
+  width: 240px;
+  height: 140px;
+  transform: translate(-18%, -35%);
+}
+
+.today-clear-serene.is-inline .today-clear-crest {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+}
+
+.today-clear-serene.is-inline .today-clear-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.today-clear-serene.is-inline .today-clear-headline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.today-clear-serene.is-inline .today-clear-title {
+  font-size: 13.5px;
+}
+
+.today-clear-serene.is-inline .today-clear-whisper {
+  font-size: 12.5px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.today-clear-serene.is-inline .today-clear-cycle-btn {
+  margin-left: auto;
+}
+
+/* ---------- 20.8 Signature centerpiece — TodayRhythmCard ---------- */
+
+.today-rhythm-card {
+  position: relative;
+  overflow: hidden;
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--ds-border) 80%, transparent);
+  background:
+    radial-gradient(
+      220px 150px at 100% 0%,
+      color-mix(in srgb, var(--ds-accent) 9%, transparent),
+      transparent 72%
+    ),
+    var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+}
+
+html[data-theme='dark'] .today-rhythm-card {
+  background:
+    radial-gradient(
+      220px 150px at 100% 0%,
+      color-mix(in srgb, var(--ds-accent) 13%, transparent),
+      transparent 72%
+    ),
+    var(--ds-surface);
+}
+
+.today-rhythm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 22px;
+}
+
+.today-rhythm-kicker {
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.today-rhythm-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-text) 4%, transparent);
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.today-rhythm-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin-top: 14px;
+}
+
+.today-rhythm-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.today-rhythm-number {
+  font-family: var(--ds-font-mono);
+  font-size: 28px;
+  font-weight: 680;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text);
+}
+
+.today-rhythm-unit {
+  font-size: 12.5px;
+  color: var(--ds-text-secondary);
+  white-space: nowrap;
+}
+
+.today-rhythm-delta {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.today-rhythm-chart {
+  margin-top: 12px;
+}
+
+.today-rhythm-plot {
+  position: relative;
+  width: 100%;
+  height: 68px;
+}
+
+.today-rhythm-svg {
+  display: block;
+  width: 100%;
+  height: 68px;
+  overflow: visible;
+}
+
+.today-rhythm-line {
+  fill: none;
+  stroke: var(--ds-accent);
+  stroke-width: 1.85;
+  vector-effect: non-scaling-stroke;
+}
+
+.today-rhythm-halo {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-accent) 18%, transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition:
+    left 180ms var(--ds-ease-standard),
+    top 180ms var(--ds-ease-standard);
+}
+
+.today-rhythm-dot {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ds-surface);
+  border: 1.5px solid color-mix(in srgb, var(--ds-accent) 68%, transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition:
+    width 180ms var(--ds-ease-standard),
+    height 180ms var(--ds-ease-standard),
+    background-color 180ms var(--ds-ease-standard),
+    border-color 180ms var(--ds-ease-standard);
+}
+
+.today-rhythm-dot.has-activity {
+  width: 6px;
+  height: 6px;
+  background: color-mix(in srgb, var(--ds-accent) 45%, var(--ds-surface));
+}
+
+.today-rhythm-dot.is-active {
+  width: 8px;
+  height: 8px;
+  background: var(--ds-accent);
+  border-color: var(--ds-accent);
+}
+
+.today-rhythm-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.today-rhythm-day-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ds-text-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast),
+    border-color var(--craft-motion-fast);
+}
+
+.today-rhythm-day-btn:hover {
+  color: var(--ds-text);
+  background: color-mix(in srgb, var(--ds-text) 4%, transparent);
+}
+
+.today-rhythm-day-btn.is-today {
+  color: var(--ds-accent);
+  font-weight: 620;
+}
+
+.today-rhythm-day-btn.is-active {
+  color: var(--ds-text);
+  font-weight: 680;
+  background: color-mix(in srgb, var(--ds-text) 5%, transparent);
+}
+
+/* 「今天 + 选中」双态：保留品牌强调色与高对比度指示，避免被 .is-active 覆盖成中性色。 */
+.today-rhythm-day-btn.is-today.is-active {
+  color: var(--ds-accent);
+  font-weight: 680;
+  background: color-mix(in srgb, var(--ds-accent) 12%, transparent);
+  border-color: var(--ds-accent-border);
+}
+
+/* 今天指示圆点：即使处于选中态也保留；固定在右上角，绝不与汉字「一」碰撞。 */
+.today-rhythm-day-btn.is-today::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  left: auto;
+  bottom: auto;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: currentColor;
+  transform: none;
+}
+
+.today-rhythm-day-btn:focus-visible {
+  outline: 0;
+  border-color: var(--ds-accent-border);
+  box-shadow: var(--ds-focus-ring);
+}
+
+.today-rhythm-caption {
+  margin: 12px 0 0;
+  min-height: calc(1.6em * 2);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ds-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 20.9 Unified desk surface (Notes · Memo · Notices) ---------- */
+
+.today-desk-surface {
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--ds-border) 80%, transparent);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+  overflow: hidden;
+}
+
+.today-desk-section {
+  padding: 16px 18px;
+}
+
+.today-desk-section + .today-desk-section {
+  border-top: 1px solid color-mix(in srgb, var(--ds-border) 60%, transparent);
+}
+
+/* Zero box-in-box: the desk surface is the only card in this column. */
+.today-desk-surface .today-notes-block,
+.today-desk-surface .today-notices-inline,
+.today-desk-surface .today-notes-list,
+.today-desk-surface .today-notice-list {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.today-desk-surface .today-notes-list .today-note-row,
+.today-desk-surface .today-notice-list .today-notice-row {
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.today-desk-surface .today-notes-list .today-note-row {
+  padding: 10px 8px;
+}
+
+.today-desk-surface .today-notice-list .today-notice-row {
+  padding: 10px 8px;
+}
+
+.today-desk-surface .today-notes-list .today-note-row:hover,
+.today-desk-surface .today-notice-list .today-notice-row:hover {
+  background: color-mix(in srgb, var(--ds-text) 3.5%, transparent);
+}
+
+/* Keyboard focus must stay visibly ringed (E2E asserts a non-none box-shadow). */
+.today-side-col .notice-item:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--ds-accent);
+}
+
+/* ---------- 20.10 Reduced motion & narrow desktop ---------- */
+
+@media (max-width: 1024px) {
+  .studio-today .today-work-head-actions {
+    justify-content: flex-start;
+  }
+
+  .today-rhythm-hero {
+    flex-wrap: wrap;
+  }
+
+  .today-rhythm-delta {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .today-forecast-drawer,
+  .today-score-echo-slip,
+  .today-clear-tick {
+    animation: none;
+  }
+
+  .today-whisper-trigger,
+  .today-forecast-day,
+  .today-forecast-dot,
+  .today-forecast-item,
+  .today-forecast-close,
+  .today-score-echo-dismiss,
+  .today-clear-cycle-btn,
+  .today-rhythm-halo,
+  .today-rhythm-dot,
+  .today-rhythm-day-btn,
+  .studio-today .today-work-list .today-task-row {
+    transition: none;
+  }
+
+  .today-forecast-dot,
+  .today-rhythm-day-btn {
+    transform: none;
   }
 }

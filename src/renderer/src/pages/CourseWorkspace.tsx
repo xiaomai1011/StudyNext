@@ -1,8 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type JSX,
+  type MouseEvent
+} from 'react'
 import {
   ArrowRight,
   BookOpen,
   ExternalLink,
+  LayoutGrid,
   LogIn,
   MapPin,
   Play,
@@ -10,7 +20,13 @@ import {
   Star,
   UserRound
 } from 'lucide-react'
-import type { Chapter, Course, CourseScoreOverviewDto, StudyPoint } from '@shared/types'
+import type {
+  Chapter,
+  Course,
+  CourseScoreOverviewDto,
+  StudyNoteKind,
+  StudyPoint
+} from '@shared/types'
 import {
   examsForCourse,
   getCourseOfficialUrl,
@@ -29,18 +45,27 @@ import {
   type StudyResumeMap
 } from '@shared/course-workflow'
 import { countFailedDownloads, filterCourseMaterials } from '@shared/materials'
+import { formatRemainingCompact } from '@shared/domain'
 import { resolveUnipusPortalTargetUrl } from '@shared/portal-url'
 import { getCourseSemester } from '@shared/semesters'
 import { getCourseProgress } from '@shared/study-progress'
-import { isTaskActionable } from '@shared/task-state'
+import { isTaskActionable, platformStatusLabel } from '@shared/task-state'
 import { CourseNotebook } from '../components/CourseNotebook'
 import { CourseActivitiesPanel } from '../components/CourseActivitiesPanel'
 import { SourcePill } from '../components/SourceBadges'
 import { errorMessage } from '../lib/format'
+import {
+  buildCourseHeroDial,
+  deduplicateCourseSchedule,
+  pickCourseCoverPattern
+} from '../lib/course-schedule-display'
+import { DEFAULT_SOURCE_FILTER, filterBySource, type SourceFilter } from '../lib/platform-filter'
 import { Button, EmptyState } from '../ui/primitives'
 import { CourseRail } from './course-workspace/CourseRail'
-import { CourseResumeBanner, CourseTabs } from './course-workspace/CourseTabs'
+import { CourseHeroDial, CourseResumeBanner, CourseTabs } from './course-workspace/CourseTabs'
 import { CourseChaptersTab } from './course-workspace/CourseChaptersTab'
+import { CourseGallery, CourseCoverPatternArt } from './course-workspace/CourseGallery'
+import { CourseOverviewBento } from './course-workspace/CourseOverviewBento'
 import { CourseTasksTab } from './course-workspace/CourseTasksTab'
 import {
   CourseDownloadsSheet,
@@ -50,6 +75,8 @@ import {
 import { CourseUpdatesTab } from './course-workspace/CourseUpdatesTab'
 import {
   WEEKDAY_LABELS,
+  type CourseScoreHighlight,
+  type CourseScoreSummary,
   type CourseTaskFilter,
   type CourseWorkspaceProps,
   type CourseWorkspaceTab
@@ -57,16 +84,21 @@ import {
 
 export type { CourseWorkspaceTab } from './course-workspace/types'
 
-interface CourseScoreHighlight {
-  key: string
-  label: string
-  value: string
-}
+/** 六个页签的固定顺序，用于计算切页方向（±10px 的方向感过渡）。 */
+const TAB_ORDER: readonly CourseWorkspaceTab[] = [
+  'chapters',
+  'tasks',
+  'activities',
+  'materials',
+  'notes',
+  'updates'
+]
 
-interface CourseScoreSummary {
-  overall: string
-  max: string | null
-  highlights: CourseScoreHighlight[]
+const NOTE_TEMPLATE_TITLE: Readonly<Record<StudyNoteKind, string>> = {
+  lecture: '课堂笔记',
+  review: '复习提纲',
+  draft: '作业草稿',
+  mistake: '错题复盘'
 }
 
 function formatScoreNumber(value: number): string {
@@ -117,7 +149,8 @@ export function CourseWorkspace({
   exams,
   notices,
   downloads,
-  readOnly = false,
+  capabilities,
+  readOnly = capabilities?.readOnly ?? false,
   authenticated = false,
   onConnectChaoxing,
   onQuickSync,
@@ -131,6 +164,7 @@ export function CourseWorkspace({
   focusCourseId,
   focusChapterId,
   focusTab,
+  onViewContextChange,
   focusNoteId,
   focusMaterialId,
   onFocusMaterialHandled,
@@ -190,6 +224,14 @@ export function CourseWorkspace({
   const [semester, setSemester] = useState('全部学期')
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [attentionOnly, setAttentionOnly] = useState(false)
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>(DEFAULT_SOURCE_FILTER)
+  const [galleryOpen, setGalleryOpen] = useState(false)
+  const [overviewOpen, setOverviewOpen] = useState(false)
+  const [bentoNoteFocusId, setBentoNoteFocusId] = useState<string | null>(null)
+  const [panelMotion, setPanelMotion] = useState<{
+    dir: 'forward' | 'backward' | null
+    flip: boolean
+  }>({ dir: null, flip: false })
   const [activeTab, setActiveTab] = useState<CourseWorkspaceTab>('chapters')
   const [chapterQuery, setChapterQuery] = useState('')
   const [chapterFilter, setChapterFilter] = useState<ChapterFilterMode>('all')
@@ -260,6 +302,26 @@ export function CourseWorkspace({
       })
   }, [attentionCourseIds, attentionOnly, courses, courseQuery, favoritesOnly, semester])
 
+  const galleryCourses = useMemo(
+    () => filterBySource(filteredCourses, sourceFilter),
+    [filteredCourses, sourceFilter]
+  )
+
+  const hasActiveFilters =
+    Boolean(courseQuery.trim()) ||
+    semester !== '全部学期' ||
+    favoritesOnly ||
+    attentionOnly ||
+    sourceFilter !== DEFAULT_SOURCE_FILTER
+
+  const clearAllFilters = (): void => {
+    setCourseQuery('')
+    setSemester('全部学期')
+    setFavoritesOnly(false)
+    setAttentionOnly(false)
+    setSourceFilter(DEFAULT_SOURCE_FILTER)
+  }
+
   const activeCourse = useMemo(() => {
     if (selectedCourseId) {
       const exact = courses.find((course) => course.id === selectedCourseId)
@@ -269,17 +331,19 @@ export function CourseWorkspace({
   }, [courses, filteredCourses, selectedCourseId])
 
   useEffect(() => {
+    onViewContextChange?.(activeCourse?.id ?? null, activeTab)
+  }, [activeCourse?.id, activeTab, onViewContextChange])
+
+  useEffect(() => {
     if (!focusCourseId) return
     onSelectCourse(focusCourseId)
-    setCourseQuery('')
-    setSemester('全部学期')
-    setFavoritesOnly(false)
-    setAttentionOnly(false)
+    clearAllFilters()
     onFocusHandled?.()
   }, [focusCourseId, onFocusHandled, onSelectCourse])
 
   useEffect(() => {
     if (!focusTab) return
+    setOverviewOpen(false)
     setActiveTab(focusTab)
     onFocusTabHandled?.()
   }, [focusTab, onFocusTabHandled])
@@ -301,8 +365,32 @@ export function CourseWorkspace({
   const handleSelectCourse = (courseId: string): void => {
     clearChapterFocus()
     setShowDownloads(false)
+    setGalleryOpen(false)
+    setOverviewOpen(false)
     onSelectCourse(courseId)
   }
+
+  // 切页方向感过渡：只改 class，不重挂载任何子树（尤其不能重挂载 CourseNotebook）。
+  const prevTabRef = useRef<CourseWorkspaceTab>(activeTab)
+  const prevCourseIdRef = useRef<string | null>(activeCourse?.id ?? null)
+  useEffect(() => {
+    const prevTab = prevTabRef.current
+    const prevCourseId = prevCourseIdRef.current
+    const nextCourseId = activeCourse?.id ?? null
+    prevTabRef.current = activeTab
+    prevCourseIdRef.current = nextCourseId
+    if (prevCourseId !== nextCourseId) {
+      setPanelMotion((prev) => ({ dir: null, flip: prev.flip }))
+      return
+    }
+    if (prevTab === activeTab) return
+    const delta = TAB_ORDER.indexOf(activeTab) - TAB_ORDER.indexOf(prevTab)
+    if (delta === 0) return
+    setPanelMotion((prev) => ({
+      dir: delta > 0 ? 'forward' : 'backward',
+      flip: !prev.flip
+    }))
+  }, [activeTab, activeCourse?.id])
 
   useEffect(() => {
     setChapterQuery('')
@@ -343,6 +431,7 @@ export function CourseWorkspace({
   }, [showDownloads])
 
   const focusAndRevealChapter = (chapterId: string): void => {
+    setOverviewOpen(false)
     setActiveTab('chapters')
     setChapterQuery('')
     setChapterFilter('all')
@@ -379,10 +468,7 @@ export function CourseWorkspace({
   }, [])
 
   const handleResumeLastStudied = (course: Course, chapterId: string): void => {
-    setCourseQuery('')
-    setSemester('全部学期')
-    setFavoritesOnly(false)
-    setAttentionOnly(false)
+    clearAllFilters()
     handleSelectCourse(course.id)
     focusAndRevealChapter(chapterId)
   }
@@ -487,6 +573,45 @@ export function CourseWorkspace({
     return activitiesSnapshot.activities.filter((item) => item.courseKey === activeCourseKey)
   }, [activeCourseKey, activitiesSnapshot])
 
+  /** 课程画廊用：每门课的课堂活动次数（按 courseKey 聚合后回填到 course.id）。 */
+  const activityCountByCourseId = useMemo(() => {
+    const countsByKey = new Map<string, number>()
+    for (const item of activitiesSnapshot?.activities ?? []) {
+      countsByKey.set(item.courseKey, (countsByKey.get(item.courseKey) ?? 0) + 1)
+    }
+    const map = new Map<string, number>()
+    for (const course of courses) {
+      if (course.source !== 'chaoxing') continue
+      const parts = (course.externalId ?? '').split(':')
+      const courseId = parts[0]?.trim()
+      const clazzId = (course.clazzId ?? parts[1])?.trim()
+      if (!courseId || !clazzId) continue
+      const count = countsByKey.get(`${courseId}:${clazzId}`) ?? 0
+      if (count > 0) map.set(course.id, count)
+    }
+    return map
+  }, [activitiesSnapshot, courses])
+
+  /** 去重后的每周排课：彻底消除平台重复下发造成的重复芯片。 */
+  const activeCourseSchedule = useMemo(
+    () => deduplicateCourseSchedule(activeCourse?.schedule),
+    [activeCourse?.schedule]
+  )
+
+  /** 封面右侧 88px 表盘的真实读数（绝不虚构 0% / 100%）。 */
+  const heroDial = useMemo(
+    () =>
+      buildCourseHeroDial({
+        progress: activeProgress,
+        totalTasks: courseTasks.length,
+        completedTasks: courseTasks.filter((task) => !isTaskActionable(task)).length,
+        pendingTasks: courseTasks.filter((task) => isTaskActionable(task)).length,
+        materialCount: allCourseMaterials.length,
+        activityCount: activeCourseActivities.length
+      }),
+    [activeCourseActivities.length, activeProgress, allCourseMaterials.length, courseTasks]
+  )
+
   const activeDownloads = downloads.filter((item) => item.state === 'progressing').length
   const failedDownloads = countFailedDownloads(downloads)
 
@@ -507,16 +632,15 @@ export function CourseWorkspace({
 
   const handleLocateDownloadedMaterial = (courseId: string, materialId: string): void => {
     setShowDownloads(false)
-    setCourseQuery('')
-    setSemester('全部学期')
-    setFavoritesOnly(false)
-    setAttentionOnly(false)
+    clearAllFilters()
     handleSelectCourse(courseId)
+    setOverviewOpen(false)
     setActiveTab('materials')
     materialsController.focusMaterial(materialId)
   }
 
   const materialsController = useCourseMaterialsController({
+    readOnly: !(capabilities?.canDownload ?? !readOnly),
     course: activeCourse,
     materials,
     downloads,
@@ -542,10 +666,7 @@ export function CourseWorkspace({
       return
     }
     if (selectedCourseId !== target.courseId) {
-      setCourseQuery('')
-      setSemester('全部学期')
-      setFavoritesOnly(false)
-      setAttentionOnly(false)
+      clearAllFilters()
       setShowDownloads(false)
       onSelectCourse(target.courseId)
       return
@@ -553,6 +674,7 @@ export function CourseWorkspace({
     if (activeCourseId !== target.courseId) return
     handledMaterialFocusRef.current = focusMaterialId
     setShowDownloads(false)
+    setOverviewOpen(false)
     setActiveTab('materials')
     materialsController.focusMaterial(focusMaterialId)
     onFocusMaterialHandled?.()
@@ -570,12 +692,16 @@ export function CourseWorkspace({
   useEffect(() => {
     if (!focusActivityId) return
     setShowDownloads(false)
+    setOverviewOpen(false)
     setActiveTab('activities')
   }, [focusActivityId])
 
   // U校园 课程不提供学习通课堂活动扫描，聚焦到该页签时回落到章节页。
   useEffect(() => {
-    if (activeTab === 'activities' && isUnipusCourse) setActiveTab('chapters')
+    if (activeTab === 'activities' && isUnipusCourse) {
+      setOverviewOpen(false)
+      setActiveTab('chapters')
+    }
   }, [activeTab, isUnipusCourse])
 
   const toggleChapter = (id: string): void => {
@@ -664,6 +790,201 @@ export function CourseWorkspace({
     }
   }
 
+  const downloadedMaterialIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const [id, state] of materialsController.downloadStateMap) {
+      if (state.hasCompleted) ids.add(id)
+    }
+    return ids
+  }, [materialsController.downloadStateMap])
+
+  const handleSelectTab = (tab: CourseWorkspaceTab): void => {
+    setOverviewOpen(false)
+    setActiveTab(tab)
+  }
+
+  const handleOpenNoteFromBento = (noteId: string): void => {
+    setOverviewOpen(false)
+    setBentoNoteFocusId(noteId)
+    setActiveTab('notes')
+  }
+
+  const handleCreateNoteFromTemplate = (kind: StudyNoteKind): void => {
+    if (!onCreateNote) return
+    void onCreateNote({
+      courseId: activeCourse?.id ?? null,
+      title: `${activeCourse?.name ?? '本课'} · ${NOTE_TEMPLATE_TITLE[kind]}`,
+      content: '',
+      kind,
+      tags: []
+    })
+      .then(() => {
+        setOverviewOpen(false)
+        setActiveTab('notes')
+      })
+      .catch((error: unknown) => notify('error', errorMessage(error)))
+  }
+
+  const handleNoteFocusHandled = useCallback(() => {
+    setBentoNoteFocusId(null)
+    onFocusNoteHandled?.()
+  }, [onFocusNoteHandled])
+
+  const handleToggleFavoriteClick = (event: MouseEvent<HTMLButtonElement>): void => {
+    if (!activeCourse) return
+    // 收藏星弹性微弹跳：尊重 prefers-reduced-motion，不支持 WAAPI 时静默跳过。
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!reduceMotion && typeof event.currentTarget.animate === 'function') {
+      event.currentTarget.animate(
+        [
+          { transform: 'scale(0.9)' },
+          { transform: 'scale(1.18)', offset: 0.55 },
+          { transform: 'scale(1)' }
+        ],
+        { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      )
+    }
+    void onToggleFavorite(activeCourse)
+  }
+
+  const overviewBento = activeCourse ? (
+    <CourseOverviewBento
+      course={activeCourse}
+      chapterCount={courseChapters.length}
+      tasks={courseTasks}
+      materials={allCourseMaterials}
+      notes={courseStudyNotes}
+      exams={courseExams}
+      notices={courseNotices}
+      activities={activeCourseActivities}
+      schedule={activeCourseSchedule}
+      scoreSummary={activeScoreSummary}
+      homeworkDraftSummaries={homeworkDraftSummaries}
+      downloadedMaterialIds={downloadedMaterialIds}
+      readOnly={readOnly}
+      officialUrl={officialUrl}
+      refreshing={retrying}
+      onShowTab={handleSelectTab}
+      onOpenTask={onOpenTask}
+      onOpenTaskInPortal={onOpenTaskInPortal}
+      onOpenSubmissionWorkbench={onOpenSubmissionWorkbench}
+      onOpenMaterial={(material) => handleLocateDownloadedMaterial(activeCourse.id, material.id)}
+      onOpenNote={handleOpenNoteFromBento}
+      onCreateNoteFromTemplate={onCreateNote ? handleCreateNoteFromTemplate : undefined}
+      onRefreshCourse={
+        activeCourse.source === 'chaoxing' ? () => void handleRetryActive() : undefined
+      }
+      onOpenOfficial={() => onOpenOfficial(activeCourse)}
+    />
+  ) : null
+
+  /** 有章节时的宽屏伴随脉搏栏：避免 3 条折叠章节漂在 1200px 空白海洋里。 */
+  const coursePulse = activeCourse ? (
+    <div className="course-pulse">
+      <section className="course-pulse-card">
+        <h2 className="course-pulse-title">本课待交</h2>
+        {courseTasks.length === 0 ? (
+          <p className="course-pulse-hint">本课暂无作业记录。</p>
+        ) : (
+          <ul className="course-pulse-list">
+            {courseTasks.slice(0, 3).map((task) => (
+              <li key={task.id}>
+                <button type="button" className="course-pulse-row" onClick={() => onOpenTask(task)}>
+                  <span className="course-pulse-row-title">{task.title}</span>
+                  <span className="course-pulse-row-meta">
+                    {isTaskActionable(task)
+                      ? formatRemainingCompact(task.dueAt)
+                      : platformStatusLabel(task.platformStatusKind)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <button
+          type="button"
+          className="course-pulse-link"
+          onClick={() => handleSelectTab('tasks')}
+        >
+          查看课程作业
+        </button>
+      </section>
+
+      <section className="course-pulse-card">
+        <h2 className="course-pulse-title">本课笔记</h2>
+        {courseStudyNotes.length === 0 ? (
+          <p className="course-pulse-hint">本课还没有笔记。</p>
+        ) : (
+          <ul className="course-pulse-list">
+            {courseStudyNotes.slice(0, 2).map((note) => (
+              <li key={note.id}>
+                <button
+                  type="button"
+                  className="course-pulse-row"
+                  onClick={() => handleOpenNoteFromBento(note.id)}
+                >
+                  <span className="course-pulse-row-title">{note.title}</span>
+                  <span className="course-pulse-row-meta">
+                    {note.reviewState === 'to_review' ? '待复习' : '已记录'}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <button
+          type="button"
+          className="course-pulse-link"
+          onClick={() => handleSelectTab('notes')}
+        >
+          打开学习笔记
+        </button>
+      </section>
+
+      <section className="course-pulse-card">
+        <h2 className="course-pulse-title">课件与动态</h2>
+        <ul className="course-pulse-facts">
+          <li>
+            <button
+              type="button"
+              className="course-pulse-fact"
+              onClick={() => handleSelectTab('materials')}
+            >
+              <span>课件资料</span>
+              <span className="course-pulse-fact-count">{allCourseMaterials.length} 份</span>
+            </button>
+          </li>
+          <li>
+            <button
+              type="button"
+              className="course-pulse-fact"
+              onClick={() => handleSelectTab('updates')}
+            >
+              <span>考试与通知</span>
+              <span className="course-pulse-fact-count">
+                {courseExams.length + courseNotices.length} 条
+              </span>
+            </button>
+          </li>
+        </ul>
+      </section>
+    </div>
+  ) : null
+
+  const panelClassName = [
+    'course-tab-panel',
+    panelMotion.dir ? `dir-${panelMotion.dir}` : '',
+    panelMotion.flip ? 'motion-a' : 'motion-b'
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  const heroCompact = activeTab === 'notes' || activeTab === 'materials'
+  const showOverviewPane = overviewOpen && courseChapters.length > 0
+
   return (
     <div
       className="studio-course-shell"
@@ -693,6 +1014,13 @@ export function CourseWorkspace({
         onToggleDownloads={() => setShowDownloads((open) => !open)}
         activeDownloads={activeDownloads}
         failedDownloads={failedDownloads}
+        sourceFilter={sourceFilter}
+        onSourceFilterChange={setSourceFilter}
+        galleryOpen={galleryOpen}
+        onToggleGallery={() => {
+          setShowDownloads(false)
+          setGalleryOpen((open) => !open)
+        }}
       />
 
       <section
@@ -704,6 +1032,7 @@ export function CourseWorkspace({
       >
         {showDownloads ? (
           <CourseDownloadsSheet
+            readOnly={!(capabilities?.canDownload ?? !readOnly)}
             downloads={downloads}
             localFiles={localFiles}
             courses={courses}
@@ -719,6 +1048,23 @@ export function CourseWorkspace({
             onClear={onClearDownloads}
             onClose={() => setShowDownloads(false)}
             notify={notify}
+          />
+        ) : galleryOpen ? (
+          <CourseGallery
+            courses={galleryCourses}
+            activeCourseId={activeCourse?.id ?? null}
+            activeCourseName={activeCourse?.name ?? null}
+            chapters={chapters}
+            points={points}
+            tasks={tasks}
+            materials={materials}
+            activityCountByCourseId={activityCountByCourseId}
+            readOnly={readOnly}
+            hasActiveFilters={hasActiveFilters}
+            onSelectCourse={handleSelectCourse}
+            onToggleFavorite={(course) => void onToggleFavorite(course)}
+            onBackToCourse={() => setGalleryOpen(false)}
+            onClearFilters={clearAllFilters}
           />
         ) : !activeCourse ? (
           <div className="course-stage-empty">
@@ -751,7 +1097,11 @@ export function CourseWorkspace({
           </div>
         ) : (
           <>
-            <header className="course-hero">
+            <header className={heroCompact ? 'course-hero is-compact' : 'course-hero'}>
+              <CourseCoverPatternArt
+                pattern={pickCourseCoverPattern(activeCourse.id)}
+                className="course-hero-pattern"
+              />
               <div className="course-hero-main">
                 <div className="course-hero-title-row">
                   <span className="course-hero-swatch" aria-hidden="true" />
@@ -768,7 +1118,8 @@ export function CourseWorkspace({
                         : `收藏 ${activeCourse.name}`
                     }
                     aria-pressed={activeCourse.favorite}
-                    onClick={() => void onToggleFavorite(activeCourse)}
+                    onClick={handleToggleFavoriteClick}
+                    disabled={readOnly}
                   >
                     <Star size={14} fill={activeCourse.favorite ? 'currentColor' : 'none'} />
                   </button>
@@ -785,23 +1136,41 @@ export function CourseWorkspace({
                       教材进度 {textbookPointsLabel}
                     </span>
                   ) : null}
-                  {activeCourse.schedule.slice(0, 2).map((session) => (
-                    <span key={session.id} className="course-hero-slot">
+                  {activeCourseSchedule.slice(0, 3).map((slot) => (
+                    <span key={slot.key} className="course-hero-slot">
                       <MapPin size={11} />
-                      {WEEKDAY_LABELS[session.weekday]} {session.startTime}–{session.endTime}
-                      {session.location ? ` · ${session.location}` : ''}
+                      {WEEKDAY_LABELS[slot.weekday]} {slot.startTime}–{slot.endTime}
+                      {slot.location ? ` · ${slot.location}` : ''}
+                      {slot.weeksLabel ? ` · ${slot.weeksLabel}` : ''}
                     </span>
                   ))}
                 </div>
               </div>
 
+              <CourseHeroDial dial={heroDial} />
+
               <div className="course-hero-actions">
+                {courseChapters.length > 0 ? (
+                  <button
+                    type="button"
+                    className={
+                      overviewOpen
+                        ? 'course-hero-overview-toggle active'
+                        : 'course-hero-overview-toggle'
+                    }
+                    aria-pressed={overviewOpen}
+                    onClick={() => setOverviewOpen((open) => !open)}
+                  >
+                    <LayoutGrid size={13} aria-hidden="true" />
+                    {overviewOpen ? '收起总览' : '课程总览'}
+                  </button>
+                ) : null}
                 {activeCourse.source === 'chaoxing' ? (
                   <Button
                     variant="secondary"
                     size="sm"
                     onClick={() => void handleRetryActive()}
-                    disabled={retrying}
+                    disabled={retrying || readOnly}
                   >
                     <RefreshCw size={13} className={retrying ? 'spin' : undefined} />
                     {retrying ? '同步中…' : '刷新本课'}
@@ -846,7 +1215,7 @@ export function CourseWorkspace({
                 <button
                   type="button"
                   className="text-link course-score-strip-link"
-                  onClick={() => setActiveTab('updates')}
+                  onClick={() => handleSelectTab('updates')}
                 >
                   查看明细 <ArrowRight size={12} />
                 </button>
@@ -862,7 +1231,7 @@ export function CourseWorkspace({
                 onFocusChapter={focusAndRevealChapter}
                 onOpenTask={onOpenTask}
                 onOpenOfficialResume={handleResumeOfficial}
-                onShowTasks={() => setActiveTab('tasks')}
+                onShowTasks={() => handleSelectTab('tasks')}
               />
             ) : null}
 
@@ -877,11 +1246,22 @@ export function CourseWorkspace({
                 updates: courseExams.length + courseNotices.length
               }}
               showActivities={!isUnipusCourse}
-              onSelect={setActiveTab}
+              onSelect={handleSelectTab}
             />
 
-            <div className="course-tab-panel">
-              {activeTab === 'chapters' ? (
+            <div
+              className={panelClassName}
+              id="course-tab-panel"
+              role="tabpanel"
+              aria-labelledby={
+                activeTab === 'activities' && isUnipusCourse
+                  ? 'course-tab-chapters'
+                  : `course-tab-${activeTab}`
+              }
+            >
+              {showOverviewPane ? (
+                <div className="course-overview-pane">{overviewBento}</div>
+              ) : activeTab === 'chapters' ? (
                 <CourseChaptersTab
                   course={activeCourse}
                   chapters={courseChapters}
@@ -903,6 +1283,14 @@ export function CourseWorkspace({
                   onOpenDestination={handleOpenChapterWorkflow}
                   onOpenResource={onOpenResource}
                   onRecordStudyActivity={recordStudyActivity}
+                  overviewSlot={overviewBento}
+                  pulseSlot={coursePulse}
+                  officialUrl={officialUrl}
+                  refreshing={retrying}
+                  onRefreshCourse={
+                    activeCourse.source === 'chaoxing' ? () => void handleRetryActive() : undefined
+                  }
+                  onOpenOfficial={() => onOpenOfficial(activeCourse)}
                 />
               ) : activeTab === 'tasks' ? (
                 <CourseTasksTab
@@ -910,6 +1298,7 @@ export function CourseWorkspace({
                   tasks={courseTasks}
                   homeworkDraftSummaries={homeworkDraftSummaries}
                   readOnly={readOnly}
+                  capabilities={capabilities}
                   taskFilter={taskFilter}
                   onTaskFilterChange={setTaskFilter}
                   onCreateTaskForCourse={onCreateTaskForCourse}
@@ -950,6 +1339,7 @@ export function CourseWorkspace({
                 </div>
               ) : activeTab === 'materials' ? (
                 <CourseMaterialsTab
+                  readOnly={!(capabilities?.canDownload ?? !readOnly)}
                   course={activeCourse}
                   controller={materialsController}
                   downloads={downloads}
@@ -988,8 +1378,8 @@ export function CourseWorkspace({
                   materials={allCourseMaterials}
                   notes={studyNotes}
                   readOnly={readOnly}
-                  focusNoteId={focusNoteId}
-                  onFocusNoteHandled={onFocusNoteHandled}
+                  focusNoteId={bentoNoteFocusId ?? focusNoteId}
+                  onFocusNoteHandled={handleNoteFocusHandled}
                   onCreateNote={onCreateNote}
                   onUpdateNote={onUpdateNote}
                   onDeleteNote={onDeleteNote}

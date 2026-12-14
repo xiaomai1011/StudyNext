@@ -27,7 +27,7 @@ export function UnipusLoginDialog({
     <Modal
       title="登录 U校园 AI 版"
       subtitle="官方登录页 · 登录后自动识别并同步"
-      closeOnEscape={!busy}
+      dismissible={!busy}
       onClose={onClose}
       footer={
         <>

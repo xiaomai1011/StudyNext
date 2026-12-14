@@ -22,11 +22,19 @@ import { ImportSection } from './settings/ImportSection'
 import { PortalSyncSection } from './settings/PortalSyncSection'
 import { RemindersSection } from './settings/RemindersSection'
 import type { SettingsUnipusActions } from './settings/ThirdPartyConnectorsSection'
+import {
+  READ_ONLY_WORKSPACE_HINT,
+  workspaceCapabilities,
+  type WorkspaceCapabilities
+} from '../lib/workspace-capabilities'
 import { useSettingsScrollSpy } from './settings/use-settings-scroll-spy'
 
 export type { SettingsUnipusActions }
 
 interface SettingsProps {
+  capabilities?: WorkspaceCapabilities
+  focusUnipus?: boolean
+  onUnipusFocused?: () => void
   settings: AppSettings
   syncStatus: SyncStatus
   chaoxing: ChaoxingSessionStatus
@@ -68,7 +76,7 @@ const SETTINGS_NAV_GROUPS: Array<{
   },
   {
     label: '连接',
-    items: [{ id: 'settings-portal', label: '学习通与同步', icon: RefreshCw }]
+    items: [{ id: 'settings-portal', label: '账号与同步', icon: RefreshCw }]
   },
   {
     label: '数据',
@@ -80,6 +88,9 @@ const SETTINGS_NAV_GROUPS: Array<{
 ]
 
 export function Settings({
+  capabilities,
+  focusUnipus,
+  onUnipusFocused,
   settings,
   syncStatus,
   chaoxing,
@@ -106,6 +117,7 @@ export function Settings({
   onOpenQuickStart,
   notify
 }: SettingsProps) {
+  const permissions = capabilities ?? workspaceCapabilities(appInfo.workspace.mode)
   const navRef = useRef<HTMLElement | null>(null)
   const { activeId, scrollToSection } = useSettingsScrollSpy({
     sectionIds: SETTINGS_SECTION_IDS,
@@ -126,6 +138,24 @@ export function Settings({
     return () => observer.disconnect()
   }, [activeId])
 
+  useEffect(() => {
+    if (!focusUnipus) return
+    // Finish route-level scroll restoration before revealing the connector.
+    let revealFrame: number | null = null
+    const frame = requestAnimationFrame(() => {
+      revealFrame = requestAnimationFrame(() => {
+        const section = document.getElementById('settings-unipus')
+        section?.focus({ preventScroll: true })
+        section?.scrollIntoView({ block: 'start' })
+        onUnipusFocused?.()
+      })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      if (revealFrame !== null) cancelAnimationFrame(revealFrame)
+    }
+  }, [focusUnipus, onUnipusFocused])
+
   const update = async (patch: Partial<AppSettings>, message?: string): Promise<boolean> => {
     try {
       await onUpdateSettings(patch)
@@ -144,6 +174,7 @@ export function Settings({
         subtitle="控制外观、通知、提醒规则、学习通账号与本地数据。所有设置保存在本机。"
       />
 
+      {permissions.readOnly ? <p role="status">{READ_ONLY_WORKSPACE_HINT}</p> : null}
       <div className="settings-layout">
         <nav ref={navRef} className="settings-nav" aria-label="设置分区">
           {SETTINGS_NAV_GROUPS.map((group) => (
@@ -171,12 +202,13 @@ export function Settings({
           ))}
         </nav>
         <div className="settings-content">
+          {/* 只读工作区：控件保持可点击，由主进程拒绝写入并回传干净的错误提示（不泄露 IPC 原文）。 */}
           <AppearanceSection settings={settings} update={update} />
           <BehaviorSection
             settings={settings}
             update={update}
             notify={notify}
-            readOnly={appInfo.workspace.mode === 'readonly'}
+            readOnly={permissions.readOnly}
           />
           <RemindersSection
             settings={settings}
@@ -186,6 +218,7 @@ export function Settings({
             notify={notify}
           />
           <PortalSyncSection
+            capabilities={permissions}
             settings={settings}
             syncStatus={syncStatus}
             chaoxing={chaoxing}
@@ -204,7 +237,7 @@ export function Settings({
             onLogout={onLogout}
             onOpenChaoxingHome={onOpenChaoxingHome}
           />
-          <ImportSection onImported={onImported} notify={notify} />
+          <ImportSection capabilities={permissions} onImported={onImported} notify={notify} />
           <DataAboutSection
             settings={settings}
             appInfo={appInfo}

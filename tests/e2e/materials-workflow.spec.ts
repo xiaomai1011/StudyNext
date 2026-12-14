@@ -305,7 +305,7 @@ test('N-006-R 1：清除队列后仍识别并打开已下载文件，不删除�
     .click()
   const queue = page.getByRole('region', { name: '下载队列' })
   await expect(queue).toBeVisible()
-  await queue.getByRole('button', { name: '清除已结束' }).click()
+  await queue.getByRole('button', { name: '清除全部已结束记录' }).click()
   await expect(page.locator('.download-queue-empty')).toBeVisible()
   expect(existsSync(LOCAL_FILE_A)).toBe(true)
 
@@ -714,7 +714,7 @@ test('N-006-R2：资料页空闲零循环刷新、旧记录缺失不误删新副
     .locator('.materials-download-strip')
     .getByRole('button', { name: /打开下载管理/ })
     .click()
-  await queue.getByRole('button', { name: '清除已结束' }).click()
+  await queue.getByRole('button', { name: '清除全部已结束记录' }).click()
   await expect(page.locator('.download-queue-empty')).toBeVisible()
   await page.getByRole('button', { name: '返回课程' }).click()
 

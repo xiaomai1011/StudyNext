@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode
+} from 'react'
 import {
   ArrowRight,
   BellRing,
@@ -1048,6 +1057,41 @@ export function CommandPalette({
     node?.scrollIntoView({ block: 'nearest' })
   }, [activeIndex])
 
+  // 键盘 / 鼠标跟手的陶瓷高亮滑块：跟踪当前激活项的 offsetTop / offsetHeight，
+  // 让 ↑ / ↓ 切换像 Raycast / Linear 一样丝滑滑行。纯装饰，不参与命中测试。
+  const [highlight, setHighlight] = useState<{ top: number; height: number; ready: boolean }>({
+    top: 0,
+    height: 0,
+    ready: false
+  })
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const list = listRef.current
+    if (!list) return
+    const measure = (): void => {
+      const active = list.querySelector<HTMLElement>('.command-item.active')
+      if (!active) {
+        setHighlight((prev) => (prev.ready ? { ...prev, ready: false } : prev))
+        return
+      }
+      const top = active.offsetTop
+      const height = active.offsetHeight
+      setHighlight((prev) =>
+        prev.ready && prev.top === top && prev.height === height
+          ? prev
+          : { top, height, ready: true }
+      )
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    const active = list.querySelector<HTMLElement>('.command-item.active')
+    if (active) observer.observe(active)
+    return () => observer.disconnect()
+  }, [activeIndex, items, open, searchResult])
+
   if (!open) return null
 
   const activeScopeLabel =
@@ -1139,11 +1183,19 @@ export function CommandPalette({
         <div className={`command-results-layout${activeItem ? ' has-peek' : ''}`}>
           <div
             id="command-palette-listbox"
-            className="command-results"
+            className={highlight.ready ? 'command-results has-highlight' : 'command-results'}
             role="listbox"
             aria-label="搜索结果"
             ref={listRef}
           >
+            <span
+              className={highlight.ready ? 'command-highlight is-ready' : 'command-highlight'}
+              style={{
+                transform: `translateY(${highlight.top}px)`,
+                height: `${highlight.height}px`
+              }}
+              aria-hidden="true"
+            />
             {items.length === 0 ? (
               <div className="command-empty">
                 {hasQuery ? (
@@ -1298,7 +1350,15 @@ export function CommandPalette({
             )}
           </div>
           {activeItem && PeekIcon ? (
-            <aside className="command-peek" aria-label="结果预览">
+            <aside
+              className="command-peek"
+              aria-label="结果预览"
+              style={
+                {
+                  '--peek-accent': activeItem.accentColor ?? 'var(--ds-accent)'
+                } as CSSProperties
+              }
+            >
               <div className="command-peek-body" key={activeItem.id}>
                 <div className="command-peek-heading">
                   <span className="command-icon" aria-hidden="true">

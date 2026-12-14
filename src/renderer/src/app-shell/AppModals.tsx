@@ -32,6 +32,7 @@ import type { useAccountMenu } from '../hooks/useAccountMenu'
 import type { UseActivitiesAndScoresResult } from '../hooks/useActivitiesAndScores'
 import type { UsePortalAndDownloadsResult } from '../hooks/usePortalAndDownloads'
 import type { UseStudyNotesWorkflowResult } from '../hooks/useStudyNotesWorkflow'
+import type { WorkspaceCapabilities } from '../lib/workspace-capabilities'
 import { formatDateTime, formatTime } from '../lib/format'
 import { Portal } from '../pages/Portal'
 import type { AppNavigation, CourseFocusProps } from './AppMainView'
@@ -115,6 +116,7 @@ interface AppModalsProps {
     | 'portalLaunch'
     | 'portalOverlayOpen'
     | 'handleLaunchHandled'
+    | 'invalidatePendingPortal'
     | 'closePortal'
     | 'handleOpenTaskInPortal'
     | 'openPortalUrlWithFeedback'
@@ -143,6 +145,8 @@ interface AppModalsProps {
   chaoxingConnected: boolean
   unipusConnected: boolean
   isWorkspaceReadOnly: boolean
+  capabilities: WorkspaceCapabilities
+  onOpenAccountSettings: () => void
   toasts: ToastItem[]
   dismissToast: (id: number) => void
   editor: TaskEditorState | null
@@ -200,6 +204,7 @@ export function AppModals({
     portalLaunch,
     portalOverlayOpen,
     handleLaunchHandled,
+    invalidatePendingPortal,
     closePortal,
     handleOpenTaskInPortal,
     openPortalUrlWithFeedback,
@@ -235,6 +240,8 @@ export function AppModals({
   chaoxingConnected,
   unipusConnected,
   isWorkspaceReadOnly,
+  capabilities,
+  onOpenAccountSettings,
   toasts,
   dismissToast,
   editor,
@@ -376,10 +383,13 @@ export function AppModals({
             launchEntryId={portalLaunch}
             uiZoom={data.settings.uiZoom}
             suspended={portalSuspended}
+            onOpenAccountSettings={onOpenAccountSettings}
+            readOnly={!capabilities.canDownload}
             unipusConnected={unipusConnected}
             stagedBanner={portalStagedBanner}
             onDismissStagedBanner={() => setPortalStagedBanner(null)}
             onLaunchHandled={handleLaunchHandled}
+            onSuspend={invalidatePendingPortal}
             downloadsOpen={portalDownloadsOpen}
             onDownloadsOpenChange={setPortalDownloadsOpen}
             onDownloadsChanged={refreshDownloads}
@@ -417,6 +427,7 @@ export function AppModals({
         >
           <DownloadQueue
             downloads={downloads}
+            readOnly={!capabilities.canDownload}
             localFiles={materialLocalFiles}
             courses={data.courses}
             materials={data.materials}
@@ -471,7 +482,7 @@ export function AppModals({
         />
       ) : null}
 
-      {editor ? (
+      {editor && capabilities.canEditTask ? (
         <TaskEditor
           key={
             editor.task?.id ??
@@ -494,7 +505,7 @@ export function AppModals({
           onTaskRefreshed={handleTaskRefreshed}
           course={selectedCourse}
           linkedNotes={selectedTaskLinkedNotes}
-          readOnly={isWorkspaceReadOnly}
+          capabilities={capabilities}
           onClose={() => setSelectedTaskId(null)}
           onOpenInPortal={() => void handleOpenTaskInPortal(selectedTask)}
           onOpenSubmissionWorkbench={(task) => {
@@ -502,7 +513,7 @@ export function AppModals({
             setSubmissionModal({ taskId: task.id })
           }}
           onOpenNote={focusNoteInWorkspace}
-          onCreateTaskNote={isWorkspaceReadOnly ? undefined : handleCreateTaskNote}
+          onCreateTaskNote={capabilities.canManageNotes ? handleCreateTaskNote : undefined}
           onOpenCourse={
             selectedCourse
               ? () => {

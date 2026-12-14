@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Course, CourseActivitiesSnapshot, CourseScoreOverviewDto } from '@shared/types'
 import type { ToastKind } from '../components/ToastStack'
+import { isNewerOverview, mergeScoreOverviews } from '../lib/score-overviews'
 import { errorMessage } from '../lib/format'
 
 export interface UseActivitiesAndScoresOptions {
@@ -23,33 +24,6 @@ export interface UseActivitiesAndScoresResult {
   handleExportScheduleIcs: (semester?: string | null) => Promise<void>
 }
 
-function isNewerOverview(
-  candidate: CourseScoreOverviewDto,
-  existing: CourseScoreOverviewDto | undefined
-): boolean {
-  if (!existing) return true
-  if (existing.availability !== 'unavailable' && candidate.availability === 'unavailable') {
-    return false
-  }
-  return candidate.checkedAt >= existing.checkedAt
-}
-
-function mergeScoreOverviews(
-  current: Readonly<Record<string, CourseScoreOverviewDto>>,
-  incoming: Readonly<Record<string, CourseScoreOverviewDto>> | undefined
-): Record<string, CourseScoreOverviewDto> {
-  if (!incoming) return { ...current }
-  let changed = false
-  const next: Record<string, CourseScoreOverviewDto> = { ...current }
-  for (const [courseId, overview] of Object.entries(incoming)) {
-    if (!isNewerOverview(overview, next[courseId])) continue
-    if (next[courseId] === overview) continue
-    next[courseId] = overview
-    changed = true
-  }
-  return changed ? next : { ...current }
-}
-
 export function useActivitiesAndScores({
   api,
   notify,
@@ -65,10 +39,19 @@ export function useActivitiesAndScores({
     Record<string, CourseScoreOverviewDto>
   >(() => ({ ...(initialScoreOverviews ?? {}) }))
 
+  const scoreOverviewsRef = useRef(scoreOverviewByCourse)
+  const applyScoreOverviews = useCallback(
+    (incoming: Record<string, CourseScoreOverviewDto> | undefined): void => {
+      scoreOverviewsRef.current = mergeScoreOverviews(scoreOverviewsRef.current, incoming)
+      setScoreOverviewByCourse(scoreOverviewsRef.current)
+    },
+    []
+  )
+
   // bootstrap 刷新后立即合并预载成绩：学习通与 U校园 的缓存成绩无需点击刷新即可展示。
   useEffect(() => {
-    setScoreOverviewByCourse((current) => mergeScoreOverviews(current, initialScoreOverviews))
-  }, [initialScoreOverviews])
+    applyScoreOverviews(initialScoreOverviews)
+  }, [applyScoreOverviews, initialScoreOverviews])
 
   useEffect(() => {
     let alive = true
@@ -127,7 +110,17 @@ export function useActivitiesAndScores({
       setScoreLoadingCourseId(course.id)
       try {
         const overview = await fetcher(course.id)
-        setScoreOverviewByCourse((current) => ({ ...current, [course.id]: overview }))
+        const existing = scoreOverviewsRef.current[course.id]
+        applyScoreOverviews({ [course.id]: overview })
+        if (
+          overview.availability === 'unavailable' &&
+          existing &&
+          existing.availability !== 'unavailable'
+        ) {
+          notify('info', '刷新未获取到新数据，已保留上次读取的成绩')
+          return
+        }
+        if (!isNewerOverview(overview, existing)) return
         onCourseScoreUpdated(course.id, overview)
         if (overview.availability === 'ok') {
           notify('success', `已刷新「${course.name}」平时分权重与成绩构成`)
@@ -146,7 +139,7 @@ export function useActivitiesAndScores({
         setScoreLoadingCourseId((current) => (current === course.id ? null : current))
       }
     },
-    [api.chaoxing, api.unipus, notify, onCourseScoreUpdated]
+    [api.chaoxing, api.unipus, applyScoreOverviews, notify, onCourseScoreUpdated]
   )
 
   const handleExportScheduleIcs = useCallback(

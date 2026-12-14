@@ -882,90 +882,42 @@ test.describe('今日页与多视图日程', () => {
     ).toBeEnabled()
   })
 
-  test('时间轴在 1440px 与 1024px 下保持 8 列严格对齐，晚间截止芯片落在对应日期列内且页面无横向溢出', async () => {
-    const todayKey = localDateKey(scheduleFixtureNow)
+  test('首页课表精简为周课表/日视图/月视图，1440px 与 1024px 切换无横向溢出', async () => {
+    const views = page.locator('.today-timetable-head .segmented')
+    const viewPanels = [
+      ['周课表', '.studio-full-week-table'],
+      ['日视图', '.studio-day-wrap'],
+      ['月视图', '.calendar-month-grid']
+    ] as const
+    await expect(page.getByRole('button', { name: '时间轴', exact: true })).toHaveCount(0)
+    await expect(views.getByRole('button')).toHaveCount(viewPanels.length)
 
     for (const width of [1440, 1024]) {
       await page.setViewportSize({ width, height: 900 })
-      await page.getByRole('button', { name: '时间轴', exact: true }).click()
-      await expect(page.locator('.week-timeline-grid')).toBeVisible()
-
-      const geometry = await page.evaluate((key) => {
-        const heads = [
-          ...document.querySelectorAll<HTMLElement>('.week-timeline-grid .week-day-head')
-        ]
-        const headRects = heads.map((el) => {
-          const r = el.getBoundingClientRect()
-          return {
-            key: el.dataset.dateKey,
-            left: r.left,
-            right: r.right,
-            top: r.top,
-            width: r.width
-          }
-        })
-        const targetHead = document.querySelector<HTMLElement>(
-          `.week-timeline-grid .week-day-head[data-date-key="${key}"]`
-        )
-        const targetAllDay = document.querySelector<HTMLElement>(
-          `.week-timeline-grid .week-allday-cell[data-date-key="${key}"]`
-        )
-        const targetCol = document.querySelector<HTMLElement>(
-          `.week-timeline-grid .week-day-col[data-date-key="${key}"]`
-        )
-        const targetChip = targetAllDay?.querySelector<HTMLElement>(
-          '.week-agenda-chip:not(.is-exam)'
-        )
-        return {
-          headCount: heads.length,
-          headRects,
-          headRect: targetHead?.getBoundingClientRect() ?? null,
-          allDayRect: targetAllDay?.getBoundingClientRect() ?? null,
-          colRect: targetCol?.getBoundingClientRect() ?? null,
-          chipRect: targetChip?.getBoundingClientRect() ?? null,
-          pageOverflow: document.documentElement.scrollWidth - window.innerWidth
-        }
-      }, todayKey)
-
-      expect(geometry.headCount).toBe(7)
-      expect(geometry.pageOverflow).toBeLessThanOrEqual(1)
-      // All 7 day headers must stay on one single horizontal row, strictly left-to-right
-      for (let i = 1; i < geometry.headRects.length; i += 1) {
-        expect(
-          Math.abs(geometry.headRects[i]!.top - geometry.headRects[0]!.top)
-        ).toBeLessThanOrEqual(1)
-        expect(geometry.headRects[i]!.left).toBeGreaterThan(geometry.headRects[i - 1]!.left + 50)
+      for (const [name, selector] of viewPanels) {
+        await views.getByRole('button', { name, exact: true }).click()
+        await expect(page.locator(selector)).toBeVisible()
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
+          .toBeLessThanOrEqual(1)
       }
-      expect(geometry.headRect).not.toBeNull()
-      expect(geometry.allDayRect).not.toBeNull()
-      expect(geometry.colRect).not.toBeNull()
-      expect(geometry.chipRect).not.toBeNull()
-
-      // Header, all-day cell, and hourly column for today must share identical horizontal bounds
-      expect(Math.abs(geometry.allDayRect!.left - geometry.headRect!.left)).toBeLessThanOrEqual(2)
-      expect(Math.abs(geometry.allDayRect!.width - geometry.headRect!.width)).toBeLessThanOrEqual(2)
-      expect(Math.abs(geometry.colRect!.left - geometry.headRect!.left)).toBeLessThanOrEqual(2)
-      expect(Math.abs(geometry.colRect!.width - geometry.headRect!.width)).toBeLessThanOrEqual(2)
-
-      // 23:59 deadline chip must lie strictly inside today's column
-      expect(geometry.chipRect!.left).toBeGreaterThanOrEqual(geometry.headRect!.left - 1)
-      expect(geometry.chipRect!.right).toBeLessThanOrEqual(geometry.headRect!.right + 1)
     }
   })
 
-  test('月视图隐藏计数准确计入未展示考试，且日/周/月/时间轴切换保持所选日期与教学周一致', async () => {
+  test('月视图隐藏计数准确计入未展示考试，且日/周/月切换保持所选日期与教学周一致', async () => {
     await page.setViewportSize({ width: 1280, height: 900 })
     const today = scheduleFixtureNow
     const todayKey = localDateKey(today)
+    const views = page.locator('.today-timetable-head .segmented')
 
     // 月视图：今日有 2 场考试 + 2 项任务 = 4 项事件 -> 渲染 1 场考试 + 2 项任务，准确提示“还有 1 项”
-    await page.getByRole('button', { name: '月视图', exact: true }).click()
+    await views.getByRole('button', { name: '月视图', exact: true }).click()
     const todayCell = page.locator(`.calendar-day[data-date-key="${todayKey}"]`)
     await expect(todayCell.locator('.calendar-exam-event')).toHaveCount(1)
     await expect(todayCell.locator('.calendar-event')).toHaveCount(2)
     await expect(todayCell.locator('.calendar-more')).toHaveText('还有 1 项')
 
-    // 在月视图点击 7 天后的日期（下周），切换周课表、日视图与时间轴均保持该日期与教学周
+    // 在月视图点击 7 天后的日期（下周），切换周课表、日视图均保持该日期与教学周
     const nextWeekDate = new Date(today)
     nextWeekDate.setDate(today.getDate() + 7)
     const nextWeekKey = localDateKey(nextWeekDate)
@@ -976,25 +928,31 @@ test.describe('今日页与多视图日程', () => {
     await page.locator(`.calendar-day[data-date-key="${nextWeekKey}"] .calendar-day-number`).click()
 
     // 切换到周课表：应显示第 7 周（今天是第 6 周，+7 天为第 7 周）
-    await page.getByRole('button', { name: '周课表', exact: true }).click()
+    await views.getByRole('button', { name: '周课表', exact: true }).click()
     await expect(page.locator('.studio-timetable-bar .today-week-pill')).toHaveText('第 7 周')
 
     // 切换到日视图：应显示选中日期与第 7 周
-    await page.getByRole('button', { name: '日视图', exact: true }).click()
+    await views.getByRole('button', { name: '日视图', exact: true }).click()
     await expect(page.locator('.studio-day-wrap .studio-timetable-range')).toContainText(
       `${nextWeekDate.getFullYear()}年${nextWeekDate.getMonth() + 1}月${nextWeekDate.getDate()}日`
     )
     await expect(page.locator('.studio-day-wrap .today-week-pill')).toHaveText('第 7 周')
 
-    // 在日视图点“下一天”，再切时间轴：对应日期表头高亮 selected
+    // 日视图推进一天后，月视图的日期格和右侧日程都应跟随所选日期。
     const nextPlusOne = new Date(nextWeekDate)
     nextPlusOne.setDate(nextWeekDate.getDate() + 1)
     const nextPlusOneKey = localDateKey(nextPlusOne)
     await page.getByRole('button', { name: '下一天' }).click()
-    await page.getByRole('button', { name: '时间轴', exact: true }).click()
-    await expect(
-      page.locator(`.week-timeline-grid .week-day-head[data-date-key="${nextPlusOneKey}"]`)
-    ).toHaveClass(/selected/)
+    await views.getByRole('button', { name: '月视图', exact: true }).click()
+    await expect(page.locator('.calendar-month-grid')).toBeVisible()
+    const selectedCell = page.locator(`.calendar-day[data-date-key="${nextPlusOneKey}"]`)
+    if (nextPlusOne.getMonth() !== nextWeekDate.getMonth() && (await selectedCell.count()) === 0) {
+      await page.getByRole('button', { name: '下一页' }).click()
+    }
+    await expect(selectedCell).toHaveClass(/\bselected\b/)
+    await expect(page.locator('.agenda-date')).toHaveText(
+      `${nextPlusOne.getFullYear()} 年 ${nextPlusOne.getMonth() + 1} 月 ${nextPlusOne.getDate()} 日`
+    )
   })
 })
 

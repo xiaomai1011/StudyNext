@@ -29,8 +29,11 @@ function unipusAuthStateColor(state: UnipusAuthState): string {
   return 'var(--text-faint)'
 }
 
+import type { WorkspaceCapabilities } from '../../lib/workspace-capabilities'
+
 export interface ThirdPartyConnectorsSectionProps {
   settings: AppSettings
+  capabilities?: WorkspaceCapabilities
   unipus: UnipusSessionStatus
   unipusActions: SettingsUnipusActions
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>
@@ -45,10 +48,16 @@ export function ThirdPartyConnectorsSection({
   settings,
   unipus,
   unipusActions,
+  capabilities,
   onUpdateSettings
 }: ThirdPartyConnectorsSectionProps): JSX.Element {
   return (
-    <div className="third-party-connectors" aria-labelledby="third-party-connectors-title">
+    <div
+      className="third-party-connectors"
+      id="settings-unipus"
+      tabIndex={-1}
+      aria-labelledby="third-party-connectors-title"
+    >
       <div className="third-party-connectors-head">
         <h3 id="third-party-connectors-title">第三方学习平台接入（可选）</h3>
         <p>
@@ -148,7 +157,7 @@ export function ThirdPartyConnectorsSection({
               type="button"
               className="btn small primary"
               onClick={unipusActions.handleStartLogin}
-              disabled={unipusActions.syncing}
+              disabled={unipusActions.syncing || capabilities?.canSync === false}
             >
               <LogIn size={13} />
               {unipus.authState === 'expired' ? '重新登录 U校园' : '登录 U校园'}
@@ -166,7 +175,11 @@ export function ThirdPartyConnectorsSection({
             type="button"
             className="btn small"
             onClick={() => void unipusActions.handleSync(true)}
-            disabled={unipusActions.syncing || unipus.authState !== 'authenticated'}
+            disabled={
+              capabilities?.canSync === false ||
+              unipusActions.syncing ||
+              unipus.authState !== 'authenticated'
+            }
           >
             <RefreshCw size={13} className={unipusActions.syncing ? 'spin' : undefined} />
             {unipusActions.syncing ? '正在同步…' : '立即同步'}
@@ -201,6 +214,7 @@ export function ThirdPartyConnectorsSection({
             <input
               type="checkbox"
               checked={settings.unipusAutoSyncEnabled}
+              disabled={capabilities?.canWriteSettings === false}
               onChange={(event) =>
                 void onUpdateSettings({ unipusAutoSyncEnabled: event.target.checked })
               }

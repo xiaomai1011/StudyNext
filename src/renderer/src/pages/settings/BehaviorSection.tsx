@@ -169,7 +169,7 @@ export function BehaviorSection({
         <div className="setting-row">
           <div className="setting-copy">
             <div className="setting-label">每周起始日</div>
-            <div className="setting-desc">影响日历月视图与周视图的排列方式。</div>
+            <div className="setting-desc">影响周课表与日历月视图的排列；不改变教学周次的计算。</div>
           </div>
           <select
             className="select"

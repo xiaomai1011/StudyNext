@@ -21,6 +21,7 @@ import type {
 } from '@shared/types'
 import { summarizeHomeworkDraft } from '@shared/task-state'
 import { errorMessage } from '../../lib/format'
+import { clearDraftTransaction, clearQuestionAnswer, flushDraftWrites } from './draft-writes'
 import { buildClearedAnswers, buildHydratedDraftState, hasAnswerPayload } from './reconcile'
 
 export interface LatestDraftSnapshot {
@@ -70,6 +71,11 @@ export interface UseHomeworkDraftResult {
   reloadDraft: () => void
   persistDraftNow: (silent: boolean) => Promise<boolean>
   clearLocalDraft: (probe: HomeworkPageProbeResult | null, onCleared: () => void) => Promise<void>
+  clearing: boolean
+  clearingRef: MutableRefObject<boolean>
+  canUndoClear: boolean
+  clearCurrentQuestion: (key: string) => void
+  undoClear: () => void
   flushPendingDraftForClose: () => Promise<boolean>
 }
 
@@ -96,6 +102,17 @@ export function useHomeworkDraft({
   const [pendingImportNote, setPendingImportNote] = useState<StudyNote | null>(null)
   const [unmatchedAnswers, setUnmatchedAnswers] = useState<HomeworkDraftQuestionAnswer[]>([])
 
+  const [clearing, setClearing] = useState(false)
+  const clearingRef = useRef(false)
+  const [undoSnapshot, setUndoSnapshot] = useState<
+    | (LatestDraftSnapshot & {
+        unmatched: HomeworkDraftQuestionAnswer[]
+        lastStagedAt: string | null
+        activeQuestionKey: string
+      })
+    | null
+  >(null)
+  const aliveRef = useRef(true)
   const saveTimerRef = useRef<number | null>(null)
   const dirtyRef = useRef(false)
   // Monotonic edit counter: a save may only clear `dirtyRef` when no edit happened
@@ -165,10 +182,10 @@ export function useHomeworkDraft({
     async (silent: boolean): Promise<boolean> => {
       if (latestDraftRef.current.readOnly) return true
       // Serialize writes: a newer payload must never overtake an in-flight one.
-      const pending = inFlightSaveRef.current
-      if (pending) {
-        await pending
+      while (!clearingRef.current && inFlightSaveRef.current) {
+        await inFlightSaveRef.current
       }
+      if (clearingRef.current || !aliveRef.current) return false
       const snapshot = latestDraftRef.current
       if (snapshot.readOnly) return true
       if (saveTimerRef.current !== null) {
@@ -190,10 +207,10 @@ export function useHomeworkDraft({
           )
           onDraftSummaryChange?.(snapshot.taskId, summarizeHomeworkDraft(saved))
           // Only mark the draft clean when nothing was edited during the save.
-          if (editVersionRef.current === versionAtStart) {
+          if (!clearingRef.current && editVersionRef.current === versionAtStart) {
             dirtyRef.current = false
           }
-          setSavedHint(silent ? '已自动保存本地草稿' : '本地草稿已保存')
+          setSavedHint(silent ? '草稿已自动保存到本机' : '草稿已保存到本机')
           if (!silent) {
             notify('success', '本地作业草稿已保存')
           }
@@ -235,6 +252,7 @@ export function useHomeworkDraft({
     setPendingImportNote(null)
     setSavedHint(null)
     setUnmatchedAnswers([])
+    setUndoSnapshot(null)
 
     void window.studynext.homeworkSubmission
       .getDraft(taskId)
@@ -279,7 +297,7 @@ export function useHomeworkDraft({
 
   // Debounced auto-save after edits (500ms)
   useEffect(() => {
-    if (!hydrated || readOnly || !dirtyRef.current) return
+    if (!hydrated || readOnly || clearing || !dirtyRef.current) return
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current)
     }
@@ -293,17 +311,19 @@ export function useHomeworkDraft({
         saveTimerRef.current = null
       }
     }
-  }, [answers, autoSaveCloudDraft, sourceNoteId, hydrated, readOnly, persistDraftNow])
+  }, [answers, autoSaveCloudDraft, sourceNoteId, hydrated, readOnly, clearing, persistDraftNow])
 
   // Flush unsaved draft on unmount
   useEffect(() => {
+    aliveRef.current = true
     return () => {
+      aliveRef.current = false
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current)
         saveTimerRef.current = null
       }
       const snapshot = latestDraftRef.current
-      if (dirtyRef.current && !snapshot.readOnly) {
+      if (dirtyRef.current && !snapshot.readOnly && !clearingRef.current) {
         dirtyRef.current = false
         void window.studynext.homeworkSubmission
           .saveDraft(snapshot.taskId, {
@@ -320,21 +340,29 @@ export function useHomeworkDraft({
 
   const clearLocalDraft = useCallback(
     async (probe: HomeworkPageProbeResult | null, onCleared: () => void): Promise<void> => {
+      if (readOnly || clearingRef.current) return
+      clearingRef.current = true
+      setClearing(true)
+      const snapshot = {
+        ...latestDraftRef.current,
+        unmatched: unmatchedAnswers,
+        lastStagedAt,
+        activeQuestionKey
+      }
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current)
         saveTimerRef.current = null
       }
       // Let an in-flight autosave finish first, otherwise it could re-create the
       // row after clearDraft deleted it.
-      const pending = inFlightSaveRef.current
-      if (pending) {
-        await pending
-      }
-      dirtyRef.current = false
-      editVersionRef.current += 1
-      setSavingLocal(true)
       try {
-        await window.studynext.homeworkSubmission.clearDraft(taskId)
+        await clearDraftTransaction(dirtyRef, inFlightSaveRef.current, () =>
+          window.studynext.homeworkSubmission.clearDraft(taskId)
+        )
+        editVersionRef.current += 1
+        if (!aliveRef.current) return
+        setUndoSnapshot(snapshot)
+        setLastStagedAt(null)
         onDraftSummaryChange?.(taskId, null)
         const cleared = buildClearedAnswers(probe)
         setAnswers(cleared.answers)
@@ -343,48 +371,73 @@ export function useHomeworkDraft({
         setPendingImportNote(null)
         setUnmatchedAnswers([])
         onCleared()
-        setSavedHint('已清空本地草稿')
-        notify('info', '已清空本题本地草稿')
+        setSavedHint('已清空整份作业本地草稿')
+        notify('info', '已清空整份作业本地草稿')
       } catch (error) {
         notify('error', errorMessage(error))
+        if (!aliveRef.current && dirtyRef.current) {
+          const { answers, autoSaveCloudDraft, sourceNoteId } = snapshot
+          await window.studynext.homeworkSubmission
+            .saveDraft(taskId, { answers, autoSaveCloudDraft, sourceNoteId })
+            .catch((saveError: unknown) => notify('error', errorMessage(saveError)))
+        }
       } finally {
-        setSavingLocal(false)
+        clearingRef.current = false
+        if (aliveRef.current) setClearing(false)
       }
     },
-    [notify, onDraftSummaryChange, taskId]
+    [
+      notify,
+      onDraftSummaryChange,
+      taskId,
+      readOnly,
+      unmatchedAnswers,
+      lastStagedAt,
+      activeQuestionKey
+    ]
   )
 
+  const clearCurrentQuestion = (key: string): void => {
+    if (readOnly || clearingRef.current) return
+    setUndoSnapshot({
+      ...latestDraftRef.current,
+      unmatched: unmatchedAnswers,
+      lastStagedAt,
+      activeQuestionKey
+    })
+    markDirty()
+    setAnswers((current) => clearQuestionAnswer(current, key))
+    setSavedHint('已清空本题本地草稿')
+    notify('info', '已清空本题本地草稿')
+  }
+
+  const undoClear = (): void => {
+    if (!undoSnapshot || readOnly || clearingRef.current) return
+    markDirty()
+    setAnswers(undoSnapshot.answers)
+    setUnmatchedAnswers(undoSnapshot.unmatched)
+    setActiveQuestionKey(undoSnapshot.activeQuestionKey)
+    setLastStagedAt(undoSnapshot.lastStagedAt)
+    setAutoSaveCloudDraft(undoSnapshot.autoSaveCloudDraft)
+    setSourceNoteId(undoSnapshot.sourceNoteId)
+    setUndoSnapshot(null)
+    notify('info', '已恢复清空前的本地草稿')
+  }
+
   const flushPendingDraftForClose = useCallback(async (): Promise<boolean> => {
-    // Lock editing first, then flush any in-flight save and any remaining dirty
-    // state until both are clean so no keystroke can be dropped during close.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const inFlight = inFlightSaveRef.current
-      if (inFlight) {
-        const inFlightOk = await inFlight
-        if (!inFlightOk) {
-          notify(
-            'error',
-            '本地草稿上一次自动保存失败，已阻止关闭以避免丢失作答；请重试保存或先复制内容'
-          )
-          return false
-        }
-      }
-      if (!readOnly && hydrated && dirtyRef.current) {
-        const ok = await persistDraftNow(true)
-        if (!ok) {
-          notify('error', '本地草稿保存失败，已阻止关闭以避免丢失作答；请重试保存或先复制内容')
-          return false
-        }
-      }
-      if (!inFlightSaveRef.current && (readOnly || !hydrated || !dirtyRef.current)) {
-        break
-      }
-    }
-    if (inFlightSaveRef.current || (!readOnly && hydrated && dirtyRef.current)) {
-      notify('error', '本地草稿仍有未落盘的更改，已阻止关闭；请稍后重试')
-      return false
-    }
-    return true
+    if (clearingRef.current) return false
+    // The modal locks editing before it flushes.
+    const result = await flushDraftWrites(dirtyRef, inFlightSaveRef, !readOnly && hydrated, () =>
+      persistDraftNow(true)
+    )
+    if (result === 'clean') return true
+    notify(
+      'error',
+      result === 'pending'
+        ? '本地草稿仍有未落盘的更改，已阻止关闭；请稍后重试'
+        : '本地草稿保存失败，已阻止关闭以避免丢失作答；请重试保存或先复制内容'
+    )
+    return false
   }, [hydrated, notify, persistDraftNow, readOnly])
 
   return {
@@ -415,6 +468,11 @@ export function useHomeworkDraft({
     reloadDraft,
     persistDraftNow,
     clearLocalDraft,
+    clearing,
+    clearingRef,
+    canUndoClear: undoSnapshot !== null,
+    clearCurrentQuestion,
+    undoClear,
     flushPendingDraftForClose
   }
 }

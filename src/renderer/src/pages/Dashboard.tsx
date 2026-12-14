@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useState, type CSSProperties, type JSX } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import '../ui/today-tasks-polish.css'
 import { differenceInCalendarDays } from 'date-fns'
 import {
   AlertTriangle,
@@ -19,7 +20,8 @@ import {
   NotebookPen,
   Pin,
   Plus,
-  RefreshCw
+  RefreshCw,
+  X
 } from 'lucide-react'
 import type {
   AppNotice,
@@ -72,6 +74,7 @@ import {
 import {
   buildCourseDisplayMap,
   buildDaySessions,
+  classifyExamBucket,
   findNextUpcomingClass,
   findTaskClassConflict,
   formatLocalDateKey,
@@ -85,12 +88,30 @@ import {
   formatWeekParityBadge,
   type ScheduleAdjustment
 } from '@shared/schedule-rules'
+import {
+  buildClearDayMessages,
+  buildDeskGreetingWhisper,
+  buildUpcomingWorkloadForecast,
+  buildWeeklyRhythm,
+  findRecentGradedEcho
+} from '@shared/today-delight'
 import { useMinuteClock } from '../hooks/useMinuteClock'
-import { ddlBurnDown, formatDateTime, relativeTime, sessionProgressRatio } from '../lib/format'
+import { dismissScoreEchoId, readDismissedScoreEchoIds } from '../lib/desk-state'
+import { ddlBurnDown, formatDateTime, relativeTime } from '../lib/format'
 import type { BadgeTone } from '../ui/primitives'
-import { Badge, Button, DdlBurnLine, EmptyState, TaskCheckMark } from '../ui/primitives'
+import {
+  Badge,
+  Button,
+  DdlBurnLine,
+  EmptyState,
+  SessionStatePill,
+  TaskCheckMark
+} from '../ui/primitives'
+import { READ_ONLY_WORKSPACE_HINT, type WorkspaceCapabilities } from '../lib/workspace-capabilities'
 import { Calendar } from './Calendar'
 import { TodayActivitiesCard, type CourseActivityItem } from '../components/TodayActivitiesCard'
+import { isUnclaimedEscape } from '../components/modal-focus'
+import { TodayRhythmCard } from '../components/TodayRhythmCard'
 import { QuickStartGuide } from '../components/QuickStartGuide'
 import {
   SourcePill,
@@ -99,6 +120,7 @@ import {
 } from '../components/SourceBadges'
 
 interface DashboardProps {
+  workspaceId?: string | undefined
   courses: Course[]
   tasks: Task[]
   exams?: Exam[]
@@ -107,7 +129,9 @@ interface DashboardProps {
   activitiesSnapshot?: CourseActivitiesSnapshot | null | undefined
   activitiesLoading?: boolean | undefined
   readOnly?: boolean | undefined
+  capabilities?: WorkspaceCapabilities
   syncStatus: SyncStatus
+  unipusConnected?: boolean
   chaoxing: ChaoxingSessionStatus
   autoSyncError: string | null
   autoRefreshMinutes?: number
@@ -116,6 +140,7 @@ interface DashboardProps {
   scheduleAdjustments?: readonly ScheduleAdjustment[] | undefined
   homeworkDraftSummaries?: Readonly<Record<string, HomeworkDraftSummary>> | undefined
   unipusExpiredBanner?: UnipusExpiredBannerProps | null | undefined
+  onOpenExam?: ((exam: Exam) => void) | undefined
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal: (task: Task) => void
   onOpenSubmissionWorkbench?: ((task: Task) => void) | undefined
@@ -172,6 +197,7 @@ function syncBannerTone(
 }
 
 export function Dashboard({
+  workspaceId = 'default',
   courses,
   tasks,
   exams = [],
@@ -179,9 +205,11 @@ export function Dashboard({
   notices,
   activitiesSnapshot = null,
   activitiesLoading = false,
-  readOnly = false,
+  capabilities,
+  readOnly = capabilities?.readOnly ?? false,
   syncStatus,
   chaoxing,
+  unipusConnected = false,
   autoSyncError,
   autoRefreshMinutes = 5,
   weekStartsOn,
@@ -189,6 +217,7 @@ export function Dashboard({
   scheduleAdjustments,
   homeworkDraftSummaries,
   unipusExpiredBanner = null,
+  onOpenExam,
   onOpenTask,
   onOpenTaskInPortal,
   onOpenSubmissionWorkbench,
@@ -213,6 +242,44 @@ export function Dashboard({
   const now = useMinuteClock()
   const semesterTipId = useId()
   const [semesterTipDismissed, setSemesterTipDismissed] = useState(false)
+  const [clearQuoteIndex, setClearQuoteIndex] = useState(0)
+  const forecastTriggerRef = useRef<HTMLButtonElement>(null)
+  const [forecastOpen, setForecastOpen] = useState(false)
+  const [selectedForecastKey, setSelectedForecastKey] = useState<string | null>(null)
+  const [scoreEchoOpen, setScoreEchoOpen] = useState(false)
+  const [justCompletedId, setJustCompletedId] = useState<string | null>(null)
+  const celebrateTimerRef = useRef<number | null>(null)
+  const [dismissedEchoIds, setDismissedEchoIds] = useState<Set<string>>(() =>
+    readDismissedScoreEchoIds(workspaceId)
+  )
+
+  useEffect(() => {
+    return () => {
+      if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current)
+    }
+  }, [])
+
+  /**
+   * 手动完成本地任务时的克制微庆祝：只给该行复选框挂一个 `is-celebrating` 类，
+   * 纯 CSS 触发涟漪环与微光点；平台任务永远不参与（状态由官方同步）。
+   */
+  const handleToggleTask = (task: Task): void => {
+    if (!isPlatformTask(task) && task.status !== 'done') {
+      setJustCompletedId(task.id)
+      if (celebrateTimerRef.current !== null) window.clearTimeout(celebrateTimerRef.current)
+      celebrateTimerRef.current = window.setTimeout(() => {
+        setJustCompletedId(null)
+        celebrateTimerRef.current = null
+      }, 450)
+    }
+    onToggleTask(task)
+  }
+
+  useEffect(() => {
+    setDismissedEchoIds(readDismissedScoreEchoIds(workspaceId))
+    setForecastOpen(false)
+    setScoreEchoOpen(false)
+  }, [workspaceId])
 
   useEffect(() => {
     const dismissTip = (event: KeyboardEvent): void => {
@@ -449,18 +516,92 @@ export function Dashboard({
     )
 
   const tomorrow = startOfLocalDay(addLocalDays(now, 1))
+  const hasDeadlineThroughToday = openCandidates.some(
+    (task) => !isDueAtUnknown(task.dueAt) && Date.parse(task.dueAt) < tomorrow.getTime()
+  )
+  const weeklyRhythm = useMemo(
+    () => buildWeeklyRhythm(tasks, studyNotes, now),
+    [tasks, studyNotes, now]
+  )
+  const workloadForecast = useMemo(
+    () => buildUpcomingWorkloadForecast(tasks, exams, now),
+    [tasks, exams, now]
+  )
+  const closeForecast = (): void => {
+    setForecastOpen(false)
+    forecastTriggerRef.current?.focus()
+  }
+  useEffect(() => {
+    if (workloadForecast.triggerLabel) return
+    setForecastOpen(false)
+    setSelectedForecastKey(null)
+  }, [workloadForecast.triggerLabel])
+  useEffect(() => {
+    if (!forecastOpen) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!isUnclaimedEscape(event)) return
+      event.preventDefault()
+      closeForecast()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [forecastOpen])
+  const activeForecastDay =
+    workloadForecast.days.find((day) => day.dateKey === selectedForecastKey) ??
+    workloadForecast.peakDay ??
+    workloadForecast.days[0] ??
+    null
+  const gradedEcho = useMemo(
+    () => findRecentGradedEcho(tasks, courses, dismissedEchoIds, now),
+    [tasks, courses, dismissedEchoIds, now]
+  )
+  const unfinishedTodayExamCount = exams.filter((exam) => {
+    const start = exam.startAt ? Date.parse(exam.startAt) : Number.NaN
+    const bucket = classifyExamBucket(exam, now.getTime())
+    return (
+      (bucket === 'ongoing' && (!exam.endAt || Date.parse(exam.endAt) > now.getTime())) ||
+      (start >= startOfLocalDay(now).getTime() &&
+        start < tomorrow.getTime() &&
+        bucket !== 'past' &&
+        (!exam.endAt || Date.parse(exam.endAt) > now.getTime()))
+    )
+  }).length
+  const deskGreetingWhisper = buildDeskGreetingWhisper({
+    now,
+    todaySessionCount: todaySessions.length,
+    openCount,
+    overdueCount,
+    hasDeadlineToday: hasDeadlineThroughToday,
+    isHoliday: todayAdjustment?.kind === 'holiday',
+    syncState:
+      syncStatus.source === 'import' && syncStatus.state === 'success'
+        ? 'not_configured'
+        : syncStatus.state,
+    chaoxingConnected: chaoxing.authState === 'authenticated',
+    unipusConnected,
+    unfinishedTodayExamCount
+  })
+  const completedTodayCount = weeklyRhythm.days[weeklyRhythm.days.length - 1]?.taskCount ?? 0
+  const clearDayMessages = useMemo(
+    () =>
+      buildClearDayMessages({
+        now,
+        completedTodayCount,
+        isWeekend: now.getDay() === 0 || now.getDay() === 6
+      }),
+    [now, completedTodayCount]
+  )
+  const activeClearMessage =
+    clearDayMessages[clearQuoteIndex % clearDayMessages.length] ?? clearDayMessages[0] ?? ''
+
   const sereneClearHint = ((): string | null => {
     if (
-      dataCondition !== 'success' &&
-      dataCondition !== 'not_connected' &&
-      dataCondition !== 'import'
-    ) {
-      return null
-    }
-    const hasDeadlineThroughToday = openCandidates.some(
-      (task) => !isDueAtUnknown(task.dueAt) && Date.parse(task.dueAt) < tomorrow.getTime()
+      dataCondition !== 'success' ||
+      hasDeadlineThroughToday ||
+      unfinishedTodayExamCount > 0 ||
+      openCount > 0
     )
-    if (hasDeadlineThroughToday) return null
+      return null
     const nextDdl = openTasks.find((task) => !isDueAtUnknown(task.dueAt))
     if (nextDdl) return `下一项截止：${nextDdl.title} · ${formatDateTime(nextDdl.dueAt)}`
     const firstClassTomorrow = getSessionsForDate(courses, tomorrow, scheduleAdjustments)[0]
@@ -583,6 +724,7 @@ export function Dashboard({
                 </>
               ) : null}
             </p>
+            <p className="today-chill-whisper">{deskGreetingWhisper}</p>
           </div>
 
           <div className="today-hero-actions">
@@ -693,7 +835,11 @@ export function Dashboard({
       ) : (
         <>
           {todaySessions.length > 0 ? (
-            <section className="today-classes-ribbon" aria-label="今日排课">
+            <section
+              className="today-classes-ribbon"
+              aria-label="今日排课"
+              data-session-count={todaySessions.length <= 3 ? String(todaySessions.length) : 'many'}
+            >
               <div className="today-ribbon-label">
                 <span className="today-ribbon-kicker">今日课程</span>
                 <span className="today-ribbon-count">{todaySessions.length} 节</span>
@@ -715,12 +861,7 @@ export function Dashboard({
                       ]
                         .filter(Boolean)
                         .join(' ')}
-                      style={
-                        {
-                          '--course-color': course.color,
-                          '--session-progress': sessionProgressRatio(session, nowMinutes)
-                        } as CSSProperties
-                      }
+                      style={{ '--course-color': course.color } as CSSProperties}
                       onClick={() => onOpenCourse(course)}
                       title={identity.fullLabel}
                     >
@@ -731,7 +872,12 @@ export function Dashboard({
                         {parityBadge ? (
                           <span className="week-parity-badge">{parityBadge}</span>
                         ) : null}
-                        <span className={`today-ribbon-state ${state}`}>{timeHint}</span>
+                        <SessionStatePill
+                          session={session}
+                          state={state}
+                          timeHint={timeHint}
+                          nowMinutes={nowMinutes}
+                        />
                       </span>
                       <span className="today-ribbon-name">
                         <span
@@ -754,9 +900,6 @@ export function Dashboard({
                           <span className="today-ribbon-pending">{pendingTaskCount} 项待交</span>
                         ) : null}
                       </span>
-                      {state === 'live' ? (
-                        <span className="session-progress" aria-hidden="true" />
-                      ) : null}
                     </button>
                   )
                 })}
@@ -781,27 +924,206 @@ export function Dashboard({
                     </button>
                   ) : null}
                 </div>
-                <button type="button" className="text-link" onClick={() => onNavigate('tasks')}>
-                  全部作业与成绩 <ArrowRight size={12} />
-                </button>
+                <div className="today-work-head-actions">
+                  {workloadForecast.triggerLabel ? (
+                    <button
+                      type="button"
+                      className={`today-whisper-trigger is-forecast${forecastOpen ? ' is-open' : ''}`}
+                      onClick={() => {
+                        setForecastOpen((open) => !open)
+                        setScoreEchoOpen(false)
+                      }}
+                      ref={forecastTriggerRef}
+                      aria-expanded={forecastOpen}
+                      title="展开未来 7 天作业截止与考试安排"
+                    >
+                      <span className="today-whisper-dot" aria-hidden="true" />
+                      <span>{workloadForecast.triggerLabel}</span>
+                    </button>
+                  ) : null}
+                  {gradedEcho ? (
+                    <button
+                      type="button"
+                      className={`today-whisper-trigger is-score${scoreEchoOpen ? ' is-open' : ''}`}
+                      onClick={() => {
+                        setScoreEchoOpen((open) => !open)
+                        setForecastOpen(false)
+                      }}
+                      aria-expanded={scoreEchoOpen}
+                      title="查看近期出分与老师批语"
+                    >
+                      <span className="today-whisper-dot" aria-hidden="true" />
+                      <span>{gradedEcho.pillLabel}</span>
+                    </button>
+                  ) : null}
+                  <button type="button" className="text-link" onClick={() => onNavigate('tasks')}>
+                    全部作业与成绩 <ArrowRight size={12} />
+                  </button>
+                </div>
               </div>
+
+              {forecastOpen && workloadForecast.triggerLabel ? (
+                <div
+                  className="today-forecast-drawer"
+                  role="region"
+                  aria-label="未来 7 天作业截止与考试安排"
+                >
+                  <div className="today-forecast-head">
+                    <span className="today-forecast-title">未来 7 天截止与考试</span>
+                    <button
+                      type="button"
+                      className="today-forecast-close"
+                      onClick={closeForecast}
+                      aria-label="关闭预测"
+                      title="关闭预测（Esc）"
+                    >
+                      <X size={13} aria-hidden="true" />
+                      <span>关闭</span>
+                    </button>
+                  </div>
+                  <div className="today-forecast-days">
+                    {workloadForecast.days.map((day) => {
+                      const isSelected = activeForecastDay?.dateKey === day.dateKey
+                      return (
+                        <button
+                          key={day.dateKey}
+                          type="button"
+                          className={`today-forecast-day is-${day.level}${isSelected ? ' is-selected' : ''}`}
+                          aria-pressed={isSelected}
+                          onClick={() => setSelectedForecastKey(day.dateKey)}
+                        >
+                          <span className="today-forecast-dots" aria-hidden="true">
+                            {day.totalCount === 0 ? (
+                              <span className="today-forecast-dot is-empty" />
+                            ) : (
+                              Array.from({ length: Math.min(4, day.totalCount) }, (_, idx) => (
+                                <span key={idx} className="today-forecast-dot" />
+                              ))
+                            )}
+                          </span>
+                          <span className="today-forecast-label">{day.weekdayLabel}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="today-forecast-detail">
+                    {activeForecastDay && activeForecastDay.items.length > 0 ? (
+                      <>
+                        <strong>
+                          {activeForecastDay.weekdayLabel}（{activeForecastDay.shortDate}）·{' '}
+                          {activeForecastDay.totalCount} 项
+                        </strong>
+                        <ul>
+                          {activeForecastDay.items.map((item) => (
+                            <li key={`${item.kind}:${item.id}`}>
+                              <button
+                                type="button"
+                                className={`today-forecast-item is-${item.kind}`}
+                                onClick={() => {
+                                  closeForecast()
+                                  if (item.kind === 'exam') {
+                                    const exam = exams.find((entry) => entry.id === item.id)
+                                    if (exam && onOpenExam) onOpenExam(exam)
+                                    else onNavigate('exams')
+                                  } else {
+                                    const task = tasks.find((entry) => entry.id === item.id)
+                                    if (task) onOpenTask(task)
+                                  }
+                                }}
+                              >
+                                <span className="today-forecast-item-kind">
+                                  {item.kind === 'exam' ? '考试' : '作业'}
+                                </span>
+                                <span className="today-forecast-item-time">{item.timeLabel}</span>
+                                <span className="today-forecast-item-title">{item.title}</span>
+                                <span className="today-forecast-item-hint">
+                                  {item.kind === 'exam' ? '考试开始' : '作业截止'}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : (
+                      <span>{'当天没有待交作业截止或未结束考试。'}</span>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+
+              {scoreEchoOpen && gradedEcho ? (
+                <div className="today-score-echo-slip" role="region" aria-label="近期出分与批语">
+                  <div className="today-score-echo-main">
+                    <div className="today-score-echo-head">
+                      <span className="today-score-echo-kicker">
+                        {gradedEcho.isHighScore ? '稳稳高分' : '批阅回响'}
+                      </span>
+                      <strong className="today-score-echo-title">
+                        {gradedEcho.courseName ? `${gradedEcho.courseName} · ` : ''}
+                        {gradedEcho.task.title}
+                      </strong>
+                      {gradedEcho.scoreText ? (
+                        <span className="today-score-echo-grade">{gradedEcho.scoreText}</span>
+                      ) : null}
+                    </div>
+                    {gradedEcho.feedback ? (
+                      <p className="today-score-echo-quote">老师批语：“{gradedEcho.feedback}”</p>
+                    ) : null}
+                  </div>
+                  <div className="today-score-echo-actions">
+                    <button
+                      type="button"
+                      className="text-link"
+                      onClick={() => onOpenTask(gradedEcho.task)}
+                    >
+                      查看详情
+                    </button>
+                    <button
+                      type="button"
+                      className="today-score-echo-dismiss"
+                      onClick={() => {
+                        setDismissedEchoIds(dismissScoreEchoId(workspaceId, gradedEcho.signature))
+                        setScoreEchoOpen(false)
+                      }}
+                      title="收起这条出分回响"
+                      aria-label="收起出分回响"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
               <div className="today-work-list">
                 {sereneClearHint ? (
-                  <div className="today-clear-state today-clear-serene" role="status">
+                  <div
+                    className={`today-clear-state today-clear-serene${openTasks.length > 0 ? ' is-inline' : ''}`}
+                    role="status"
+                  >
                     <svg
                       className="today-clear-crest"
                       viewBox="0 0 48 48"
                       fill="none"
                       aria-hidden="true"
                     >
-                      <circle className="today-clear-ring" cx="24" cy="24" r="19" />
-                      <path className="today-clear-tick" d="M15.2 24.8 21.4 30.8 33 17.8" />
+                      <circle className="today-clear-ring-outer" cx="24" cy="24" r="21" />
+                      <circle className="today-clear-ring" cx="24" cy="24" r="17" />
+                      <path className="today-clear-tick" d="M16 24.5 21.5 30 32.5 18.5" />
                     </svg>
-                    <div>
-                      <p className="today-clear-title">今日 DDL 已清空</p>
-                      <p className="today-clear-hint">{sereneClearHint}</p>
+                    <div className="today-clear-copy">
+                      <div className="today-clear-headline">
+                        <p className="today-clear-title">今日 DDL 已清空</p>
+                        <span className="today-clear-hint">{sereneClearHint}</span>
+                      </div>
+                      <p className="today-clear-whisper">{activeClearMessage}</p>
                     </div>
+                    <button
+                      type="button"
+                      className="today-clear-cycle-btn"
+                      onClick={() => setClearQuoteIndex((index) => index + 1)}
+                    >
+                      换一句
+                    </button>
                   </div>
                 ) : null}
                 {openTasks.length === 0 && !sereneClearHint ? (
@@ -844,12 +1166,17 @@ export function Dashboard({
                         {statusView.canToggleLocal ? (
                           <button
                             type="button"
-                            className="task-check"
+                            className={`task-check${task.id === justCompletedId ? ' is-celebrating' : ''}`}
                             aria-label="标记为完成"
                             aria-pressed={false}
-                            onClick={() => onToggleTask(task)}
+                            disabled={readOnly}
+                            title={readOnly ? READ_ONLY_WORKSPACE_HINT : undefined}
+                            onClick={() => handleToggleTask(task)}
                           >
                             <TaskCheckMark />
+                            {task.id === justCompletedId ? (
+                              <span className="task-check-burst" aria-hidden="true" />
+                            ) : null}
                           </button>
                         ) : (
                           <span
@@ -1044,7 +1371,9 @@ export function Dashboard({
               ) : null}
             </section>
 
-            <aside className="today-column today-side-col" aria-label="近期考试与最新通知">
+            <aside className="today-column today-side-col" aria-label="节拍、书桌一隅与通知">
+              <TodayRhythmCard rhythm={weeklyRhythm} />
+
               {upcomingExams.items.length > 0 ? (
                 <div
                   className={`today-side-block today-exam-block${upcomingExams.ongoingCount > 0 ? ' has-ongoing' : ''}`}
@@ -1091,127 +1420,136 @@ export function Dashboard({
                 </div>
               ) : null}
 
-              <div className="today-side-block">
-                <div className="studio-section-head">
-                  <div className="studio-section-title">
-                    <h2>最新通知</h2>
-                    {prioritizedNotices.unreadCount > 0 ? (
-                      <span className="today-notice-unread-pill">
-                        未读 {prioritizedNotices.unreadCount}
-                      </span>
-                    ) : null}
-                  </div>
-                  <button type="button" className="text-link" onClick={() => onNavigate('notices')}>
-                    收件箱 <ArrowRight size={12} />
-                  </button>
-                </div>
-
-                {recentNotices.length > 0 && recentNotices.every((notice) => notice.isDemo) ? (
-                  <p className="today-notice-provenance">本地演示通知，不代表学习通平台数据</p>
-                ) : null}
-
-                {recentNotices.length === 0 ? (
-                  <div className="today-notice-empty">
-                    <BellRing size={15} aria-hidden="true" />
-                    <div className="today-notice-empty-copy">
-                      <strong>{noticesEmpty.title}</strong>
-                      <span>{noticesEmpty.description}</span>
+              <div className="today-desk-surface" aria-label="笔记与通知">
+                {reviewNotes.items.length > 0 && onOpenNote ? (
+                  <div
+                    className="today-desk-section today-notes-block"
+                    aria-label="待复习与置顶笔记"
+                  >
+                    <div className="studio-section-head">
+                      <div className="studio-section-title">
+                        <NotebookPen size={13} aria-hidden="true" />
+                        <h2>待复习笔记</h2>
+                        {reviewNotes.toReviewCount > 0 ? (
+                          <span className="studio-count-pill review">
+                            {reviewNotes.toReviewCount}
+                          </span>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        className="today-notes-all-link"
+                        onClick={() => onNavigate('courses')}
+                      >
+                        课程空间 <ArrowRight size={12} />
+                      </button>
+                    </div>
+                    <div className="today-notes-list">
+                      {reviewNotes.items.map((note) => {
+                        const course = note.courseId ? courseById.get(note.courseId) : null
+                        const checklist = countMarkdownCheckboxes(note.content)
+                        return (
+                          <button
+                            key={note.id}
+                            type="button"
+                            className="today-note-row"
+                            onClick={() => onOpenNote(note)}
+                          >
+                            <span
+                              className="today-course-dot"
+                              style={{ background: course?.color ?? 'var(--ds-accent)' }}
+                              aria-hidden="true"
+                            />
+                            <span className="today-note-copy">
+                              <span className="today-note-title">
+                                {note.pinned ? <Pin size={10} aria-hidden="true" /> : null}
+                                <span>{note.title}</span>
+                              </span>
+                              <span className="today-note-meta">
+                                {course ? courseLabel(course) : '未关联课程'} ·{' '}
+                                {STUDY_NOTE_KIND_LABEL[note.kind]}
+                                {checklist.total > 0 ? (
+                                  <span className="today-note-check">
+                                    <ListChecks size={10} aria-hidden="true" />
+                                    {checklist.checked}/{checklist.total}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </span>
+                            {note.reviewState === 'to_review' ? (
+                              <span className="nb-review-dot is-to_review">待复习</span>
+                            ) : null}
+                          </button>
+                        )
+                      })}
                     </div>
                   </div>
-                ) : (
-                  <div className="today-notice-list">
-                    {recentNotices.map((notice) => (
-                      <button
-                        key={notice.id}
-                        type="button"
-                        className="today-notice-row notice-item"
-                        aria-label={`查看通知：${notice.title}`}
-                        onClick={() => onNavigate('notices')}
-                      >
-                        <span className="today-notice-icon" aria-hidden="true">
-                          <Megaphone size={12} />
-                        </span>
-                        <span className="today-notice-main">
-                          <span className="today-notice-title">
-                            {notice.read === false ? <span className="today-unread-dot" /> : null}
-                            {notice.title}
-                            <SourcePill source={notice.source} />
-                          </span>
-                          <span className="today-notice-meta">
-                            <Clock3 size={10} />
-                            {relativeTime(notice.publishedAt)} ·{' '}
-                            {notice.isDemo
-                              ? '演示通知'
-                              : notice.courseName || notice.sender || platformName}
-                          </span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+                ) : null}
 
-              {reviewNotes.items.length > 0 && onOpenNote ? (
-                <div className="today-side-block today-notes-block" aria-label="待复习与置顶笔记">
+                <div className="today-desk-section today-notices-inline">
                   <div className="studio-section-head">
                     <div className="studio-section-title">
-                      <NotebookPen size={13} aria-hidden="true" />
-                      <h2>待复习笔记</h2>
-                      {reviewNotes.toReviewCount > 0 ? (
-                        <span className="studio-count-pill review">
-                          {reviewNotes.toReviewCount}
+                      <h2>最新通知</h2>
+                      {prioritizedNotices.unreadCount > 0 ? (
+                        <span className="today-notice-unread-pill">
+                          未读 {prioritizedNotices.unreadCount}
                         </span>
                       ) : null}
                     </div>
                     <button
                       type="button"
-                      className="today-notes-all-link"
-                      onClick={() => onNavigate('courses')}
+                      className="text-link"
+                      onClick={() => onNavigate('notices')}
                     >
-                      课程空间 <ArrowRight size={12} />
+                      收件箱 <ArrowRight size={12} />
                     </button>
                   </div>
-                  <div className="today-notes-list">
-                    {reviewNotes.items.map((note) => {
-                      const course = note.courseId ? courseById.get(note.courseId) : null
-                      const checklist = countMarkdownCheckboxes(note.content)
-                      return (
+
+                  {recentNotices.length > 0 && recentNotices.every((notice) => notice.isDemo) ? (
+                    <p className="today-notice-provenance">本地演示通知，不代表学习通平台数据</p>
+                  ) : null}
+
+                  {recentNotices.length === 0 ? (
+                    <div className="today-notice-empty">
+                      <BellRing size={15} aria-hidden="true" />
+                      <div className="today-notice-empty-copy">
+                        <strong>{noticesEmpty.title}</strong>
+                        <span>{noticesEmpty.description}</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="today-notice-list">
+                      {recentNotices.map((notice) => (
                         <button
-                          key={note.id}
+                          key={notice.id}
                           type="button"
-                          className="today-note-row"
-                          onClick={() => onOpenNote(note)}
+                          className="today-notice-row notice-item"
+                          aria-label={`查看通知：${notice.title}`}
+                          onClick={() => onNavigate('notices')}
                         >
-                          <span
-                            className="today-course-dot"
-                            style={{ background: course?.color ?? 'var(--ds-accent)' }}
-                            aria-hidden="true"
-                          />
-                          <span className="today-note-copy">
-                            <span className="today-note-title">
-                              {note.pinned ? <Pin size={10} aria-hidden="true" /> : null}
-                              <span>{note.title}</span>
+                          <span className="today-notice-icon" aria-hidden="true">
+                            <Megaphone size={12} />
+                          </span>
+                          <span className="today-notice-main">
+                            <span className="today-notice-title">
+                              {notice.read === false ? <span className="today-unread-dot" /> : null}
+                              {notice.title}
+                              <SourcePill source={notice.source} />
                             </span>
-                            <span className="today-note-meta">
-                              {course ? courseLabel(course) : '未关联课程'} ·{' '}
-                              {STUDY_NOTE_KIND_LABEL[note.kind]}
-                              {checklist.total > 0 ? (
-                                <span className="today-note-check">
-                                  <ListChecks size={10} aria-hidden="true" />
-                                  {checklist.checked}/{checklist.total}
-                                </span>
-                              ) : null}
+                            <span className="today-notice-meta">
+                              <Clock3 size={10} />
+                              {relativeTime(notice.publishedAt)} ·{' '}
+                              {notice.isDemo
+                                ? '演示通知'
+                                : notice.courseName || notice.sender || platformName}
                             </span>
                           </span>
-                          {note.reviewState === 'to_review' ? (
-                            <span className="nb-review-dot is-to_review">待复习</span>
-                          ) : null}
                         </button>
-                      )
-                    })}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              ) : null}
+              </div>
             </aside>
           </div>
 
@@ -1227,7 +1565,7 @@ export function Dashboard({
             onOpenTask={onOpenTask}
             onOpenTaskInPortal={onOpenTaskInPortal}
             onOpenCourse={onOpenCourse}
-            onNavigateExams={() => onNavigate('exams')}
+            onNavigateExams={(exam) => (onOpenExam ? onOpenExam(exam) : onNavigate('exams'))}
             onExportIcs={onExportScheduleIcs}
           />
 
@@ -1257,7 +1595,7 @@ export function Dashboard({
                       }
                     : undefined
                 }
-                onOpenAll={() => onNavigate('courses')}
+                onOpenAll={onOpenCourseByKey}
               />
             </section>
           ) : null}

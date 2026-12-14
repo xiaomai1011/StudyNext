@@ -345,6 +345,61 @@
   border-color: var(--ds-danger);
 }
 
+/* 笔记并发保存冲突（NOTE_CONFLICT）：克制的单色琥珀提示条，位于标题栏下方、编辑区上方。
+   浅色 / 深色均复用 --ds-warning* 语义色；窄屏下文案与按钮自动换行。 */
+.nb-save-status.is-conflict {
+  color: var(--ds-warning);
+}
+
+.nb-conflict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.nb-conflict-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  margin: 0;
+}
+
+.nb-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nb-conflict-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--ds-warning-border);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-size: 12px;
+  font-weight: 560;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.nb-conflict-btn:hover {
+  border-color: var(--ds-warning);
+}
+
+.nb-conflict-btn.primary {
+  border-color: var(--ds-warning);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
 .nb-mode-switch {
   display: inline-flex;
   align-items: center;

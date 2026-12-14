@@ -59,6 +59,8 @@ export function DataAboutSection({
   const [backupImportResult, setBackupImportResult] = useState<PersonalBackupImportResult | null>(
     null
   )
+  // 导出失败（如超出 10 MB / 2,000 条上限）时保留内联原因，避免 Toast 消失后无处可查。
+  const [backupExportError, setBackupExportError] = useState<string | null>(null)
   const updateStage = updateState?.stage ?? 'idle'
   const updateTransferring = updateStage === 'downloading' || updateStage === 'verifying'
   const updateBusy =
@@ -83,6 +85,7 @@ export function DataAboutSection({
   }
 
   const handleExportPersonalBackup = async (): Promise<void> => {
+    setBackupExportError(null)
     setBackupExporting(true)
     try {
       const result = await window.studynext.backup.exportPersonal()
@@ -93,7 +96,9 @@ export function DataAboutSection({
         )
       }
     } catch (error) {
-      notify('error', errorMessage(error))
+      const message = errorMessage(error)
+      setBackupExportError(message)
+      notify('error', message)
     } finally {
       setBackupExporting(false)
     }
@@ -104,6 +109,7 @@ export function DataAboutSection({
       notify('info', '只读历史工作区不支持导入合并，请先切换到正常账号工作区。')
       return
     }
+    setBackupExportError(null)
     setBackupImporting(true)
     try {
       const result = await window.studynext.backup.importPersonal()
@@ -224,6 +230,15 @@ export function DataAboutSection({
               {backupImporting ? '合并中…' : '导入并合并'}
             </button>
           </div>
+          {backupExportError ? (
+            <div
+              className="import-result failure settings-inline-banner"
+              role="alert"
+              style={{ fontSize: 12 }}
+            >
+              备份导出失败：{backupExportError}
+            </div>
+          ) : null}
           {backupImportResult ? (
             <div className="import-result success settings-inline-banner" role="status">
               <div>
@@ -234,8 +249,16 @@ export function DataAboutSection({
                 {backupImportResult.mergedAdjustments}
               </div>
               {backupImportResult.warnings.length > 0 ? (
-                <div className="import-warning">
-                  {backupImportResult.warnings.slice(0, 4).join('；')}
+                <div className="import-warning" style={{ fontSize: 12 }}>
+                  <div>合并告警（共 {backupImportResult.warnings.length} 条）：</div>
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                    {backupImportResult.warnings.slice(0, 8).map((warning, index) => (
+                      <li key={`${index}-${warning}`}>{warning}</li>
+                    ))}
+                  </ul>
+                  {backupImportResult.warnings.length > 8 ? (
+                    <div>另有 {backupImportResult.warnings.length - 8} 条告警未展示。</div>
+                  ) : null}
                 </div>
               ) : null}
             </div>

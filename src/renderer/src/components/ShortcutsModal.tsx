@@ -36,7 +36,7 @@ const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   {
     title: '界面与阅读',
     items: [
-      { keys: ['Ctrl', '+'], label: '放大界面缩放比例' },
+      { keys: ['Ctrl', '+'], label: '放大界面（也可用 Ctrl+=、Ctrl+Shift+= 或 Ctrl+数字键盘 +）' },
       { keys: ['Ctrl', '-'], label: '缩小界面缩放比例' },
       { keys: ['Ctrl', '0'], label: '重置界面缩放到 100%' },
       { keys: ['Esc'], label: '关闭当前弹窗、菜单或退出专注写作' }

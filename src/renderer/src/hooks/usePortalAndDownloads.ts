@@ -7,6 +7,7 @@ import type {
   Material,
   MaterialLocalFile,
   PortalDownload,
+  PortalState,
   Task
 } from '@shared/types'
 import { getChapterOfficialUrl } from '@shared/course-context'
@@ -22,6 +23,7 @@ import {
   createChapterResourceOpener
 } from '../lib/chapter-resource-preview'
 import { openPortalDownloadDirectory } from '../lib/download-directory'
+import { runPortalRequest } from '../lib/portal-request'
 import { errorMessage } from '../lib/format'
 
 export interface UsePortalAndDownloadsOptions {
@@ -49,7 +51,8 @@ export interface UsePortalAndDownloadsResult {
   recordTrackedDownload: (item: PortalDownload) => void
   closePortal: () => void
   openPortal: (entryId: string) => void
-  handleLaunchHandled: () => void
+  handleLaunchHandled: (entryId: string) => void
+  invalidatePendingPortal: () => void
   handleMaterialDownload: (material: Material) => void
   handleDownloadAction: (label: string, action: () => Promise<void>) => Promise<void>
   /** 打开下载保存目录（全局弹窗、课程页与作业页共用）。 */
@@ -91,8 +94,18 @@ export function usePortalAndDownloads({
   const [downloads, setDownloads] = useState<PortalDownload[]>([])
   const [materialLocalFiles, setMaterialLocalFiles] = useState<MaterialLocalFile[]>([])
   const [portalLaunch, setPortalLaunch] = useState<string | null>(null)
-  const [portalOverlayOpen, setPortalOverlayOpen] = useState(false)
-  const portalOverlayOpenRef = useRef(portalOverlayOpen)
+  const [portalOverlayOpen, setPortalOverlayState] = useState(false)
+  const portalOverlayOpenRef = useRef(false)
+  const portalRequestSeqRef = useRef(0)
+  const setPortalOverlayOpen = useCallback<React.Dispatch<React.SetStateAction<boolean>>>(
+    (next) => {
+      portalRequestSeqRef.current += 1
+      const open = typeof next === 'function' ? next(portalOverlayOpenRef.current) : next
+      portalOverlayOpenRef.current = open
+      setPortalOverlayState(open)
+    },
+    []
+  )
   const lastOpenedTaskRef = useRef<RecentOpenedTaskContext | null>(null)
   const onBeforePortalOpenRef = useRef(onBeforePortalOpen)
   const onCloseTaskDetailRef = useRef(onCloseTaskDetail)
@@ -100,9 +113,12 @@ export function usePortalAndDownloads({
   onBeforePortalOpenRef.current = onBeforePortalOpen
   onCloseTaskDetailRef.current = onCloseTaskDetail
 
-  useEffect(() => {
-    portalOverlayOpenRef.current = portalOverlayOpen
-  }, [portalOverlayOpen])
+  useEffect(
+    () => () => {
+      portalRequestSeqRef.current += 1
+    },
+    []
+  )
 
   const applyMaterialLocalFiles = useCallback((files: MaterialLocalFile[]): void => {
     setMaterialLocalFiles((previous) => {
@@ -198,17 +214,47 @@ export function usePortalAndDownloads({
     setPortalOverlayOpen(false)
     setPortalLaunch(null)
     void api.portal.hide().catch(() => undefined)
-  }, [api.portal])
+  }, [api.portal, setPortalOverlayOpen])
 
-  const openPortal = useCallback((entryId: string): void => {
-    void onBeforePortalOpenRef.current()
-    setPortalLaunch(entryId)
-    setPortalOverlayOpen(true)
-  }, [])
+  const openPortal = useCallback(
+    (entryId: string): void => {
+      setPortalOverlayOpen(true)
+      setPortalLaunch(null)
+      const seq = portalRequestSeqRef.current
+      const isCurrent = (): boolean =>
+        seq === portalRequestSeqRef.current && portalOverlayOpenRef.current
+      void Promise.resolve()
+        .then(() => onBeforePortalOpenRef.current())
+        .then(() => {
+          if (isCurrent()) setPortalLaunch(entryId)
+        })
+        .catch((error: unknown) => {
+          if (!isCurrent()) return
+          closePortal()
+          notify('error', errorMessage(error))
+        })
+    },
+    [closePortal, notify, setPortalOverlayOpen]
+  )
 
-  const handleLaunchHandled = useCallback((): void => {
+  const invalidatePendingPortal = useCallback((): void => {
+    portalRequestSeqRef.current += 1
     setPortalLaunch(null)
   }, [])
+
+  const handleLaunchHandled = useCallback(
+    (entryId: string): void => {
+      const seq = portalRequestSeqRef.current
+      const isCurrent = (): boolean =>
+        seq === portalRequestSeqRef.current && portalOverlayOpenRef.current
+      if (!isCurrent()) return
+      setPortalLaunch(null)
+      void api.portal.open(entryId).catch((error: unknown) => {
+        if (isCurrent()) notify('error', errorMessage(error))
+      })
+    },
+    [api.portal, notify]
+  )
 
   const handleMaterialDownload = useCallback(
     (material: Material): void => {
@@ -320,6 +366,34 @@ export function usePortalAndDownloads({
     })
   }, [api.portal, handleDownloadAction])
 
+  const openPortalIntent = useCallback(
+    async (url: string, getFeedback: (state: PortalState) => string): Promise<void> => {
+      setPortalLaunch(null)
+      setPortalOverlayOpen(true)
+      const seq = portalRequestSeqRef.current
+      const isCurrent = (): boolean =>
+        seq === portalRequestSeqRef.current && portalOverlayOpenRef.current
+      await runPortalRequest({
+        isCurrent,
+        prepare: () => onBeforePortalOpenRef.current(),
+        waitForLayout: () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => resolve())
+            })
+          ),
+        open: () => api.portal.openUrl(url),
+        readState: () => api.portal.state(),
+        report: (state) => notify('info', getFeedback(state)),
+        fail: (error) => {
+          closePortal()
+          notify('error', errorMessage(error))
+        }
+      })
+    },
+    [api.portal, closePortal, notify, setPortalOverlayOpen]
+  )
+
   const openPortalUrlWithFeedback = useCallback(
     async (
       rawUrl: string,
@@ -331,25 +405,13 @@ export function usePortalAndDownloads({
         notify('error', '该链接不属于学习通官方域名，无法在应用内打开')
         return
       }
-      try {
-        await onBeforePortalOpenRef.current()
-        setPortalLaunch(null)
-        setPortalOverlayOpen(true)
-        await new Promise((resolve) => setTimeout(resolve, 300))
-        await api.portal.openUrl(safeUrl)
-        const state = await api.portal.state()
+      await openPortalIntent(safeUrl, (state) => {
         const feedback = resolveTaskPortalOpenFeedback('course', state)
-        if (feedback.status === 'error') {
-          throw new Error(feedback.message)
-        }
-        notify('info', feedback.status === 'login_required' ? loginMessage : successMessage)
-      } catch (error) {
-        setPortalOverlayOpen(false)
-        void api.portal.hide().catch(() => undefined)
-        notify('error', errorMessage(error))
-      }
+        if (feedback.status === 'error') throw new Error(feedback.message)
+        return feedback.status === 'login_required' ? loginMessage : successMessage
+      })
     },
-    [api.portal, notify]
+    [notify, openPortalIntent]
   )
 
   const handlePreviewMaterial = useCallback(
@@ -388,31 +450,20 @@ export function usePortalAndDownloads({
           ? (dataRef.current?.courses.find((item) => item.id === task.courseId) ?? null)
           : null)
       const action = getTaskPortalAction(task, effectiveCourse)
-      if (!action.target || action.kind === 'unavailable') {
+      const { kind } = action
+      if (!action.target || kind === 'unavailable') {
         notify('info', action.title)
         return
       }
       lastOpenedTaskRef.current = buildRecentOpenedTaskContext(task, effectiveCourse)
-      try {
-        onCloseTaskDetailRef.current()
-        await onBeforePortalOpenRef.current()
-        setPortalLaunch(null)
-        setPortalOverlayOpen(true)
-        await new Promise((resolve) => setTimeout(resolve, 300))
-        await api.portal.openUrl(action.target.url)
-        const state = await api.portal.state()
-        const feedback = resolveTaskPortalOpenFeedback(action.kind, state)
-        if (feedback.status === 'error') {
-          throw new Error(feedback.message)
-        }
-        notify('info', feedback.message)
-      } catch (error) {
-        setPortalOverlayOpen(false)
-        void api.portal.hide().catch(() => undefined)
-        notify('error', errorMessage(error))
-      }
+      onCloseTaskDetailRef.current()
+      await openPortalIntent(action.target.url, (state) => {
+        const feedback = resolveTaskPortalOpenFeedback(kind, state)
+        if (feedback.status === 'error') throw new Error(feedback.message)
+        return feedback.message
+      })
     },
-    [api.portal, dataRef, notify]
+    [dataRef, notify, openPortalIntent]
   )
 
   const handleOpenChapterInPortal = useCallback(
@@ -476,6 +527,7 @@ export function usePortalAndDownloads({
     closePortal,
     openPortal,
     handleLaunchHandled,
+    invalidatePendingPortal,
     handleMaterialDownload,
     handleDownloadAction,
     handleOpenDownloadDirectory,

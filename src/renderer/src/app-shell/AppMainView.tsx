@@ -1,4 +1,5 @@
-import { useState, type ComponentProps, type JSX } from 'react'
+import { useRef, useState, type ComponentProps, type JSX } from 'react'
+import '../ui/global-atelier.css'
 import { getCourseOfficialUrl } from '@shared/course-context'
 import { resolveUnipusPortalTargetUrl } from '@shared/portal-url'
 import type {
@@ -24,6 +25,7 @@ import type { useAccountMenu } from '../hooks/useAccountMenu'
 import type { UseActivitiesAndScoresResult } from '../hooks/useActivitiesAndScores'
 import type { UsePortalAndDownloadsResult } from '../hooks/usePortalAndDownloads'
 import type { UseStudyNotesWorkflowResult } from '../hooks/useStudyNotesWorkflow'
+import type { WorkspaceCapabilities } from '../lib/workspace-capabilities'
 import { createNoteDraftStore } from '../lib/note-drafts'
 import { Dashboard } from '../pages/Dashboard'
 import { CourseWorkspace, type CourseWorkspaceTab } from '../pages/CourseWorkspace'
@@ -32,6 +34,29 @@ import { Notices } from '../pages/Notices'
 import { Settings } from '../pages/Settings'
 import type { AppPanels, AppTaskActions } from './AppModals'
 import type { AppUpdateActions } from './AppTopbar'
+
+/** 主导航顺序：决定顶层路由切换时的方向感（向前 / 向后 / 淡入）。 */
+const PRIMARY_ROUTE_ORDER = ['dashboard', 'courses', 'tasks', 'notices', 'settings'] as const
+
+type PrimaryRoute = (typeof PRIMARY_ROUTE_ORDER)[number]
+
+type RouteDirection = 'forward' | 'backward' | 'fade'
+
+/**
+ * 把细粒度路由折叠成一级路由。只有一级路由真正变化时才切换过渡 key，
+ * 因此 `courses` / `study` / `materials` 内部切课或切子标签绝不会重挂载 CourseWorkspace。
+ */
+function resolvePrimaryRoute(
+  route: NavigateTarget,
+  isCourseRoute: boolean,
+  isTasksRoute: boolean
+): PrimaryRoute {
+  if (route === 'dashboard' || route === 'calendar') return 'dashboard'
+  if (isCourseRoute) return 'courses'
+  if (isTasksRoute) return 'tasks'
+  if (route === 'notices') return 'notices'
+  return 'settings'
+}
 
 export interface AppNavigation {
   route: NavigateTarget
@@ -92,7 +117,13 @@ export interface CourseFocusProps {
 interface AppMainViewProps {
   data: BootstrapData
   navigation: AppNavigation
-  isWorkspaceReadOnly: boolean
+  capabilities: WorkspaceCapabilities
+  onCourseViewChange: NonNullable<ComponentProps<typeof CourseWorkspace>['onViewContextChange']>
+  onTaskViewChange: NonNullable<ComponentProps<typeof Tasks>['onViewChange']>
+  restoredTaskView: ComponentProps<typeof Tasks>['initialView'] | null
+  focusUnipusSettings: boolean
+  onUnipusSettingsFocused: () => void
+  handleOpenExam: NonNullable<ComponentProps<typeof Dashboard>['onOpenExam']>
   unipus: UnipusSessionStatus
   unipusActions: UnipusActions
   /** 本次会话内用户已主动忽略 U校园 过期提示。 */
@@ -175,7 +206,13 @@ interface AppMainViewProps {
 export function AppMainView({
   data,
   navigation: { route, navigate, isCourseRoute, isTasksRoute },
-  isWorkspaceReadOnly,
+  capabilities,
+  onCourseViewChange,
+  onTaskViewChange,
+  restoredTaskView,
+  focusUnipusSettings,
+  onUnipusSettingsFocused,
+  handleOpenExam,
   unipus,
   unipusActions,
   unipusExpiredDismissed,
@@ -315,279 +352,318 @@ export function AppMainView({
   // 低噪原则：只在「今天」页出现一次，可手动忽略；账号菜单与设置页始终保留诚实的已过期状态。
   const unipusExpiredBanner = unipusExpired
     ? {
-        readOnly: isWorkspaceReadOnly,
+        readOnly: capabilities.readOnly,
         onRelogin: unipusActions.handleStartLogin,
         onDismiss: onDismissUnipusExpired
       }
     : null
   const chaoxingConnected = data.chaoxing.authState === 'authenticated'
 
-  return route === 'dashboard' || route === 'calendar' ? (
-    <Dashboard
-      courses={data.courses}
-      tasks={data.tasks}
-      exams={data.exams}
-      studyNotes={data.studyNotes}
-      notices={data.notices}
-      activitiesSnapshot={activitiesSnapshot}
-      activitiesLoading={activitiesLoading}
-      readOnly={isWorkspaceReadOnly}
-      syncStatus={effectiveSyncStatus}
-      chaoxing={data.chaoxing}
-      autoSyncError={autoSyncError}
-      autoRefreshMinutes={data.settings.autoRefreshMinutes}
-      weekStartsOn={data.settings.calendarWeekStartsOn}
-      theme={data.settings.theme}
-      scheduleAdjustments={data.settings.scheduleAdjustments}
-      homeworkDraftSummaries={data.homeworkDraftSummaries ?? {}}
-      unipusExpiredBanner={unipusExpiredBanner}
-      onOpenTask={(task) => setSelectedTaskId(task.id)}
-      onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
-      onOpenSubmissionWorkbench={(task) => setSubmissionModal({ taskId: task.id })}
-      onOpenCourse={handlePaletteCourse}
-      onOpenCourseByKey={handleOpenCourseByActivityKey}
-      onOpenActivity={handleOpenActivity}
-      onOpenNote={focusNoteInWorkspace}
-      onToggleTask={(task) => void handleToggleTask(task)}
-      onArchiveTask={(task, archived) => void handleArchiveTask(task, archived)}
-      onCreateTask={() => openNewTaskEditor()}
-      onQuickSync={handleTopSync}
-      onRefreshActivities={() => void handleRefreshActivities()}
-      onOpenActivityOfficial={(url) =>
-        void openPortalUrlWithFeedback(url, '已在官方页面打开课堂活动')
-      }
-      onExportScheduleIcs={(semester) => void handleExportScheduleIcs(semester)}
-      onOpenOverdueTasks={() => {
-        setTaskFocusCourseId(null)
-        setFocusedExamId(null)
-        setOpenOverdue(true)
-        navigate('tasks')
-      }}
-      onConnectChaoxing={() => void handleStartLogin()}
-      onOpenCommandPalette={() => setCommandOpen(true)}
-      onToggleTheme={handlePaletteTheme}
-      onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
-      onNavigate={navigate}
-    />
-  ) : isCourseRoute ? (
-    <CourseWorkspace
-      noteDrafts={noteDrafts}
-      courses={data.courses}
-      chapters={data.chapters}
-      points={data.studyPoints}
-      tasks={data.tasks}
-      homeworkDraftSummaries={data.homeworkDraftSummaries ?? {}}
-      materials={data.materials}
-      studyNotes={data.studyNotes}
-      exams={data.exams}
-      notices={data.notices}
-      downloads={downloads}
-      readOnly={isWorkspaceReadOnly}
-      authenticated={chaoxingConnected}
-      onConnectChaoxing={() => void handleStartLogin()}
-      onQuickSync={handleTopSync}
-      localFiles={materialLocalFiles}
-      onOpenLocalMaterial={(materialId) =>
-        void handleDownloadAction('已打开文件', () => api.materials.openLocal(materialId))
-      }
-      onRevealLocalMaterial={(materialId) =>
-        void handleDownloadAction('已在文件夹中定位', () => api.materials.revealLocal(materialId))
-      }
-      onRefreshLocalFiles={refreshMaterialLocalFiles}
-      onRecordDownload={recordTrackedDownload}
-      selectedCourseId={studyCourseId}
-      onSelectCourse={setStudyCourseId}
-      focusCourseId={courseFocusId ?? studyFocusCourseId ?? materialFocusCourseId}
-      focusChapterId={studyFocusChapterId}
-      focusTab={courseFocusTab ?? (route === 'materials' ? 'materials' : null)}
-      focusNoteId={courseFocusNoteId}
-      focusMaterialId={courseFocusMaterialId}
-      focusActivityId={courseFocusActivityId}
-      onFocusHandled={() => {
-        setCourseFocusId(null)
-        setStudyFocusCourseId(null)
-        setMaterialFocusCourseId(null)
-      }}
-      onFocusChapterHandled={() => setStudyFocusChapterId(null)}
-      onFocusTabHandled={() => setCourseFocusTab(null)}
-      onFocusNoteHandled={() => setCourseFocusNoteId(null)}
-      onFocusMaterialHandled={() => setCourseFocusMaterialId(null)}
-      onFocusActivityHandled={() => setCourseFocusActivityId(null)}
-      downloadPanelOpen={materialDownloadsOpen}
-      onDownloadPanelHandled={() => setMaterialDownloadsOpen(false)}
-      onToggleFavorite={(course) => handleToggleFavorite(course.id, course.favorite)}
-      onOpenOfficial={(course) => {
-        if (course.source === 'unipus') {
-          const target =
-            resolveUnipusPortalTargetUrl(
-              course.learningProgress?.continueStudyUrl,
-              course.sourceUrl
-            ) ?? getCourseOfficialUrl(course)
-          if (!target) {
-            notify('error', '该课程暂无可靠的 U校园 官方入口')
+  const primaryRoute = resolvePrimaryRoute(route, isCourseRoute, isTasksRoute)
+  const primaryIndex = PRIMARY_ROUTE_ORDER.indexOf(primaryRoute)
+  const previousPrimaryRef = useRef<PrimaryRoute>(primaryRoute)
+  const [routeDirection, setRouteDirection] = useState<RouteDirection>('fade')
+  if (previousPrimaryRef.current !== primaryRoute) {
+    const previousIndex = PRIMARY_ROUTE_ORDER.indexOf(previousPrimaryRef.current)
+    previousPrimaryRef.current = primaryRoute
+    setRouteDirection(
+      previousIndex < 0 || primaryIndex < 0 || previousIndex === primaryIndex
+        ? 'fade'
+        : primaryIndex > previousIndex
+          ? 'forward'
+          : 'backward'
+    )
+  }
+
+  const view =
+    route === 'dashboard' || route === 'calendar' ? (
+      <Dashboard
+        workspaceId={workspaceId}
+        courses={data.courses}
+        tasks={data.tasks}
+        exams={data.exams}
+        studyNotes={data.studyNotes}
+        notices={data.notices}
+        activitiesSnapshot={activitiesSnapshot}
+        activitiesLoading={activitiesLoading}
+        capabilities={capabilities}
+        unipusConnected={unipus.authState === 'authenticated'}
+        onOpenExam={handleOpenExam}
+        syncStatus={effectiveSyncStatus}
+        chaoxing={data.chaoxing}
+        autoSyncError={autoSyncError}
+        autoRefreshMinutes={data.settings.autoRefreshMinutes}
+        weekStartsOn={data.settings.calendarWeekStartsOn}
+        theme={data.settings.theme}
+        scheduleAdjustments={data.settings.scheduleAdjustments}
+        homeworkDraftSummaries={data.homeworkDraftSummaries ?? {}}
+        unipusExpiredBanner={unipusExpiredBanner}
+        onOpenTask={(task) => setSelectedTaskId(task.id)}
+        onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
+        onOpenSubmissionWorkbench={(task) => setSubmissionModal({ taskId: task.id })}
+        onOpenCourse={handlePaletteCourse}
+        onOpenCourseByKey={handleOpenCourseByActivityKey}
+        onOpenActivity={handleOpenActivity}
+        onOpenNote={focusNoteInWorkspace}
+        onToggleTask={(task) => void handleToggleTask(task)}
+        onArchiveTask={(task, archived) => void handleArchiveTask(task, archived)}
+        onCreateTask={() => openNewTaskEditor()}
+        onQuickSync={handleTopSync}
+        onRefreshActivities={() => void handleRefreshActivities()}
+        onOpenActivityOfficial={(url) =>
+          void openPortalUrlWithFeedback(url, '已在官方页面打开课堂活动')
+        }
+        onExportScheduleIcs={(semester) => void handleExportScheduleIcs(semester)}
+        onOpenOverdueTasks={() => {
+          setTaskFocusCourseId(null)
+          setFocusedExamId(null)
+          setOpenOverdue(true)
+          navigate('tasks')
+        }}
+        onConnectChaoxing={() => void handleStartLogin()}
+        onOpenCommandPalette={() => setCommandOpen(true)}
+        onToggleTheme={handlePaletteTheme}
+        onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
+        onNavigate={navigate}
+      />
+    ) : isCourseRoute ? (
+      <CourseWorkspace
+        noteDrafts={noteDrafts}
+        courses={data.courses}
+        chapters={data.chapters}
+        points={data.studyPoints}
+        tasks={data.tasks}
+        homeworkDraftSummaries={data.homeworkDraftSummaries ?? {}}
+        materials={data.materials}
+        studyNotes={data.studyNotes}
+        exams={data.exams}
+        notices={data.notices}
+        downloads={downloads}
+        capabilities={capabilities}
+        onViewContextChange={onCourseViewChange}
+        authenticated={chaoxingConnected}
+        onConnectChaoxing={() => void handleStartLogin()}
+        onQuickSync={handleTopSync}
+        localFiles={materialLocalFiles}
+        onOpenLocalMaterial={(materialId) =>
+          void handleDownloadAction('已打开文件', () => api.materials.openLocal(materialId))
+        }
+        onRevealLocalMaterial={(materialId) =>
+          void handleDownloadAction('已在文件夹中定位', () => api.materials.revealLocal(materialId))
+        }
+        onRefreshLocalFiles={refreshMaterialLocalFiles}
+        onRecordDownload={recordTrackedDownload}
+        selectedCourseId={studyCourseId}
+        onSelectCourse={setStudyCourseId}
+        focusCourseId={courseFocusId ?? studyFocusCourseId ?? materialFocusCourseId}
+        focusChapterId={studyFocusChapterId}
+        focusTab={courseFocusTab ?? (route === 'materials' ? 'materials' : null)}
+        focusNoteId={courseFocusNoteId}
+        focusMaterialId={courseFocusMaterialId}
+        focusActivityId={courseFocusActivityId}
+        onFocusHandled={() => {
+          setCourseFocusId(null)
+          setStudyFocusCourseId(null)
+          setMaterialFocusCourseId(null)
+        }}
+        onFocusChapterHandled={() => setStudyFocusChapterId(null)}
+        onFocusTabHandled={() => setCourseFocusTab(null)}
+        onFocusNoteHandled={() => setCourseFocusNoteId(null)}
+        onFocusMaterialHandled={() => setCourseFocusMaterialId(null)}
+        onFocusActivityHandled={() => setCourseFocusActivityId(null)}
+        downloadPanelOpen={materialDownloadsOpen}
+        onDownloadPanelHandled={() => setMaterialDownloadsOpen(false)}
+        onToggleFavorite={(course) => handleToggleFavorite(course.id, course.favorite)}
+        onOpenOfficial={(course) => {
+          if (course.source === 'unipus') {
+            const target =
+              resolveUnipusPortalTargetUrl(
+                course.learningProgress?.continueStudyUrl,
+                course.sourceUrl
+              ) ?? getCourseOfficialUrl(course)
+            if (!target) {
+              notify('error', '该课程暂无可靠的 U校园 官方入口')
+              return
+            }
+            void openPortalUrlWithFeedback(target, `已在 U校园 打开「${course.name}」`)
             return
           }
-          void openPortalUrlWithFeedback(target, `已在 U校园 打开「${course.name}」`)
-          return
+          const url = getCourseOfficialUrl(course)
+          if (!url) {
+            notify('error', '该课程暂无可靠的学习通官方入口')
+            return
+          }
+          void openPortalUrlWithFeedback(
+            url,
+            `已在学习通打开「${course.name}」课程页`,
+            '学习通登录状态已失效，已跳转至登录页；请先登录后再进入课程页'
+          )
+        }}
+        onOpenPortalUrl={(url, message) => {
+          void openPortalUrlWithFeedback(url, message ?? '已在官方页面打开')
+        }}
+        onRetryCourse={handleChaoxingRetryCourse}
+        onTogglePoint={handleTogglePoint}
+        onOpenChapter={handleOpenChapterInPortal}
+        onOpenResource={handleOpenResourceInPortal}
+        onChapterIntentInvalidate={invalidateChapterResourceIntent}
+        onOpenTask={(task) => setSelectedTaskId(task.id)}
+        onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
+        onOpenSubmissionWorkbench={(task) => setSubmissionModal({ taskId: task.id })}
+        onToggleTask={(task) => void handleToggleTask(task)}
+        onArchiveTask={(task, archived) => void handleArchiveTask(task, archived)}
+        onDownloadMaterial={handleMaterialDownload}
+        onPreviewMaterial={(material) => void handlePreviewMaterial(material)}
+        onOpenPdfPreview={(target) => setPdfPreviewTarget(target)}
+        onOpenDownload={handleOpenDownload}
+        onRevealDownload={handleRevealDownload}
+        onCancelDownload={handleCancelDownload}
+        onRetryDownload={handleRetryDownload}
+        onDeleteDownload={handleDeleteDownload}
+        onClearDownloads={handleClearDownloads}
+        onCreateTaskForCourse={(courseId) => openNewTaskEditor({ defaultCourseId: courseId })}
+        onCreateNote={handleCreateNote}
+        onUpdateNote={handleUpdateNote}
+        onDeleteNote={handleDeleteNote}
+        onExportNoteMarkdown={handleExportNoteMarkdown}
+        onOpenChapterNote={handleOpenChapterNote}
+        onOpenMaterialNote={handleOpenMaterialNote}
+        onOpenExamReviewNote={handleOpenExamReviewNote}
+        onSendNoteToHomeworkSubmission={(task, note) =>
+          setSubmissionModal({ taskId: task.id, initialImportNote: note })
         }
-        const url = getCourseOfficialUrl(course)
-        if (!url) {
-          notify('error', '该课程暂无可靠的学习通官方入口')
-          return
+        onCreateTaskFromNotice={handleCreateTaskFromNotice}
+        onSaveNoticeAsNote={handleSaveNoticeAsNote}
+        onViewAllExams={() => navigate('exams')}
+        onViewAllNotices={() => navigate('notices')}
+        activitiesSnapshot={activitiesSnapshot}
+        activitiesLoading={activitiesLoading}
+        onRefreshActivities={(courseKey) => void handleRefreshActivities(courseKey)}
+        onToggleCourseActivityIgnored={(courseKey, ignored) =>
+          void handleToggleCourseActivityIgnored(courseKey, ignored)
         }
-        void openPortalUrlWithFeedback(
-          url,
-          `已在学习通打开「${course.name}」课程页`,
-          '学习通登录状态已失效，已跳转至登录页；请先登录后再进入课程页'
-        )
-      }}
-      onOpenPortalUrl={(url, message) => {
-        void openPortalUrlWithFeedback(url, message ?? '已在官方页面打开')
-      }}
-      onRetryCourse={handleChaoxingRetryCourse}
-      onTogglePoint={handleTogglePoint}
-      onOpenChapter={handleOpenChapterInPortal}
-      onOpenResource={handleOpenResourceInPortal}
-      onChapterIntentInvalidate={invalidateChapterResourceIntent}
-      onOpenTask={(task) => setSelectedTaskId(task.id)}
-      onOpenTaskInPortal={(task) => void handleOpenTaskInPortal(task)}
-      onOpenSubmissionWorkbench={(task) => setSubmissionModal({ taskId: task.id })}
-      onToggleTask={(task) => void handleToggleTask(task)}
-      onArchiveTask={(task, archived) => void handleArchiveTask(task, archived)}
-      onDownloadMaterial={handleMaterialDownload}
-      onPreviewMaterial={(material) => void handlePreviewMaterial(material)}
-      onOpenPdfPreview={(target) => setPdfPreviewTarget(target)}
-      onOpenDownload={handleOpenDownload}
-      onRevealDownload={handleRevealDownload}
-      onCancelDownload={handleCancelDownload}
-      onRetryDownload={handleRetryDownload}
-      onDeleteDownload={handleDeleteDownload}
-      onClearDownloads={handleClearDownloads}
-      onCreateTaskForCourse={(courseId) => openNewTaskEditor({ defaultCourseId: courseId })}
-      onCreateNote={handleCreateNote}
-      onUpdateNote={handleUpdateNote}
-      onDeleteNote={handleDeleteNote}
-      onExportNoteMarkdown={handleExportNoteMarkdown}
-      onOpenChapterNote={handleOpenChapterNote}
-      onOpenMaterialNote={handleOpenMaterialNote}
-      onOpenExamReviewNote={handleOpenExamReviewNote}
-      onSendNoteToHomeworkSubmission={(task, note) =>
-        setSubmissionModal({ taskId: task.id, initialImportNote: note })
-      }
-      onCreateTaskFromNotice={handleCreateTaskFromNotice}
-      onSaveNoticeAsNote={handleSaveNoticeAsNote}
-      onViewAllExams={() => navigate('exams')}
-      onViewAllNotices={() => navigate('notices')}
-      activitiesSnapshot={activitiesSnapshot}
-      activitiesLoading={activitiesLoading}
-      onRefreshActivities={(courseKey) => void handleRefreshActivities(courseKey)}
-      onToggleCourseActivityIgnored={(courseKey, ignored) =>
-        void handleToggleCourseActivityIgnored(courseKey, ignored)
-      }
-      scoreOverviewByCourse={scoreOverviewByCourse}
-      scoreLoadingCourseId={scoreLoadingCourseId}
-      onRefreshCourseScore={(course) => void handleRefreshCourseScore(course)}
-      notify={notify}
-    />
-  ) : isTasksRoute ? (
-    <Tasks
-      workspaceId={workspaceId}
-      openOverdue={openOverdue}
-      onOverdueHandled={() => setOpenOverdue(false)}
-      tasks={data.tasks}
-      homeworkDraftSummaries={data.homeworkDraftSummaries ?? {}}
-      courses={data.courses}
-      exams={data.exams}
-      authenticated={chaoxingConnected}
-      readOnly={isWorkspaceReadOnly}
-      dataUpdatedAt={lastCompleteSyncAt}
-      syncStatus={effectiveSyncStatus}
-      chaoxing={data.chaoxing}
-      autoSyncError={autoSyncError}
-      autoRefreshMinutes={data.settings.autoRefreshMinutes}
-      focusCourseId={taskFocusCourseId}
-      focusedExamId={focusedExamId}
-      initialView={route === 'records' ? 'records' : route === 'exams' ? 'exams' : 'list'}
-      onFocusHandled={() => setTaskFocusCourseId(null)}
-      onConsumeFocusedExam={() => setFocusedExamId(null)}
-      onCreate={() => openNewTaskEditor()}
-      onOpen={(task) => setSelectedTaskId(task.id)}
-      onOpenInPortal={(task) => void handleOpenTaskInPortal(task)}
-      onOpenSubmissionWorkbench={(task) => setSubmissionModal({ taskId: task.id })}
-      onOpenCourse={handlePaletteCourse}
-      onOpenExamReviewNote={handleOpenExamReviewNote}
-      noteCountByExamId={noteCountByExamId}
-      onConnectChaoxing={() => void handleStartLogin()}
-      onQuickSync={handleTopSync}
-      onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
-      onEdit={(task) => setEditor({ task })}
-      onToggle={(task) => void handleToggleTask(task)}
-      onArchive={(task, archived) => void handleArchiveTask(task, archived)}
-      onDelete={requestDelete}
-      downloads={downloads}
-      materialLocalFiles={materialLocalFiles}
-      materials={data.materials}
-      downloadDirectory={data.settings.downloadDirectory || null}
-      onLocateMaterial={(courseId, materialId) => {
-        setCourseFocusId(courseId)
-        setCourseFocusMaterialId(materialId)
-        navigate('courses')
-      }}
-      onRetryAllFailedDownloads={(courseId, items) =>
-        void handleRetryAllFailedDownloads(courseId, items)
-      }
-      onOpenDownload={handleOpenDownload}
-      onRevealDownload={handleRevealDownload}
-      onCancelDownload={handleCancelDownload}
-      onRetryDownload={handleRetryDownload}
-      onDeleteDownload={handleDeleteDownload}
-      onClearDownloads={handleClearDownloads}
-      onOpenDownloadDirectory={handleOpenDownloadDirectory}
-    />
-  ) : route === 'notices' ? (
-    <Notices
-      notices={data.notices}
-      courses={data.courses}
-      authenticated={chaoxingConnected}
-      onConnectChaoxing={() => void handleStartLogin()}
-      onQuickSync={handleTopSync}
-      focusCourseName={noticeFocusCourseName}
-      focusedNoticeId={focusedNoticeId}
-      onFocusHandled={() => setNoticeFocusCourseName(null)}
-      onConsumeFocusedNotice={() => setFocusedNoticeId(null)}
-      onOpenCourse={handlePaletteCourse}
-      onCreateTaskFromNotice={handleCreateTaskFromNotice}
-      onSaveNoticeAsNote={handleSaveNoticeAsNote}
-    />
-  ) : (
-    <Settings
-      settings={data.settings}
-      syncStatus={effectiveSyncStatus}
-      chaoxing={data.chaoxing}
-      unipus={unipus}
-      unipusActions={unipusActions}
-      appInfo={data.appInfo}
-      reminderRuntime={data.reminderRuntime}
-      updateState={updateState}
-      onCheckUpdate={handleCheckUpdate}
-      onDownloadUpdate={handleDownloadUpdate}
-      onCancelUpdateDownload={handleCancelUpdateDownload}
-      onInstallUpdate={handleInstallUpdate}
-      onOpenUpdateRelease={handleOpenUpdateRelease}
-      onUpdateSettings={handleSettingsUpdate}
-      onSyncRun={() => handleSyncRun({ silent: true })}
-      onChaoxingCheck={handleChaoxingCheck}
-      onChaoxingSync={(force) => handleChaoxingSync(force, { silent: true })}
-      onCancelSync={handleCancelSync}
-      accountBusy={accountBusy}
-      onConnectChaoxing={() => void handleStartLogin()}
-      onLogout={() => void handleLogout()}
-      onOpenChaoxingHome={handleOpenChaoxingHome}
-      onImported={async () => {
-        await refreshBootstrap()
-      }}
-      onOpenQuickStart={() => setQuickStartOpen(true)}
-      notify={notify}
-    />
+        scoreOverviewByCourse={scoreOverviewByCourse}
+        scoreLoadingCourseId={scoreLoadingCourseId}
+        onRefreshCourseScore={(course) => void handleRefreshCourseScore(course)}
+        notify={notify}
+      />
+    ) : isTasksRoute ? (
+      <Tasks
+        workspaceId={workspaceId}
+        openOverdue={openOverdue}
+        onOverdueHandled={() => setOpenOverdue(false)}
+        tasks={data.tasks}
+        homeworkDraftSummaries={data.homeworkDraftSummaries ?? {}}
+        courses={data.courses}
+        exams={data.exams}
+        authenticated={chaoxingConnected}
+        capabilities={capabilities}
+        onViewChange={onTaskViewChange}
+        dataUpdatedAt={lastCompleteSyncAt}
+        syncStatus={effectiveSyncStatus}
+        chaoxing={data.chaoxing}
+        autoSyncError={autoSyncError}
+        autoRefreshMinutes={data.settings.autoRefreshMinutes}
+        focusCourseId={taskFocusCourseId}
+        focusedExamId={focusedExamId}
+        initialView={
+          restoredTaskView ??
+          (route === 'records' ? 'records' : route === 'exams' ? 'exams' : 'list')
+        }
+        onFocusHandled={() => setTaskFocusCourseId(null)}
+        onConsumeFocusedExam={() => setFocusedExamId(null)}
+        onCreate={() => openNewTaskEditor()}
+        onOpen={(task) => setSelectedTaskId(task.id)}
+        onOpenInPortal={(task) => void handleOpenTaskInPortal(task)}
+        onOpenSubmissionWorkbench={(task) => setSubmissionModal({ taskId: task.id })}
+        onOpenCourse={handlePaletteCourse}
+        onOpenExamReviewNote={handleOpenExamReviewNote}
+        noteCountByExamId={noteCountByExamId}
+        onConnectChaoxing={() => void handleStartLogin()}
+        onQuickSync={handleTopSync}
+        onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
+        onEdit={(task) => setEditor({ task })}
+        onToggle={(task) => void handleToggleTask(task)}
+        onArchive={(task, archived) => void handleArchiveTask(task, archived)}
+        onDelete={requestDelete}
+        downloads={downloads}
+        materialLocalFiles={materialLocalFiles}
+        materials={data.materials}
+        downloadDirectory={data.settings.downloadDirectory || null}
+        onLocateMaterial={(courseId, materialId) => {
+          setCourseFocusId(courseId)
+          setCourseFocusMaterialId(materialId)
+          navigate('courses')
+        }}
+        onRetryAllFailedDownloads={(courseId, items) =>
+          void handleRetryAllFailedDownloads(courseId, items)
+        }
+        onOpenDownload={handleOpenDownload}
+        onRevealDownload={handleRevealDownload}
+        onCancelDownload={handleCancelDownload}
+        onRetryDownload={handleRetryDownload}
+        onDeleteDownload={handleDeleteDownload}
+        onClearDownloads={handleClearDownloads}
+        onOpenDownloadDirectory={handleOpenDownloadDirectory}
+      />
+    ) : route === 'notices' ? (
+      <Notices
+        notices={data.notices}
+        courses={data.courses}
+        authenticated={chaoxingConnected}
+        onConnectChaoxing={() => void handleStartLogin()}
+        onQuickSync={handleTopSync}
+        focusCourseName={noticeFocusCourseName}
+        focusedNoticeId={focusedNoticeId}
+        onFocusHandled={() => setNoticeFocusCourseName(null)}
+        onConsumeFocusedNotice={() => setFocusedNoticeId(null)}
+        onOpenCourse={handlePaletteCourse}
+        onCreateTaskFromNotice={handleCreateTaskFromNotice}
+        onSaveNoticeAsNote={handleSaveNoticeAsNote}
+      />
+    ) : (
+      <Settings
+        capabilities={capabilities}
+        focusUnipus={focusUnipusSettings}
+        onUnipusFocused={onUnipusSettingsFocused}
+        settings={data.settings}
+        syncStatus={effectiveSyncStatus}
+        chaoxing={data.chaoxing}
+        unipus={unipus}
+        unipusActions={unipusActions}
+        appInfo={data.appInfo}
+        reminderRuntime={data.reminderRuntime}
+        updateState={updateState}
+        onCheckUpdate={handleCheckUpdate}
+        onDownloadUpdate={handleDownloadUpdate}
+        onCancelUpdateDownload={handleCancelUpdateDownload}
+        onInstallUpdate={handleInstallUpdate}
+        onOpenUpdateRelease={handleOpenUpdateRelease}
+        onUpdateSettings={handleSettingsUpdate}
+        onSyncRun={() => handleSyncRun({ silent: true })}
+        onChaoxingCheck={handleChaoxingCheck}
+        onChaoxingSync={(force) => handleChaoxingSync(force, { silent: true })}
+        onCancelSync={handleCancelSync}
+        accountBusy={accountBusy}
+        onConnectChaoxing={() => void handleStartLogin()}
+        onLogout={() => void handleLogout()}
+        onOpenChaoxingHome={handleOpenChaoxingHome}
+        onImported={async () => {
+          await refreshBootstrap()
+        }}
+        onOpenQuickStart={() => setQuickStartOpen(true)}
+        notify={notify}
+      />
+    )
+
+  return (
+    <div
+      className="studio-route-stage"
+      data-route-dir={routeDirection}
+      key={primaryRoute}
+      data-route={primaryRoute}
+    >
+      {view}
+    </div>
   )
 }

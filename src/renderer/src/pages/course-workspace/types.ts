@@ -1,3 +1,4 @@
+import type { JSX } from 'react'
 import type {
   AppNotice,
   Chapter,
@@ -35,6 +36,7 @@ import type {
 import type { CourseProgress } from '@shared/study-progress'
 import type { PdfPreviewTarget } from '../../components/PdfPreviewModal'
 import type { NoteDraftStore } from '../../lib/note-drafts'
+import type { SourceFilter } from '../../lib/platform-filter'
 import type { ToastKind } from '../../components/ToastStack'
 
 export type CourseWorkspaceTab =
@@ -60,6 +62,7 @@ export interface CourseWorkspaceProps {
   notices: AppNotice[]
   downloads: PortalDownload[]
   readOnly?: boolean | undefined
+  capabilities?: import('../../lib/workspace-capabilities').WorkspaceCapabilities
   authenticated?: boolean | undefined
   onConnectChaoxing?: (() => void) | undefined
   onQuickSync?: (() => void) | undefined
@@ -81,6 +84,7 @@ export interface CourseWorkspaceProps {
   onFocusHandled?: () => void
   onFocusChapterHandled?: () => void
   onFocusTabHandled?: () => void
+  onViewContextChange?: (courseId: string | null, tab: CourseWorkspaceTab) => void
   onFocusNoteHandled?: (() => void) | undefined
   downloadPanelOpen: boolean
   onDownloadPanelHandled: () => void
@@ -130,6 +134,18 @@ export interface CourseWorkspaceProps {
   notify: (kind: ToastKind, message: string) => void
 }
 
+export interface CourseScoreHighlight {
+  key: string
+  label: string
+  value: string
+}
+
+export interface CourseScoreSummary {
+  overall: string
+  max: string | null
+  highlights: CourseScoreHighlight[]
+}
+
 export interface CourseRailStats {
   progress: number | null
   progressDone: number
@@ -163,6 +179,12 @@ export interface CourseRailProps {
   onToggleDownloads: () => void
   activeDownloads: number
   failedDownloads: number
+  /** 平台筛选提升到 CourseWorkspace，课程画廊与侧栏共用同一套筛选状态。 */
+  sourceFilter?: SourceFilter | undefined
+  onSourceFilterChange?: ((next: SourceFilter) => void) | undefined
+  /** 课程画廊入口：当前主舞台是否正在展示全部课程书架。 */
+  galleryOpen?: boolean | undefined
+  onToggleGallery?: (() => void) | undefined
 }
 
 export interface CourseTabCounts {
@@ -231,6 +253,14 @@ export interface CourseChaptersTabProps {
     chapterId: string,
     section?: StudyActivitySection | null
   ) => void
+  /** 零章节时在说明条下方渲染完整课程总览，彻底消灭大片空白。 */
+  overviewSlot?: JSX.Element | null | undefined
+  /** 有章节时在宽屏右栏渲染紧凑的课程伴随脉搏。 */
+  pulseSlot?: JSX.Element | null | undefined
+  officialUrl?: string | null | undefined
+  refreshing?: boolean | undefined
+  onRefreshCourse?: (() => void) | undefined
+  onOpenOfficial?: (() => void) | undefined
 }
 
 export interface CourseTasksTabProps {
@@ -238,6 +268,7 @@ export interface CourseTasksTabProps {
   tasks: Task[]
   homeworkDraftSummaries?: Readonly<Record<string, HomeworkDraftSummary>> | undefined
   readOnly?: boolean | undefined
+  capabilities?: import('../../lib/workspace-capabilities').WorkspaceCapabilities | undefined
   taskFilter: CourseTaskFilter
   onTaskFilterChange: (filter: CourseTaskFilter) => void
   onCreateTaskForCourse?: ((courseId: string) => void) | undefined
@@ -322,6 +353,7 @@ export interface CourseMaterialsController {
 }
 
 export interface UseCourseMaterialsControllerInput {
+  readOnly?: boolean
   course: Course | null
   materials: Material[]
   downloads: PortalDownload[]
@@ -333,6 +365,7 @@ export interface UseCourseMaterialsControllerInput {
 }
 
 export interface CourseMaterialsTabProps {
+  readOnly?: boolean
   course: Course
   controller: CourseMaterialsController
   downloads: PortalDownload[]
@@ -358,6 +391,7 @@ export interface CourseMaterialsTabProps {
 }
 
 export interface CourseDownloadsSheetProps {
+  readOnly?: boolean
   downloads: PortalDownload[]
   localFiles: readonly MaterialLocalFile[]
   courses: Course[]

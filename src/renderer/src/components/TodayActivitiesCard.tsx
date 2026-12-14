@@ -39,7 +39,7 @@ export interface TodayActivitiesCardProps {
   onOpenCourse?: ((courseKey: string) => void) | undefined
   onOpenActivity?: ((activity: CourseActivityItem) => void) | undefined
   onOpenOfficialUrl?: ((activity: CourseActivityItem) => void) | undefined
-  onOpenAll?: (() => void) | undefined
+  onOpenAll?: ((courseKey: string) => void) | undefined
 }
 
 const STATUS_ORDER: Record<CourseActivityItem['status'], number> = {
@@ -173,6 +173,8 @@ export function TodayActivitiesCard({
     return latest
   }, [health, lastCheckedAt, scans])
 
+  const allCourseKey = visible[0]?.courseKey ?? incompleteKeys[0] ?? activities[0]?.courseKey
+  const openAll = onOpenAll && allCourseKey ? () => onOpenAll(allCourseKey) : undefined
   const activeCount = relevant.filter((activity) => activity.status === 'active').length
 
   return (
@@ -193,8 +195,8 @@ export function TodayActivitiesCard({
           ) : null}
         </div>
         <div className="act-card-head-actions">
-          {onOpenAll ? (
-            <Button variant="ghost" size="sm" className="act-card-all" onClick={onOpenAll}>
+          {openAll ? (
+            <Button variant="ghost" size="sm" className="act-card-all" onClick={openAll}>
               查看全部
             </Button>
           ) : null}
@@ -356,9 +358,9 @@ export function TodayActivitiesCard({
       )}
 
       {totalRelevant > visible.length ? (
-        <button type="button" className="act-card-more" onClick={onOpenAll} disabled={!onOpenAll}>
+        <button type="button" className="act-card-more" onClick={openAll} disabled={!openAll}>
           另有 {totalRelevant - visible.length} 项未显示
-          {onOpenAll ? ' · 查看全部' : ''}
+          {openAll ? ' · 查看全部' : ''}
         </button>
       ) : null}
 

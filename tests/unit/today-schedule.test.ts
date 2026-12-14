@@ -13,7 +13,6 @@ import {
   groupTasksByLocalDay,
   hasRealExamScore,
   normalizeExamScore,
-  partitionTimelineTasks,
   prioritizeDashboardNotices,
   resolveDefaultCalendarSemesterKey,
   resolveEffectiveCalendarSemesterKey,
@@ -456,7 +455,7 @@ describe('today-schedule', () => {
     expect(res.items.map((n) => n.id)).toEqual(['n-unread', 'n-read'])
   })
 
-  it('partitions 23:59 evening deadlines into afterHours instead of dropping them and groups exams/tasks by day', () => {
+  it('groups tasks (including 23:59 deadlines) and exams by local day', () => {
     const afternoonTask = makeTask({
       id: 't-15',
       dueAt: new Date('2026-11-25T15:00:00').toISOString()
@@ -472,10 +471,6 @@ describe('today-schedule', () => {
 
     const byDay = groupTasksByLocalDay([afternoonTask, midnightTask, unknownTask])
     expect(byDay.get('2026-11-25')?.map((t) => t.id)).toEqual(['t-15', 't-2359'])
-
-    const partitioned = partitionTimelineTasks(byDay.get('2026-11-25') ?? [], 8, 21)
-    expect(partitioned.timed.map((t) => t.id)).toEqual(['t-15'])
-    expect(partitioned.afterHours.map((t) => t.id)).toEqual(['t-2359'])
 
     const examsByDay = groupExamsByLocalDay([makeExam()], [makeCourse()], WED_MORNING)
     expect(examsByDay.get('2026-11-27')?.length).toBe(1)

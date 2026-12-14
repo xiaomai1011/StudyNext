@@ -224,11 +224,6 @@
   margin-right: auto;
 }
 
-/* 周时间轴日期头（纵向堆叠）：徽标落在日期下方。 */
-.week-timeline-grid button.week-day-head .schedule-adj-badge {
-  margin-top: 3px;
-}
-
 /* 3. Month cell hover preview card ---------------------------------------- */
 
 /* 悬停中的日期格建立定位上下文并抬升层级，预览卡才能浮在相邻格子之上。 */
@@ -383,7 +378,7 @@
   text-overflow: clip;
 }
 
-:is(.studio-full-week-table, .week-timeline-grid) .week-agenda-chip.has-class-conflict {
+.studio-full-week-table .week-agenda-chip.has-class-conflict {
   border-color: color-mix(in srgb, var(--ds-warning) 42%, var(--craft-border, var(--ds-border)));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-warning) 16%, transparent);
 }
@@ -398,6 +393,78 @@
   vertical-align: middle;
 }
 
+/* 5. 三视图分段器：共享陶瓷滑动指示器 + 方向感衔接动效 ------------------- */
+
+.studio-shell .segmented.calendar-view-tabs {
+  position: relative;
+}
+
+.studio-shell .segmented.calendar-view-tabs button {
+  position: relative;
+  z-index: 1;
+}
+
+/* 指示器就绪后，激活态由共享滑块统一承担，避免出现「双拇指」。 */
+.studio-shell .segmented.calendar-view-tabs.is-slider-ready button.active {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.calendar-view-slider {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border: 1px solid var(--craft-border);
+  border-radius: var(--craft-radius-thumb, 7px);
+  background: var(--craft-pill-thumb);
+  box-shadow: var(--craft-pill-thumb-shadow);
+  pointer-events: none;
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 首次落位零飞越：页面初次打开时滑块直接就位，不从 (0,0) 滑入。 */
+.calendar-view-slider.is-initial {
+  transition: none;
+}
+
+.calendar-view-stage[data-view-dir='next'] {
+  animation: calendar-view-enter-next 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.calendar-view-stage[data-view-dir='prev'] {
+  animation: calendar-view-enter-prev 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes calendar-view-enter-next {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes calendar-view-enter-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .calendar-legend-item {
     transition: none;
@@ -406,5 +473,142 @@
   .calendar-month-hover-card,
   .calendar-month-hover-card.is-align-top {
     animation: none;
+  }
+
+  .calendar-view-stage[data-view-dir='next'],
+  .calendar-view-stage[data-view-dir='prev'] {
+    animation: none;
+  }
+
+  .calendar-view-slider {
+    transition: none;
+  }
+}
+
+/* ── Tier N：当前时段指示（左栏微胶囊 + 上课中卡片贴底进度轨）──────────────
+   设计约束：零遮挡。空白单元格保持干净，绝不画线、绝不塞装饰物；
+   「上课中」只出现在 .week-session-tags，绝不写入 .week-session-name
+   （E2E 会读取 .week-session-name 与课程名做精确比对）。 */
+
+/* 左栏：克制的「当前时段」指示 —— 2px 钴蓝细线 + 极淡钴蓝背景洗。 */
+.studio-full-week-table .week-table-time.is-current-period {
+  box-shadow: inset 2px 0 0 var(--ds-accent);
+  background: color-mix(in srgb, var(--ds-accent) 5%, transparent);
+}
+
+html[data-theme='dark'] .studio-full-week-table .week-table-time.is-current-period {
+  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
+}
+
+.studio-full-week-table .week-table-time.is-current-period strong {
+  color: var(--ds-accent);
+}
+
+/* 当前时间微胶囊：等宽、表格数字对齐、5px 呼吸圆点。 */
+.studio-full-week-table .week-table-time .week-period-now-pill {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--ds-accent-border);
+  border-radius: 999px;
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-family: var(--ds-font-mono);
+  font-size: 10px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.studio-full-week-table .week-table-time .week-period-now-pill .week-period-now-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 5px;
+  border-radius: 50%;
+  background: var(--ds-accent);
+  animation: calendar-now-dot-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes calendar-now-dot-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+/* 正在上的课：保留 craft-delight.css 的蓝框与柔和蓝光投影，底部留出进度轨的位置。 */
+.studio-full-week-table .week-session.is-ongoing {
+  position: relative;
+  overflow: hidden;
+  padding-bottom: 13px;
+}
+
+.studio-full-week-table .week-session.is-ongoing .week-session-live {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--ds-accent-border);
+  border-radius: 999px;
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-size: 10px;
+  font-weight: 640;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.studio-full-week-table .week-session.is-ongoing .week-session-live-dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 5px;
+  border-radius: 50%;
+  background: var(--ds-accent);
+  animation: calendar-now-dot-breathe 2.4s ease-in-out infinite;
+}
+
+/* 贴底极细进度轨：纯装饰，不拦截指针，绝不覆盖任何文字。 */
+.studio-full-week-table .week-session.is-ongoing .week-session-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: color-mix(in srgb, var(--ds-accent) 14%, transparent);
+  pointer-events: none;
+}
+
+.studio-full-week-table .week-session.is-ongoing .week-session-progress-fill {
+  display: block;
+  height: 100%;
+  width: var(--ongoing-progress, 0%);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ds-accent) 76%, var(--course-color, var(--ds-accent))),
+    var(--ds-accent)
+  );
+  border-radius: 0 2px 2px 0;
+  transition: width 400ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-full-week-table .week-table-time .week-period-now-pill .week-period-now-dot,
+  .studio-full-week-table .week-session.is-ongoing .week-session-live-dot {
+    animation: none;
+  }
+
+  .studio-full-week-table .week-session.is-ongoing .week-session-progress-fill {
+    transition: none;
   }
 }

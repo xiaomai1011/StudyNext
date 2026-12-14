@@ -27,26 +27,28 @@
 
 /* Inline source filter ---------------------------------------------------- */
 
+/* 与同行 30px 控件（搜索框 / select / 重置按钮）对齐，避免筛选条显得凹陷。 */
 .source-filter {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  border-radius: var(--ds-radius-sm);
+  min-height: var(--ds-control-md);
+  padding: 3px;
+  border-radius: 8px;
   border: 1px solid var(--ds-border);
   background: var(--ds-surface-muted);
   flex-shrink: 0;
 }
 
 .source-filter-item {
-  height: 22px;
-  padding: 0 9px;
+  height: 24px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--ds-radius-xs);
   background: transparent;
   color: var(--ds-text-muted);
   font-family: var(--ds-font-ui);
-  font-size: 11.5px;
+  font-size: var(--ds-text-sm);
   font-weight: var(--ds-weight-medium);
   white-space: nowrap;
   cursor: pointer;
@@ -60,11 +62,19 @@
   background: var(--ds-surface-hover);
 }
 
+/* 已生效筛选：强调色描边 + 软底，明暗主题下都能一眼看出当前条件。 */
 .source-filter-item.active {
   background: var(--ds-surface);
   color: var(--ds-text);
   font-weight: var(--ds-weight-semibold);
-  box-shadow: var(--ds-shadow-xs);
+  box-shadow:
+    inset 0 0 0 1px var(--ds-accent-border),
+    var(--ds-shadow-xs);
+}
+
+.source-filter-item.active:hover {
+  background: var(--ds-surface);
+  color: var(--ds-accent);
 }
 
 .source-filter-item:focus-visible {

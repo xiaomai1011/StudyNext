@@ -1,5 +1,13 @@
-import { useMemo, useState, type CSSProperties, type JSX } from 'react'
-import { Download, History, Search, Star, X } from 'lucide-react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type JSX
+} from 'react'
+import { Download, History, LayoutGrid, Search, Star, X } from 'lucide-react'
 import { getCourseClassLabel } from '@shared/course-identity'
 import { resolveGlobalLastStudiedCourse } from '@shared/course-workflow'
 import { listSemesterOptions } from '@shared/semesters'
@@ -13,6 +21,18 @@ import {
   type SourceFilter
 } from '../../lib/platform-filter'
 import type { CourseRailProps, CourseRailStats } from './types'
+
+/** SSR（单元测试的 renderToStaticMarkup）下 useLayoutEffect 只会告警，退回 useEffect。 */
+const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+
+interface CourseRailSliderState {
+  top: number
+  height: number
+  ready: boolean
+  animated: boolean
+}
+
+const IDLE_SLIDER: CourseRailSliderState = { top: 0, height: 0, ready: false, animated: false }
 
 export function CourseRail({
   courses,
@@ -37,9 +57,21 @@ export function CourseRail({
   showDownloads,
   onToggleDownloads,
   activeDownloads,
-  failedDownloads
+  failedDownloads,
+  sourceFilter: controlledSourceFilter,
+  onSourceFilterChange,
+  galleryOpen = false,
+  onToggleGallery
 }: CourseRailProps): JSX.Element {
-  const [sourceFilter, setSourceFilter] = useState<SourceFilter>(DEFAULT_SOURCE_FILTER)
+  // 未传入受控值时保留内部状态，保证组件单独使用（含 SSR 快照测试）依然完整可用。
+  const [internalSourceFilter, setInternalSourceFilter] =
+    useState<SourceFilter>(DEFAULT_SOURCE_FILTER)
+  const sourceFilter = controlledSourceFilter ?? internalSourceFilter
+  const setSourceFilter = (next: SourceFilter): void => {
+    setInternalSourceFilter(next)
+    onSourceFilterChange?.(next)
+  }
+
   const semesterOptions = useMemo(() => listSemesterOptions(courses), [courses])
 
   const lastStudiedCourse = useMemo(
@@ -47,7 +79,10 @@ export function CourseRail({
     [chapters, courses, resumeMap]
   )
 
-  const showSourceFilter = useMemo(() => shouldShowSourceFilter(courses), [courses])
+  const showSourceFilter = useMemo(
+    () => shouldShowSourceFilter(courses, sourceFilter),
+    [courses, sourceFilter]
+  )
   const visibleCourses = useMemo(
     () => filterBySource(filteredCourses, sourceFilter),
     [filteredCourses, sourceFilter]
@@ -87,9 +122,56 @@ export function CourseRail({
     setSourceFilter(DEFAULT_SOURCE_FILTER)
   }
 
+  const listRef = useRef<HTMLDivElement>(null)
+  const [railSlider, setRailSlider] = useState<CourseRailSliderState>(IDLE_SLIDER)
+
+  /**
+   * 共享纵向滑动高亮：跟随 `.course-rail-item.active` 的 offsetTop / offsetHeight，
+   * 首次落位不做过渡（避免飞越），切课时 200ms 顺滑跟手。
+   */
+  useIsomorphicLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const measure = (): void => {
+      const active = list.querySelector<HTMLElement>('.course-rail-item.active')
+      if (!active) {
+        setRailSlider((prev) => (prev.ready ? { ...prev, ready: false } : prev))
+        return
+      }
+      const top = active.offsetTop
+      const height = active.offsetHeight
+      setRailSlider((prev) => {
+        if (!prev.ready) return { top, height, ready: true, animated: false }
+        if (prev.top === top && prev.height === height) return prev
+        return { top, height, ready: true, animated: true }
+      })
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    list
+      .querySelectorAll<HTMLElement>('.course-rail-item')
+      .forEach((item) => observer.observe(item))
+    return () => observer.disconnect()
+  }, [activeCourseId, visibleCourses])
+
   return (
     <aside className="course-rail" aria-label="课程列表">
       <div className="course-rail-top">
+        {onToggleGallery ? (
+          <button
+            type="button"
+            className={galleryOpen ? 'course-rail-gallery-btn active' : 'course-rail-gallery-btn'}
+            aria-pressed={galleryOpen}
+            title="以书架形式浏览全部课程"
+            onClick={onToggleGallery}
+          >
+            <LayoutGrid size={13} aria-hidden="true" />
+            <span className="course-rail-gallery-label">全部课程</span>
+            <span className="course-rail-gallery-count">{visibleCourses.length}</span>
+          </button>
+        ) : null}
         <label className="course-rail-search">
           <Search size={13} />
           <input
@@ -149,9 +231,15 @@ export function CourseRail({
         {showSourceFilter ? (
           <SourceFilterPills
             className="course-rail-source-filter"
+            items={courses}
             value={sourceFilter}
             onChange={setSourceFilter}
           />
+        ) : null}
+        {sourceFilter !== 'all' ? (
+          <button type="button" className="btn small" onClick={clearFilters}>
+            清除全部筛选
+          </button>
         ) : null}
         {lastStudiedCourse && lastStudiedCourse.course.id !== activeCourseId ? (
           <button
@@ -170,11 +258,25 @@ export function CourseRail({
         ) : null}
       </div>
 
-      <div className="course-rail-list">
+      <div className="course-rail-list" ref={listRef}>
+        <span
+          className={[
+            'course-rail-slider',
+            railSlider.ready ? 'is-ready' : '',
+            railSlider.animated ? 'is-animated' : ''
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          style={{
+            transform: `translateY(${railSlider.top}px)`,
+            height: `${railSlider.height}px`
+          }}
+          aria-hidden="true"
+        />
         {visibleCourses.length === 0 ? (
           <div className="course-rail-empty">
             <div>没有匹配的课程</div>
-            {hasFilters ? (
+            {hasFilters && sourceFilter === 'all' ? (
               <button type="button" className="btn small" onClick={clearFilters}>
                 清除全部筛选
               </button>
@@ -197,25 +299,27 @@ export function CourseRail({
                 <span className="course-rail-dot" aria-hidden="true" />
                 <span className="course-rail-info">
                   <span className="course-rail-name">
-                    {course.name}
-                    <SourcePill source={course.source} />
-                    {course.favorite ? (
-                      <Star size={10} className="course-rail-star" fill="currentColor" />
-                    ) : null}
+                    <span className="course-rail-title-text">{course.name}</span>
                   </span>
                   <span className="course-rail-sub">
-                    {course.className
-                      ? getCourseClassLabel(course)
-                      : course.teacher || '未标注教师'}
-                    {stats && stats.progress !== null
-                      ? ` · ${stats.progress}%${
-                          stats.progressTotal > 0
-                            ? ` · ${stats.progressDone}/${stats.progressTotal}`
-                            : ''
-                        }`
-                      : ''}
-                    {isLastStudied ? (
-                      <span className="course-rail-recent-tag"> · 上次学习</span>
+                    <span className="course-rail-sub-text">
+                      {course.className
+                        ? getCourseClassLabel(course)
+                        : course.teacher || '未标注教师'}
+                      {stats && stats.progress !== null
+                        ? ` · ${stats.progress}%${
+                            stats.progressTotal > 0
+                              ? ` · ${stats.progressDone}/${stats.progressTotal}`
+                              : ''
+                          }`
+                        : ''}
+                      {isLastStudied ? (
+                        <span className="course-rail-recent-tag"> · 上次学习</span>
+                      ) : null}
+                    </span>
+                    <SourcePill source={course.source} className="course-rail-source" />
+                    {course.favorite ? (
+                      <Star size={10} className="course-rail-star" fill="currentColor" />
                     ) : null}
                   </span>
                   {stats && stats.progress !== null ? (

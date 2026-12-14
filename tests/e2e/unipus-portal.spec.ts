@@ -62,7 +62,7 @@ test('未接入 U校园 时主界面无任何 U校园 痕迹，接入入口在�
     await expect(page.getByRole('region', { name: 'U校园 AI 版 接入引导' })).toHaveCount(0)
 
     await topbar.getByRole('button', { name: '设置', exact: true }).click()
-    const settings = page.getByRole('region', { name: '学习通与同步' })
+    const settings = page.getByRole('region', { name: '账号与同步' })
     await expect(settings.getByText('第三方学习平台接入（可选）', { exact: true })).toBeVisible()
     await expect(settings.getByText('U校园 AI 版', { exact: true })).toBeVisible()
     const autoSync = settings.getByRole('checkbox', { name: '后台自动同步 U校园' })
@@ -697,7 +697,7 @@ test('Unipus completes official login, captures textbook progress and restores t
     await expect(unit.getByText('必修 2 项任务点')).toBeVisible()
     await expect(unit.getByRole('button', { name: '去学习' })).toBeEnabled()
     await expect(page.getByText('学习任务', { exact: true })).toHaveCount(0)
-    await page.getByRole('tab', { name: '考试与通知' }).click()
+    await page.getByRole('tab', { name: '成绩与动态' }).click()
     await expect(page.locator('.score-total-value')).toHaveText('86')
 
     const resourcePage = 'https://uai.unipus.cn/app/cmgt/resource-detail/book'

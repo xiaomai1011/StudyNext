@@ -333,15 +333,15 @@ export function summarizeHomeworkDraft(
 
 export function formatDraftSummaryLabel(summary: HomeworkDraftSummary): string {
   if (summary.lastStagedAt) {
-    return summary.fileCount > 0 ? `已暂存 · ${summary.fileCount} 附件` : '已暂存待提交'
+    return '已填入官方提交区（未提交）'
   }
   if (summary.hasText && summary.fileCount > 0) {
-    return `已存草稿 · ${summary.fileCount} 附件`
+    return `已保存到本机 · ${summary.fileCount} 个附件`
   }
   if (summary.fileCount > 0) {
-    return `已选 ${summary.fileCount} 附件`
+    return `已保存到本机 · ${summary.fileCount} 个附件`
   }
-  return '已存草稿'
+  return '已保存到本机'
 }
 
 function pad2(n: number): string {

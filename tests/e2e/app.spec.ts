@@ -99,10 +99,27 @@ test('无账号冷启动引导、任务 CRUD、重启持久化与渲染进程隔
   await page.getByRole('button', { name: '新建任务' }).click()
   await page.getByPlaceholder('例如：完成第 3 章在线作业').fill(TASK_TITLE)
   await page.locator('input[type="datetime-local"]').fill('2030-06-01T22:00')
+  const customReminder = page.getByRole('textbox', { name: '自定义提醒分钟数' })
+  await customReminder.fill('37abc')
+  await page.getByRole('button', { name: '创建任务' }).click()
+  await expect(page.getByText(/自定义提醒需为/)).toBeVisible()
+  await customReminder.fill('37')
+  await customReminder.press('Enter')
+  await expect(customReminder).toBeVisible()
+  await expect(customReminder).toHaveValue('')
+  await customReminder.fill('43')
   await page.getByRole('button', { name: '创建任务' }).click()
   await expect(page.getByText('任务已创建')).toBeVisible()
   const createdRow = page.locator('.task-row').filter({ hasText: TASK_TITLE })
   await expect(createdRow).toBeVisible()
+  const reminderMinutes = await page.evaluate(
+    async (title) =>
+      (await window.studynext.bootstrap()).tasks
+        .find((task) => task.title === title)
+        ?.reminders.map((rule) => rule.offsetMinutes),
+    TASK_TITLE
+  )
+  expect(reminderMinutes).toEqual(expect.arrayContaining([37, 43]))
 
   await createdRow.getByRole('button', { name: '编辑任务' }).click()
   await page.getByPlaceholder('例如：完成第 3 章在线作业').fill(EDITED_TITLE)
@@ -120,7 +137,8 @@ test('无账号冷启动引导、任务 CRUD、重启持久化与渲染进程隔
   await expect(persistedRow).toBeVisible()
 
   await persistedRow.getByRole('button', { name: '标记为完成' }).click()
-  await expect(page.getByText('任务已标记为完成')).toBeVisible()
+  await expect(persistedRow.getByRole('button', { name: '标记为待完成' })).toBeVisible()
+  await expect(page.locator('.toast.success').filter({ hasText: EDITED_TITLE })).toBeVisible()
   await persistedRow.getByRole('button', { name: '删除任务' }).click()
   await page.locator('.modal').getByRole('button', { name: '删除任务', exact: true }).click()
   await expect(page.getByText('任务已删除')).toBeVisible()

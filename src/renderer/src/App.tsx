@@ -29,8 +29,10 @@ import type {
   UnipusSessionStatus
 } from '@shared/types'
 import { UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_STEP } from '@shared/constants'
+import { addLocalDays, startOfLocalDay } from '@shared/domain'
 import { hasIpcErrorCode } from '@shared/ipc-error'
-import { isPlatformTask } from '@shared/task-state'
+import { isPlatformTask, isTaskActionable } from '@shared/task-state'
+import { formatTaskCompletionWhisper, isDueBefore } from '@shared/today-delight'
 import type { NoticeTaskDraft } from '@shared/notes'
 import { resolveLastCompleteSyncAt, resolveTopbarSyncIndicator } from '@shared/sync-feedback'
 import {
@@ -60,6 +62,8 @@ import {
   type IncrementalRefreshResult
 } from '@shared/bootstrap-refresh'
 import { errorMessage, relativeTime, reminderOffsetLabel } from './lib/format'
+import { workspaceCapabilities, READ_ONLY_WORKSPACE_HINT } from './lib/workspace-capabilities'
+import type { TasksHubView } from './pages/Tasks'
 import type { CourseWorkspaceTab } from './pages/CourseWorkspace'
 
 const ROUTE_TITLE: Record<NavigateTarget, string> = {
@@ -159,10 +163,29 @@ export default function App(): JSX.Element {
   const unipusBusyRef = useRef(false)
   const unipusLoginOpenRef = useRef(unipusLoginOpen)
 
-  const routeHistoryRef = useRef<NavigateTarget[]>([])
+  const courseViewRef = useRef<{ courseId: string | null; tab: CourseWorkspaceTab }>({
+    courseId: null,
+    tab: 'chapters'
+  })
+  const taskViewRef = useRef<TasksHubView>('list')
+  const [restoredTaskView, setRestoredTaskView] = useState<TasksHubView | null>(null)
+  const [focusUnipusSettings, setFocusUnipusSettings] = useState(false)
+  const onCourseViewChange = useCallback((courseId: string | null, tab: CourseWorkspaceTab) => {
+    courseViewRef.current = { courseId, tab }
+  }, [])
+  const onTaskViewChange = useCallback((view: TasksHubView) => {
+    taskViewRef.current = view
+  }, [])
+  const routeHistoryRef = useRef<
+    Array<{
+      route: NavigateTarget
+      scrollTop: number
+      course: typeof courseViewRef.current
+      taskView: TasksHubView
+    }>
+  >([])
   const mainScrollRef = useRef<HTMLDivElement | null>(null)
   const scrollPositionsRef = useRef<Partial<Record<NavigateTarget, number>>>({})
-  const courseReturnFocusRef = useRef<string | null>(null)
   const zoomMenuRef = useRef<HTMLDivElement | null>(null)
   const toastSeq = useRef(0)
   const toastTimers = useRef<number[]>([])
@@ -609,13 +632,21 @@ export default function App(): JSX.Element {
       const current = routeRef.current
       if (current && current !== target) {
         scrollPositionsRef.current[current] = mainScrollRef.current?.scrollTop ?? 0
-        routeHistoryRef.current = [...routeHistoryRef.current.slice(-19), current]
+        routeHistoryRef.current = [
+          ...routeHistoryRef.current.slice(-19),
+          {
+            route: current,
+            scrollTop: scrollPositionsRef.current[current] ?? 0,
+            course: courseViewRef.current,
+            taskView: taskViewRef.current
+          }
+        ]
         setCanGoBack(true)
       }
       routeRef.current = target
       setRoute(target)
       setPortalLaunch(null)
-      if (target === 'courses') courseReturnFocusRef.current = null
+      setRestoredTaskView(null)
     },
     [closePortal, setPortalLaunch]
   )
@@ -628,15 +659,52 @@ export default function App(): JSX.Element {
     const previous = routeHistoryRef.current.pop()
     if (!previous) return
     scrollPositionsRef.current[routeRef.current] = mainScrollRef.current?.scrollTop ?? 0
-    routeRef.current = previous
-    setRoute(previous)
+    routeRef.current = previous.route
+    scrollPositionsRef.current[previous.route] = previous.scrollTop
+    setRoute(previous.route)
     setCanGoBack(routeHistoryRef.current.length > 0)
     setPortalLaunch(null)
-    if (previous === 'courses' && courseReturnFocusRef.current) {
-      setCourseFocusId(courseReturnFocusRef.current)
-      courseReturnFocusRef.current = null
+    if (
+      previous.route === 'courses' ||
+      previous.route === 'study' ||
+      previous.route === 'materials'
+    ) {
+      setStudyCourseId(previous.course.courseId)
+      setCourseFocusTab(previous.course.tab)
     }
+    setRestoredTaskView(previous.taskView)
   }, [closePortal, portalOverlayOpenRef, setPortalLaunch])
+
+  const zoomTargetRef = useRef<number | null>(null)
+  const zoomWriteRef = useRef(Promise.resolve())
+  const applyUiZoom = useCallback(
+    (update: (current: number) => number): void => {
+      if (!workspaceCapabilities(dataRef.current?.appInfo.workspace.mode).canWriteSettings) return
+      const current = zoomTargetRef.current ?? dataRef.current?.settings.uiZoom ?? 1
+      const next = Math.min(
+        UI_ZOOM_MAX,
+        Math.max(UI_ZOOM_MIN, Math.round(update(current) * 100) / 100)
+      )
+      if (next === current) return
+      zoomTargetRef.current = next
+      const write = zoomWriteRef.current
+        .then(async () => {
+          if (zoomTargetRef.current !== next) return
+          const updated = await api.settings.update({ uiZoom: next })
+          setData((snapshot) =>
+            snapshot
+              ? { ...snapshot, settings: { ...snapshot.settings, uiZoom: updated.uiZoom } }
+              : snapshot
+          )
+        })
+        .catch((error: unknown) => notify('error', errorMessage(error)))
+        .finally(() => {
+          if (zoomWriteRef.current === write) zoomTargetRef.current = null
+        })
+      zoomWriteRef.current = write
+    },
+    [api.settings, notify, setData]
+  )
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -660,8 +728,8 @@ export default function App(): JSX.Element {
         setShortcutsOpen(true)
         return
       }
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
-        if (!inEditable && !hasOpenModal()) {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        if (!event.shiftKey && !inEditable && !hasOpenModal()) {
           if (event.key === '1') {
             event.preventDefault()
             navigate('dashboard')
@@ -683,45 +751,21 @@ export default function App(): JSX.Element {
             return
           }
         }
-        const currentZoom = dataRef.current?.settings.uiZoom ?? 1
-        if (event.key === '=' || event.key === '+') {
+        if (event.key === '=' || event.key === '+' || event.code === 'NumpadAdd') {
           event.preventDefault()
-          const next = Math.min(UI_ZOOM_MAX, Math.round((currentZoom + UI_ZOOM_STEP) * 100) / 100)
-          if (Math.abs(next - currentZoom) > 0.001) {
-            void api.settings
-              .update({ uiZoom: next })
-              .then((updated) => {
-                setData((current) => (current ? { ...current, settings: updated } : current))
-              })
-              .catch(() => undefined)
-          }
-        } else if (event.key === '-') {
+          applyUiZoom((current) => current + UI_ZOOM_STEP)
+        } else if (event.key === '-' || event.code === 'NumpadSubtract') {
           event.preventDefault()
-          const next = Math.max(UI_ZOOM_MIN, Math.round((currentZoom - UI_ZOOM_STEP) * 100) / 100)
-          if (Math.abs(next - currentZoom) > 0.001) {
-            void api.settings
-              .update({ uiZoom: next })
-              .then((updated) => {
-                setData((current) => (current ? { ...current, settings: updated } : current))
-              })
-              .catch(() => undefined)
-          }
-        } else if (event.key === '0') {
+          applyUiZoom((current) => current - UI_ZOOM_STEP)
+        } else if (!event.shiftKey && event.key === '0') {
           event.preventDefault()
-          if (Math.abs(currentZoom - 1) > 0.001) {
-            void api.settings
-              .update({ uiZoom: 1 })
-              .then((updated) => {
-                setData((current) => (current ? { ...current, settings: updated } : current))
-              })
-              .catch(() => undefined)
-          }
+          applyUiZoom(() => 1)
         }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [api, navigate, openNewTaskEditor, setData])
+  }, [applyUiZoom, navigate, openNewTaskEditor])
 
   useEffect(() => {
     if (!zoomMenuOpen) return
@@ -1028,12 +1072,20 @@ export default function App(): JSX.Element {
   }, [portalOverlayOpen])
 
   const theme = data?.settings.theme
+  // 顶栏「显示」胶囊需要知道当前**实际生效**的明暗（跟随系统时要实时反映系统偏好），
+  // 这样一键翻转才能保证每次点击都有可见变化，不会出现 dark → system(dark) 的失灵感。
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() =>
+    typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
+      ? 'dark'
+      : 'light'
+  )
   useEffect(() => {
     if (!theme) return
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const apply = (): void => {
       const resolved = theme === 'system' ? (media.matches ? 'dark' : 'light') : theme
       document.documentElement.dataset.theme = resolved
+      setResolvedTheme(resolved)
     }
     apply()
     media.addEventListener('change', apply)
@@ -1067,6 +1119,7 @@ export default function App(): JSX.Element {
   })
 
   const handleToggleTask = async (task: Task): Promise<void> => {
+    if (!workspaceCapabilities(dataRef.current?.appInfo.workspace.mode).canEditTask) return
     if (isPlatformTask(task)) {
       notify('info', '平台任务的完成状态由官方同步，本地不能直接勾选。')
       return
@@ -1081,7 +1134,18 @@ export default function App(): JSX.Element {
             }
           : current
       )
-      notify('success', updated.status === 'done' ? '任务已标记为完成' : '任务已恢复为待完成')
+      const now = new Date()
+      const tomorrowStartMs = startOfLocalDay(addLocalDays(now, 1)).getTime()
+      const remainingTodayCount = (dataRef.current?.tasks ?? []).filter((item) => {
+        const candidate = item.id === updated.id ? updated : item
+        return isTaskActionable(candidate) && isDueBefore(candidate.dueAt, tomorrowStartMs)
+      }).length
+      notify(
+        'success',
+        updated.status === 'done'
+          ? formatTaskCompletionWhisper(updated, remainingTodayCount, now)
+          : '任务已恢复为待完成'
+      )
       void refreshBootstrap().catch(() => undefined)
     } catch (error) {
       notify('error', errorMessage(error))
@@ -1089,6 +1153,7 @@ export default function App(): JSX.Element {
   }
 
   const handleArchiveTask = async (task: Task, archived: boolean): Promise<void> => {
+    if (!workspaceCapabilities(dataRef.current?.appInfo.workspace.mode).canEditTask) return
     try {
       const updated = await api.tasks.setArchived(task.id, archived)
       setData((current) =>
@@ -1112,7 +1177,8 @@ export default function App(): JSX.Element {
   }
 
   const handleSaveTask = async (input: TaskUpsertInput): Promise<void> => {
-    if (!editor) return
+    if (!editor || !workspaceCapabilities(dataRef.current?.appInfo.workspace.mode).canEditTask)
+      return
     try {
       const saved = editor.task
         ? await api.tasks.update(editor.task.id, input)
@@ -1204,6 +1270,7 @@ export default function App(): JSX.Element {
   }
 
   const requestDelete = (task: Task): void => {
+    if (!workspaceCapabilities(dataRef.current?.appInfo.workspace.mode).canEditTask) return
     if (isPlatformTask(task)) {
       notify('info', '平台任务不能本地删除；请在平台处理，或保留记录等待平台更新。')
       return
@@ -1272,6 +1339,8 @@ export default function App(): JSX.Element {
   }
 
   const handleSettingsUpdate = async (patch: Partial<AppSettings>): Promise<void> => {
+    if (!workspaceCapabilities(dataRef.current?.appInfo.workspace.mode).canWriteSettings)
+      throw new Error(READ_ONLY_WORKSPACE_HINT)
     const next = await api.settings.update(patch)
     setData((current) => (current ? { ...current, settings: next } : current))
   }
@@ -1338,11 +1407,13 @@ export default function App(): JSX.Element {
 
   const handleOpenCourseByActivityKey = (courseKey: string): void => {
     const target = resolveCourseByActivityKey(courseKey)
-    if (target) {
-      setStudyCourseId(target.id)
-      setCourseFocusId(target.id)
-      setCourseFocusTab('activities')
+    if (!target) {
+      notify('info', '当前工作区没有这门活动课程')
+      return
     }
+    setStudyCourseId(target.id)
+    setCourseFocusId(target.id)
+    setCourseFocusTab('activities')
     navigate('courses')
   }
 
@@ -1367,11 +1438,16 @@ export default function App(): JSX.Element {
     void handleSettingsUpdate({ theme: next })
   }
 
+  /** 顶栏一键翻转：始终基于当前实际生效主题翻到相反的明确主题（不经过 system）。 */
+  const handleQuickToggleTheme = (): void => {
+    const next = resolvedTheme === 'dark' ? 'light' : 'dark'
+    void handleSettingsUpdate({ theme: next }).catch((error: unknown) => {
+      notify('error', errorMessage(error))
+    })
+  }
+
   const handleSetUiZoom = (nextZoom: number): void => {
-    const clamped = Math.min(UI_ZOOM_MAX, Math.max(UI_ZOOM_MIN, Math.round(nextZoom * 100) / 100))
-    const current = dataRef.current?.settings.uiZoom ?? 1
-    if (Math.abs(clamped - current) < 0.001) return
-    void handleSettingsUpdate({ uiZoom: clamped })
+    applyUiZoom(() => nextZoom)
   }
 
   if (fatal) {
@@ -1442,13 +1518,16 @@ export default function App(): JSX.Element {
     ).length,
     totalDownloadCount: portal.downloads.length
   }
-  const isWorkspaceReadOnly = data.appInfo.workspace.mode === 'readonly'
+  const capabilities = workspaceCapabilities(data.appInfo.workspace.mode)
+  const isWorkspaceReadOnly = capabilities.readOnly
   const portalSuspended =
     commandOpen ||
+    shortcutsOpen ||
     quickStartOpen ||
     accountMenuOpen ||
     zoomMenuOpen ||
     Boolean(pdfPreviewTarget) ||
+    globalDownloadsOpen ||
     Boolean(editor) ||
     Boolean(selectedTask) ||
     Boolean(submissionModal) ||
@@ -1563,6 +1642,8 @@ export default function App(): JSX.Element {
         account={account}
         accountAuthenticated={accountAuthenticated}
         handlePaletteTheme={handlePaletteTheme}
+        resolvedTheme={resolvedTheme}
+        handleQuickToggleTheme={handleQuickToggleTheme}
         maximized={maximized}
         zoomMenu={{ zoomMenuOpen, zoomMenuRef, setZoomMenuOpen, handleSetUiZoom }}
         sync={sync}
@@ -1579,7 +1660,13 @@ export default function App(): JSX.Element {
           key={viewData.appInfo.workspace.id}
           data={viewData}
           navigation={navigation}
-          isWorkspaceReadOnly={isWorkspaceReadOnly}
+          capabilities={capabilities}
+          onCourseViewChange={onCourseViewChange}
+          onTaskViewChange={onTaskViewChange}
+          restoredTaskView={restoredTaskView}
+          focusUnipusSettings={focusUnipusSettings}
+          onUnipusSettingsFocused={() => setFocusUnipusSettings(false)}
+          handleOpenExam={handlePaletteExam}
           unipus={data.unipus}
           unipusExpiredDismissed={unipusExpiredDismissed}
           onDismissUnipusExpired={() => setUnipusExpiredDismissed(true)}
@@ -1641,6 +1728,11 @@ export default function App(): JSX.Element {
         portalDownloadsOpen={portalDownloadsOpen}
         setPortalDownloadsOpen={setPortalDownloadsOpen}
         panels={panels}
+        capabilities={capabilities}
+        onOpenAccountSettings={() => {
+          navigate('settings')
+          setFocusUnipusSettings(true)
+        }}
         chaoxingConnected={chaoxingConnected}
         unipusConnected={unipusConnected}
         isWorkspaceReadOnly={isWorkspaceReadOnly}
@@ -1661,8 +1753,8 @@ export default function App(): JSX.Element {
         handlePaletteExam={handlePaletteExam}
         handleOpenActivity={handleOpenActivity}
         handlePaletteTheme={handlePaletteTheme}
-        onZoomIn={() => handleSetUiZoom((dataRef.current?.settings.uiZoom ?? 1) + UI_ZOOM_STEP)}
-        onZoomOut={() => handleSetUiZoom((dataRef.current?.settings.uiZoom ?? 1) - UI_ZOOM_STEP)}
+        onZoomIn={() => applyUiZoom((current) => current + UI_ZOOM_STEP)}
+        onZoomOut={() => applyUiZoom((current) => current - UI_ZOOM_STEP)}
         onZoomReset={() => handleSetUiZoom(1)}
         handleChaoxingSync={handleChaoxingSync}
         handleSaveTask={handleSaveTask}

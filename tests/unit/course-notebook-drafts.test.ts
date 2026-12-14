@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
+  anchorNoteBaseRevision,
   createNoteDraftStore,
   draftEqualsNote,
   draftFromNote,
+  forgetNoteBaseRevision,
+  isNoteConflictError,
   mergeDraftIntoNote,
+  NOTE_CONFLICT_MESSAGE,
   NOTE_CONTENT_MAX_LENGTH,
-  overlayDirtyDrafts
+  noteRevisionPayload,
+  overlayDirtyDrafts,
+  readNoteBaseRevision,
+  resolveConflictDraft,
+  shouldReanchorNoteBaseRevision,
+  type NoteBaseRevisions
 } from '../../src/renderer/src/lib/note-drafts'
 import { formatCourseNotesExportMarkdown } from '../../src/shared/notes'
 import type { Course, StudyNote } from '../../src/shared/types'
@@ -223,5 +232,237 @@ describe('CourseNotebook 脏草稿保留与导出叠加', () => {
     expect(markdown).not.toContain('B 的旧正文')
     // 未被修改的快照保持原样。
     expect(snapshot.map((item) => item.id)).toEqual(['note-a', 'note-b'])
+  })
+})
+
+describe('CourseNotebook 笔记并发保存冲突（NOTE_CONFLICT）', () => {
+  it('常规保存透传基准版本，强制覆盖与无效基准不携带 expectedRevision', () => {
+    expect(noteRevisionPayload(3)).toEqual({ expectedRevision: 3 })
+    // 用户明确选择「以我的编辑覆盖保存」时不携带，由主进程无条件写入。
+    expect(noteRevisionPayload(3, true)).toEqual({})
+    // 快照没有 revision（旧数据 / 演示数据）时不携带，避免主进程校验失败。
+    expect(noteRevisionPayload(undefined)).toEqual({})
+    expect(noteRevisionPayload(0)).toEqual({})
+    expect(noteRevisionPayload(1.5)).toEqual({})
+    expect(noteRevisionPayload(Number.NaN)).toEqual({})
+  })
+
+  it('精确识别主进程抛出的 NOTE_CONFLICT 错误，不误报其它失败', () => {
+    const wrapped = new Error(
+      "Error invoking remote method 'notes:update': [SN_ERR:NOTE_CONFLICT] 该笔记已被其他操作更新，请先刷新或确认后再保存。"
+    )
+    expect(isNoteConflictError(wrapped)).toBe(true)
+    expect(isNoteConflictError(new Error('[SN_ERR:NOTE_NOT_FOUND] 笔记不存在或已被删除'))).toBe(
+      false
+    )
+    expect(isNoteConflictError(new Error('保存失败'))).toBe(false)
+    expect(isNoteConflictError(undefined)).toBe(false)
+  })
+
+  it('冲突失败后保留用户草稿，覆盖保存成功后清除脏草稿', async () => {
+    const store = createNoteDraftStore()
+    const base = note({ revision: 4 })
+    const edited = { ...draftFromNote(base), content: '我正在输入的正文' }
+    const revision = store.record(base.id, course.id, edited)
+
+    const conflict = new Error('[SN_ERR:NOTE_CONFLICT] 该笔记已被其他操作更新')
+    await expect(
+      store.save(base.id, revision, async () => {
+        throw conflict
+      })
+    ).rejects.toThrow('NOTE_CONFLICT')
+
+    // 冲突不得丢草稿：按 noteId 保留为 failed，切换笔记后仍可恢复。
+    const preserved = store.get(base.id)
+    expect(preserved).toMatchObject({ failed: true, saving: false })
+    expect(preserved?.draft.content).toBe('我正在输入的正文')
+    expect(isNoteConflictError(conflict)).toBe(true)
+    expect(NOTE_CONFLICT_MESSAGE).toContain('未覆盖你的编辑')
+
+    // 「以我的编辑覆盖保存」：以脏草稿为准（而不是可能过期的快照），且不带 expectedRevision。
+    const forced = resolveConflictDraft(preserved, draftFromNote(base))
+    expect(forced?.content).toBe('我正在输入的正文')
+    const forcedRevision = store.record(base.id, course.id, forced!)
+    const payload = { ...forced!, ...noteRevisionPayload(base.revision, true) }
+    expect(payload).not.toHaveProperty('expectedRevision')
+    await expect(
+      store.save(base.id, forcedRevision, async () => {
+        expect(noteRevisionPayload(base.revision, true)).toEqual({})
+      })
+    ).resolves.toBe(true)
+    expect(store.has(base.id)).toBe(false)
+  })
+
+  it('冲突后普通重试仍带旧基准版本，强制覆盖才放行', async () => {
+    const store = createNoteDraftStore()
+    const base = note({ revision: 7 })
+    const edited = { ...draftFromNote(base), content: '外部更新后我继续编辑' }
+    // 首次编辑已被外部更新打断：草稿登记在仓库中，随后按「重试 / 强制覆盖」两种方式保存。
+    store.record(base.id, course.id, edited)
+    const sent: Array<number | undefined> = []
+
+    const attempt = async (forceOverwrite: boolean): Promise<boolean> => {
+      const current = store.get(base.id)
+      const nextDraft = resolveConflictDraft(current, null)
+      expect(nextDraft).not.toBeNull()
+      const nextRevision = store.record(base.id, course.id, nextDraft!)
+      return store.save(base.id, nextRevision, async () => {
+        const payload = noteRevisionPayload(base.revision, forceOverwrite)
+        sent.push(payload.expectedRevision)
+        if (payload.expectedRevision !== undefined) {
+          throw new Error('[SN_ERR:NOTE_CONFLICT] 该笔记已被其他操作更新')
+        }
+      })
+    }
+
+    // 普通保存/重试：仍携带旧基准版本 → 继续冲突，草稿保留。
+    await expect(attempt(false)).rejects.toThrow('NOTE_CONFLICT')
+    expect(sent).toEqual([7])
+    expect(store.get(base.id)).toMatchObject({ failed: true })
+    expect(store.get(base.id)?.draft.content).toBe('外部更新后我继续编辑')
+
+    // 强制覆盖：不携带 expectedRevision → 写入成功并清除冲突态。
+    await expect(attempt(true)).resolves.toBe(true)
+    expect(sent).toEqual([7, undefined])
+    expect(store.has(base.id)).toBe(false)
+  })
+
+  it('「载入最新版本」丢弃脏草稿后，编辑器回到最新快照', () => {
+    const store = createNoteDraftStore()
+    const stale = note({ revision: 2, content: '旧正文' })
+    const latest = note({
+      revision: 3,
+      content: 'MCP 写入的新正文',
+      updatedAt: '2026-11-02T00:00:00.000Z'
+    })
+    const edited = { ...draftFromNote(stale), content: '我的未保存编辑' }
+    const revision = store.record(stale.id, course.id, edited)
+    expect(store.markFailed(stale.id, revision)).toBe(true)
+
+    // 用户选择载入最新：清除脏草稿，编辑器草稿取最新快照。
+    store.delete(stale.id)
+    const reloaded = draftFromNote(latest)
+    expect(store.has(stale.id)).toBe(false)
+    expect(draftEqualsNote(reloaded, latest)).toBe(true)
+    expect(reloaded.content).toBe('MCP 写入的新正文')
+  })
+})
+
+describe('CourseNotebook 基准版本按 noteId 隔离', () => {
+  it('冲突笔记切走再切回不会重锚到最新远端 revision，普通保存仍带旧基准', () => {
+    const store = createNoteDraftStore()
+    const baseRevisions: NoteBaseRevisions = new Map()
+    const stale = note({ revision: 1 })
+    anchorNoteBaseRevision(baseRevisions, stale)
+
+    // 用户编辑触发 NOTE_CONFLICT：远端已升到 revision 2，本地保留脏草稿与冲突态。
+    const revision = store.record(stale.id, course.id, {
+      ...draftFromNote(stale),
+      content: '我的未保存编辑'
+    })
+    expect(store.markFailed(stale.id, revision)).toBe(true)
+    const remote = note({ revision: 2, content: '外部写入的新正文' })
+
+    // 切到笔记 B 再切回笔记 A：冲突未解决且仍有未确认草稿 → 禁止重锚。
+    const reanchor = shouldReanchorNoteBaseRevision({
+      inConflict: true,
+      hasUnconfirmedDraft: store.has(stale.id)
+    })
+    expect(reanchor).toBe(false)
+    if (reanchor) anchorNoteBaseRevision(baseRevisions, remote)
+
+    // 基准仍是旧版本：下一次常规保存必须继续被主进程判冲突，绝不静默覆盖外部修改。
+    expect(readNoteBaseRevision(baseRevisions, stale.id)).toBe(1)
+    expect(noteRevisionPayload(readNoteBaseRevision(baseRevisions, stale.id))).toEqual({
+      expectedRevision: 1
+    })
+  })
+
+  it('存在未确认草稿时切入同样保留原基准；冲突与草稿都清除后才重新锚定', () => {
+    const store = createNoteDraftStore()
+    const baseRevisions: NoteBaseRevisions = new Map()
+    const stale = note({ revision: 3 })
+    anchorNoteBaseRevision(baseRevisions, stale)
+    store.record(stale.id, course.id, { ...draftFromNote(stale), content: '未确认草稿' })
+    const remote = note({ revision: 4 })
+
+    expect(
+      shouldReanchorNoteBaseRevision({
+        inConflict: false,
+        hasUnconfirmedDraft: store.has(stale.id)
+      })
+    ).toBe(false)
+    expect(
+      shouldReanchorNoteBaseRevision({
+        inConflict: true,
+        hasUnconfirmedDraft: false
+      })
+    ).toBe(false)
+
+    // 用户选择「载入最新版本」：草稿与冲突都清除后，允许重新锚定。
+    store.delete(stale.id)
+    expect(
+      shouldReanchorNoteBaseRevision({
+        inConflict: false,
+        hasUnconfirmedDraft: store.has(stale.id)
+      })
+    ).toBe(true)
+    anchorNoteBaseRevision(baseRevisions, remote)
+    expect(readNoteBaseRevision(baseRevisions, stale.id)).toBe(4)
+  })
+
+  it('在途保存完成只更新本篇基准，不会覆盖当前打开的其它笔记', () => {
+    const baseRevisions: NoteBaseRevisions = new Map()
+    const noteA = note({ revision: 1 })
+    const noteB = note({ id: 'note-b', title: '笔记 B', revision: 5 })
+    anchorNoteBaseRevision(baseRevisions, noteA)
+    anchorNoteBaseRevision(baseRevisions, noteB)
+
+    // 笔记 A 的在途保存完成时用户已切到笔记 B：只更新 A 的基准。
+    anchorNoteBaseRevision(baseRevisions, { ...noteA, revision: 2 })
+
+    expect(readNoteBaseRevision(baseRevisions, noteA.id)).toBe(2)
+    expect(readNoteBaseRevision(baseRevisions, noteB.id)).toBe(5)
+  })
+
+  it('删除笔记后丢弃其基准版本，其它笔记不受影响', () => {
+    const baseRevisions: NoteBaseRevisions = new Map()
+    const noteA = note({ revision: 1 })
+    const noteB = note({ id: 'note-b', revision: 5 })
+    anchorNoteBaseRevision(baseRevisions, noteA)
+    anchorNoteBaseRevision(baseRevisions, noteB)
+
+    forgetNoteBaseRevision(baseRevisions, noteA.id)
+
+    expect(readNoteBaseRevision(baseRevisions, noteA.id)).toBeUndefined()
+    expect(readNoteBaseRevision(baseRevisions, noteB.id)).toBe(5)
+  })
+
+  it('冲突态继续打字只登记草稿，不再排队常规保存', async () => {
+    const store = createNoteDraftStore()
+    const base = note({ revision: 2 })
+    let writes = 0
+    const first = store.record(base.id, course.id, {
+      ...draftFromNote(base),
+      content: '第一次编辑'
+    })
+    await expect(
+      store.save(base.id, first, async () => {
+        writes += 1
+        throw new Error('[SN_ERR:NOTE_CONFLICT] 该笔记已被其他操作更新')
+      })
+    ).rejects.toThrow('NOTE_CONFLICT')
+    expect(store.get(base.id)).toMatchObject({ failed: true, saving: false })
+
+    // 冲突未解决时继续打字：只登记脏草稿保护输入，不排队常规保存。
+    const next = store.record(base.id, course.id, {
+      ...draftFromNote(base),
+      content: '冲突期间继续输入'
+    })
+    expect(next).toBeGreaterThan(first)
+    expect(store.get(base.id)?.draft.content).toBe('冲突期间继续输入')
+    // 没有排队保存 → 切走/失焦时不会在后台重复碰 NOTE_CONFLICT。
+    expect(store.hasInFlight(base.id)).toBe(false)
+    expect(writes).toBe(1)
   })
 })

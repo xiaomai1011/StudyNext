@@ -84,6 +84,19 @@ test('只读历史工作区可启动、可读、不删除下载文件且拒绝�
   expect(bootstrap.appInfo.workspace.mode).toBe('readonly')
   expect(bootstrap.tasks.some((task) => task.title === '历史只读任务')).toBe(true)
 
+  await page
+    .getByRole('navigation', { name: '主导航' })
+    .getByRole('button', { name: /作业/ })
+    .click()
+  const taskRow = page.locator('.task-row').filter({ hasText: '历史只读任务' })
+  await expect(taskRow.getByRole('button', { name: '标记为完成' })).toBeDisabled()
+  await expect(taskRow.getByRole('button', { name: '编辑任务' })).toBeDisabled()
+  await expect(taskRow.getByRole('button', { name: '删除任务' })).toBeDisabled()
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const importPanel = page.getByRole('region', { name: '手动导入' })
+  await expect(importPanel.getByRole('button', { name: '选择文件' })).toBeDisabled()
+  await expect(importPanel.getByRole('button', { name: '选择 JSON' })).toBeDisabled()
+
   await expect.poll(() => existsSync(DISCOVERY)).toBe(true)
   const { port, token } = JSON.parse(readFileSync(DISCOVERY, 'utf8')) as AgentBridgeDiscovery
   const health = await fetch(`http://127.0.0.1:${port}/v1/health`, {

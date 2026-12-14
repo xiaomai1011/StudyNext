@@ -1227,6 +1227,77 @@
   margin-left: auto;
 }
 
+/* 操作层级：破坏性操作克制（平时中性，悬停 / 聚焦才浮现危险色）。 */
+.hw-footer-actions .hw-clear-btn {
+  color: var(--ds-text-muted);
+}
+
+.hw-footer-actions .hw-clear-btn:hover:not(:disabled),
+.hw-footer-actions .hw-clear-btn:focus-visible {
+  color: var(--ds-danger);
+  background: var(--ds-danger-soft);
+}
+
+/* 撤销属于恢复性操作：用柔和的强调色底与清空区分。 */
+.hw-footer-actions .hw-undo-btn {
+  gap: 5px;
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.hw-footer-actions .hw-undo-btn:hover:not(:disabled),
+.hw-footer-actions .hw-undo-btn:focus-visible {
+  border-color: var(--ds-accent-border);
+  background: color-mix(in srgb, var(--ds-accent-soft) 72%, var(--ds-accent));
+  color: var(--ds-accent);
+}
+
+/* 二次确认弹窗：影响范围与安抚说明分层，破坏性按钮保持可辨识但不刺眼。 */
+.hw-confirm-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+}
+
+.hw-confirm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hw-confirm-body p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.hw-confirm-scope {
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-medium);
+}
+
+.hw-confirm-note {
+  color: var(--ds-text-secondary);
+}
+
+.hw-confirm-footer .hw-confirm-danger {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.hw-confirm-footer .hw-confirm-danger:hover:not(:disabled),
+.hw-confirm-footer .hw-confirm-danger:focus-visible {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger);
+  color: var(--ds-surface);
+}
+
 /* 9. TaskDetail Spotlight Entry Card (.hw-stage-entry-card) ---------------- */
 
 .hw-stage-entry-card {

@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ExternalLink, ShieldCheck, X } from 'lucide-react'
 import { CHAOXING_LOGIN_URL } from '@shared/constants'
 import type { PortalState } from '@shared/types'
 import type { ToastKind } from './ToastStack'
+import { registerModal } from './modal-focus'
 import { errorMessage } from '../lib/format'
 
 interface LoginDialogProps {
@@ -16,6 +18,20 @@ const LOGIN_PAGE_URL = CHAOXING_LOGIN_URL.split('?')[0]
 
 export function LoginDialog({ onClose, onAuthenticated, busy, notify }: LoginDialogProps) {
   const api = window.studynext
+  const dialogId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const dismissRef = useRef({ onClose, busy })
+  dismissRef.current = { onClose, busy }
+  useEffect(() => {
+    const element = dialogRef.current
+    if (!element) return
+    return registerModal({
+      id: dialogId,
+      element,
+      onClose: () => dismissRef.current.onClose(),
+      closeOnEscape: () => !dismissRef.current.busy
+    })
+  }, [dialogId])
   const stageRef = useRef<HTMLDivElement | null>(null)
   const [state, setState] = useState<PortalState | null>(null)
 
@@ -76,9 +92,9 @@ export function LoginDialog({ onClose, onAuthenticated, busy, notify }: LoginDia
 
   const loadFailed = state?.state === 'error' || state?.state === 'blocked'
 
-  return (
+  return createPortal(
     <div className="login-dialog-backdrop" role="dialog" aria-modal="true" aria-label="登录学习通">
-      <div className="login-dialog">
+      <div className="login-dialog" ref={dialogRef} tabIndex={-1}>
         <header className="login-dialog-head">
           <div>
             <div className="eyebrow">
@@ -87,7 +103,13 @@ export function LoginDialog({ onClose, onAuthenticated, busy, notify }: LoginDia
             <h2>登录学习通</h2>
             <p>账号密码和扫码均在学习通官方页面完成，StudyNext 不在本地保存你的登录密码。</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="关闭登录窗口">
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            disabled={busy}
+            aria-label="关闭登录窗口"
+          >
             <X size={16} />
           </button>
         </header>
@@ -122,11 +144,12 @@ export function LoginDialog({ onClose, onAuthenticated, busy, notify }: LoginDia
           >
             <ExternalLink size={12} /> 在浏览器打开
           </button>
-          <button type="button" className="btn small" onClick={onClose}>
+          <button type="button" className="btn small" onClick={onClose} disabled={busy}>
             取消
           </button>
         </footer>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

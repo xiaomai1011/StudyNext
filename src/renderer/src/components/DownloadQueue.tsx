@@ -28,6 +28,7 @@ interface DownloadQueueProps {
   onRetry: (download: PortalDownload) => void
   onDelete: (download: PortalDownload) => void
   onClear: () => void
+  readOnly?: boolean
 }
 
 export function DownloadQueue({
@@ -44,7 +45,8 @@ export function DownloadQueue({
   onCancel,
   onRetry,
   onDelete,
-  onClear
+  onClear,
+  readOnly = false
 }: DownloadQueueProps) {
   const [statusFilter, setStatusFilter] = useState<DownloadQueueFilter>('all')
   const [currentCourseOnly, setCurrentCourseOnly] = useState(false)
@@ -106,7 +108,7 @@ export function DownloadQueue({
           ) : null}
         </div>
         <div className="download-queue-head-actions">
-          {retryableFailedItems.length > 0 && onRetryAllFailed ? (
+          {!readOnly && retryableFailedItems.length > 0 && onRetryAllFailed ? (
             <button
               type="button"
               className="btn subtle"
@@ -127,10 +129,10 @@ export function DownloadQueue({
             type="button"
             className="btn subtle"
             onClick={onClear}
-            disabled={finished === 0}
-            title="清除已结束的下载记录，不删除已下载文件"
+            disabled={readOnly || finished === 0}
+            title="清除全部课程的已结束下载记录，不删除已下载文件"
           >
-            清除已结束
+            清除全部已结束记录（{finished}）
           </button>
         </div>
       </header>
@@ -284,6 +286,7 @@ export function DownloadQueue({
                       title="取消下载"
                       aria-label="取消下载"
                       onClick={() => onCancel(item)}
+                      disabled={readOnly}
                     >
                       <X size={14} />
                     </button>
@@ -294,6 +297,7 @@ export function DownloadQueue({
                       title={item.state === 'completed' ? '再次下载' : '重试下载'}
                       aria-label={item.state === 'completed' ? '再次下载' : '重试下载'}
                       onClick={() => onRetry(item)}
+                      disabled={readOnly}
                     >
                       <RotateCcw size={14} />
                     </button>
@@ -304,7 +308,7 @@ export function DownloadQueue({
                     title="删除下载记录"
                     aria-label="删除下载记录"
                     onClick={() => onDelete(item)}
-                    disabled={item.state === 'progressing'}
+                    disabled={readOnly || item.state === 'progressing'}
                   >
                     <Trash2 size={14} />
                   </button>

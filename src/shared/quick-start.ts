@@ -76,7 +76,7 @@ export const QUICK_START_STEPS: readonly [QuickStartStep, ...QuickStartStep[]] =
       },
       {
         title: '多视图课表与单双周 / 调休',
-        detail: '支持周课表、时间轴与月视图，兼容单双周排课、放假调休规则与标准 .ics 日历导出。'
+        detail: '支持周课表、日视图与月视图，兼容单双周排课、放假调休规则与标准 .ics 日历导出。'
       },
       {
         title: '只读课堂活动监测',

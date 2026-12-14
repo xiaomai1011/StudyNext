@@ -132,7 +132,7 @@ describe('Tier 1 UX details — homework draft summaries', () => {
       })
     )
     expect(textOnly).toMatchObject({ hasText: true, fileCount: 0, lastStagedAt: null })
-    expect(formatDraftSummaryLabel(textOnly!)).toBe('已存草稿')
+    expect(formatDraftSummaryLabel(textOnly!)).toBe('已保存到本机')
 
     const filesOnly = summarizeHomeworkDraft(
       makeDraft({
@@ -150,7 +150,7 @@ describe('Tier 1 UX details — homework draft summaries', () => {
       })
     )
     expect(filesOnly).toMatchObject({ hasText: false, fileCount: 1 })
-    expect(formatDraftSummaryLabel(filesOnly!)).toBe('已选 1 附件')
+    expect(formatDraftSummaryLabel(filesOnly!)).toBe('已保存到本机 · 1 个附件')
 
     const combined = summarizeHomeworkDraft(
       makeDraft({
@@ -168,7 +168,7 @@ describe('Tier 1 UX details — homework draft summaries', () => {
         ]
       })
     )
-    expect(formatDraftSummaryLabel(combined!)).toBe('已存草稿 · 2 附件')
+    expect(formatDraftSummaryLabel(combined!)).toBe('已保存到本机 · 2 个附件')
 
     const staged = summarizeHomeworkDraft(
       makeDraft({
@@ -184,7 +184,7 @@ describe('Tier 1 UX details — homework draft summaries', () => {
         lastStagedAt: '2026-10-10T09:00:00.000Z'
       })
     )
-    expect(formatDraftSummaryLabel(staged!)).toBe('已暂存待提交')
+    expect(formatDraftSummaryLabel(staged!)).toBe('已填入官方提交区（未提交）')
   })
 
   it('lists non-empty SQLite draft summaries and updates when cleared', () => {

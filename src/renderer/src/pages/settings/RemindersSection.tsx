@@ -53,6 +53,12 @@ export function RemindersSection({
     void update({ defaultReminderOffsets: next })
   }
 
+  // 计划任务已失效但运行状态文案尚未提醒时，补充一句可操作的引导（避免与下方区块自相矛盾）。
+  const needsReregisterHint =
+    systemReminderStatus.supported &&
+    (!systemReminderStatus.registered || systemReminderStatus.needsReregister) &&
+    !reminderRuntime.note.includes('重新注册')
+
   return (
     <section
       className="settings-section"
@@ -90,16 +96,23 @@ export function RemindersSection({
           <div className="setting-copy">
             <div className="setting-label">提醒运行状态</div>
             <div className="setting-desc">
-              {reminderRuntime.note}
-              {reminderRuntime.nextReminderAt
-                ? ` 下一条提醒：${new Date(reminderRuntime.nextReminderAt).toLocaleString('zh-CN')}。`
-                : ' 当前没有待触发的提醒。'}
-              {reminderRuntime.startupCatchUpCount > 0
-                ? ` 本次启动已补发 ${reminderRuntime.startupCatchUpCount} 条。`
-                : ''}
-              {reminderRuntime.systemNotificationsSupported
-                ? ''
-                : ' 当前系统不支持桌面通知，提醒仍会在应用内显示。'}
+              {!settings.notificationsEnabled ? (
+                'DDL 提醒已关闭，当前不会发送通知或触发 Windows 计划任务。'
+              ) : (
+                <>
+                  {reminderRuntime.note}
+                  {reminderRuntime.nextReminderAt
+                    ? ` 下一条提醒：${new Date(reminderRuntime.nextReminderAt).toLocaleString('zh-CN')}。`
+                    : ' 当前没有待触发的提醒。'}
+                  {reminderRuntime.startupCatchUpCount > 0
+                    ? ` 本次启动已补发 ${reminderRuntime.startupCatchUpCount} 条。`
+                    : ''}
+                  {reminderRuntime.systemNotificationsSupported
+                    ? ''
+                    : ' 当前系统不支持桌面通知，提醒仍会在应用内显示。'}
+                  {needsReregisterHint ? ' 可在下方重新注册 Windows 计划任务。' : ''}
+                </>
+              )}
             </div>
           </div>
           <button

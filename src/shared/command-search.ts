@@ -198,7 +198,7 @@ const PAGE_DEFINITIONS: readonly PageDefinition[] = [
     target: 'dashboard',
     title: '今天与课表',
     subtitle: '今日课表、截止预览与同步概览',
-    keywords: '今天 首页 课表 周课表 日历 月视图 时间轴 today dashboard',
+    keywords: '今天 首页 课表 周课表 日视图 日历 月视图 today dashboard',
     shortcut: 'Ctrl 1'
   },
   {

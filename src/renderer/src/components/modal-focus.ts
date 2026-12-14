@@ -143,7 +143,9 @@ function updateBackgroundInert(): void {
   }
 
   const top = layers[layers.length - 1]
-  for (const backdrop of document.querySelectorAll<HTMLElement>('.modal-backdrop')) {
+  for (const backdrop of document.querySelectorAll<HTMLElement>(
+    '.modal-backdrop, .login-dialog-backdrop'
+  )) {
     const owner = layers.find((layer) => backdrop.contains(layer.element))
     const shouldInert = Boolean(owner && owner !== top)
     if (shouldInert) {
