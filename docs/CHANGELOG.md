@@ -1,8 +1,13 @@
 # Changelog
 
-> 本文件记录版本级变更。历史条目中的测试数字是当时基线；当前基线与测试命令见 [TESTING.md](TESTING.md)。已删除的过程报告不再链接，需要追溯请查 git 历史。
+> 本文件记录版本级变更。历史条目中的测试数字是当时基线；当前基线与测试命令见 [TESTING.md](TESTING.md)。
 
-## v0.7.1 — 2026-12-13
+## v0.7.1 — 2026-12-14
+
+- **今天工作台与课程空间升级**：「今天」页新增近 7 天学习节拍卡片（`TodayRhythmCard`）、桌台问候与清零微语、未来负载预告与近期出分回声；「课程空间」新增带建筑／纸艺几何底纹的课程画廊和课程总览 Bento 面板，自动去重合并平台重复排课（`deduplicateCourseSchedule`）。精修全站排版，统一只读工作区的能力判断（`workspace-capabilities`）。
+- **交互状态与草稿保护加固**：作业准备区以事务性串行写入清空草稿，关闭前将待写入的修改刷盘（`draft-writes`）；统一防止 Portal 请求竞态（`portal-request`），并补齐多项渲染层交互回归测试。
+- **章节资源下载、MCP 扩展与发布校验加固**：学习通章节附件优先下载原文件（`fetchChapterResourceDownloadUrl`），防止并发和同名文件冲突。MCP 支持 `chapter_resource` 批量下载与文本读取、笔记 `expectedRevision` 乐观锁，并以 `bridge_offline` 明确报告 Bridge 离线。`isSqliteBusyError` 统一识别 SQLite 扩展忙锁码，加固个人备份、快照导入、提醒调度与文档提取。`release-manifest.json` 记录 `extraResources` 中 `studynext-mcp.cjs` 与 `studynext-reminder.exe` 的大小和 SHA-256；`verify:release` 核验这两项，并校验提醒伴侣的 MZ 头。
+- **文档体系精简收口**：将分散的历史状态、功能清单、问题追踪与单点说明整合进 `AGENTS.md`、`README.md`、`docs/ARCHITECTURE.md` 与 `docs/TESTING.md`。
 
 - **前端交互与亮点体验**：
   - **作业草稿与暂存微标签**：「今天」、作业清单与课程作业行内实时展示「已存草稿」「已存草稿 · N 附件」「已暂存待提交」微胶囊，点击直达作业提交准备区。
@@ -16,7 +21,6 @@
 - **修复 U校园 会话误过期**：跨子域 SSO 换票成功时保留会话；内存刷新凭证失效时优先读取内嵌官方页的最新凭证，再尝试静默恢复。在内嵌页重新登录后自动复验会话。
 - **U校园 5.0 双壳支持**：兼容 `/_ipublishpc_default/pc.html`（校验 `sourceCallBackUrl` 与路由参数）与旧版 `/_explorationpc_default/pc.html`。`course-v3:` 课程不再锁定旧壳；尚未采集到 5.0 路由时回退到 `uai.unipus.cn/app/cmgt/resource-detail/...`，并持久保留被动采集到的 5.0 路由。U校园分区将官方域的 HTTP 请求原地升级为 HTTPS。
 - **今日首页角标去重**：「等待批阅」全部为待审核时仅显示「N 项待审核」；混合状态显示「M 项待审核」和「共 N 项」。
-
 - **内嵌下载与全局下载管理**：学习通内嵌页的官方 CDN 下载由应用接管，从下载 URL、`Referer` 或响应的 `Content-Disposition` 还原文件名（含中文）；不开放 CDN 顶层浏览，仍拦截未知第三方域。U校园原生下载并入同一队列。「作业」页新增「下载管理」页签，顶栏常驻入口可打开全局弹窗；在内嵌页接管新下载时自动提示并展开抽屉。
 - **存储与提醒可靠性**：SQLite 可写启动以 `BEGIN IMMEDIATE` 原子迁移并记录 `PRAGMA user_version`，保留未变索引，WAL 切换遇忙重试。无头提醒只读解析工作区注册表，不消费账号切换请求；历史只读库经 `VACUUM INTO` 生成临时副本，校验后原子发布。个人备份按课程区分手动任务。Electron 与 Go 在写锁内复验提醒资格，支持 60 秒租约恢复和原子失败退避；前台调度器等待系统通知结果，并隔离应用内广播失败。
 - **下载所有权、同步与导入导出**：网络下载独占创建 `.part` 文件、发布不覆盖，共用两个实际传输槽位；Windows 路径预留忽略大小写并清洗保留设备名，保护活跃的原生下载，统一跟踪各 Portal 分区的上传重定向。本地资料改为按资料 ID 点查，不再遍历全表，并区分文件缺失与暂不可用。学习通课程超 60 门截断时不推进 `lastCompleteSyncAt`，课堂活动扫描遇 HTTP 429 或会话过期时停止。快照按同名课程配对并转义合并键以防碰撞；U校园课件根地址与主 API 解耦，分页按唯一条目去重。CSV/ICS 严格处理非法日期、带引号的 `TZID` 和 `VALARM` 嵌套；学期周次按日历日计算，ICS 导出使用无损的确定性 UID。
@@ -212,7 +216,7 @@
 - C2/ATT：Unit **267/267**（29 文件）、E2E **78/78**（1.2m）、typecheck/build 通过（main 364.48 kB、preload 10.06 kB、renderer 1,150.31 kB、CSS 223.32 kB）。真实附件首次下载、成功后再次下载、应用重启后再次下载均完成，单文件 1,062,418 字节。ATT-03 后新记录按 objectId 重试成功，旧记录安全失败。
 - C3：Unit **267/267**（29 文件）、C3 专项 **5/5**、C1/C2 定向回归 **21/21**、全量 E2E **83/83**（1.3m）、typecheck/build 通过（main 364.48 kB、preload 10.06 kB、renderer 1,150.45 kB、CSS 240.96 kB）；关键界面截图保留在 `docs/screenshots/v0.5/`。
 - 同步状态加固：Unit **283/283**（32 文件）、SYNC-R01 定向 **90/90**、全量 E2E **83/83**（1.2m，SYNC-R01 前）、typecheck/build 通过（main 366.53 kB、preload 10.06 kB、renderer 1,150.45 kB、CSS 240.96 kB）；新增同步状态/服务/IPC 单测 16 项。
-- checkpoint 过程证据已按文档维护规则清理；`build:win` 尚未执行。
+- 当时尚未执行 `build:win`。
 
 ## v0.4.0 — 2026-11-14
 

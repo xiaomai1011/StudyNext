@@ -12,23 +12,38 @@ const integrity = createRequire(__filename)('../../scripts/release-integrity.cjs
   verifyReleaseArtifacts: (input: {
     releaseDir: string
     version: string
-    manifest: ReleaseManifest | null
+    manifest: unknown
     requireManifest?: boolean
   }) => {
     ok: boolean
     checks: Array<{ label: string; ok: boolean; detail: string }>
+    actual: {
+      mcpBundle: ActualFile | null
+      reminderCompanion: ActualFile | null
+    }
   }
 }
+
+interface ActualFile {
+  path: string
+  size: number
+  sha256: string
+}
+
+type ManifestFile = Omit<ActualFile, 'path'> & { file: string }
 
 interface ReleaseManifest {
   schemaVersion: number
   version: string
   generatedAt: string
-  installer: { file: string; size: number; sha256: string }
-  blockmap: { file: string; size: number; sha256: string }
+  installer: ManifestFile
+  blockmap: ManifestFile
+  extraResources?: { mcpBundle: ManifestFile; reminderCompanion: ManifestFile }
 }
 
 const VERSION = '0.5.0'
+const MCP_FILE = 'resources/mcp/studynext-mcp.cjs'
+const REMINDER_FILE = 'resources/companion/studynext-reminder.exe'
 const roots: string[] = []
 
 function makeBlockmap(...blocks: Buffer[]): Buffer {
@@ -48,16 +63,19 @@ function makeBlockmap(...blocks: Buffer[]): Buffer {
 function makeReleaseDir(): string {
   const root = mkdtempSync(join(tmpdir(), 'studynext-release-'))
   roots.push(root)
-  mkdirSync(join(root, 'win-unpacked', 'resources'), { recursive: true })
+  mkdirSync(join(root, 'win-unpacked', 'resources', 'mcp'), { recursive: true })
+  mkdirSync(join(root, 'win-unpacked', 'resources', 'companion'), { recursive: true })
   const installer = Buffer.from('MZ' + 'installer')
   writeFileSync(join(root, `StudyNext-Setup-${VERSION}.exe`), installer)
   writeFileSync(join(root, `StudyNext-Setup-${VERSION}.exe.blockmap`), makeBlockmap(installer))
   writeFileSync(join(root, 'win-unpacked', 'StudyNext.exe'), Buffer.from('MZ' + 'unpacked'))
   writeFileSync(join(root, 'win-unpacked', 'resources', 'app.asar'), Buffer.from('asar'))
+  writeFileSync(join(root, 'win-unpacked', MCP_FILE), 'module.exports = {}')
+  writeFileSync(join(root, 'win-unpacked', REMINDER_FILE), 'MZreminder')
   return root
 }
 
-function check(root: string, manifest: ReleaseManifest | null) {
+function check(root: string, manifest: unknown) {
   return integrity.verifyReleaseArtifacts({ releaseDir: root, version: VERSION, manifest })
 }
 
@@ -80,7 +98,139 @@ describe('release-integrity build manifest', () => {
   it('accepts a complete release with a matching build-time manifest', () => {
     const root = makeReleaseDir()
     const manifest = integrity.createReleaseManifest(root, VERSION)
+    const result = check(root, manifest)
+    expect(result.ok).toBe(true)
+    for (const [key, file] of [
+      ['mcpBundle', MCP_FILE],
+      ['reminderCompanion', REMINDER_FILE]
+    ] as const) {
+      const path = join(root, 'win-unpacked', file)
+      const contents = readFileSync(path)
+      const size = contents.length
+      const sha256 = createHash('sha256').update(contents).digest('hex').toUpperCase()
+      expect(manifest.extraResources?.[key]).toEqual({ file, size, sha256 })
+      expect(result.actual[key]).toEqual({ path, size, sha256 })
+    }
+  })
+
+  const resourceCases = [
+    { file: MCP_FILE, label: 'mcp bundle' },
+    { file: REMINDER_FILE, label: 'reminder companion' }
+  ]
+
+  it.each(resourceCases)('rejects a missing $label', ({ file, label }) => {
+    const root = makeReleaseDir()
+    const manifest = integrity.createReleaseManifest(root, VERSION)
+    const path = join(root, 'win-unpacked', file)
+    rmSync(path)
+    const result = check(root, manifest)
+    expect(result.ok).toBe(false)
+    expect(result.checks).toContainEqual({ label: `${label} exists`, ok: false, detail: path })
+  })
+
+  it.each(resourceCases)('rejects an empty $label', ({ file, label }) => {
+    const root = makeReleaseDir()
+    const manifest = integrity.createReleaseManifest(root, VERSION)
+    const path = join(root, 'win-unpacked', file)
+    writeFileSync(path, '')
+    const result = check(root, manifest)
+    expect(result.ok).toBe(false)
+    expect(result.checks).toContainEqual({ label: `${label} exists`, ok: false, detail: path })
+  })
+
+  it('rejects a reminder companion without an MZ header even if its hash matches', () => {
+    const root = makeReleaseDir()
+    const path = join(root, 'win-unpacked', REMINDER_FILE)
+    writeFileSync(path, 'not-MZ')
+    const manifest = integrity.createReleaseManifest(root, VERSION)
+    const result = check(root, manifest)
+    expect(result.ok).toBe(false)
+    expect(result.checks).toContainEqual({
+      label: 'reminder companion has MZ header',
+      ok: false,
+      detail: path
+    })
+  })
+
+  it.each(resourceCases)('detects tampering with the $label', ({ file, label }) => {
+    const root = makeReleaseDir()
+    const manifest = integrity.createReleaseManifest(root, VERSION)
+    const path = join(root, 'win-unpacked', file)
+    const contents = readFileSync(path)
+    writeFileSync(path, Buffer.concat([contents.subarray(0, -1), Buffer.from('!')]))
+    const result = check(root, manifest)
+    expect(result.ok).toBe(false)
+    expect(result.checks).toContainEqual(
+      expect.objectContaining({ label: `${label} size matches build manifest`, ok: true })
+    )
+    expect(result.checks).toContainEqual(
+      expect.objectContaining({ label: `${label} sha256 matches build manifest`, ok: false })
+    )
+
+    writeFileSync(path, contents.subarray(0, -1))
+    expect(check(root, manifest).checks).toContainEqual(
+      expect.objectContaining({ label: `${label} size matches build manifest`, ok: false })
+    )
+  })
+
+  it('accepts a legacy manifest but still checks that both packaged resources are usable', () => {
+    const root = makeReleaseDir()
+    const manifest = integrity.createReleaseManifest(root, VERSION)
+    delete manifest.extraResources
     expect(check(root, manifest).ok).toBe(true)
+
+    const mcpPath = join(root, 'win-unpacked', MCP_FILE)
+    const reminderPath = join(root, 'win-unpacked', REMINDER_FILE)
+    rmSync(mcpPath)
+    writeFileSync(reminderPath, 'not-MZ')
+    const result = check(root, manifest)
+    expect(result.ok).toBe(false)
+    expect(result.checks).toContainEqual({ label: 'mcp bundle exists', ok: false, detail: mcpPath })
+    expect(result.checks).toContainEqual({
+      label: 'reminder companion has MZ header',
+      ok: false,
+      detail: reminderPath
+    })
+  })
+
+  it.each([
+    { field: 'file', value: 'studynext-mcp.cjs' },
+    { field: 'size', value: 0 },
+    { field: 'size', value: 1.5 },
+    { field: 'sha256', value: 'a'.repeat(64) },
+    { field: 'sha256', value: 'A'.repeat(63) }
+  ])('rejects malformed extra resource metadata ($field = $value)', ({ field, value }) => {
+    const root = makeReleaseDir()
+    const manifest = integrity.createReleaseManifest(root, VERSION)
+    const result = check(root, {
+      ...manifest,
+      extraResources: {
+        ...manifest.extraResources,
+        mcpBundle: { ...manifest.extraResources?.mcpBundle, [field]: value }
+      }
+    })
+    expect(result.ok).toBe(false)
+    expect(result.checks).toContainEqual(
+      expect.objectContaining({
+        label: 'release manifest is valid',
+        ok: false,
+        detail: expect.stringContaining(`manifest.extraResources.mcpBundle.${field}`)
+      })
+    )
+  })
+
+  it.each([null, {}])('rejects incomplete extraResources metadata (%j)', (extraResources) => {
+    const root = makeReleaseDir()
+    const manifest = integrity.createReleaseManifest(root, VERSION)
+    const result = check(root, { ...manifest, extraResources })
+    expect(result.ok).toBe(false)
+    expect(result.checks).toContainEqual(
+      expect.objectContaining({
+        label: 'release manifest is valid',
+        ok: false,
+        detail: expect.stringContaining('manifest.extraResources')
+      })
+    )
   })
 
   it.each(['', 'M'])('rejects a short MZ header (%j)', (header) => {

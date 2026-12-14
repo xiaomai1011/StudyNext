@@ -31,7 +31,7 @@ if (manifestError) {
   for (const item of result.checks) {
     console.log(`${item.ok ? 'OK' : 'FAIL'} ${item.label}: ${item.detail}`)
   }
-  const { installer, blockmap, unpackedExe, appAsar } = result.actual
+  const { installer, blockmap, unpackedExe, appAsar, mcpBundle, reminderCompanion } = result.actual
   console.log(
     JSON.stringify({
       releaseDir,
@@ -42,6 +42,10 @@ if (manifestError) {
       asarSize: appAsar?.size ?? 0,
       installerSha256: installer?.sha256 ?? null,
       blockmapSha256: blockmap?.sha256 ?? null,
+      mcpBundleSize: mcpBundle?.size ?? 0,
+      mcpBundleSha256: mcpBundle?.sha256 ?? null,
+      reminderCompanionSize: reminderCompanion?.size ?? 0,
+      reminderCompanionSha256: reminderCompanion?.sha256 ?? null,
       manifestGeneratedAt: manifest.generatedAt
     })
   )

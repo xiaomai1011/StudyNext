@@ -6,13 +6,23 @@ const { blake2b } = require('@noble/hashes/blake2.js')
 
 const MANIFEST_NAME = 'release-manifest.json'
 const READ_CHUNK_SIZE = 1024 * 1024
+const EXTRA_RESOURCES = {
+  mcpBundle: { file: 'resources/mcp/studynext-mcp.cjs', label: 'mcp bundle' },
+  reminderCompanion: {
+    file: 'resources/companion/studynext-reminder.exe',
+    label: 'reminder companion'
+  }
+}
 
 function releasePaths(releaseDir, version) {
+  const unpackedDir = join(releaseDir, 'win-unpacked')
   return {
     installer: join(releaseDir, `StudyNext-Setup-${version}.exe`),
     blockmap: join(releaseDir, `StudyNext-Setup-${version}.exe.blockmap`),
-    unpackedExe: join(releaseDir, 'win-unpacked', 'StudyNext.exe'),
-    appAsar: join(releaseDir, 'win-unpacked', 'resources', 'app.asar')
+    unpackedExe: join(unpackedDir, 'StudyNext.exe'),
+    appAsar: join(unpackedDir, 'resources', 'app.asar'),
+    mcpBundle: join(unpackedDir, EXTRA_RESOURCES.mcpBundle.file),
+    reminderCompanion: join(unpackedDir, EXTRA_RESOURCES.reminderCompanion.file)
   }
 }
 
@@ -32,10 +42,11 @@ function sha256File(path) {
 }
 
 function fileInfo(path) {
-  if (!existsSync(path)) return null
+  const stat = statSync(path, { throwIfNoEntry: false })
+  if (!stat?.isFile()) return null
   return {
     path,
-    size: statSync(path).size,
+    size: stat.size,
     sha256: sha256File(path)
   }
 }
@@ -140,6 +151,12 @@ function createReleaseManifest(releaseDir, version, now = new Date()) {
   if (!blockmap) throw new Error(`缺少 blockmap：${paths.blockmap}`)
   const coverage = inspectBlockmap(paths.installer, paths.blockmap)
   if (!coverage.ok) throw new Error(`blockmap 校验失败，拒绝生成清单：${coverage.detail}`)
+
+  const extraResources = {}
+  for (const [key, { file }] of Object.entries(EXTRA_RESOURCES)) {
+    const info = fileInfo(paths[key])
+    if (info) extraResources[key] = { file, size: info.size, sha256: info.sha256 }
+  }
   return {
     schemaVersion: 1,
     version,
@@ -153,7 +170,22 @@ function createReleaseManifest(releaseDir, version, now = new Date()) {
       file: `StudyNext-Setup-${version}.exe.blockmap`,
       size: blockmap.size,
       sha256: blockmap.sha256
-    }
+    },
+    ...(extraResources.mcpBundle && extraResources.reminderCompanion && { extraResources })
+  }
+}
+
+function validateManifestItem(errors, item, key, expectedFile) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    errors.push(`manifest.${key} 缺失或格式不是对象`)
+    return
+  }
+  if (item.file !== expectedFile) errors.push(`manifest.${key}.file 必须是 ${expectedFile}`)
+  if (!Number.isSafeInteger(item.size) || item.size <= 0) {
+    errors.push(`manifest.${key}.size 必须是正整数`)
+  }
+  if (typeof item.sha256 !== 'string' || !/^[0-9A-F]{64}$/.test(item.sha256)) {
+    errors.push(`manifest.${key}.sha256 必须是 64 位十六进制大写字符串`)
   }
 }
 
@@ -167,21 +199,21 @@ function validateManifest(manifest, version) {
   if (typeof manifest.generatedAt !== 'string' || Number.isNaN(Date.parse(manifest.generatedAt))) {
     errors.push('manifest.generatedAt 必须是有效 ISO 时间')
   }
-  for (const [key, expectedFile] of [
-    ['installer', `StudyNext-Setup-${version}.exe`],
-    ['blockmap', `StudyNext-Setup-${version}.exe.blockmap`]
-  ]) {
-    const item = manifest[key]
-    if (!item || typeof item !== 'object') {
-      errors.push(`manifest.${key} 缺失`)
-      continue
-    }
-    if (item.file !== expectedFile) errors.push(`manifest.${key}.file 必须是 ${expectedFile}`)
-    if (!Number.isSafeInteger(item.size) || item.size <= 0) {
-      errors.push(`manifest.${key}.size 必须是正整数`)
-    }
-    if (typeof item.sha256 !== 'string' || !/^[0-9A-F]{64}$/.test(item.sha256)) {
-      errors.push(`manifest.${key}.sha256 必须是 64 位十六进制大写字符串`)
+  validateManifestItem(errors, manifest.installer, 'installer', `StudyNext-Setup-${version}.exe`)
+  validateManifestItem(
+    errors,
+    manifest.blockmap,
+    'blockmap',
+    `StudyNext-Setup-${version}.exe.blockmap`
+  )
+  if (Object.hasOwn(manifest, 'extraResources')) {
+    const resources = manifest.extraResources
+    if (!resources || typeof resources !== 'object' || Array.isArray(resources)) {
+      errors.push('manifest.extraResources 必须是对象')
+    } else {
+      for (const [key, { file }] of Object.entries(EXTRA_RESOURCES)) {
+        validateManifestItem(errors, resources[key], `extraResources.${key}`, file)
+      }
     }
   }
   return errors
@@ -211,6 +243,10 @@ function verifyReleaseArtifacts({ releaseDir, version, manifest, requireManifest
   const blockmap = fileInfo(paths.blockmap)
   const unpackedExe = fileInfo(paths.unpackedExe)
   const appAsar = fileInfo(paths.appAsar)
+  const extraResources = {
+    mcpBundle: fileInfo(paths.mcpBundle),
+    reminderCompanion: fileInfo(paths.reminderCompanion)
+  }
 
   checks.push({
     label: 'installer exists',
@@ -249,6 +285,19 @@ function verifyReleaseArtifacts({ releaseDir, version, manifest, requireManifest
     detail: paths.appAsar
   })
 
+  for (const [key, { label }] of Object.entries(EXTRA_RESOURCES)) {
+    checks.push({
+      label: `${label} exists`,
+      ok: (extraResources[key]?.size ?? 0) > 0,
+      detail: paths[key]
+    })
+  }
+  checks.push({
+    label: 'reminder companion has MZ header',
+    ok: Boolean(extraResources.reminderCompanion) && isMz(paths.reminderCompanion),
+    detail: paths.reminderCompanion
+  })
+
   if (manifest && manifestErrors.length === 0) {
     checks.push({
       label: 'installer size matches build manifest',
@@ -270,6 +319,22 @@ function verifyReleaseArtifacts({ releaseDir, version, manifest, requireManifest
       ok: Boolean(blockmap) && blockmap.sha256 === manifest.blockmap.sha256,
       detail: `actual=${blockmap?.sha256 ?? 'missing'} expected=${manifest.blockmap.sha256}`
     })
+    if (manifest.extraResources) {
+      for (const [key, { label }] of Object.entries(EXTRA_RESOURCES)) {
+        const actual = extraResources[key]
+        const expected = manifest.extraResources[key]
+        checks.push({
+          label: `${label} size matches build manifest`,
+          ok: actual?.size === expected.size,
+          detail: `actual=${actual?.size ?? 'missing'} expected=${expected.size}`
+        })
+        checks.push({
+          label: `${label} sha256 matches build manifest`,
+          ok: actual?.sha256 === expected.sha256,
+          detail: `actual=${actual?.sha256 ?? 'missing'} expected=${expected.sha256}`
+        })
+      }
+    }
   }
 
   return {
@@ -282,6 +347,7 @@ function verifyReleaseArtifacts({ releaseDir, version, manifest, requireManifest
       blockmap,
       unpackedExe,
       appAsar,
+      ...extraResources,
       manifestPath: join(releaseDir, MANIFEST_NAME)
     }
   }

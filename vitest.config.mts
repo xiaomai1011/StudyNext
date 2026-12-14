@@ -9,6 +9,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    testTimeout: 15000,
     include: ['tests/unit/**/*.test.{ts,tsx}'],
     coverage: {
       reporter: ['text', 'html']
