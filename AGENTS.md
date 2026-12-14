@@ -40,7 +40,7 @@ Electron 45.3.0、electron-vite 6、Vite 8、React 19、TypeScript 5.9、模块�
 | `src/shared/`                               | 领域类型、常量、纯函数、IPC 合约                               |
 | `src/renderer/src/pages/`                   | 页面级 UI：今天/课程/作业/通知/设置                            |
 | `src/renderer/src/components/`              | 可复用 UI、任务详情、命令面板、下载队列                        |
-| `src/renderer/src/ui/`                      | Studio 设计 token 与全局样式                                   |
+| `src/renderer/src/ui/`                      | 设计 token、Studio 基础样式与页面级模块化 CSS                  |
 | `tests/unit/`                               | 纯逻辑、SQLite、调度、导入、安全单测                           |
 | `tests/e2e/`                                | 真实 Electron 启动、CRUD、持久化与视图截图                     |
 | `src/main/integrations/unipus/`             | U校园会话验证、只读同步与平台数据解析                          |

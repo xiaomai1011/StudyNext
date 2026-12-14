@@ -79,7 +79,7 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 | `official_entries`               | 课程官方入口 URL                                                            |
 | `app_meta`                       | schema 版本、迁移标记等                                                     |
 
-可写 SQLite 连接在 WAL 切换遇忙时重试；启动时在 `BEGIN IMMEDIATE` 事务内修复缺失的表、列和索引，并通过 `PRAGMA user_version` 控制数据迁移，避免重复执行旧版修复或重建未变索引。
+可写 SQLite 连接在 WAL 切换遇忙时重试；启动时在 `BEGIN IMMEDIATE` 事务内修复缺失的表、列和索引，并通过 `PRAGMA user_version` 控制数据迁移，避免重复执行旧版修复或重建未变索引。`src/main/storage/sqlite-errors.ts` 的 `isSqliteBusyError` 统一识别 BUSY/LOCKED（含扩展错误码），用于提醒调度重试；启动时 WAL 切换单独重试 `SQLITE_BUSY`，迁移事务受连接的 `busy_timeout` 约束。
 
 数据不变量：
 
@@ -114,7 +114,7 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 | 功能             | 实现与边界                                                                                                                                                                       |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 学习通、U校园    | 按用户的官方 Web Session 读取；作业暂存复用官方页面，最终提交由用户确认                                                                                                          |
-| 今天与课表       | 本地聚合日程、截止与待复习；周/日/月/时间轴、分段单双周、停课/调休、按学期导出 RFC 5545 `.ics`                                                                                   |
+| 今天与课表       | 本地聚合日程、截止与待复习；周课表/日视图/月视图、分段单双周、停课/调休、按学期导出 RFC 5545 `.ics`；课程总览用 `deduplicateCourseSchedule` 合并平台重复排课                     |
 | 课程与笔记       | 汇总章节、学习点、资料、课堂活动和成绩；Markdown 笔记含待办、复习/置顶、专注模式、章节/作业/考试/课件关联及单篇或全科导出；草稿在工作区内切换标签时保留（正文上限 100,000 字符） |
 | 作业、考试与通知 | 作业列表按本地与平台状态分组；已截止未交可归档、恢复而不伪造完成；考试可生成复习清单、教师批语可复盘、通知可转本地任务或笔记                                                     |
 | 资料             | 文件夹面包屑、跨子目录检索、只读预览和共用下载队列；详见[资料下载与预览](#资料下载与预览)                                                                                        |
@@ -148,7 +148,7 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 - 课程键为 `courseId + clazzId`，`cpi` 用于请求；作业外部 ID 使用课程键与 `workId` 或标题哈希。缺失截止保留任务并用内部哨兵 `2099-12-31T15:59:59.000Z`，不进日历或提醒。题干摘要最多 2,000 字符，排除答案区和输入控件；未读到题干保留缓存。
 - 同步五态：`not_configured / syncing / success / partial / failure`。课表缺周、资料分页截断、单课/详情失败及超过单轮 60 课上限均如实告警，保留已成功部分。局部重试不覆写全局状态。
 - 常规同步对已缓存完整截止、成绩等有效字段的终态作业无损跳过详情，并按课程集合签名使用 6 小时课表缓存；强制同步与单课重试重读。自动刷新在启动、前台周期、后台恢复或失败退避时触发，间隔 3/5/10/15 分钟或关闭。
-- `cookie-api.ts` 为结构化协议门面，子模块承接章节、移动列表、通知探测、成绩、PDF 和解析；`parsers.ts` 负责登录/安全挑战、个人资料、课程、作业状态/详情/附件、章节/小节、通知、考试、资料及 HTML 回退。
+- `src/main/integrations/chaoxing/cookie-api.ts` 为结构化协议门面，子模块承接章节、移动列表、通知探测、成绩、PDF 和解析；`src/main/integrations/chaoxing/parsers.ts` 负责登录/安全挑战、个人资料、课程、作业状态/详情/附件、章节/小节、通知、考试、资料及 HTML 回退。
 
 ### 学习通能力矩阵
 
@@ -163,7 +163,7 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 | 学校通知、课程公告   | `notice.chaoxing.com/pc/notice/getNoticeList`（只读 JSON POST，最多 3 页）；`courseapi/msg-list` 解析器与官方页面入口，当前不回写已读                                                                                                                                                                                                                      |
 | 章节与学习点         | `mooc2-ans/mycourse/studentcourse`（小写 `courseid`，复用 `t/enc/openc`），回退 `gas/clazz`（401/403 单轮熔断）或 Portal（目标帧两轮空态早停）；DOM、`gas/knowledge` / `job/myjobsnodesmap` 读取实际任务点，无任务点仅供浏览，不推算视频进度                                                                                                               |
 | 资料与附件           | `mooc2-ans/coursedata/stu-datalist?dataId=0`，子目录波次并发，最多 3 层、单课 15 目录；检出根列表分页转 Portal，截断不覆盖完整缓存；`ananas/status/{objectId}` 查询预览                                                                                                                                                                                    |
-| 课堂活动             | `activities/` 读取签到/测验/问卷/选人/讨论，支持按课程忽略和读取不完整告警；不提交活动                                                                                                                                                                                                                                                                     |
+| 课堂活动             | `src/main/integrations/chaoxing/activities/` 读取签到/测验/问卷/选人/讨论，支持按课程忽略和读取不完整告警；不提交活动                                                                                                                                                                                                                                      |
 | 成绩与学情           | 优先 PC `stat2-ans.chaoxing.com` 的 `study-data/index` 与 `/stat2/study-data/{score,job,work,sign}`，回退移动 `scoreAnalysis/phone/getweights`、`phone/moocAnalysis/coursedetails-std-client`、`phone/moocanalysis/selfscoredetail`；展示权重、总评、出勤、作业均分、任务点排名，尊重 `showScore:false` 与零任务点；有效或部分可用结果仅写回未切换的工作区 |
 | 官方作业操作         | 隔离视图探测、填报、上传、暂存和人工提交，见[作业页面协议](#作业页面协议)                                                                                                                                                                                                                                                                                  |
 | 其他支撑读取         | `mycourse/getsemesterlist`、`api/workexam/redpoint`、`api/task-status` 与移动端 H5；结构化失败可回退 HTML                                                                                                                                                                                                                                                  |
@@ -192,7 +192,8 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 - 下载失败原因经 `src/shared/download-error.ts` 分类并脱敏后持久化至 `downloads.failure_reason`（重试或下载成功后自动清空），在下载队列 UI 如实展示（如登录过期、文件失效、网络中断、磁盘写入失败等）；当前不支持断点续传或一键下载全部资料。
 - Portal 通过 `webRequest.onBeforeSendHeaders` 为受控下载保留跨源 Referer，避免在 `net.request` 直接设置时触发 `ERR_BLOCKED_BY_CLIENT`。隔离运行将下载限制在隔离数据目录内。
 - 「作业」页提供下载管理页签；顶栏打开全局弹窗或内嵌页抽屉。U校园原生下载与学习通资料/附件共用队列，内嵌页接管时提示并展开抽屉。
-- 章节附件通过 `ananas/status` 解析预览，无可用地址时提供下载或官方小节入口。PDF 由主进程匿名拉取（独立官方域白名单、逐跳重定向、40 MB 上限及 `%PDF-` 魔数）；本地预览仅使用已核验的文件，读取前限大小并限制读取量。两种预览均通过 blob URL 在 CSP `frame-src blob:` 隔离 iframe 中只读展示。
+- 学习通章节附件下载通过 `fetchChapterResourceDownloadUrl` 优先解析原文件地址，必要时从官方预览页提取下载链接。队列拒绝重复的在途下载，落盘时避免覆盖同名文件。章节附件通过 `ananas/status` 解析预览，无可用预览时提供下载链接或官方小节入口。
+- PDF 由主进程匿名拉取（独立官方域白名单、逐跳重定向、40 MB 上限及 `%PDF-` 魔数）；本地预览仅使用已核验的文件，读取前限大小并限制读取量。两种预览均通过 blob URL 在 CSP `frame-src blob:` 隔离 iframe 中只读展示。
 
 ### U校园 AI 版 5.0
 
@@ -206,9 +207,9 @@ U校园后台自动同步默认关闭（`unipusAutoSyncEnabled: false`）。用�
 
 `src/main/integrations/unipus/` 通过 HTTPS 只读同步课程、学习策略与任务点、成绩、作业、考试、消息和资料元数据；课程缺少教师时按课程 ID 从作业补齐。教材目录与进度可由可选教材请求补充；教材请求失败不影响主会话的鉴权状态。在可见的 U校园 Portal 中，顶层仍只允许官方 HTTPS 子域，子框架额外允许 `about:blank`、`about:srcdoc` 和官方 HTTPS 来源的 `blob:`。教材先开空白弹窗再跳转时，由内嵌视图接管经白名单校验的目标，空白弹窗最迟 3 秒销毁。
 
-`portal/unipus-course-observer.ts` 仅在可见的 U校园浏览视图中观察 `ucontent.unipus.cn` 的目录、课程进度和单元进度三种 GET 响应。主进程不拦截或重发请求，不读取请求凭证；响应体必须成功返回且不超过 4 MiB。视图隐藏、销毁或会话清理时停止观察。同步服务校验进度响应的账号归属，用教材资源及实例 ID 匹配课程，只保存解析得到的小节、直达链接和学习点。目录和进度 GET 可携带不含凭证的查询参数。5.0（`_ipublishpc_default`）与旧版（`_explorationpc_default`）的教材入口按资源保存，持久化前只保留经过验证的路由参数。5.0 实例仅接受 `_ipublishpc_default`；没有可靠的 5.0 入口时打开对应教材官方资源页；旧实例优先使用 5.0 入口，可回退到 `_explorationpc_default`。尚无逐项进度时展示学习策略与教材汇总。观察到新入口但没有内存目录时，在同一事务中保存入口并改写已有章节和小节链接，不变更进度、学习点或学习策略。常规同步缺少教材明细时只更新学习策略元数据，不清空已保存的教材内容或进度。
+`src/main/portal/unipus-course-observer.ts` 仅在可见的 U校园浏览视图中观察 `ucontent.unipus.cn` 的目录、课程进度和单元进度三种 GET 响应。主进程不拦截或重发请求，不读取请求凭证；响应体必须成功返回且不超过 4 MiB。视图隐藏、销毁或会话清理时停止观察。同步服务校验进度响应的账号归属，用教材资源及实例 ID 匹配课程，只保存解析得到的小节、直达链接和学习点。目录和进度 GET 可携带不含凭证的查询参数。5.0（`_ipublishpc_default`）与旧版（`_explorationpc_default`）的教材入口按资源保存，持久化前只保留经过验证的路由参数。5.0 实例仅接受 `_ipublishpc_default`；没有可靠的 5.0 入口时打开对应教材官方资源页；旧实例优先使用 5.0 入口，可回退到 `_explorationpc_default`。尚无逐项进度时展示学习策略与教材汇总。观察到新入口但没有内存目录时，在同一事务中保存入口并改写已有章节和小节链接，不变更进度、学习点或学习策略。常规同步缺少教材明细时只更新学习策略元数据，不清空已保存的教材内容或进度。
 
-主观题页面仅在用户主动打开、探测或暂存时加载。`portal/unipus-staging.ts` 验证作业身份、编辑器可见性与草稿回读，提交由用户在官方页面确认。
+主观题页面仅在用户主动打开、探测或暂存时加载。`src/main/portal/unipus-staging.ts` 验证作业身份、编辑器可见性与草稿回读，提交由用户在官方页面确认。
 
 工作区在 `app_meta` 存储账号标识的 SHA-256 摘要、脱敏状态和用于复验的数字学校代码。退出登录清除学校代码和浏览会话。JWT、Cookie 和个人身份明文由 Chromium 会话和主进程内存处理。`BootstrapData.scoreOverviews` 在桌面启动和刷新时按本地课程 ID 预载已缓存的成绩。资料与任务按来源和外部 ID 消除冲突。同步结果一并提交至 SQLite，主动清理数据时仅删除当前来源的缓存和账号绑定。
 
@@ -248,9 +249,9 @@ IPC 合约、preload 接口和主进程 handler 一一对应；单元测试覆�
 - `POST /v1/courses/:courseId/score-overview` 核验当前工作区与实时 UID 后读取学习通成绩；只读历史工作区仅返回缓存。
 - `POST /v1/tasks/:taskId/refresh-detail` 刷新作业详情，可选后台补读题干。
 - `POST /v1/materials/:materialId/download` 和 `POST /v1/tasks/:taskId/attachments/:attachmentIndex/download` 复用 Portal 下载队列；已核验的本机文件可离线返回，否则启动下载前必须核验实时账号。
-- `POST /v1/materials/download-batch` 校验实时账号后按范围启动有限批量的下载。
+- `POST /v1/materials/download-batch` 校验实时账号后按范围启动有限批量的下载。章节附件通过 `POST /v1/courses/:courseId/resources/:objectId/download` 和 `POST /v1/courses/:courseId/resources/download-batch` 复用队列，校验实时账号与当前课程的附件归属。
 - `POST /v1/materials/:materialId/extract` 只读已核验的已下载文件，按路径、大小及修改时间复用缓存；PDF 最多提取 500 页，各格式最多提取 200 万字符。主进程先脱敏，再事务更新分页文本与 FTS5 trigram 索引；短词搜索使用 `instr`，两条路径均验证脱敏后的文本仍匹配。终态失败只记录元数据，文件变动或 `force: true` 才重试。只读工作区不写索引。
-- `POST /v1/notes` 和 `PATCH /v1/notes/:noteId` 要求可写工作区且显式开启 Agent 笔记写入。Agent 只能编辑标记为 Agent 管理的笔记；应用内手动编辑移除此标记；个人备份不迁移该权限。
+- `POST /v1/notes` 和 `PATCH /v1/notes/:noteId` 要求可写工作区且显式开启 Agent 笔记写入。Agent 只能编辑标记为 Agent 管理的笔记；应用内手动编辑移除此标记；个人备份不迁移该权限。更新可携带 `expectedRevision` 检查版本冲突。
 
 同步、成绩刷新和作业操作遵循 IPC 共用的实时账号校验。下载只接受当前工作区已知的资料或附件标识；复用任务附件时必须匹配平台对象 ID，不仅凭附件序号。只读历史工作区可查询状态、读取已缓存成绩和复用已存在的下载。
 
@@ -283,6 +284,8 @@ IPC 合约、preload 接口和主进程 handler 一一对应；单元测试覆�
 | `studynext_search_material_text`      | 查询脱敏全文索引，可请求桌面端补建                |
 | `studynext_upsert_study_note`         | 经用户授权，通过桌面端创建或更新 Agent 管理的笔记 |
 
+`studynext_download_course_materials` 用 `sourceScope: "chapter_resources"`（或 `"all"`）纳入章节附件，可按 `objectIds` 过滤；`studynext_read_material_content` 用 `kind: "chapter_resource"` 和 `objectId` 指定章节附件。`studynext_download_file` 和 `studynext_download_course_materials` 在需要 Bridge 而桌面端离线时返回 `bridge_offline`（`isError: true`）。`studynext_upsert_study_note` 更新已有笔记时支持 `expectedRevision` 乐观锁。
+
 `studynext_read_material_content` 从 `pageStart`（从 1 开始）与 `charOffset`（页内 UTF-16 偏移，从 0 开始）继续读取；若 `hasMore` 为真，将 `nextPageStart` 和 `nextCharOffset` 作为下次的游标。`studynext_search_material_text` 的 `indexMissing` 每次最多尝试 10 个未处理文件；已记录终态的未变更文件不占用下一批配额。
 
 `studynext_list_courses` 的 `type: "overview"` 和 `type: "materials"` 可读取课程概览和资料列表，`studynext_refresh_data` 的 `scope: "status"` 可读取两平台状态。调用也接受 `studynext_get_today_brief`、`studynext_get_course_overview`、`studynext_list_exams`、`studynext_list_notices`、`studynext_list_materials` 和 `studynext_get_sync_status`。
@@ -291,6 +294,7 @@ IPC 合约、preload 接口和主进程 handler 一一对应；单元测试覆�
 
 - 打包版在渲染器就绪约五秒后按 `autoCheckUpdates` 静默查询最新 GitHub Release。隔离数据目录使用手动检查。下载和安装均由用户发起。
 - 主进程从 StudyNext 发布地址匿名获取文件，逐跳验证 HTTPS 下载地址和 GitHub CDN 域。SHA-256 优先使用有效 `release-manifest.json`，其次为 `SHA256SUMS.txt`、GitHub 资产摘要。缺少有效摘要时保留手动下载入口。
+- `release-manifest.json` 的 `extraResources` 记录打包目录中的 `resources/mcp/studynext-mcp.cjs` 和 `resources/companion/studynext-reminder.exe` 的大小与 SHA-256；`npm run verify:release` 核验这两项，并检查提醒伴侣的 MZ 头。
 - 安装包流式写入数据目录 `updates/` 下的 `.part` 文件，限制 500 MB 并推送节流进度。通过 MZ、已知大小及 SHA-256 校验后再重命名并记录验证元数据。复用缓存时按当前发布的摘要重新核验。启动时清理残留 `.part` 和已安装版本的缓存。
 - 安装前重新核验文件，并由 `PortalService.canSwitchAccount()` 保护作业编辑与附件上传。主进程持久化会话、停止提醒调度并关闭数据库，再以 `/S --updated --force-run` 启动独立 NSIS 进程。NSIS 接管覆盖安装和 StudyNext 的再次启动。
 
@@ -374,8 +378,8 @@ Windows 本地开发副本通过 `npm run sync:desktop` 镜像 `win-unpacked` �
 
 - 顶层导航为 Studio 三标签：`今天`、`课程`、`作业`；标题栏同时提供全局搜索、缩放、通知、账号、设置与窗口控制。
 - 路由映射：`dashboard`/`calendar` → Dashboard/Calendar；`courses`/`study`/`materials` → CourseWorkspace；`tasks`/`records`/`exams` → Tasks；`notices` → Notices；`settings` → Settings。
-- 当前跨页状态集中在 `App.tsx`，页面通过 props 传递；返回栈保留课程、子标签与内容滚动位置。
+- 当前跨页状态集中在 `src/renderer/src/App.tsx`，页面通过 props 传递；返回栈保留课程、子标签与内容滚动位置。
 - 渲染器由 `WorkspaceCapabilities` 统一下传写权限；主进程 IPC 仍是授权边界。Portal 打开与资料异步完成以当前请求归属为准，过期结果不得改变可见页面。
-- 组件：`CommandPalette`（Ctrl+K）、`TaskDetail`、`TaskEditor`、`DownloadQueue`、`LoginDialog`、`Modal`、`ToastStack`、`PdfPreviewModal`、`QuickStartGuide`（5 步动画引导）。
-- 设计 token 在 `src/renderer/src/ui/studio.css`；支持浅色/深色、75%–135% 界面缩放与 `prefers-reduced-motion`。
-- 周课表、月视图与周时间轴遵循设置的每周起始日，不改变教学周次；按课程关联排课与截止事项。作业筛选在本次运行中按工作区保留；到期时间线只显示未来 24 小时的待交任务。宽窗口的命令面板从已加载数据预览作业、成绩、批语、排课和笔记。
+- 组件：`CommandPalette`（Ctrl+K）、`TaskDetail`、`TaskEditor`、`DownloadQueue`、`LoginDialog`、`Modal`、`ToastStack`、`PdfPreviewModal`、`QuickStartGuide`（5 步动画引导）、`TodayRhythmCard`（近 7 天学习节拍）、`CourseGallery`（课程画廊）和 `CourseOverviewBento`（课程总览）。
+- 设计 token 与 Studio 基础样式位于 `src/renderer/src/ui/tokens.css` 和 `src/renderer/src/ui/studio.css`；页面样式按模块拆分，如 `src/renderer/src/ui/course-studio.css`、`src/renderer/src/ui/global-atelier.css` 和 `src/renderer/src/ui/today-tasks-polish.css`。支持浅色/深色、75%–135% 界面缩放与 `prefers-reduced-motion`。
+- 课表提供周课表、日视图与月视图；设置每周起始日不改变教学周次；按课程关联排课与截止事项。作业筛选在本次运行中按工作区保留；到期时间线只显示未来 24 小时的待交任务。宽窗口的命令面板从已加载数据预览作业、成绩、批语、排课和笔记。
