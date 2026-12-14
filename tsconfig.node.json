@@ -30,8 +30,13 @@
     "src/renderer/src/components/modal-focus.ts",
     "src/renderer/src/lib/note-drafts.ts",
     "src/renderer/src/lib/platform-filter.ts",
+    "src/renderer/src/lib/course-schedule-display.ts",
     "src/renderer/src/lib/task-editor-due.ts",
     "src/renderer/src/lib/task-filter-session.ts",
+    "src/renderer/src/lib/score-overviews.ts",
+    "src/renderer/src/lib/portal-request.ts",
+    "src/renderer/src/lib/workspace-capabilities.ts",
+    "src/renderer/src/components/homework-submission/draft-writes.ts",
     "src/shared/**/*.ts",
     "tests/**/*.ts"
   ]

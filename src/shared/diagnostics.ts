@@ -202,6 +202,22 @@ const SENSITIVE_KEY_RE =
 const PORTAL_CREDENTIAL_KEY_RE =
   /(?<![\w-])(authorization|set-cookie|cookie|access_token|refresh_token|jwtExpire|rtExpire|u-school|schId|schName|schoolId|schoolName|password|passwd|pwd|ticket)(["']?[\t ]*[:=][\t ]*)(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|(?:Bearer|Basic|Digest|Token)[\t ]+[^\s,;&"']+|[^\s,;&"'<>]+)/gi
 
+// Horizontal whitespace keeps an empty header from consuming the following line.
+const BACKUP_HEADER_SECRET_RE =
+  /(?<![A-Za-z0-9-])(cookie|set-cookie|authorization)([\t ]*[:=][\t ]*)[^\r\n]+/gi
+const BACKUP_CREDENTIAL_KEY_RE =
+  /(?<![\w-])((?:u-openid|x-annotator-auth-token|ssoId|openId|__token|jwt|refresh_jwt|refresh_token|access_token|jwtExpire|rtExpire|u-school|schId|schName|schoolId|schoolName)["']?[\t ]*[:=][\t ]*)(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|(?:Bearer|Basic|Digest|Token)[\t ]+[^\s,;&"'<>]+|[^\s,;&"'<>]+)/gi
+
+/** Backup text must remain useful as study material: only scrub high-confidence credentials. */
+export function redactBackupCredentialText(raw: string): string {
+  return raw
+    .replace(UNIPUS_PORTAL_STATE_RE, '[REDACTED]')
+    .replace(URL_CREDENTIALS_RE, '$1[REDACTED]@')
+    .replace(BACKUP_HEADER_SECRET_RE, '$1$2[REDACTED]')
+    .replace(BACKUP_CREDENTIAL_KEY_RE, '$1[REDACTED]')
+    .replace(JWT_RE, '[REDACTED]')
+}
+
 export function redactUnipusCredentialText(text: string): string {
   return text
     .replace(UNIPUS_PORTAL_STATE_RE, '[REDACTED]')

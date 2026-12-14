@@ -86,12 +86,16 @@ describe('system reminder scripts', () => {
   })
 
   it('queries and removes only the named task', () => {
-    expect(buildQueryTaskScript('StudyNext-DDL-test')).toContain(
-      'Get-ScheduledTask -TaskName $taskName'
-    )
-    expect(buildRemoveTaskScript('StudyNext-DDL-test')).toContain(
-      'Unregister-ScheduledTask -TaskName $taskName'
-    )
+    const query = buildQueryTaskScript('StudyNext-DDL-test')
+    const remove = buildRemoveTaskScript('StudyNext-DDL-test')
+    expect(query).toContain('Get-ScheduledTask -TaskName $taskName')
+    expect(remove).toContain('Unregister-ScheduledTask -TaskName $taskName')
+    for (const script of [query, remove]) {
+      expect(script).toContain("$ErrorActionPreference='Stop'")
+      expect(script).toContain('Test-TaskNotFound $_')
+      expect(script).toContain('throw')
+      expect(script).not.toContain('SilentlyContinue')
+    }
   })
 
   it('parses the final JSON line from PowerShell output', () => {
@@ -347,17 +351,100 @@ describe('system reminder scripts', () => {
     expect(executor.run).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { failure: 'query', message: '查询权限不足' },
+    { failure: 'remove', message: '删除权限不足' },
+    { failure: 'verify', message: '计划任务仍然存在' }
+  ])('preserves registration and errors on $failure failure', async ({ failure, message }) => {
+    const run = vi.fn<PowerShellExecutor['run']>().mockResolvedValue({
+      stdout: JSON.stringify({
+        exists: true,
+        execute: 'C:\\StudyNext.exe',
+        arguments: '--check-reminders'
+      }),
+      stderr: ''
+    })
+    const service = new SystemReminderService({
+      dataDir: tempDir(),
+      executablePath: 'C:\\StudyNext.exe',
+      taskName: 'StudyNext-DDL-test',
+      platform: 'win32',
+      packaged: true,
+      executor: { run }
+    })
+    expect((await service.refreshStatus()).registered).toBe(true)
+    if (failure === 'query') {
+      run.mockRejectedValueOnce(new Error(message))
+      expect(await service.refreshStatus()).toMatchObject({
+        registered: true,
+        lastScheduleError: message
+      })
+      run.mockRejectedValueOnce(new Error(message))
+    } else {
+      run.mockResolvedValueOnce(await run('fixture'))
+      if (failure === 'remove') run.mockRejectedValueOnce(new Error(message))
+      else run.mockResolvedValueOnce({ stdout: '{"removed":true}', stderr: '' })
+    }
+    await expect(service.syncNextTrigger({ enabled: false, nextRunAt: null })).rejects.toThrow(
+      message
+    )
+    expect(service.getStatus()).toMatchObject({
+      registered: true,
+      lastScheduleError: expect.stringContaining(message)
+    })
+    if (failure === 'query')
+      expect(run.mock.calls.some(([script]) => script.includes('Unregister-ScheduledTask'))).toBe(
+        false
+      )
+  })
+
+  it.each([false, true])(
+    'converges when the task is already absent (deletion race: %s)',
+    async (race) => {
+      const missing = { stdout: '{"exists":false}', stderr: '' }
+      const run = vi.fn<PowerShellExecutor['run']>().mockResolvedValue(missing)
+      if (race) {
+        run
+          .mockResolvedValueOnce({
+            stdout: JSON.stringify({
+              exists: true,
+              execute: 'C:\\StudyNext.exe',
+              arguments: '--check-reminders'
+            }),
+            stderr: ''
+          })
+          .mockResolvedValueOnce({ stdout: '{"removed":true,"existed":false}', stderr: '' })
+      }
+      const service = new SystemReminderService({
+        dataDir: tempDir(),
+        executablePath: 'C:\\StudyNext.exe',
+        taskName: 'StudyNext-DDL-test',
+        platform: 'win32',
+        packaged: true,
+        executor: { run }
+      })
+      expect(await service.syncNextTrigger({ enabled: false, nextRunAt: null })).toMatchObject({
+        registered: false,
+        lastScheduleError: null
+      })
+      expect(run).toHaveBeenCalledTimes(race ? 3 : 1)
+    }
+  )
+
   it('queries, registers and removes a one-shot task through the injected executor', async () => {
     const dataDir = tempDir()
     const calls: string[] = []
+    let exists = true
     const executor: PowerShellExecutor = {
       run: vi.fn(async (script: string) => {
         if (script.includes('Unregister-ScheduledTask')) {
           calls.push('remove')
+          exists = false
           return { stdout: '{"removed":true}', stderr: '' }
         }
         if (script.includes('Register-ScheduledTask')) {
           calls.push('register')
+          exists = true
           return {
             stdout:
               '{"exists":true,"execute":"C:\\\\StudyNext.exe","arguments":"--check-reminders",' +
@@ -366,6 +453,7 @@ describe('system reminder scripts', () => {
           }
         }
         calls.push('query')
+        if (!exists) return { stdout: '{"exists":false}', stderr: '' }
         return {
           stdout:
             '{"exists":true,"execute":"C:\\\\StudyNext.exe","arguments":"--check-reminders","nextRunAt":"2026-11-22T02:00:02.000Z","lastRunAt":null,"lastTaskResult":0}',

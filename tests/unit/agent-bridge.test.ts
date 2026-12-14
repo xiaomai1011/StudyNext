@@ -9,6 +9,7 @@ import type {
   UnipusSessionStatus
 } from '@shared/types'
 import { IPC } from '@shared/ipc'
+import { sanitizeMaterialText } from '@shared/agent-text'
 import { AgentBridgeService } from '../../src/main/agent-bridge/server'
 import type { AgentBridgeDiscovery } from '../../src/main/agent-bridge/types'
 import { ChaoxingActivityService } from '../../src/main/integrations/chaoxing/activities/service'
@@ -368,6 +369,97 @@ afterEach(async () => {
 })
 
 describe('local read-only agent bridge', () => {
+  it('downloads chapter resources by course and objectId, filtering and keeping same-name files distinct', async () => {
+    const {
+      course,
+      options: { store, portal },
+      publish
+    } = fixture
+    const ids = ['a', 'b', 'c'].map((id) => id.repeat(32))
+    const section = (number: string, filename: string, id: string | null) => ({
+      number,
+      title: number,
+      completed: false,
+      pendingCount: 0,
+      locked: false,
+      resources: [{ name: filename, objectId: id, url: null, type: null, size: null }]
+    })
+    store.upsertSnapshotChapter(
+      {
+        courseId: course.id,
+        externalId: 'chapter',
+        title: '章节',
+        sortOrder: 1,
+        progress: 0,
+        sections: [
+          section('2.2.2', 'DL.zip', ids[0]!),
+          section('2.2.4', 'DL.zip', ids[1]!),
+          section('2.2.5', 'Slides.PPTX', ids[2]!),
+          section('2.2.6', 'missing.pdf', null),
+          section('2.2.7', 'DL.zip', ids[0]!)
+        ]
+      },
+      'chaoxing'
+    )
+    const start = vi
+      .spyOn(portal, 'downloadChapterResource')
+      .mockImplementation(async (id, name, _referer, suggestedName) => {
+        const filename = suggestedName ?? name
+        const savePath = join(directory, filename)
+        writeFileSync(savePath, id)
+        const item = downloadRecord({
+          id,
+          filename,
+          savePath,
+          state: 'completed',
+          completedAt: checkedAt,
+          attachmentTaskId: null,
+          attachmentObjectId: id,
+          attachmentFileName: name
+        })
+        publish(item)
+        return item
+      })
+    const base = `/v1/courses/${course.id}/resources`
+    await expectError(await post(`${base}/bad/download`), 400, 'INVALID_REQUEST')
+    await expectError(
+      await post(`${base}/${'e'.repeat(32)}/download`),
+      404,
+      'CHAPTER_RESOURCE_NOT_FOUND'
+    )
+    expect(
+      await (await post(`${base}/download-batch`, { extensions: ['pdf', 'pptx', 'docx'] })).json()
+    ).toMatchObject({
+      ok: true,
+      completed: [{ objectId: ids[2], filename: 'Slides.PPTX' }],
+      skipped: [{ filename: 'missing.pdf', reason: 'no_object_id' }]
+    })
+    expect(
+      await (await post(`${base}/download-batch`, { extensions: ['.zip'] })).json()
+    ).toMatchObject({
+      ok: true,
+      completed: [
+        { objectId: ids[0], filename: '2.2.2-DL.zip', sectionNumber: '2.2.2' },
+        { objectId: ids[1], filename: '2.2.4-DL.zip', sectionNumber: '2.2.4' }
+      ]
+    })
+    expect(readFileSync(join(directory, '2.2.2-DL.zip'), 'utf8')).toBe(ids[0])
+    expect(readFileSync(join(directory, '2.2.4-DL.zip'), 'utf8')).toBe(ids[1])
+    expect(await (await post(`${base}/${ids[1]}/download`)).json()).toMatchObject({
+      status: 'already_local',
+      objectId: ids[1],
+      filename: '2.2.4-DL.zip'
+    })
+    expect(start).toHaveBeenCalledTimes(3)
+    expect(
+      await (await post(`${base}/${ids[1]}/download`, { skipExisting: false })).json()
+    ).toMatchObject({
+      status: 'completed',
+      objectId: ids[1]
+    })
+    expect(start).toHaveBeenCalledTimes(4)
+  })
+
   it('publishes discovery after listening and issues a new token after restart', async () => {
     expect(discovery).toEqual({
       version: 1,
@@ -1068,6 +1160,11 @@ describe('local read-only agent bridge', () => {
       agentNoteWriteEnabled: true
     })
     await expectError(await post('/v1/notes', { title, source: 'demo' }), 400, 'INVALID_REQUEST')
+    await expectError(
+      await post('/v1/notes', { title, expectedRevision: 1 }),
+      400,
+      'INVALID_REQUEST'
+    )
     const content = '中'.repeat(99_000) + '\nAuthorization: Bearer fixture-private'
     const response = await post('/v1/notes', {
       title,
@@ -1077,7 +1174,7 @@ describe('local read-only agent bridge', () => {
     })
     expect(response.status).toBe(200)
     const note = await response.json()
-    expect(note).toMatchObject({ title, agentManaged: true, source: 'manual' })
+    expect(note).toMatchObject({ title, agentManaged: true, source: 'manual', revision: 1 })
     expect(note.content).not.toContain('fixture-private')
     expect(fixture.options.store.getStudyNote(note.id)?.content).toBe(content)
     expect(fixture.options.onStudyNotesChanged).toHaveBeenCalledTimes(1)
@@ -1091,14 +1188,21 @@ describe('local read-only agent bridge', () => {
     )
     await expectDeclaredBodyTooLarge('PATCH', '/v1/notes/' + note.id, 384 * 1024 + 1)
     await expectDeclaredBodyTooLarge('POST', '/v1/refresh/sync', Buffer.byteLength(content))
-    const updated = await patch(note.id, { pinned: true, taskId: null })
+    const updated = await patch(note.id, { pinned: true, taskId: null, expectedRevision: 1 })
     expect(await updated.json()).toMatchObject({
       title,
       pinned: true,
       taskId: null,
       tags: ['算法'],
-      agentManaged: true
+      agentManaged: true,
+      revision: 2
     })
+    await expectError(
+      await patch(note.id, { title: 'stale', expectedRevision: 1 }),
+      409,
+      'NOTE_CONFLICT'
+    )
+    expect(fixture.options.store.getStudyNote(note.id)).toMatchObject({ title, revision: 2 })
     const manual = fixture.options.store.createStudyNote({
       courseId: null,
       title,
@@ -1159,7 +1263,7 @@ describe('local read-only agent bridge', () => {
   })
 
   it('reports unexpected exception types without exposing error details to callers', async () => {
-    vi.spyOn(fixture.options.portal, 'listMaterialLocalFiles').mockImplementationOnce(() => {
+    vi.spyOn(fixture.options.portal, 'getMaterialLocalFile').mockImplementationOnce(() => {
       throw new TypeError('fixture private diagnostic')
     })
     await expectError(
@@ -1180,7 +1284,7 @@ describe('local read-only agent bridge', () => {
         await work.ready
         return original(...args)
       })
-    const lookup = vi.spyOn(fixture.options.portal, 'listMaterialLocalFiles')
+    const lookup = vi.spyOn(fixture.options.portal, 'getMaterialLocalFile')
     const controller = new AbortController()
     const first = request(route, { method: 'POST', signal: controller.signal })
     const cancelled = expect(first).rejects.toMatchObject({ name: 'AbortError' })
@@ -1262,7 +1366,7 @@ describe('local read-only agent bridge', () => {
         await work.ready
         return original(...args)
       })
-    const lookup = vi.spyOn(options.portal, 'listMaterialLocalFiles')
+    const lookup = vi.spyOn(options.portal, 'getMaterialLocalFile')
     const controller = new AbortController()
     const running = [post(first), post(second)]
     try {
@@ -1293,6 +1397,43 @@ describe('local read-only agent bridge', () => {
     }
   })
 
+  it('retries transient extraction errors without overwriting the cache and refreshes old versions', async () => {
+    const { store, portal } = fixture.options
+    const { id } = fixture.material
+    const route = localTextMaterial(id, 'lecture.txt')
+    const list = vi.spyOn(portal, 'listMaterialLocalFiles')
+    expect(await (await post(`/v1/materials/${id}/download`)).json()).toMatchObject({
+      status: 'already_local'
+    })
+    expect(await (await post(route)).json()).toMatchObject({ status: 'ok', cached: false })
+    store.db
+      .prepare('UPDATE material_text_cache SET extractor_version = 1 WHERE material_id = ?')
+      .run(id)
+    const original = store.getMaterialTextCache(id)
+    const upsert = vi.spyOn(store, 'upsertMaterialTextCache')
+    vi.spyOn(documentExtractor, 'extractDocumentText').mockResolvedValueOnce({
+      status: 'transient_error',
+      format: 'text',
+      reason: 'File is temporarily unavailable.'
+    })
+    expect(await (await post(route)).json()).toMatchObject({
+      status: 'transient_error',
+      format: 'text',
+      pageCount: 0,
+      totalChars: 0,
+      cached: false,
+      extractedAt: null,
+      reason: 'File is temporarily unavailable.'
+    })
+    expect(upsert).not.toHaveBeenCalled()
+    expect(store.getMaterialTextCache(id)).toEqual(original)
+    expect(await (await post(route)).json()).toMatchObject({ status: 'ok', cached: false })
+    expect(store.getMaterialTextCache(id)?.extractorVersion).toBe(
+      documentExtractor.DOCUMENT_EXTRACTOR_VERSION
+    )
+    expect(list).not.toHaveBeenCalled()
+  })
+
   it('verifies local files, refreshes changed extraction caches, and preserves read-only cache state', async () => {
     const {
       material,
@@ -1318,11 +1459,12 @@ describe('local read-only agent bridge', () => {
     expect(await (await post(route)).json()).toMatchObject({ status: 'ok', cached: false })
     expect(store.searchMaterialText({ query: '图论算法', limit: 5 })).toEqual([])
     Object.defineProperty(store, 'readOnly', { value: true })
-    writeFileSync(savePath, '临时测试')
+    const text = '临时测试\nBearer short-FiXtUrE'
+    writeFileSync(savePath, text)
     expect(await (await post(route, { force: true })).json()).toMatchObject({
       status: 'ok',
       cached: false,
-      totalChars: 4
+      totalChars: sanitizeMaterialText(text).length
     })
     expect(store.getMaterialTextPages(material.id, 1, 1)[0]?.text).toBe('新版遍历算法')
   })

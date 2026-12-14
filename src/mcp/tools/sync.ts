@@ -147,13 +147,17 @@ export async function refreshData(
       client.refreshSync({ force: args.force, ...(courseId ? { courseId } : {}) })
     )
     if (!result.ok) return failedRefresh(context, result)
-    const { ok, needsLogin, state, message } = result.data
+    const { ok, needsLogin, state, message, warnings, checkedAt } = result.data
+    for (const warning of warnings ?? []) context.warn(warning)
     if (needsLogin) context.warn(LOGIN_REQUIRED)
     else if (!ok || state === 'partial') context.warn(message || '学习通刷新未完整完成。')
     return {
       ...result.data,
       ok: ok && !needsLogin,
       bridgeConnected: true,
+      ...(courseId && ok && !needsLogin && checkedAt && (state === 'success' || state === 'partial')
+        ? { courseRefreshedAt: checkedAt }
+        : {}),
       message: needsLogin ? LOGIN_REQUIRED : message
     }
   }

@@ -42,6 +42,14 @@ const toolAliases = new Map<string, { name: string; args: Record<string, unknown
   ['studynext_get_sync_status', { name: 'studynext_refresh_data', args: { scope: 'status' } }]
 ])
 
+function isToolErrorResult(name: string, result: object): boolean {
+  return (
+    (name === 'studynext_download_file' || name === 'studynext_download_course_materials') &&
+    'status' in result &&
+    result.status === 'bridge_offline'
+  )
+}
+
 export function createToolRegistry(options: ToolOptions) {
   return {
     definitions: toolDefinitions,
@@ -71,7 +79,7 @@ export function createToolRegistry(options: ToolOptions) {
             '',
             tool.definition.name === 'studynext_read_material_content'
           ),
-          isError: false
+          isError: isToolErrorResult(tool.definition.name, result)
         }
       } catch (error) {
         const details =

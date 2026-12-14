@@ -10,18 +10,30 @@ function normalizePathKey(filePath: string): string {
 
 type LocalFileProbe =
   | { status: 'verified'; stats: Stats }
-  | { status: 'missing' }
+  | { status: 'missing' | 'truncated' }
   | { status: 'unavailable'; code?: string }
 
-export function probeLocalFile(savePath: string): LocalFileProbe {
+export function probeLocalFile(savePath: string, expectedSize = 0): LocalFileProbe {
   try {
     const stats = statSync(savePath)
-    return stats.isFile() ? { status: 'verified', stats } : { status: 'missing' }
+    if (!stats.isFile()) return { status: 'missing' }
+    if (expectedSize > 0 && stats.size === 0) return { status: 'truncated' }
+    return { status: 'verified', stats }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 'missing' }
     return code === undefined ? { status: 'unavailable' } : { status: 'unavailable', code }
   }
+}
+
+/** Classifies integrity by file size only; matching sizes do not prove identical contents. */
+export function classifyLocalFileIntegrity(
+  savePath: string,
+  expectedSize: number
+): 'verified_original' | 'modified_local' | 'truncated' | 'missing' | 'unavailable' {
+  const probe = probeLocalFile(savePath, expectedSize)
+  if (probe.status !== 'verified') return probe.status
+  return probe.stats.size === expectedSize ? 'verified_original' : 'modified_local'
 }
 
 export function readVerifiedLocalFileStat(savePath: string | null | undefined): Stats | null {
@@ -55,15 +67,15 @@ function recoverLocalFile(
   download: PortalDownload,
   savePath: string
 ): MaterialLocalFile | null {
-  const diskSize = readVerifiedLocalFileSize(savePath)
-  if (diskSize === null) return null
+  const probe = probeLocalFile(savePath, download.receivedBytes)
+  if (probe.status !== 'verified') return null
   const record: MaterialLocalFile = {
     materialId: material.id,
     courseId: material.courseId,
     downloadId: download.id,
     filename: download.filename,
     savePath,
-    fileSize: diskSize || download.receivedBytes,
+    fileSize: probe.stats.size,
     downloadedAt: download.completedAt ?? download.startedAt
   }
   if (!store.readOnly) store.upsertMaterialLocalFile(record)
@@ -86,6 +98,9 @@ export function resolveVerifiedMaterialLocalFiles(
   const verified = new Map<string, MaterialLocalFile>()
   const staleMaterialIds = new Set<string>()
   const unavailableMaterialIds = new Set<string>()
+  // Retain the expected size of a truncated path, so legacy download history
+  // with unknown size cannot later resurrect that same damaged copy.
+  const truncatedPaths = new Map<string, string>()
 
   // 1. Check independent persisted local-file records first
   for (const row of store.listMaterialLocalFiles()) {
@@ -94,13 +109,15 @@ export function resolveVerifiedMaterialLocalFiles(
       staleMaterialIds.add(row.materialId)
       continue
     }
-    const probe = probeLocalFile(row.savePath)
+    const probe = probeLocalFile(row.savePath, row.fileSize)
     if (probe.status === 'missing') {
       staleMaterialIds.add(row.materialId)
     } else if (probe.status === 'unavailable') {
       unavailableMaterialIds.add(row.materialId)
-    } else {
-      verified.set(row.materialId, { ...row, fileSize: probe.stats.size || row.fileSize })
+    } else if (probe.status === 'truncated') {
+      truncatedPaths.set(row.materialId, normalizePathKey(row.savePath))
+    } else if (probe.status === 'verified') {
+      verified.set(row.materialId, { ...row, fileSize: probe.stats.size })
     }
   }
 
@@ -116,6 +133,7 @@ export function resolveVerifiedMaterialLocalFiles(
     const material = materialById.get(dl.materialId)
     if (!material) continue
     const candidatePath = dl.savePath ?? join(defaultDownloadDir, dl.filename)
+    if (normalizePathKey(candidatePath) === truncatedPaths.get(material.id)) continue
     const recovered = recoverLocalFile(store, material, dl, candidatePath)
     if (recovered) {
       verified.set(material.id, recovered)
@@ -140,19 +158,22 @@ export function resolveVerifiedMaterialLocalFile(
 ): MaterialLocalFile | null {
   const material = store.getMaterial(materialId)
   const row = store.getMaterialLocalFile(materialId)
+  let truncatedPath: string | undefined
   if (material) {
     if (row && material.courseId === row.courseId) {
-      const probe = probeLocalFile(row.savePath)
-      if (probe.status === 'verified') return { ...row, fileSize: probe.stats.size || row.fileSize }
+      const probe = probeLocalFile(row.savePath, row.fileSize)
+      if (probe.status === 'verified') return { ...row, fileSize: probe.stats.size }
       if (probe.status === 'unavailable') return null
+      if (probe.status === 'truncated') truncatedPath = normalizePathKey(row.savePath)
     }
     for (const download of store.listCompletedMaterialDownloadsForMaterial(materialId)) {
       const path = download.savePath ?? join(defaultDownloadDir, download.filename)
+      if (normalizePathKey(path) === truncatedPath) continue
       const recovered = recoverLocalFile(store, material, download, path)
       if (recovered) return recovered
     }
   }
-  if (row && !store.readOnly) store.deleteMaterialLocalFile(materialId)
+  if (row && !truncatedPath && !store.readOnly) store.deleteMaterialLocalFile(materialId)
   return null
 }
 

@@ -111,6 +111,22 @@ describe('StudyNext stdio JSON-RPC', () => {
     expect(readdirSync(dataDir)).toEqual([])
   })
 
+  it('returns an offline download as an MCP tool error without dropping the JSON body', async () => {
+    const [reply] = await exchange(
+      rpc('tools/call', 1, { name: 'studynext_download_course_materials', arguments: {} })
+    )
+    expect(reply?.result).toMatchObject({ content: [{ type: 'text' }], isError: true })
+    expect(reply).not.toHaveProperty('error')
+    expect(toolData(reply)).toMatchObject({
+      status: 'bridge_offline',
+      needsBridge: true,
+      errorCode: 'BRIDGE_OFFLINE',
+      alreadyLocal: [],
+      message: expect.any(String),
+      freshness: { bridgeConnected: false }
+    })
+  })
+
   it('distinguishes parse, request, and missing-method errors and keeps serving subsequent requests', async () => {
     expect(await exchange('{broken json', '42', rpc('no/such/method', 7), rpc('ping', 8))).toEqual([
       { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } },

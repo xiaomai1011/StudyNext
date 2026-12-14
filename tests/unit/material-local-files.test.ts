@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudyNextStore } from '../../src/main/storage/store'
+import { planBatchMaterialDownload } from '../../src/main/materials/batch-download'
 import {
+  classifyLocalFileIntegrity,
   invalidateMissingDownloadLocalFile,
   recordCompletedMaterialLocalFile,
   resolveVerifiedMaterialLocalFile,
@@ -95,6 +97,9 @@ describe('persistent verified material local files', () => {
     vi.mocked(statSync).mockImplementation(() => {
       throw Object.assign(new Error(code), { code })
     })
+    expect(classifyLocalFileIntegrity(row.savePath, row.fileSize)).toBe(
+      code === 'ENOENT' ? 'missing' : 'unavailable'
+    )
     store.upsertMaterialLocalFile(row)
     expect(resolveVerifiedMaterialLocalFiles(store, dir)).toEqual([])
     expect(store.getMaterialLocalFile(materialId)).toEqual(code === 'ENOENT' ? null : row)
@@ -113,6 +118,63 @@ describe('persistent verified material local files', () => {
       expect(store.getMaterialLocalFile(materialId)).toEqual(row)
     }
   })
+
+  it.each([0, 321])(
+    'verifies actual zero-byte files against the expected size (%s bytes)',
+    (size) => {
+      const dir = makeTempDir()
+      const dbPath = join(dir, 'workspace.sqlite')
+      const store = openStore(dbPath)
+      const { materialId } = seedCourseAndMaterial(store, '504:1', 'material:5041', 'test.pdf')
+      const savePath = join(dir, 'test.pdf')
+      const download = {
+        id: 'downloaded-file',
+        materialId,
+        savePath,
+        filename: 'test.pdf',
+        state: 'completed' as const,
+        receivedBytes: size,
+        totalBytes: size,
+        url: 'https://mooc1.chaoxing.com/test.pdf',
+        startedAt: '2026-11-20T10:00:00.000Z',
+        completedAt: '2026-11-20T10:00:01.000Z'
+      }
+      writeFileSync(savePath, Buffer.alloc(size))
+      store.upsertDownload(download)
+      expect(recordCompletedMaterialLocalFile(store, download)?.fileSize).toBe(size)
+      expect(classifyLocalFileIntegrity(savePath, size)).toBe('verified_original')
+      writeFileSync(savePath, Buffer.alloc(size + 1))
+      expect(classifyLocalFileIntegrity(savePath, size)).toBe('modified_local')
+      expect(resolveVerifiedMaterialLocalFile(store, dir, materialId)?.fileSize).toBe(size + 1)
+      writeFileSync(savePath, '')
+      expect(classifyLocalFileIntegrity(savePath, size)).toBe(
+        size > 0 ? 'truncated' : 'verified_original'
+      )
+      const localFiles = resolveVerifiedMaterialLocalFiles(store, dir)
+      const plan = planBatchMaterialDownload({
+        materials: store.listMaterials(),
+        localFiles,
+        activeDownloads: store.listDownloads(),
+        request: {}
+      })
+      if (size > 0) {
+        expect(localFiles).toEqual([])
+        expect(plan.targets.map((target) => target.id)).toEqual([materialId])
+        expect(resolveVerifiedMaterialLocalFile(store, dir, materialId)).toBeNull()
+        expect(
+          resolveVerifiedMaterialLocalFile(openStore(dbPath, true), dir, materialId)
+        ).toBeNull()
+        store.deleteMaterialLocalFile(materialId)
+        // Both legacy recovery and newly completed download recording must reject it too.
+        expect(resolveVerifiedMaterialLocalFiles(store, dir)).toEqual([])
+        expect(recordCompletedMaterialLocalFile(store, download)).toBeNull()
+      } else {
+        expect(localFiles[0]?.fileSize).toBe(0)
+        expect(resolveVerifiedMaterialLocalFile(store, dir, materialId)?.fileSize).toBe(0)
+        expect(plan.targets).toEqual([])
+      }
+    }
+  )
 
   it('recovers only the requested material without scanning or mutating unrelated rows', () => {
     const dir = makeTempDir()

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,7 +22,11 @@ import type { CreateTaskOptions } from '../../src/main/storage/domain/tasks'
 import { StudyNextStore } from '../../src/main/storage/store'
 import { AgentBridgeClient } from '../../src/mcp/bridge-client'
 import { sanitizeAgentResult } from '../../src/mcp/sanitize'
-import { sanitizeTextForAgent, stripUrlQuery } from '../../src/shared/agent-text'
+import {
+  sanitizeMaterialText,
+  sanitizeTextForAgent,
+  stripUrlQuery
+} from '../../src/shared/agent-text'
 import { createToolRegistry } from '../../src/mcp/tools'
 
 const signed =
@@ -567,6 +571,30 @@ async function run(tool: string, args: object = {}): Promise<unknown> {
   return response.result
 }
 
+async function runOfflineDownload(
+  tool: 'download_file' | 'download_course_materials',
+  args: object
+): Promise<unknown> {
+  const response = await registry.call(`studynext_${tool}`, args)
+  expect(response).toMatchObject({
+    isError: true,
+    result: {
+      status: 'bridge_offline',
+      needsBridge: true,
+      errorCode: 'BRIDGE_OFFLINE',
+      alreadyLocal: expect.any(Array),
+      message: expect.any(String),
+      freshness: {
+        workspaceId,
+        dbExists: true,
+        bridgeConnected: false,
+        warnings: expect.any(Array)
+      }
+    }
+  })
+  return response.result
+}
+
 function addTextMaterial(content: string) {
   store.replaceProviderMaterials(fixture.course.id, [
     {
@@ -592,6 +620,31 @@ function addTextMaterial(content: string) {
 }
 
 describe('StudyNext cache queries', () => {
+  it('reports sanitized totalChars on an offline read without trusting a legacy cache', async () => {
+    const text = '公开课件\nBearer short-FiXtUrE'
+    const { material, savePath } = addTextMaterial(text)
+    const { fileSize } = store.getMaterialLocalFile(material.id)!
+    store.upsertMaterialTextCache({
+      materialId: material.id,
+      filePath: savePath,
+      fileSize,
+      fileMtimeMs: statSync(savePath).mtimeMs,
+      extractedAt: moment(0),
+      format: 'text',
+      status: 'ok',
+      extractorVersion: 1,
+      pages: [{ pageNumber: 1, text: 'stale cache' }]
+    })
+    const sanitized = sanitizeMaterialText(text)
+    expect(await run('read_material_content', { materialId: material.id })).toMatchObject({
+      status: 'ok',
+      cached: false,
+      totalChars: sanitized.length,
+      pages: [{ pageNumber: 1, text: sanitized }]
+    })
+    expect(store.getMaterialTextCache(material.id)?.extractorVersion).toBe(1)
+  })
+
   it('exposes sixteen tools, reads local text offline without writing SQLite, and bounds pagination', async () => {
     expect(registry.definitions).toHaveLength(16)
     const lines = Array.from({ length: 23 }, (_, index) => '第' + index + '页' + '课'.repeat(2100))
@@ -615,17 +668,16 @@ describe('StudyNext cache queries', () => {
     expect(JSON.stringify(result)).not.toContain('offline-private')
     expect(store.getMaterialTextCache(material.id)).toBeNull()
     expect(
-      await run('download_course_materials', {
+      await runOfflineDownload('download_course_materials', {
         courseQuery: '算法',
         folderPath: '课件',
         extensions: ['TXT']
       })
     ).toMatchObject({
-      status: 'bridge_offline',
       alreadyLocal: [{ materialId: material.id, savePath }]
     })
     expect(
-      await run('download_course_materials', {
+      await runOfflineDownload('download_course_materials', {
         courseQuery: '算法',
         folderPath: '课件',
         includeSubfolders: false
@@ -793,7 +845,7 @@ describe('StudyNext cache queries', () => {
             {
               id: fixture.chapter.id,
               sourceUrl: safe,
-              sections: [{ sourceUrl: safe, resources: [{ url: safe }] }],
+              sections: [{ sourceUrl: safe, resources: [{ url: null }] }],
               studyPoints: expect.arrayContaining([expect.objectContaining({ status: 'done' })])
             }
           ],
@@ -976,7 +1028,9 @@ describe('StudyNext cache queries', () => {
 
   it('returns the Unipus course overview and both offline sync statuses using whitelisted data', async () => {
     const { course, task } = seedUnipus()
-    expect(await run('get_course_overview', { courseId: course.id })).toMatchObject({
+    const result = await run('get_course_overview', { courseId: course.id })
+    expect(result).not.toHaveProperty('chapterResourceScanHint')
+    expect(result).toMatchObject({
       matched: true,
       course: {
         id: course.id,
@@ -1049,6 +1103,7 @@ describe('StudyNext cache queries', () => {
       notes: [
         {
           title: noteTitle,
+          revision: 1,
           chapterTitle: fixture.chapter.title,
           taskTitle: fixture.task.title,
           examTitle: fixture.exam.title,
@@ -1058,6 +1113,9 @@ describe('StudyNext cache queries', () => {
         }
       ]
     })
+    for (const query of ['fixture-query', 'fixture-cookie']) {
+      expect(await run('list_notes', { query, includeContent: false })).toMatchObject({ notes: [] })
+    }
     const abbreviated = await run('list_notes', { courseQuery: '算法', includeContent: false })
     expect(JSON.stringify(abbreviated)).not.toContain('"content"')
     expect(await run('list_notes', { courseQuery: '算法', reviewState: 'none' })).toMatchObject({
@@ -1122,15 +1180,18 @@ describe('StudyNext cache queries', () => {
       savePath: fixture.localAttachmentPath
     })
     expect(
-      await run('download_file', {
+      await runOfflineDownload('download_file', {
         kind: 'task_attachment',
         taskId: fixture.task.id,
         query: '等待下载'
       })
-    ).toMatchObject({ status: 'bridge_offline', attachmentIndex: 1 })
+    ).toMatchObject({ attachmentIndex: 1, alreadyLocal: [] })
     expect(
-      await run('download_file', { kind: 'material', materialId: fixture.liveMaterial.id })
-    ).toMatchObject({ status: 'bridge_offline', message: expect.stringContaining('无法自动下载') })
+      await runOfflineDownload('download_file', {
+        kind: 'material',
+        materialId: fixture.liveMaterial.id
+      })
+    ).toMatchObject({ alreadyLocal: [], message: expect.stringContaining('无法自动下载') })
     expect(await run('download_file', { kind: 'material', query: '共有课件.pdf' })).toMatchObject({
       status: 'ambiguous',
       ambiguous: true,
@@ -1138,8 +1199,52 @@ describe('StudyNext cache queries', () => {
     })
     rmSync(fixture.localMaterialPath)
     expect(
-      await run('download_file', { kind: 'material', materialId: fixture.localMaterial.id })
-    ).toMatchObject({ status: 'bridge_offline' })
+      await runOfflineDownload('download_file', {
+        kind: 'material',
+        materialId: fixture.localMaterial.id
+      })
+    ).toMatchObject({ alreadyLocal: [] })
+  })
+
+  it('suggests a chapter resource scan only while a chapter with section IDs has no resources', async () => {
+    const courseId = fixture.course.id
+    const overview = () => run('list_courses', { type: 'overview', courseId })
+    const chapter = {
+      courseId,
+      externalId: 'unscanned',
+      title: '机器学习',
+      sortOrder: 2,
+      progress: 0
+    }
+    const parent = {
+      number: '2.1',
+      title: '机器学习',
+      chapterId: '12345',
+      completed: false,
+      pendingCount: 0,
+      locked: false,
+      resources: []
+    }
+    const child = { ...parent, number: '2.1.1', chapterId: '12346' }
+    expect(await overview()).not.toHaveProperty('chapterResourceScanHint')
+    store.upsertSnapshotChapter({ ...chapter, sections: [parent, child] }, 'chaoxing')
+    expect(await overview()).toHaveProperty(
+      'chapterResourceScanHint',
+      expect.stringContaining('force: true')
+    )
+
+    const resource = {
+      name: '讲义.pdf',
+      size: null,
+      type: null,
+      url: null,
+      objectId: 'e'.repeat(32)
+    }
+    store.upsertSnapshotChapter(
+      { ...chapter, sections: [parent, { ...child, resources: [resource] }] },
+      'chaoxing'
+    )
+    expect(await overview()).not.toHaveProperty('chapterResourceScanHint')
   })
 })
 
@@ -1278,6 +1383,14 @@ async function startBridge(id = workspaceId, initialUnipus?: UnipusSessionStatus
         return item
       }
     ),
+    downloadChapterResource: vi.fn(
+      async (objectId: string, name: string, _referer: string, filename?: string) =>
+        createDownload(filename ?? name, {
+          attachmentTaskId: null,
+          attachmentObjectId: objectId,
+          attachmentFileName: name
+        })
+    ),
     downloadAttachment: vi.fn(
       async (taskId: string, attachmentIndex: number, attachmentObjectId: string, name: string) =>
         createDownload(name, { attachmentTaskId: taskId, attachmentIndex, attachmentObjectId })
@@ -1317,6 +1430,215 @@ async function startBridge(id = workspaceId, initialUnipus?: UnipusSessionStatus
 }
 
 describe('StudyNext tools against AgentBridgeService', () => {
+  it('lists chapter download metadata, resolves same-name attachments and downloads and reads by objectId', async () => {
+    const { portal } = await startBridge()
+    const courseId = fixture.course.id
+    const a = 'a'.repeat(32)
+    const b = 'b'.repeat(32)
+    const slide = 'c'.repeat(32)
+    const textId = 'd'.repeat(32)
+    const imageId = 'e'.repeat(32)
+    const origin = 'https://p.ananas.chaoxing.com/star3/origin'
+    const section = (
+      number: string,
+      name: string,
+      objectId: string,
+      url: string | null = null
+    ) => ({
+      number,
+      title: number,
+      completed: false,
+      pendingCount: 0,
+      locked: false,
+      resources: [{ name, size: '1 KB', type: null, url, objectId }]
+    })
+    store.upsertSnapshotChapter(
+      {
+        courseId,
+        externalId: 'resources',
+        title: '资源',
+        sortOrder: 2,
+        progress: 0,
+        sections: [
+          section('2.2.2', 'DL.zip', a, `${origin}/${a}`),
+          section('2.2.4', 'DL.zip', b),
+          section('2.2.5', 'slides.pptx', slide, `${origin}/preview.pdf`),
+          section('2.2.6', 'transcript.txt', textId),
+          section('2.2.7', 'diagram.png', imageId, `${origin}/${imageId}`)
+        ]
+      },
+      'chaoxing'
+    )
+    const overview = await run('list_courses', { type: 'overview', courseId })
+    expect(overview).toMatchObject({
+      chapters: expect.arrayContaining([
+        expect.objectContaining({
+          sections: expect.arrayContaining([
+            expect.objectContaining({
+              number: '2.2.2',
+              resources: [
+                expect.objectContaining({
+                  objectId: a,
+                  downloadable: true,
+                  requiresBridge: true,
+                  directUrlUsable: false,
+                  url: null
+                })
+              ]
+            }),
+            expect.objectContaining({
+              number: '2.2.5',
+              resources: [
+                expect.objectContaining({
+                  objectId: slide,
+                  downloadable: true,
+                  requiresBridge: true,
+                  directUrlUsable: false,
+                  url: null,
+                  urlMismatchNote: 'raw_src_is_preview_pdf_use_objectId_download',
+                  localFile: null
+                })
+              ]
+            }),
+            expect.objectContaining({
+              number: '2.2.7',
+              resources: [
+                expect.objectContaining({
+                  objectId: imageId,
+                  directUrlUsable: true,
+                  url: `${origin}/${imageId}`
+                })
+              ]
+            })
+          ])
+        })
+      ])
+    })
+    expect(
+      await run('download_file', { kind: 'material', query: 'DL.zip', courseId })
+    ).toMatchObject({
+      status: 'not_found',
+      hint: expect.stringContaining('chapter_resource'),
+      chapterResourceMatches: [
+        { objectId: a, sectionNumber: '2.2.2' },
+        { objectId: b, sectionNumber: '2.2.4' }
+      ]
+    })
+    expect(
+      await run('download_file', { kind: 'chapter_resource', courseId, query: 'DL.zip' })
+    ).toMatchObject({
+      status: 'ambiguous',
+      candidates: [
+        { objectId: a, size: '1 KB' },
+        { objectId: b, size: '1 KB' }
+      ]
+    })
+    expect(
+      await run('download_file', {
+        kind: 'chapter_resource',
+        courseId,
+        sectionNumber: '2.2.4',
+        query: 'DL.zip'
+      })
+    ).toMatchObject({
+      status: 'completed',
+      objectId: b,
+      filename: '2.2.4-DL.zip'
+    })
+    expect(
+      await run('download_course_materials', {
+        sourceScope: 'chapter_resources',
+        courseId,
+        objectIds: [a, b]
+      })
+    ).toMatchObject({
+      alreadyLocal: [{ objectId: b, filename: '2.2.4-DL.zip' }],
+      completed: [{ objectId: a, filename: '2.2.2-DL.zip' }]
+    })
+    expect(
+      await run('read_material_content', {
+        kind: 'chapter_resource',
+        courseId,
+        objectId: textId,
+        downloadIfMissing: true
+      })
+    ).toMatchObject({
+      status: 'ok',
+      objectId: textId,
+      pages: [{ pageNumber: 1, text: 'new pdf' }]
+    })
+    expect(
+      await run('download_course_materials', {
+        sourceScope: 'all',
+        courseId,
+        materialIds: [],
+        objectIds: [b]
+      })
+    ).toMatchObject({
+      ok: true,
+      alreadyLocal: [{ objectId: b }],
+      materials: { completed: [] },
+      chapterResources: { ok: true }
+    })
+    expect(portal.downloadChapterResource).toHaveBeenCalledTimes(3)
+
+    const denied = new UserFacingError('CHAPTER_RESOURCE_DOWNLOAD_UNAVAILABLE', '附件不可用')
+    portal.downloadChapterResource.mockRejectedValueOnce(denied)
+    expect(
+      await run('download_course_materials', {
+        sourceScope: 'chapter_resources',
+        courseId,
+        objectIds: [b, slide]
+      })
+    ).toMatchObject({
+      status: 'partial',
+      ok: false,
+      alreadyLocal: [{ objectId: b }],
+      failed: [{ objectId: slide }]
+    })
+    portal.downloadChapterResource.mockRejectedValueOnce(denied)
+    expect(
+      await run('download_course_materials', {
+        sourceScope: 'all',
+        courseId,
+        materialIds: [fixture.liveMaterial.id],
+        objectIds: [slide]
+      })
+    ).toMatchObject({
+      status: 'partial',
+      ok: false,
+      completed: [{ materialId: fixture.liveMaterial.id }],
+      failed: [{ objectId: slide }],
+      materials: { status: 'ok' },
+      chapterResources: { status: 'failed' }
+    })
+
+    await bridge?.stop()
+    expect(
+      await runOfflineDownload('download_course_materials', {
+        sourceScope: 'chapter_resources',
+        courseId,
+        objectIds: [b]
+      })
+    ).toMatchObject({
+      alreadyLocal: [{ objectId: b, savePath: join(directory, '2.2.4-DL.zip') }]
+    })
+    expect(
+      await runOfflineDownload('download_course_materials', {
+        sourceScope: 'all',
+        courseId,
+        materialIds: [fixture.localMaterial.id],
+        objectIds: [b]
+      })
+    ).toMatchObject({
+      ok: false,
+      alreadyLocal: [
+        { materialId: fixture.localMaterial.id, savePath: fixture.localMaterialPath },
+        { objectId: b, savePath: join(directory, '2.2.4-DL.zip') }
+      ]
+    })
+  })
+
   it('builds and searches a durable text index only through the bridge, including invalidation', async () => {
     await startBridge()
     const { material, savePath } = addTextMaterial(
@@ -1333,6 +1655,22 @@ describe('StudyNext tools against AgentBridgeService', () => {
     const read = await run('read_material_content', { query: material.name, courseQuery: '算法' })
     expect(read).toMatchObject({ status: 'ok', cached: true, hasMore: false, nextPageStart: null })
     expect(JSON.stringify(read)).not.toContain('fixture-private')
+    store.db
+      .prepare('UPDATE material_text_cache SET extractor_version = 1 WHERE material_id = ?')
+      .run(materialId)
+    expect(await run('search_material_text', { materialId, query: '排序' })).toMatchObject({
+      indexedMaterialsCount: 0,
+      unindexedLocalMaterialsCount: 1,
+      hits: []
+    })
+    expect(await run('read_material_content', { materialId })).toMatchObject({
+      status: 'ok',
+      cached: true,
+      totalChars: sanitizeMaterialText(
+        '快速排序\n\nAuthorization: Bearer fixture-private\n掌握快速排序。'
+      ).length
+    })
+    expect(store.getMaterialTextCache(materialId)?.extractorVersion).toBeGreaterThan(1)
     writeFileSync(savePath, '堆排序')
     expect(await run('search_material_text', { materialId, query: '排序' })).toMatchObject({
       indexedMaterialsCount: 0,
@@ -1479,6 +1817,23 @@ describe('StudyNext tools against AgentBridgeService', () => {
     })
   })
 
+  it('reports a partial material batch when a download fails but another file is local', async () => {
+    const { portal } = await startBridge()
+    const { course, liveMaterial, localMaterial } = fixture
+    portal.downloadFile.mockRejectedValueOnce(new Error('附件不可用'))
+    expect(
+      await run('download_course_materials', {
+        courseId: course.id,
+        materialIds: [localMaterial.id, liveMaterial.id]
+      })
+    ).toMatchObject({
+      status: 'partial',
+      ok: false,
+      alreadyLocal: [{ materialId: localMaterial.id }],
+      failed: [{ materialId: liveMaterial.id }]
+    })
+  })
+
   it('starts scoped batch downloads and reports unmatched or ambiguous courses', async () => {
     const { portal } = await startBridge()
     const courseId = fixture.course.id
@@ -1516,7 +1871,7 @@ describe('StudyNext tools against AgentBridgeService', () => {
       result: { error: { code: 'AGENT_NOTE_WRITE_DISABLED' } }
     })
     store.updateSettings({ agentNoteWriteEnabled: true })
-    expect(await run('upsert_study_note', fields)).toMatchObject({
+    expect(await run('upsert_study_note', { ...fields, expectedRevision: 99 })).toMatchObject({
       status: 'created',
       note: {
         courseId: fixture.course.id,
@@ -1529,13 +1884,29 @@ describe('StudyNext tools against AgentBridgeService', () => {
     await run('upsert_study_note', {
       ...fields,
       noteId: note.id,
+      expectedRevision: 1,
       kind: 'lecture',
       reviewState: 'mastered',
       tags: ['lecture'],
       pinned: true
     })
     expect(
-      await run('upsert_study_note', { noteId: note.id, title: '改标题', content: '新内容' })
+      await registry.call('studynext_upsert_study_note', {
+        ...fields,
+        noteId: note.id,
+        expectedRevision: 1
+      })
+    ).toMatchObject({
+      isError: true,
+      result: { error: { code: 'NOTE_CONFLICT' } }
+    })
+    expect(
+      await run('upsert_study_note', {
+        noteId: note.id,
+        title: '改标题',
+        content: '新内容',
+        expectedRevision: 2
+      })
     ).toMatchObject({
       status: 'updated',
       note: {
@@ -1550,7 +1921,7 @@ describe('StudyNext tools against AgentBridgeService', () => {
       }
     })
     expect(await run('list_notes', { query: '改标题' })).toMatchObject({
-      notes: [{ id: note.id, agentManaged: true }]
+      notes: [{ id: note.id, agentManaged: true, revision: 3 }]
     })
     store.updateStudyNote(note.id, { ...note, title: '用户修改' })
     expect(
@@ -1580,10 +1951,25 @@ describe('StudyNext tools against AgentBridgeService', () => {
       }
     })
     expect(chaoxing.syncWithAuthCheck.mock.calls).toEqual([[false, expect.any(Object)]])
-    expect(await run('refresh_data', { scope: 'course', courseQuery: 'class a' })).toMatchObject({
+    chaoxing.retryCourse.mockResolvedValueOnce({
+      ...sessionStatus,
+      checkedAt: moment(0, 8),
+      lastCourseRetryOutcome: 'partial',
+      detail: '提示：章节附件 数据结构：1 个小节读取失败（1.2）'
+    })
+    expect(
+      await run('refresh_data', { scope: 'course', courseQuery: 'class a', force: true })
+    ).toMatchObject({
       ok: true,
       needsLogin: false,
-      state: 'success'
+      state: 'partial',
+      lastSyncAt: moment(0, 7),
+      checkedAt: moment(0, 8),
+      courseRefreshedAt: moment(0, 8),
+      warnings: ['提示：章节附件 数据结构：1 个小节读取失败（1.2）'],
+      freshness: {
+        warnings: expect.arrayContaining(['提示：章节附件 数据结构：1 个小节读取失败（1.2）'])
+      }
     })
     expect(chaoxing.retryCourse.mock.calls).toEqual([[fixture.course.id, expect.any(Object)]])
   })
@@ -1747,6 +2133,28 @@ describe('StudyNext tools against AgentBridgeService', () => {
         attachmentIndex: 1
       })
     ).toMatchObject({ status: 'already_local' })
+  })
+
+  it('keeps an in-progress single download a successful tool call', async () => {
+    const { portal } = await startBridge()
+    const { liveMaterial } = fixture
+    portal.downloadFile.mockResolvedValueOnce({
+      id: 'in-progress-download',
+      filename: liveMaterial.name,
+      url: safe,
+      state: 'progressing',
+      receivedBytes: 0,
+      totalBytes: 7,
+      startedAt: moment(0),
+      completedAt: null
+    })
+    expect(
+      await run('download_file', {
+        kind: 'material',
+        materialId: liveMaterial.id,
+        waitTimeoutMs: 1000
+      })
+    ).toMatchObject({ status: 'in_progress', downloadId: 'in-progress-download' })
   })
 
   it('never sends a POST or uses health from another workspace', async () => {

@@ -155,14 +155,29 @@ export function buildRegisterTaskScript(input: {
   ].join('\n')
 }
 
+// Do not swallow CommandNotFound, access denied or a failed scheduler service.
+const TASK_NOT_FOUND_CHECK = [
+  'function Test-TaskNotFound($failure) {',
+  "  if ($failure.FullyQualifiedErrorId -match '^CmdletizationQuery_NotFound_TaskName,') { return $true }",
+  '  if ($failure.Exception -isnot [Microsoft.Management.Infrastructure.CimException]) { return $false }',
+  "  return ($failure.CategoryInfo.Category -eq 'ObjectNotFound' -or $failure.Exception.StatusCode -eq 'NotFound' -or $failure.FullyQualifiedErrorId -match '^HRESULT 0x800(?:41002|70002)(?:,|$)')",
+  '}'
+].join('\n')
+
 export function buildQueryTaskScript(taskName: string): string {
   return [
-    "$ErrorActionPreference='SilentlyContinue'",
+    "$ErrorActionPreference='Stop'",
     '$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8',
     `$taskName=${quotePowerShell(taskName)}`,
-    '$task=Get-ScheduledTask -TaskName $taskName',
-    'if(-not $task){[ordered]@{exists=$false}|ConvertTo-Json -Compress; exit 0}',
-    '$info=Get-ScheduledTaskInfo -TaskName $taskName',
+    TASK_NOT_FOUND_CHECK,
+    'try {',
+    '  $task=Get-ScheduledTask -TaskName $taskName',
+    '  if(-not $task){[ordered]@{exists=$false}|ConvertTo-Json -Compress; exit 0}',
+    '  $info=Get-ScheduledTaskInfo -TaskName $taskName',
+    '} catch {',
+    '  if(Test-TaskNotFound $_){[ordered]@{exists=$false}|ConvertTo-Json -Compress; exit 0}',
+    '  throw',
+    '}',
     '$principalSid=$null',
     'try{$principalSid=(New-Object System.Security.Principal.NTAccount([string]$task.Principal.UserId)).Translate([System.Security.Principal.SecurityIdentifier]).Value}catch{}',
     "$payload=[ordered]@{exists=$true;execute=[string]$task.Actions[0].Execute;arguments=[string]$task.Actions[0].Arguments;principalUserId=[string]$task.Principal.UserId;principalSid=[string]$principalSid;nextRunAt=if($info.NextRunTime -and $info.NextRunTime.Year -gt 1900){$info.NextRunTime.ToString('o')}else{$null};lastRunAt=if($info.LastRunTime -and $info.LastRunTime.Year -gt 1900){$info.LastRunTime.ToString('o')}else{$null};lastTaskResult=[int]$info.LastTaskResult}",
@@ -172,20 +187,26 @@ export function buildQueryTaskScript(taskName: string): string {
 
 export function buildRemoveTaskScript(taskName: string): string {
   return [
-    "$ErrorActionPreference='SilentlyContinue'",
+    "$ErrorActionPreference='Stop'",
     '$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8',
     `$taskName=${quotePowerShell(taskName)}`,
-    'Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue',
-    '[ordered]@{removed=$true}|ConvertTo-Json -Compress'
+    TASK_NOT_FOUND_CHECK,
+    'try {',
+    '  Unregister-ScheduledTask -TaskName $taskName -Confirm:$false',
+    '  [ordered]@{removed=$true;existed=$true}|ConvertTo-Json -Compress',
+    '} catch {',
+    '  if(Test-TaskNotFound $_){[ordered]@{removed=$true;existed=$false}|ConvertTo-Json -Compress; exit 0}',
+    '  throw',
+    '}'
   ].join('\n')
 }
 
 export function parseTaskQuery(stdout: string): TaskQuery {
   const line = stdout.trim().split(/\r?\n/).filter(Boolean).at(-1)
-  if (!line) return { exists: false }
-  const parsed = JSON.parse(line) as Partial<TaskQuery>
+  const parsed = line ? (JSON.parse(line) as Partial<TaskQuery> | null) : null
+  if (typeof parsed?.exists !== 'boolean') throw new Error('计划任务查询未返回有效状态')
   return {
-    exists: parsed.exists === true,
+    exists: parsed.exists,
     ...(typeof parsed.execute === 'string' ? { execute: parsed.execute } : {}),
     ...(typeof parsed.arguments === 'string' ? { arguments: parsed.arguments } : {}),
     ...(typeof parsed.principalUserId === 'string'
@@ -375,7 +396,11 @@ export class SystemReminderService {
       }
       const runAtMs = Math.max(nextMs + 2_000, this.now().getTime() + 2_000)
       const runAt = new Date(runAtMs).toISOString()
-      const current = await this.queryTask()
+      const current = await this.queryTask().catch((error: unknown) => {
+        this.state.lastScheduleError = error instanceof Error ? error.message : String(error)
+        this.writeState()
+        throw error
+      })
       this.lastQuery = current
       if (current.exists && !this.isOwnedTask(current)) {
         throw new Error('计划任务名称已被其他任务占用，已停止覆盖')
@@ -456,7 +481,11 @@ export class SystemReminderService {
         if (!this.isOwnedTask(current)) {
           throw new Error('当前计划任务不属于此 StudyNext 安装，已拒绝删除')
         }
+        this.state.registered = true
         await this.executor.run(buildRemoveTaskScript(this.taskName))
+        const after = await this.queryTask()
+        this.lastQuery = after
+        if (after.exists) throw new Error('删除后复核发现计划任务仍然存在，未确认删除成功')
       }
       this.state.registered = false
       this.state.nextRunAt = null

@@ -174,7 +174,8 @@ const noteFieldsSchema = z
     kind: z.enum(['lecture', 'review', 'draft', 'mistake']),
     tags: z.array(studyNoteTag).max(12, '单篇笔记最多添加 12 个标签'),
     pinned: z.boolean().optional(),
-    reviewState: z.enum(['none', 'to_review', 'mastered']).optional()
+    reviewState: z.enum(['none', 'to_review', 'mastered']).optional(),
+    expectedRevision: z.number().int().min(1).optional()
   })
   .strict()
 
@@ -186,7 +187,9 @@ export const studyNoteUpsertSchema = noteFieldsSchema.extend({
 
 export const studyNotePatchSchema = noteFieldsSchema
   .partial()
-  .refine((fields) => Object.values(fields).some((field) => field !== undefined))
+  .refine(({ expectedRevision: _expectedRevision, ...fields }) =>
+    Object.values(fields).some((field) => field !== undefined)
+  )
 
 export const studyNoteExportSchema = z
   .object({

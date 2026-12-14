@@ -2,6 +2,7 @@ import { REMINDER_PRESETS } from '@shared/constants'
 import { isDueAtUnknown } from '@shared/domain'
 import type { ReminderFiredEvent, Task } from '@shared/types'
 import type { DeliverySchedule } from '../storage/domain/deliveries'
+import { isSqliteBusyError } from '../storage/sqlite-errors'
 import type { StudyNextStore } from '../storage/store'
 import { earliestIso } from './retry-policy'
 
@@ -25,6 +26,7 @@ export interface ReminderSchedulerOptions {
    */
   onSchedulerSettled?: () => void
   tickMs?: number
+  busyRetryMs?: number
   catchUpWindowMs?: number
   lateWindowMs?: number
   now?: () => Date
@@ -35,7 +37,8 @@ export interface NotificationScheduler {
   stop(): void
   refresh(): void
   getStartupCatchUpCount(): number
-  getNextReminderAt(): string | null
+  getNextReminderAt(tasks?: Task[]): string | null
+  handleSystemResume(): void
 }
 
 export type NotificationSchedulerFactory = (
@@ -148,6 +151,10 @@ export class ReminderScheduler implements NotificationScheduler {
   private timer: NodeJS.Timeout | null = null
   private runAbort: AbortController | null = null
   private delivering = false
+  private startupPending = false
+  private pendingSettlement: (() => void) | null = null
+  private busyTimer: NodeJS.Timeout | null = null
+  private busyAttempts = 0
   private startupCatchUpCount = 0
   private readonly now: () => Date
   private readonly tickMs: number
@@ -165,10 +172,11 @@ export class ReminderScheduler implements NotificationScheduler {
     if (this.runAbort) return this.startupCatchUpCount
     this.runAbort = new AbortController()
     this.startupCatchUpCount = 0
+    this.startupPending = true
     this.timer = setInterval(() => this.tick(), this.tickMs)
     this.timer.unref?.()
     try {
-      this.tick(true)
+      this.tick('startup')
     } catch (error) {
       this.stop()
       throw error
@@ -181,6 +189,11 @@ export class ReminderScheduler implements NotificationScheduler {
       clearInterval(this.timer)
       this.timer = null
     }
+    if (this.busyTimer) clearTimeout(this.busyTimer)
+    this.busyTimer = null
+    this.busyAttempts = 0
+    this.pendingSettlement = null
+    this.startupPending = false
     const stopped = this.runAbort
     this.runAbort = null
     this.delivering = false
@@ -196,24 +209,70 @@ export class ReminderScheduler implements NotificationScheduler {
     return this.startupCatchUpCount
   }
 
-  getNextReminderAt(): string | null {
+  handleSystemResume(): void {
+    this.tick('resume')
+  }
+
+  getNextReminderAt(tasks?: Task[]): string | null {
     if (this.options.store.readOnly) return null
     const now = this.now()
     return earliestIso([
-      findNextReminderAt(this.options.store.listTasks(), now),
+      findNextReminderAt(tasks ?? this.options.store.listTasks(), now),
       this.options.store.nextDeliveryRetryAt(now)
     ])
   }
 
-  private tick(startup = false): void {
-    if (!this.runAbort || this.delivering) return
-    const settings = this.options.store.getSettings()
-    if (!settings.notificationsEnabled) return
-    const candidates = this.collectCandidates(
-      this.now(),
-      startup && settings.catchUpMissedReminders
-    )
-    this.deliver(candidates, startup)
+  private tick(reason: 'regular' | 'startup' | 'resume' = 'regular'): void {
+    const signal = this.runAbort?.signal
+    if (!signal || this.delivering || this.busyTimer) return
+    const resume = reason === 'resume'
+    try {
+      this.flushSettlement()
+      const candidates = this.options.store.withoutBusyWait(() => {
+        const settings = this.options.store.getSettings()
+        if (!settings.notificationsEnabled || (resume && !settings.catchUpMissedReminders)) {
+          return []
+        }
+        return this.collectCandidates(
+          this.now(),
+          (resume || this.startupPending) && settings.catchUpMissedReminders
+        )
+      })
+      this.deliver(candidates, signal, resume)
+    } catch (error) {
+      if (this.retryIfBusy(error, signal, resume)) return
+      if (reason === 'startup') throw error
+      console.error('[notifications] Reminder tick failed', error)
+    }
+  }
+
+  private retryIfBusy(error: unknown, signal: AbortSignal, resume: boolean): boolean {
+    if (!isSqliteBusyError(error)) return false
+    if (signal.aborted || this.busyTimer) return true
+    const base = this.options.busyRetryMs ?? 500
+    const delay = base * 2 ** Math.min(this.busyAttempts++, 2)
+    console.warn(`[notifications] SQLite busy/locked; retrying reminders in ${delay}ms`, error)
+    this.busyTimer = setTimeout(() => {
+      this.busyTimer = null
+      if (!signal.aborted) this.tick(resume ? 'resume' : 'regular')
+    }, delay)
+    this.busyTimer.unref?.()
+    return true
+  }
+
+  private flushSettlement(): void {
+    const settlement = this.pendingSettlement
+    if (!settlement) return
+    try {
+      this.options.store.withoutBusyWait(settlement)
+    } catch (error) {
+      // Keep the same claim for a lock retry. Do not re-notify or charge the
+      // notification failure budget just because a database write was blocked.
+      if (!isSqliteBusyError(error)) this.pendingSettlement = null
+      throw error
+    }
+    this.pendingSettlement = null
+    this.options.onSchedulerSettled?.()
   }
 
   private collectCandidates(now: Date, catchUp: boolean): ReminderCandidate[] {
@@ -244,9 +303,8 @@ export class ReminderScheduler implements NotificationScheduler {
     return [...candidates.values()]
   }
 
-  private deliver(candidates: ReminderCandidate[], startup: boolean): void {
-    const signal = this.runAbort?.signal
-    if (!signal) return
+  private deliver(candidates: ReminderCandidate[], signal: AbortSignal, resume: boolean): void {
+    const startup = !resume && this.startupPending
     const isCurrent = (): boolean => !signal.aborted
     const iterator = candidates.values()
     const finish = (): void => {
@@ -257,14 +315,16 @@ export class ReminderScheduler implements NotificationScheduler {
       for (const candidate of iterator) {
         if (!isCurrent()) break
         const firedAt = this.now()
-        const claim = this.options.store.claimDelivery({
-          taskId: candidate.task.id,
-          ruleId: candidate.ruleId,
-          dueAt: candidate.dueAt,
-          scheduledFor: candidate.scheduledFor,
-          offsetMinutes: candidate.offsetMinutes,
-          now: firedAt
-        })
+        const claim = this.options.store.withoutBusyWait(() =>
+          this.options.store.claimDelivery({
+            taskId: candidate.task.id,
+            ruleId: candidate.ruleId,
+            dueAt: candidate.dueAt,
+            scheduledFor: candidate.scheduledFor,
+            offsetMinutes: candidate.offsetMinutes,
+            now: firedAt
+          })
+        )
         if (!claim) continue
         const event: ReminderFiredEvent = {
           taskId: candidate.task.id,
@@ -281,19 +341,23 @@ export class ReminderScheduler implements NotificationScheduler {
         if (!isCurrent()) break
         const confirmed = (): void => {
           if (!isCurrent()) return
-          if (this.options.store.confirmDelivery(claim, this.now()) && startup) {
-            this.startupCatchUpCount += 1
+          this.pendingSettlement = () => {
+            if (this.options.store.confirmDelivery(claim, this.now()) && startup) {
+              this.startupCatchUpCount += 1
+            }
           }
-          this.options.onSchedulerSettled?.()
+          this.flushSettlement()
         }
         const failed = (error: unknown): void => {
           if (!isCurrent()) return
-          this.options.store.failDeliveryClaim(
-            claim,
-            error instanceof Error ? error.message : String(error),
-            this.now()
-          )
-          this.options.onSchedulerSettled?.()
+          this.pendingSettlement = () => {
+            this.options.store.failDeliveryClaim(
+              claim,
+              error instanceof Error ? error.message : String(error),
+              this.now()
+            )
+          }
+          this.flushSettlement()
         }
         let pending: void | Promise<void>
         try {
@@ -307,6 +371,10 @@ export class ReminderScheduler implements NotificationScheduler {
         if (pending) return pending.then(confirmed, failed).then(drain)
         confirmed()
       }
+      if (isCurrent()) {
+        this.startupPending = false
+        this.busyAttempts = 0
+      }
     }
 
     this.delivering = true
@@ -315,7 +383,9 @@ export class ReminderScheduler implements NotificationScheduler {
       if (pending) {
         void pending
           .catch((error: unknown) => {
-            console.error('[notifications] Could not settle reminder delivery', error)
+            if (isCurrent() && !this.retryIfBusy(error, signal, resume)) {
+              console.error('[notifications] Could not settle reminder delivery', error)
+            }
           })
           .finally(finish)
       } else {

@@ -16,6 +16,11 @@ export const MAX_PERSONAL_BACKUP_BYTES = 10 * 1024 * 1024
 
 export interface PersonalBackupNote {
   id: string
+  portableId?: string | null
+  chapterExternalId?: string | null
+  taskExternalId?: string | null
+  examExternalId?: string | null
+  materialExternalId?: string | null
   title: string
   content: string
   kind: StudyNoteKind
@@ -30,6 +35,7 @@ export interface PersonalBackupNote {
 
 export interface PersonalBackupManualTask {
   id: string
+  portableId?: string | null
   title: string
   description: string
   courseExternalId: string | null
@@ -97,10 +103,18 @@ const isoDateString = z
   .max(64)
   .refine((v) => Number.isFinite(Date.parse(v)), '无效的时间格式')
 
+const portableIdSchema = z.string().trim().min(1).max(120).nullable().optional()
+const noteLinkExternalIdSchema = z.string().min(1).max(200).nullable().optional()
+
 const personalBackupNoteSchema = z
   .object({
     id: z.string().trim().min(1).max(120),
     title: z.string().trim().min(1).max(200),
+    portableId: portableIdSchema,
+    chapterExternalId: noteLinkExternalIdSchema,
+    taskExternalId: noteLinkExternalIdSchema,
+    examExternalId: noteLinkExternalIdSchema,
+    materialExternalId: noteLinkExternalIdSchema,
     content: z.string().max(200_000),
     kind: z.enum(['lecture', 'review', 'draft', 'mistake']),
     tags: z.array(z.string().trim().min(1).max(40)).max(20),
@@ -117,6 +131,7 @@ const personalBackupManualTaskSchema = z
   .object({
     id: z.string().trim().min(1).max(120),
     title: z.string().trim().min(1).max(200),
+    portableId: portableIdSchema,
     description: z.string().max(10_000),
     courseExternalId: z.string().trim().max(160).nullable(),
     courseName: z.string().trim().max(160).nullable(),
@@ -192,6 +207,13 @@ export const personalBackupSchema = z
   })
   .strict()
 
+/** Use the import path to reject exports that could not be restored. */
+export function serializePersonalBackup(payload: PersonalBackupPayload): string {
+  const serialized = JSON.stringify(payload, null, 2)
+  parsePersonalBackupJson(serialized)
+  return serialized
+}
+
 export function parsePersonalBackupJson(rawText: string): PersonalBackupPayload {
   if (new TextEncoder().encode(rawText).byteLength > MAX_PERSONAL_BACKUP_BYTES) {
     throw new Error('备份文件超过 10 MB 上限，已拒绝导入。')
@@ -214,10 +236,27 @@ export function parsePersonalBackupJson(rawText: string): PersonalBackupPayload 
     format: data.format,
     exportedAt: data.exportedAt,
     appVersion: data.appVersion,
-    notes: data.notes,
-    manualTasks: data.manualTasks.map((t) => ({
-      ...t,
-      archivedAt: t.archivedAt ?? null
+    notes: data.notes.map(
+      ({
+        portableId,
+        chapterExternalId,
+        taskExternalId,
+        examExternalId,
+        materialExternalId,
+        ...note
+      }) => ({
+        ...note,
+        ...(portableId !== undefined ? { portableId } : {}),
+        ...(chapterExternalId !== undefined ? { chapterExternalId } : {}),
+        ...(taskExternalId !== undefined ? { taskExternalId } : {}),
+        ...(examExternalId !== undefined ? { examExternalId } : {}),
+        ...(materialExternalId !== undefined ? { materialExternalId } : {})
+      })
+    ),
+    manualTasks: data.manualTasks.map(({ portableId, ...task }) => ({
+      ...task,
+      ...(portableId !== undefined ? { portableId } : {}),
+      archivedAt: task.archivedAt ?? null
     })),
     archivedPlatformTaskExternalIds: data.archivedPlatformTaskExternalIds,
     ...(data.archivedUnipusTaskExternalIds

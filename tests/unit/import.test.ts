@@ -147,6 +147,35 @@ describe('CSV / ICS 手动导入', () => {
     ])
   })
 
+  it.each([
+    'RRULE:FREQ=DAILY;COUNT=3',
+    'RDATE:20261221T090000Z',
+    'EXDATE:20261221T090000Z',
+    'RECURRENCE-ID:20261221T090000Z'
+  ])('导入 ICS 重复事件时明确提示未展开：%s', (recurrence) => {
+    const result = importTasksFromFile(store, {
+      fileName: 'recurring.ics',
+      content: `BEGIN:VEVENT\nSUMMARY:每日复习\nDTSTART:20261220T090000Z\n${recurrence}\nEND:VEVENT`
+    })
+    expect(result).toMatchObject({ state: 'partial', importedTasks: 1, skipped: 0 })
+    expect(result.warnings).toEqual([
+      '事件「每日复习」包含重复规则或例外，仅导入首条实例，重复规则未展开'
+    ])
+  })
+
+  it.each([
+    { fileName: 'bad.csv', content: '标题,截止时间\n日期无效,not-a-date' },
+    {
+      fileName: 'bad.ics',
+      content: 'BEGIN:VEVENT\nSUMMARY:日期无效\nDTSTART:not-a-date\nEND:VEVENT'
+    },
+    { fileName: 'unclosed.ics', content: 'BEGIN:VEVENT\nSUMMARY:未闭合\nDTSTART:20261220T090000Z' }
+  ])('只有无效条目时计入跳过且不返回部分成功：$fileName', (input) => {
+    const result = importTasksFromFile(store, input)
+    expect(result).toMatchObject({ state: 'failure', importedTasks: 0, skipped: 1 })
+    expect(result.warnings).toEqual([expect.stringContaining('已跳过')])
+  })
+
   it('导入失败时返回 failure，不虚报成功', () => {
     const result = importTasksFromFile(store, { fileName: 'bad.csv', content: 'foo,bar\n1,2' })
     expect(result.state).toBe('failure')

@@ -99,17 +99,28 @@ export function parseChapterList(html: string): ChaoxingChapterList {
  * 这些附件位于章节点内容里，不在课程“资料”标签页的列表中。
  */
 export function parseKnowledgeCardResources(html: string): ChaoxingChapterResource[] {
-  const decoded = decodeEntities(html)
-  const marker = 'attachments":'
-  const markerIndex = decoded.indexOf(marker)
-  if (markerIndex < 0) return []
-  const start = decoded.indexOf('[', markerIndex + marker.length)
-  if (start < 0) return []
+  // Prefer raw JSON so HTML entity-like text inside filenames is not corrupted.
+  return parseCardAttachments(html) ?? parseCardAttachments(decodeEntities(html)) ?? []
+}
+
+function parseCardAttachments(html: string): ChaoxingChapterResource[] | null {
+  const marker = /"attachments"\s*:\s*\[/.exec(html)
+  if (!marker) return null
+  const start = marker.index + marker[0].length - 1
   let depth = 0
   let end = -1
-  for (let index = start; index < decoded.length; index += 1) {
-    const char = decoded[index]
-    if (char === '[') depth += 1
+  let inString = false
+  let escaped = false
+  for (let index = start; index < html.length; index += 1) {
+    const char = html[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') inString = true
+    else if (char === '[') depth += 1
     else if (char === ']') {
       depth -= 1
       if (depth === 0) {
@@ -118,14 +129,14 @@ export function parseKnowledgeCardResources(html: string): ChaoxingChapterResour
       }
     }
   }
-  if (end < 0) return []
+  if (end < 0) return null
   let parsed: unknown
   try {
-    parsed = JSON.parse(decoded.slice(start, end))
+    parsed = JSON.parse(html.slice(start, end))
   } catch {
-    return []
+    return null
   }
-  if (!Array.isArray(parsed)) return []
+  if (!Array.isArray(parsed)) return null
   const resources: ChaoxingChapterResource[] = []
   const seen = new Set<string>()
   for (const item of parsed) {
@@ -143,17 +154,35 @@ export function parseKnowledgeCardResources(html: string): ChaoxingChapterResour
     if (!name.trim()) continue
     const url =
       typeof detail.src === 'string' && /^https?:\/\//i.test(detail.src) ? detail.src : null
-    const objectId = typeof detail.objectid === 'string' ? detail.objectid : null
-    const key = `${objectId ?? ''}|${name}`
+    const objectId =
+      [detail.objectid, detail.objectId, record.objectid, record.objectId]
+        .map((value) => (typeof value === 'string' ? value.trim() : ''))
+        .find(Boolean) ?? null
+    const key = `${objectId ?? ''}|${name.trim()}`
     if (seen.has(key)) continue
     seen.add(key)
     resources.push({
       name: name.trim(),
       size: typeof detail.hsize === 'string' ? detail.hsize : null,
-      type: typeof detail.type === 'string' ? detail.type : null,
+      type:
+        (typeof detail.type === 'string' && detail.type.trim()) ||
+        /\.[\w]+$/.exec(name.trim())?.[0] ||
+        null,
       url,
       objectId
     })
   }
   return resources
+}
+
+/** Only request extra cards when the page advertises them. */
+export function extractKnowledgeCardCount(html: string): number {
+  let count = 1
+  for (const match of html.matchAll(/\bcardcount["']?\s*[:=]\s*["']?(\d+)/gi)) {
+    count = Math.max(count, Number(match[1]))
+  }
+  for (const match of html.matchAll(/\bchangeDisplayContent\(\s*["']?(\d+)/g)) {
+    count = Math.max(count, Number(match[1]) + 1)
+  }
+  return Math.min(count, 5)
 }

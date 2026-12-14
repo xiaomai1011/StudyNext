@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { DiagnosticBundleInput } from '../../src/shared/diagnostics'
 import {
   buildRedactedDiagnostics,
+  redactBackupCredentialText,
+  redactCredentialText,
   redactDiagnosticText,
   serializeRedactedDiagnostics
 } from '../../src/shared/diagnostics'
@@ -63,6 +65,55 @@ describe('redactDiagnosticText', () => {
     expect(redactDiagnosticText(null)).toBe('')
     expect(redactDiagnosticText(undefined)).toBe('')
     expect(redactDiagnosticText('')).toBe('')
+  })
+})
+
+describe('redactBackupCredentialText', () => {
+  it('keeps academic prose and generic programming or protocol terms verbatim', () => {
+    const raw =
+      '密码：例题；手机号：校验位；临时账号：教学示例\nticket=T&password=p&passwd=q&pwd=r&rt=42'
+    expect(redactBackupCredentialText(raw)).toBe(raw)
+    expect(redactBackupCredentialText('Cookie:\n下一行正文')).toBe('Cookie:\n下一行正文')
+    expect(redactCredentialText(raw)).not.toBe(raw)
+    expect(redactDiagnosticText(raw)).not.toBe(raw)
+  })
+
+  it('redacts platform state, JWTs, URL credentials, headers and explicit platform keys', () => {
+    const keys = [
+      'u-openid',
+      'x-annotator-auth-token',
+      'ssoId',
+      'openId',
+      '__token',
+      'jwt',
+      'refresh_jwt',
+      'refresh_token',
+      'access_token',
+      'jwtExpire',
+      'rtExpire',
+      'u-school',
+      'schId',
+      'schName',
+      'schoolId',
+      'schoolName'
+    ]
+    const input = [
+      'PORTAL_STATE_PERSISTENT={"value":"fake-secret"}',
+      '  continuation fake-secret',
+      'jwt sample: eyJhbGciOiJIUzI1NiJ9.ZmFrZQ.c2ln',
+      'https://fake-user:fake-secret@host.example/path?q=1',
+      'Cookie: foo=fake-secret',
+      'Set-Cookie: foo=fake-secret; Secure',
+      'Authorization: Bearer fake-secret',
+      keys.map((key) => `${key}="fake-secret with spaces"`).join('&'),
+      '后续正文保留'
+    ].join('\n')
+    const redacted = redactBackupCredentialText(input)
+    expect(redacted).not.toMatch(/fake-secret|fake-user|eyJ|PORTAL_STATE_PERSISTENT/)
+    expect(redacted).toContain('https://[REDACTED]@host.example/path?q=1')
+    expect(redacted).toContain(keys.map((key) => `${key}=[REDACTED]`).join('&'))
+    expect(redacted).toContain('后续正文保留')
+    expect(redactBackupCredentialText(redacted)).toBe(redacted)
   })
 })
 

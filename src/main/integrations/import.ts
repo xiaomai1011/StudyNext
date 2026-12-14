@@ -18,6 +18,7 @@ interface ParsedImportTask {
 interface ParseOutcome {
   tasks: ParsedImportTask[]
   warnings: string[]
+  skipped: number
   fatal?: string
 }
 
@@ -234,9 +235,10 @@ export function parseCsvTasks(
   prefix = 'csv'
 ): ParseOutcome {
   const rows = parseCsvRows(content)
-  if (rows.length < 2) return { tasks: [], warnings: [], fatal: 'CSV 至少需要表头和一行任务数据' }
+  if (rows.length < 2)
+    return { tasks: [], warnings: [], skipped: 0, fatal: 'CSV 至少需要表头和一行任务数据' }
   const headerRow = rows[0]
-  if (!headerRow) return { tasks: [], warnings: [], fatal: 'CSV 缺少表头' }
+  if (!headerRow) return { tasks: [], warnings: [], skipped: 0, fatal: 'CSV 缺少表头' }
   const headerMap = new Map<number, string>()
   headerRow.forEach((header, index) => {
     const key = HEADER_ALIASES[normalizeHeader(header)]
@@ -246,11 +248,13 @@ export function parseCsvTasks(
     return {
       tasks: [],
       warnings: [],
+      skipped: 0,
       fatal: 'CSV 表头必须包含“标题”和“截止时间”'
     }
   }
   const tasks: ParsedImportTask[] = []
   const warnings: string[] = []
+  let skipped = 0
   rows.slice(1).forEach((row, rowIndex) => {
     const line = rowIndex + 2
     const record: Record<string, string> = {}
@@ -259,11 +263,13 @@ export function parseCsvTasks(
     })
     const title = record.title ?? ''
     if (!title) {
+      skipped += 1
       warnings.push(`第 ${line} 行缺少标题，已跳过`)
       return
     }
     const due = parseDueDate(record.due ?? '')
     if (!due) {
+      skipped += 1
       warnings.push(`第 ${line} 行截止时间无效，已跳过`)
       return
     }
@@ -281,7 +287,7 @@ export function parseCsvTasks(
       line
     })
   })
-  return { tasks, warnings }
+  return { tasks, warnings, skipped }
 }
 
 function unfoldIcs(content: string): string[] {
@@ -380,19 +386,30 @@ export function parseIcsTasks(
     const [name, ...paramParts] = left.split(';')
     if (name) current[name.trim().toUpperCase()] = { value, params: paramParts.join(';') }
   }
-  if (events.length === 0) {
-    return { tasks: [], warnings: [], fatal: 'ICS 中未找到 VEVENT 事件' }
+  if (events.length === 0 && !current) {
+    return { tasks: [], warnings: [], skipped: 0, fatal: 'ICS 中未找到 VEVENT 事件' }
   }
   const tasks: ParsedImportTask[] = []
   const warnings: string[] = []
+  let skipped = 0
+  if (current) {
+    skipped += 1
+    warnings.push(`第 ${events.length + 1} 个事件缺少 END:VEVENT，已跳过`)
+  }
   events.forEach((event, index) => {
     const summary = unescapeIcsText(event.SUMMARY?.value?.trim() ?? '')
+    if (['RRULE', 'RDATE', 'EXDATE', 'RECURRENCE-ID'].some((key) => Object.hasOwn(event, key))) {
+      const label = summary ? `事件「${summary}」` : `第 ${index + 1} 个事件`
+      warnings.push(`${label}包含重复规则或例外，仅导入首条实例，重复规则未展开`)
+    }
     if (!summary) {
+      skipped += 1
       warnings.push(`第 ${index + 1} 个事件缺少 SUMMARY，已跳过`)
       return
     }
     const start = event.DTSTART
     if (!start) {
+      skipped += 1
       warnings.push(`事件「${summary}」缺少 DTSTART，已跳过`)
       return
     }
@@ -401,12 +418,14 @@ export function parseIcsTasks(
       try {
         new Intl.DateTimeFormat(undefined, { timeZone: tzid })
       } catch {
+        skipped += 1
         warnings.push(`事件「${summary}」使用了未知时区 ${JSON.stringify(tzid)}，已跳过`)
         return
       }
     }
     const due = parseIcsDate(start.value, tzid)
     if (!due) {
+      skipped += 1
       warnings.push(`事件「${summary}」的开始时间无效，已跳过`)
       return
     }
@@ -426,7 +445,7 @@ export function parseIcsTasks(
       line: index + 1
     })
   })
-  return { tasks, warnings }
+  return { tasks, warnings, skipped }
 }
 
 export function importTasksFromFile(
@@ -445,14 +464,14 @@ export function importTasksFromFile(
       state: 'failure',
       importedCourses: 0,
       importedTasks: 0,
-      skipped: 0,
+      skipped: outcome.skipped,
       warnings: outcome.warnings,
       message: outcome.fatal
     }
   }
   let importedCourses = 0
   let importedTasks = 0
-  let skipped = 0
+  let skipped = outcome.skipped
   const warnings = [...outcome.warnings]
   const createdCourseNames = new Set<string>()
   for (const parsed of outcome.tasks) {

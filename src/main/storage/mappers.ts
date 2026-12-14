@@ -476,6 +476,11 @@ export function mapStudyNoteRow(row: StudyNoteRow): StudyNote {
     row.review_state === 'to_review' || row.review_state === 'mastered' ? row.review_state : 'none'
   return {
     id: row.id,
+    revision:
+      typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 1
+        ? row.revision
+        : 1,
+    portableId: row.portable_id ?? null,
     courseId: row.course_id,
     chapterId: row.chapter_id,
     taskId: row.task_id,

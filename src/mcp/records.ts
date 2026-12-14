@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path'
+import { extname, isAbsolute } from 'node:path'
 import { findUniqueCourseByName } from '@shared/course-context'
 import { normalizeExamScore } from '@shared/today-schedule'
 import { getTaskStatusView } from '@shared/task-state'
@@ -6,6 +6,7 @@ import { formatTaskRowDueCaption } from '@shared/task-workflow'
 import type {
   AppNotice,
   Chapter,
+  ChapterResource,
   Course,
   CourseScoreOverviewDto,
   DataSource,
@@ -16,6 +17,7 @@ import type {
   StudyNote,
   Task
 } from '@shared/types'
+import { OBJECT_ID_PATTERN } from '../main/integrations/chaoxing/cookie-api/http'
 import { readVerifiedLocalFileSize } from '../main/materials/local-files'
 import type { WorkspaceSnapshot } from './reader'
 import { normalizeTaskDueAt } from './sanitize'
@@ -172,6 +174,16 @@ export function visibleSnapshot(
       snapshot.downloads.filter((item) => item.state === 'completed' && item.attachmentTaskId),
       (item) => item.attachmentTaskId
     ),
+    chapterResourceDownloads: groupBy(
+      snapshot.downloads.filter(
+        (item) =>
+          item.state === 'completed' &&
+          !item.materialId &&
+          item.attachmentTaskId == null &&
+          item.attachmentObjectId
+      ),
+      (item) => item.attachmentObjectId
+    ),
     materialDownloads: groupBy(
       snapshot.downloads.filter((item) => item.state === 'completed' && item.materialId),
       (item) => item.materialId
@@ -189,6 +201,54 @@ function localFile(savePath: string | undefined, filename: string) {
   if (!savePath || !isAbsolute(savePath)) return null
   const fileSize = readVerifiedLocalFileSize(savePath)
   return fileSize === null ? null : { filename, savePath, fileSize }
+}
+
+export function chapterResourceLocalFile(data: VisibleSnapshot, objectId: string | null) {
+  if (!objectId || !OBJECT_ID_PATTERN.test(objectId)) return null
+  for (const download of data.chapterResourceDownloads.get(objectId) ?? []) {
+    const verified = localFile(download.savePath, download.filename)
+    if (verified && verified.fileSize > 0) return verified
+  }
+  return null
+}
+
+export function chapterResourceDownloadMeta(resource: ChapterResource) {
+  const validObjectId = !!resource.objectId && OBJECT_ID_PATTERN.test(resource.objectId)
+  const expectedExt = (extname(resource.name.trim()) || resource.type || '')
+    .replace(/^\./, '')
+    .toLowerCase()
+  let directUrlUsable = false
+  let urlMismatchNote: string | undefined
+  if (resource.url) {
+    try {
+      const url = new URL(resource.url)
+      const origin =
+        /(?:^|\.)chaoxing\.com$/i.test(url.hostname) &&
+        url.pathname.toLowerCase().startsWith('/star3/origin/')
+      const rawExt = extname(url.pathname).slice(1).toLowerCase()
+      const mismatch = !!(expectedExt && rawExt && expectedExt !== rawExt)
+      directUrlUsable =
+        (url.protocol === 'https:' || url.protocol === 'http:') &&
+        !url.username &&
+        !url.password &&
+        !mismatch &&
+        (!origin || /^(png|jpe?g|gif|webp|bmp|avif|ico)$/.test(expectedExt))
+      if (mismatch) {
+        urlMismatchNote =
+          rawExt === 'pdf'
+            ? 'raw_src_is_preview_pdf_use_objectId_download'
+            : 'raw_src_extension_mismatch_use_objectId_download'
+      }
+    } catch {
+      // Malformed URLs are never marked usable for direct download.
+    }
+  }
+  return {
+    downloadable: validObjectId || directUrlUsable,
+    requiresBridge: validObjectId,
+    directUrlUsable,
+    ...(urlMismatchNote ? { urlMismatchNote } : {})
+  }
 }
 
 export function materialLocalFile(data: VisibleSnapshot, material: Material) {
@@ -398,6 +458,7 @@ export function noteInfo(data: VisibleSnapshot, note: StudyNote, includeContent:
     pinned,
     source,
     agentManaged,
+    revision: note.revision ?? 1,
     updatedAt,
     courseName: course?.name ?? exam?.courseName ?? null,
     ...(course ? { courseSource: course.source } : {}),

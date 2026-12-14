@@ -4,6 +4,8 @@ import { extname, posix } from 'node:path'
 import { crc32, inflateRawSync } from 'node:zlib'
 import { getDocumentProxy } from 'unpdf'
 
+export const DOCUMENT_EXTRACTOR_VERSION = 2
+
 export type DocumentFormat = 'pdf' | 'pptx' | 'docx' | 'text'
 export interface ExtractedDocumentPage {
   pageNumber: number
@@ -21,7 +23,12 @@ export type ExtractedDocumentResult =
   | (DocumentMetadata & { status: 'ok'; pages: ExtractedDocumentPage[]; totalChars: number })
   | (DocumentMetadata & { status: 'empty_text'; reason: string })
   | {
-      status: 'unsupported_format' | 'file_too_large' | 'corrupt_file' | 'file_not_found'
+      status:
+        | 'unsupported_format'
+        | 'file_too_large'
+        | 'corrupt_file'
+        | 'file_not_found'
+        | 'transient_error'
       reason: string
       format?: DocumentFormat
     }
@@ -30,6 +37,19 @@ const MIB = 1024 * 1024
 const PAGE_CHARS = 4000
 const MAX_PDF_PAGES = 500
 const MAX_EXTRACTED_CHARS = 2_000_000
+const MAX_ZIP_ENTRIES = 2000
+const MAX_WANTED_XML_ENTRIES = 600
+const TRANSIENT_IO_CODES = new Set([
+  'EBUSY',
+  'EAGAIN',
+  'EACCES',
+  'EPERM',
+  'EMFILE',
+  'ENFILE',
+  'ETIMEDOUT',
+  'EIO',
+  'EXDEV'
+])
 
 class ExtractionLimitError extends Error {}
 
@@ -101,7 +121,9 @@ function readOfficeXml(bytes: Buffer, wanted: (name: string) => boolean): Map<st
   const directorySize = bytes.readUInt32LE(end + 12)
   const directoryStart = bytes.readUInt32LE(end + 16)
   check(
-    count <= 500 && bytes.readUInt16LE(end + 8) === count && directoryStart + directorySize === end
+    count <= MAX_ZIP_ENTRIES &&
+      bytes.readUInt16LE(end + 8) === count &&
+      directoryStart + directorySize === end
   )
 
   const result = new Map<string, string>()
@@ -125,6 +147,7 @@ function readOfficeXml(bytes: Buffer, wanted: (name: string) => boolean): Map<st
     const name = nameBytes.toString('utf8')
     offset = next
     if (!wanted(name)) continue
+    check(result.size < MAX_WANTED_XML_ENTRIES)
     check(!result.has(name) && (flags & 0x2041) === 0 && (method === 0 || method === 8))
     total += size
     check(size <= 4 * MIB && total <= 24 * MIB)
@@ -146,20 +169,30 @@ function readOfficeXml(bytes: Buffer, wanted: (name: string) => boolean): Map<st
     const data = bytes.subarray(start, start + compressed)
     const xml = method === 0 ? data : inflateRawSync(data, { maxOutputLength: Math.max(size, 1) })
     check(xml.length === size && crc32(xml) === crc)
-    result.set(name, decodeText(xml))
+    result.set(name, decodeText(xml, 'xml'))
   }
   check(offset === end)
   return result
 }
 
-function decodeText(bytes: Buffer): string {
+function decodeText(bytes: Buffer, kind: 'plain' | 'xml'): string {
   const encoding =
     bytes[0] === 0xff && bytes[1] === 0xfe
       ? 'utf-16le'
       : bytes[0] === 0xfe && bytes[1] === 0xff
         ? 'utf-16be'
         : 'utf-8'
-  return new TextDecoder(encoding, { fatal: true }).decode(bytes)
+  // UTF-16 commonly contains zero bytes; validate decoded characters instead.
+  if (kind === 'plain' && encoding === 'utf-8') check(!bytes.includes(0))
+  let text: string
+  try {
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes)
+  } catch (error) {
+    if (kind !== 'plain' || encoding !== 'utf-8' || !(error instanceof TypeError)) throw error
+    text = new TextDecoder('gb18030', { fatal: true }).decode(bytes)
+  }
+  if (kind === 'plain') check(!text.includes('\0'))
+  return text
 }
 
 const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
@@ -321,7 +354,7 @@ async function extract(
     if (total > maxExtractedChars) throw new ExtractionLimitError('文档超出文本提取字符数限制。')
   }
   if (format === 'text')
-    return virtualPages(lines(decodeText(bytes).replace(/\r\n?/g, '\n')), consume)
+    return virtualPages(lines(decodeText(bytes, 'plain').replace(/\r\n?/g, '\n')), consume)
   if (format === 'pdf') {
     check(bytes.subarray(0, 5).equals(Buffer.from('%PDF-')))
     const pdf = await getDocumentProxy(new Uint8Array(bytes), {
@@ -408,11 +441,11 @@ export async function extractDocumentText(
     formatFor(options?.filenameHint ?? filePath) ??
     (options?.filenameHint && !extname(options.filenameHint) ? formatFor(filePath) : null)
   if (!format) return { status: 'unsupported_format', reason: '不支持该文件类型。' }
+  let bytes: Buffer
+  let fileSize: number
+  let fileMtimeMs: number
   try {
     const file = await open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
-    let bytes: Buffer
-    let fileSize: number
-    let fileMtimeMs: number
     try {
       const stat = await file.stat()
       signal?.throwIfAborted()
@@ -428,16 +461,40 @@ export async function extractDocumentText(
         signal?.throwIfAborted()
         const length = Math.min(MIB, fileSize - position)
         const { bytesRead } = await file.read(bytes, position, length, position)
-        check(bytesRead > 0)
+        if (bytesRead === 0) break
         position += bytesRead
       }
       signal?.throwIfAborted()
       const after = await file.stat()
-      check(after.size === fileSize && after.mtimeMs === fileMtimeMs)
+      signal?.throwIfAborted()
+      if (after.size !== fileSize || after.mtimeMs !== fileMtimeMs) {
+        return {
+          status: 'transient_error',
+          format,
+          reason: '文件在读取过程中发生变化，请稍后重试。'
+        }
+      }
+      check(position === fileSize)
     } finally {
       await file.close()
     }
+  } catch (error) {
+    signal?.throwIfAborted()
+    const code = (error as NodeJS.ErrnoException | null | undefined)?.code ?? ''
+    if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes(code)) {
+      return { status: 'file_not_found', reason: '未找到本地文件。' }
+    }
+    if (TRANSIENT_IO_CODES.has(code)) {
+      return {
+        status: 'transient_error',
+        format,
+        reason: '文件暂时被占用或无法读取，请稍后重试。'
+      }
+    }
+    return { status: 'corrupt_file', format, reason: '无法读取文本：文件损坏、不完整或无法访问。' }
+  }
 
+  try {
     signal?.throwIfAborted()
     const extracted = await extract(
       bytes,
@@ -460,9 +517,6 @@ export async function extractDocumentText(
     }
   } catch (error) {
     signal?.throwIfAborted()
-    if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) {
-      return { status: 'file_not_found', reason: '未找到本地文件。' }
-    }
     if (error instanceof ExtractionLimitError)
       return { status: 'file_too_large', format, reason: error.message }
     return { status: 'corrupt_file', format, reason: '无法读取文本：文件损坏、不完整或无法访问。' }

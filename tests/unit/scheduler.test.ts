@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ReminderScheduler,
@@ -18,9 +22,9 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function createTask(dueOffsetMinutes: number, offsetMinutes: number) {
+function createTask(dueOffsetMinutes: number, offsetMinutes: number, workspace = store) {
   const dueAt = new Date(Date.now() + dueOffsetMinutes * 60_000).toISOString()
-  return store.createTask({
+  return workspace.createTask({
     title: '提醒测试任务',
     description: '',
     courseId: null,
@@ -41,7 +45,156 @@ function deferNotification() {
   return { promise, resolve, reject }
 }
 
+function openLockFixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'studynext-scheduler-lock-'))
+  const path = join(dir, 'workspace.sqlite')
+  const workspace = new StudyNextStore(path)
+  const writer = new DatabaseSync(path)
+  return {
+    workspace,
+    writer,
+    close() {
+      writer.close()
+      workspace.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+}
+
 describe('DDL 提醒调度', () => {
+  it.each(['start', 'refresh', 'handleSystemResume'] as const)(
+    'recovers from a real writer lock during %s',
+    (wake) => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-11-22T10:00:00.000Z'))
+      const fixture = openLockFixture()
+      const { workspace, writer } = fixture
+      workspace.updateSettings({ notificationsEnabled: true, catchUpMissedReminders: true })
+      const task = createTask(wake === 'start' ? 55 : 61, 60, workspace)
+      const rule = task.reminders[0]!
+      const notify = vi.fn()
+      const fail = vi.spyOn(workspace, 'failDeliveryClaim')
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const scheduler = new ReminderScheduler({ store: workspace, notify, tickMs: 120_000 })
+      try {
+        if (wake !== 'start') {
+          expect(scheduler.start()).toBe(0)
+          vi.setSystemTime(Date.now() + (wake === 'refresh' ? 1 : 6) * 60_000)
+        }
+        writer.exec('BEGIN IMMEDIATE')
+        expect(() => scheduler[wake]()).not.toThrow()
+        scheduler.handleSystemResume()
+        scheduler.refresh()
+        expect(vi.getTimerCount()).toBe(2)
+        expect(notify).not.toHaveBeenCalled()
+        expect(warn).toHaveBeenCalledOnce()
+        expect(warn.mock.calls[0]?.[1]).toMatchObject({ errcode: 5 })
+        writer.exec('ROLLBACK')
+        vi.advanceTimersByTime(500)
+        expect(notify).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ taskId: task.id }),
+          expect.any(AbortSignal)
+        )
+        expect(workspace.hasDelivery(task.id, rule.id, task.dueAt)).toBe(true)
+        expect(scheduler.getStartupCatchUpCount()).toBe(wake === 'start' ? 1 : 0)
+        expect(fail).not.toHaveBeenCalled()
+        expect(workspace.db.prepare('PRAGMA busy_timeout').get()?.timeout).toBe(5000)
+      } finally {
+        scheduler.stop()
+        warn.mockRestore()
+        fixture.close()
+      }
+    }
+  )
+
+  it.each(['confirm', 'fail'] as const)(
+    'retries a locked %s write on the same claim without notifying twice',
+    async (outcome) => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-11-22T10:00:00.000Z'))
+      const fixture = openLockFixture()
+      const { workspace, writer } = fixture
+      const task = createTask(60, 60, workspace)
+      const rule = task.reminders[0]!
+      const key = `${task.id}:${rule.id}:${task.dueAt}`
+      const pending = deferNotification()
+      const notify = vi.fn(() => pending.promise)
+      const settled = vi.fn()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const scheduler = new ReminderScheduler({
+        store: workspace,
+        notify,
+        onSchedulerSettled: settled
+      })
+      try {
+        scheduler.start()
+        writer.exec('BEGIN IMMEDIATE')
+        if (outcome === 'confirm') pending.resolve()
+        else pending.reject(new Error('OS failed'))
+        await vi.advanceTimersByTimeAsync(0)
+        expect(warn).toHaveBeenCalledOnce()
+        expect(settled).not.toHaveBeenCalled()
+        expect(workspace.getDeliveryFailure(key)).toBeNull()
+        writer.exec('ROLLBACK')
+        await vi.advanceTimersByTimeAsync(500)
+        expect(settled).toHaveBeenCalledOnce()
+        expect(notify).toHaveBeenCalledOnce()
+        expect(workspace.hasDelivery(task.id, rule.id, task.dueAt)).toBe(outcome === 'confirm')
+        expect(workspace.getDeliveryFailure(key)?.attemptCount ?? 0).toBe(
+          outcome === 'fail' ? 1 : 0
+        )
+      } finally {
+        scheduler.stop()
+        warn.mockRestore()
+        fixture.close()
+      }
+    }
+  )
+
+  it('cancels the pending lock retry on stop', () => {
+    vi.useFakeTimers()
+    const fixture = openLockFixture()
+    const { workspace, writer } = fixture
+    createTask(60, 60, workspace)
+    const notify = vi.fn()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const scheduler = new ReminderScheduler({ store: workspace, notify })
+    try {
+      writer.exec('BEGIN IMMEDIATE')
+      expect(scheduler.start()).toBe(0)
+      expect(vi.getTimerCount()).toBe(2)
+      scheduler.stop()
+      writer.exec('ROLLBACK')
+      expect(vi.getTimerCount()).toBe(0)
+      vi.advanceTimersByTime(1000)
+      expect(notify).not.toHaveBeenCalled()
+    } finally {
+      scheduler.stop()
+      warn.mockRestore()
+      fixture.close()
+    }
+  })
+
+  it('continues ticking after an unexpected non-startup error', () => {
+    vi.useFakeTimers()
+    const notify = vi.fn()
+    const scheduler = new ReminderScheduler({ store, notify, tickMs: 500 })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      scheduler.start()
+      createTask(60, 60)
+      vi.spyOn(store, 'getSettings').mockImplementationOnce(() => {
+        throw new Error('unexpected')
+      })
+      expect(() => vi.advanceTimersByTime(500)).not.toThrow()
+      expect(log).toHaveBeenCalledOnce()
+      vi.advanceTimersByTime(500)
+      expect(notify).toHaveBeenCalledOnce()
+    } finally {
+      scheduler.stop()
+      log.mockRestore()
+    }
+  })
   it('在提前时间点生成候选，已完成任务不再提醒', () => {
     const now = new Date('2026-11-11T12:00:00+08:00')
     const task = {
@@ -101,6 +254,75 @@ describe('DDL 提醒调度', () => {
     expect(restarted.start()).toBe(0)
     expect(notify).toHaveBeenCalledTimes(1)
     restarted.stop()
+  })
+
+  it('reuses supplied tasks when computing the next reminder', () => {
+    const task = createTask(120, 60)
+    const tasks = store.listTasks()
+    const list = vi.spyOn(store, 'listTasks')
+    const scheduler = new ReminderScheduler({ store, notify: vi.fn() })
+    expect(scheduler.getNextReminderAt(tasks)).toBe(findNextReminderAt([task]))
+    expect(list).not.toHaveBeenCalled()
+    expect(scheduler.getNextReminderAt()).toBe(findNextReminderAt([task]))
+    expect(list).toHaveBeenCalledOnce()
+  })
+
+  it('catches up after resume within the window without replaying delivered or leased reminders', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-22T10:00:00.000Z'))
+    store.updateSettings({ notificationsEnabled: true, catchUpMissedReminders: true })
+    createTask(60, 60)
+    createTask(54, 65) // Already 11 minutes late even before sleep.
+    const missed = createTask(61, 60)
+    const leased = createTask(61, 60)
+    const notify = vi.fn()
+    const scheduler = new ReminderScheduler({ store, notify })
+    try {
+      scheduler.handleSystemResume()
+      expect(notify).not.toHaveBeenCalled()
+      expect(scheduler.start()).toBe(1)
+      notify.mockClear()
+      vi.setSystemTime(new Date('2026-11-22T10:06:00.000Z'))
+      const rule = leased.reminders[0]!
+      expect(
+        store.claimDelivery({
+          taskId: leased.id,
+          ruleId: rule.id,
+          dueAt: leased.dueAt,
+          offsetMinutes: rule.offsetMinutes,
+          scheduledFor: '2026-11-22T10:01:00.000Z',
+          now: new Date()
+        })
+      ).not.toBeNull()
+      scheduler.handleSystemResume()
+      scheduler.handleSystemResume()
+      expect(notify).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ taskId: missed.id }),
+        expect.any(AbortSignal)
+      )
+      expect(scheduler.getStartupCatchUpCount()).toBe(1)
+    } finally {
+      scheduler.stop()
+    }
+  })
+
+  it.each([
+    { notificationsEnabled: false, catchUpMissedReminders: true },
+    { notificationsEnabled: true, catchUpMissedReminders: false }
+  ])('skips resume catch-up with %j', (settings) => {
+    vi.useFakeTimers()
+    store.updateSettings(settings)
+    createTask(61, 60)
+    const notify = vi.fn()
+    const scheduler = new ReminderScheduler({ store, notify })
+    try {
+      expect(scheduler.start()).toBe(0)
+      vi.setSystemTime(Date.now() + 60_000)
+      scheduler.handleSystemResume()
+      expect(notify).not.toHaveBeenCalled()
+    } finally {
+      scheduler.stop()
+    }
   })
 
   it('通知失败时记录持久化重试，下一次 tick 成功后清除', () => {

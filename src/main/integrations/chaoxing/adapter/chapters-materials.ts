@@ -8,6 +8,7 @@ import {
   type ChaoxingChapterList,
   type ChaoxingMaterialRecord
 } from '../parsers'
+import { extractKnowledgeCardCount } from '../parsers/chapters'
 import {
   buildChapterListUrl,
   buildMaterialFolderUrl,
@@ -160,19 +161,19 @@ export async function collectCourseChapters(
 
   // 平台任务点为 0 或未知时，chapter_item 只是目录节标题，不能当作学习点计入进度。
   const hasTaskPoints = parsed.total !== null && parsed.total > 0
+  const failedSections: string[] = []
   const chapterEntries: ChaoxingCourseChapters['chapters'] = []
   for (let chapterIndex = 0; chapterIndex < parsed.chapters.length; chapterIndex += 1) {
     throwIfCancelled(ctx.signal)
     const chapter = parsed.chapters[chapterIndex]
     if (!chapter) continue
-    // 只在单课程重试且平台没有任务点时扫描 knowledge/cards 附件；
-    // 有任务点的课程以任务点进度为主，避免每章每节额外请求拖慢同步。
     const sectionResources = await fetchSectionResources(
       runtime,
       chapter.sections,
       bundle,
-      scanResources && !hasTaskPoints,
-      ctx
+      scanResources,
+      ctx,
+      failedSections
     )
     const contentSections: ChaoxingCourseChapters['chapters'][number]['contentSections'] = []
     for (let sectionIndex = 0; sectionIndex < chapter.sections.length; sectionIndex += 1) {
@@ -212,6 +213,11 @@ export async function collectCourseChapters(
       sections
     })
   }
+  if (failedSections.length > 0) {
+    warnings.push(
+      `章节附件 ${bundle.name}：${failedSections.length} 个小节读取失败（${failedSections.slice(0, 5).join('、')}）`
+    )
+  }
   return {
     courseExternalId: bundle.externalId,
     sourceUrl: parsed.sourceUrl,
@@ -227,7 +233,8 @@ async function fetchSectionResources(
   sections: ChaoxingChapterList['chapters'][number]['sections'],
   bundle: ChaoxingCourseBundle,
   enabled: boolean,
-  ctx: PullContext
+  ctx: PullContext,
+  failedSections: string[]
 ): Promise<
   Array<
     Array<{
@@ -258,35 +265,41 @@ async function fetchSectionResources(
     indices,
     DETAIL_CONCURRENCY,
     async (index) => {
-      const section = sections[index]
-      let resources: Array<{
-        name: string
-        size: string | null
-        type: string | null
-        url: string | null
-        objectId: string | null
-      }> = []
-      if (section?.chapterId) {
+      const section = sections[index]!
+      const resources = new Map<string, ReturnType<typeof parseKnowledgeCardResources>[number]>()
+      let failed = false
+      let count = 1
+      for (let num = 0; num < count; num += 1) {
         try {
           const knowledgeUrl =
             `https://mooc1.chaoxing.com/mooc-ans/knowledge/cards?clazzid=${encodeURIComponent(bundle.clazzId)}` +
-            `&courseid=${encodeURIComponent(bundle.courseId)}&knowledgeid=${encodeURIComponent(section.chapterId)}` +
-            `&num=0&ut=s&cpi=${encodeURIComponent(bundle.cpi)}&mooc2=1&isMicroCourse=false&editorPreview=0`
+            `&courseid=${encodeURIComponent(bundle.courseId)}&knowledgeid=${encodeURIComponent(section.chapterId!)}` +
+            `&num=${num}&ut=s&cpi=${encodeURIComponent(bundle.cpi)}&mooc2=1&isMicroCourse=false&editorPreview=0`
           const response = await runtime.requestLimited(ctx, {
             url: knowledgeUrl,
             method: 'GET',
             referer: bundle.sourceUrl
           })
-          if (response.status < 400 && !isBlockedBody(response.body)) {
-            resources = parseKnowledgeCardResources(response.body)
+          if (
+            response.status >= 400 ||
+            isBlockedBody(response.body) ||
+            detectLoginState(response.finalUrl, response.body).state === 'logged_out'
+          ) {
+            failed = true
+          } else {
+            if (num === 0) count = extractKnowledgeCardCount(response.body)
+            for (const resource of parseKnowledgeCardResources(response.body)) {
+              const key = `${resource.objectId ?? ''}|${resource.name}`
+              if (!resources.has(key)) resources.set(key, resource)
+            }
           }
         } catch (error) {
-          if (runtime.isFatal(error, ctx)) throw error
-          // 单个小节资源读取失败不影响章节树；平台可能对部分小节返回空内容。
+          if (runtime.isCancellation(error, ctx)) throw error
+          failed = true
         }
         await runtime.abortableGap(DETAIL_GAP_MS, ctx)
       }
-      return { index, resources }
+      return { index, resources: [...resources.values()], failed, number: section.number }
     },
     {
       signal: ctx.signal,
@@ -294,7 +307,10 @@ async function fetchSectionResources(
       onError: (error) => runtime.abortOnFatal(ctx, error)
     }
   )
-  for (const entry of fetched) results[entry.index] = entry.resources
+  for (const entry of fetched) {
+    results[entry.index] = entry.resources
+    if (entry.failed) failedSections.push(entry.number)
+  }
   return results
 }
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { sanitizeTextForAgent } from '@shared/agent-text'
 import { includesText, noteCourseMatches, noteInfo } from '../records'
 import {
   bridgeOffline,
@@ -28,7 +29,13 @@ export const listNotesTool = defineTool(
         (note) =>
           (args.reviewState === 'all' || note.reviewState === args.reviewState) &&
           (!args.courseQuery || noteCourseMatches(data, note, args.courseQuery)) &&
-          (!args.query || includesText(args.query, note.title, note.content, ...note.tags))
+          (!args.query ||
+            includesText(
+              args.query,
+              sanitizeTextForAgent(note.title),
+              sanitizeTextForAgent(note.content),
+              ...note.tags.map(sanitizeTextForAgent)
+            ))
       )
       .slice(0, args.limit)
       .map((note) => noteInfo(data, note, args.includeContent))
@@ -44,7 +51,7 @@ export const upsertStudyNoteTool = defineTool(
 )
 
 async function upsertStudyNote(args: z.infer<typeof upsertNoteSchema>, context: ToolContext) {
-  const { noteId, courseId, courseQuery: query, ...fields } = args
+  const { noteId, expectedRevision, courseId, courseQuery: query, ...fields } = args
   const course = resolveTargetCourse(context.snapshot(), courseId, query)
   if (course.error) return course.error
   const response = await context.live((client) =>
@@ -57,6 +64,7 @@ async function upsertStudyNote(args: z.infer<typeof upsertNoteSchema>, context: 
             tags: fields.tags ?? []
           }
         : {}),
+      ...(noteId !== undefined && expectedRevision !== undefined ? { expectedRevision } : {}),
       ...(course.id === undefined ? {} : { courseId: course.id })
     })
   )
@@ -66,7 +74,8 @@ async function upsertStudyNote(args: z.infer<typeof upsertNoteSchema>, context: 
     AGENT_NOTE_WRITE_DISABLED: '请在 StudyNext 设置中开启「允许本地 Agent 写入笔记」。',
     AGENT_NOTE_MANUAL_PROTECTED: '该笔记由用户手动创建或已手动编辑，不能由 Agent 覆盖。',
     WORKSPACE_READ_ONLY: '当前工作区只读，不能写入笔记。',
-    NOTE_NOT_FOUND: '笔记不存在或已被删除。'
+    NOTE_NOT_FOUND: '笔记不存在或已被删除。',
+    NOTE_CONFLICT: '该笔记已被更新，请重新读取最新版本后再提交更新。'
   }
   throw new ToolError(
     bridgeOffline(response) ? 'BRIDGE_OFFLINE' : response.errorCode,

@@ -7,6 +7,17 @@ import { ChaoxingSessionService } from '../../src/main/integrations/chaoxing/ser
 import { migrateSchema } from '../../src/main/storage/migrations'
 import { StudyNextStore } from '../../src/main/storage/store'
 
+import { mergeScoreOverviews } from '../../src/renderer/src/lib/score-overviews'
+
+it('keeps the existing renderer overview when manual refresh returns unavailable', () => {
+  expect(mergeScoreOverviews({ a: overview }, { a: unavailable, b: unavailable })).toEqual({
+    a: overview,
+    b: unavailable
+  })
+  const refreshed = { ...overview, checkedAt: unavailable.checkedAt, overallScore: 42 }
+  expect(mergeScoreOverviews({ a: overview }, { a: refreshed })).toEqual({ a: refreshed })
+})
+
 const checkedAt = '2026-12-06T12:00:00.000Z'
 const overview: CourseScoreOverviewDto = {
   courseKey: '101:202',

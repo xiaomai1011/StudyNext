@@ -43,6 +43,7 @@ export interface ParsedSnapshotCourse {
 
 export interface ParsedSnapshotTask {
   externalId: string
+  legacyExternalId?: string
   title: string
   description: string
   courseExternalId: string | null
@@ -104,7 +105,7 @@ export function parseStudySnapshot(content: string): ParsedSnapshot {
   const courses: ParsedSnapshotCourse[] = []
   const rawByCourse = new Map<ParsedSnapshotCourse, UnknownRecord>()
   const courseByExternal = new Map<string, ParsedSnapshotCourse>()
-  const courseByName = new Map<string, ParsedSnapshotCourse>()
+  const courseByName = new Map<string, ParsedSnapshotCourse[]>()
   const courseByRawId = new Map<string, ParsedSnapshotCourse>()
 
   const rawCourses = asArray(root.courses)
@@ -119,7 +120,7 @@ export function parseStudySnapshot(content: string): ParsedSnapshot {
       continue
     }
     const externalId =
-      firstString(item.id, item.courseId, item.externalId) ?? stableId('course', name)
+      firstString(item.id, ...courseIdValues(item), item.externalId) ?? stableId('course', name)
     const course: ParsedSnapshotCourse = {
       externalId,
       name,
@@ -133,15 +134,36 @@ export function parseStudySnapshot(content: string): ParsedSnapshot {
     courses.push(course)
     rawByCourse.set(course, item)
     courseByExternal.set(externalId, course)
-    courseByName.set(name.trim().toLowerCase(), course)
-    const rawId = firstString(item.id, item.courseId)
-    if (rawId) courseByRawId.set(rawId, course)
-    for (const [chapterIndex, chapterRaw] of asArray(item.chapters).entries()) {
-      const chapter = parseChapter(chapterRaw, chapterIndex, warnings)
-      if (chapter) {
-        course.chapters.push(chapter)
-        courseByExternal.set(externalId, course)
-      }
+    const nameKey = name.toLowerCase()
+    const sameName = courseByName.get(nameKey)
+    if (sameName) sameName.push(course)
+    else courseByName.set(nameKey, [course])
+    for (const id of courseIdValues(item).concat(item.id, item.externalId)) {
+      const rawId = firstString(id)
+      if (rawId) courseByRawId.set(rawId, course)
+    }
+  }
+
+  const selectCourse = (raw: UnknownRecord, label: string, parent?: ParsedSnapshotCourse) =>
+    resolveCourse(
+      raw,
+      courses,
+      courseByExternal,
+      courseByName,
+      courseByRawId,
+      (reason) => {
+        warnings.push(`${label}${reason}，已跳过`)
+      },
+      parent
+    )
+
+  for (const [course, rawCourse] of rawByCourse) {
+    for (const [index, rawChapter] of asArray(rawCourse.chapters).entries()) {
+      if (!isRecord(rawChapter)) continue
+      const chapter = parseChapter(rawChapter, index, warnings)
+      if (!chapter) continue
+      const owner = selectCourse(rawChapter, `章节「${chapter.title}」`, course)
+      if (owner) owner.chapters.push(chapter)
     }
   }
 
@@ -150,11 +172,9 @@ export function parseStudySnapshot(content: string): ParsedSnapshot {
     if (!isRecord(chapterRaw)) continue
     const chapter = parseChapter(chapterRaw, chapterIndex, warnings)
     if (!chapter) continue
-    const course = resolveCourse(chapterRaw, courses, courseByExternal, courseByName, courseByRawId)
-    if (!course) {
-      warnings.push(`章节「${chapter.title}」找不到所属课程，已跳过`)
-      continue
-    }
+    const course = selectCourse(chapterRaw, `章节「${chapter.title}」`)
+    if (course === null) warnings.push(`章节「${chapter.title}」缺少所属课程，已跳过`)
+    if (!course) continue
     if (!course.chapters.some((existing) => existing.externalId === chapter.externalId)) {
       course.chapters.push(chapter)
     }
@@ -162,28 +182,30 @@ export function parseStudySnapshot(content: string): ParsedSnapshot {
 
   const tasks: ParsedSnapshotTask[] = []
   const taskKeys = new Set<string>()
-  for (const [taskIndex, taskRaw] of asArray(root.homeworks ?? root.assignments).entries()) {
-    if (!isRecord(taskRaw)) continue
-    const task = parseTask(taskRaw, taskIndex, 'homework', warnings)
-    if (!task) continue
-    attachTaskCourse(task, taskRaw, courses, courseByExternal, courseByName, courseByRawId)
-    addParsedTask(tasks, taskKeys, task)
+  const collectTasks = (container: UnknownRecord, parent?: ParsedSnapshotCourse): void => {
+    const groups = [
+      { items: container.homeworks ?? container.assignments, kind: 'homework' },
+      { items: container.exams, kind: 'exam' }
+    ] as const
+    for (const { items, kind } of groups) {
+      for (const [index, rawTask] of asArray(items).entries()) {
+        if (!isRecord(rawTask)) continue
+        const task = parseTask(rawTask, index, kind, warnings)
+        if (!task) continue
+        const course = selectCourse(rawTask, `任务「${task.title}」`, parent)
+        if (course === undefined) continue
+        attachTaskCourse(task, course)
+        addParsedTask(tasks, taskKeys, task)
+      }
+    }
   }
-  for (const [taskIndex, taskRaw] of asArray(root.exams).entries()) {
-    if (!isRecord(taskRaw)) continue
-    const task = parseTask(taskRaw, taskIndex, 'exam', warnings)
-    if (!task) continue
-    attachTaskCourse(task, taskRaw, courses, courseByExternal, courseByName, courseByRawId)
-    addParsedTask(tasks, taskKeys, task)
-  }
-
+  collectTasks(root)
   // Nested tasks are collected after top-level tasks so explicit top-level data wins.
-  for (const [course, rawCourse] of rawByCourse) {
-    for (const task of tasksFromRaw(rawCourse, warnings)) {
-      task.courseExternalId = course.externalId
-      task.courseName = course.name
-      task.externalId = courseTaskExternalId(course, task.externalId)
-      addParsedTask(tasks, taskKeys, task)
+  for (const [course, rawCourse] of rawByCourse) collectTasks(rawCourse, course)
+  for (const task of tasks) {
+    if (task.kind === 'exam' && taskKeys.has(`task:${task.externalId}`)) {
+      task.legacyExternalId = task.externalId
+      task.externalId = examExternalId(task.externalId, task.courseExternalId)
     }
   }
 
@@ -197,19 +219,6 @@ export function parseStudySnapshot(content: string): ParsedSnapshot {
     warnings: warnings.slice(0, 30),
     sourceName: firstString(root.source, root.exporter, raw.source) ?? '学习通快照'
   }
-}
-
-function tasksFromRaw(rawCourse: UnknownRecord, warnings: string[]): ParsedSnapshotTask[] {
-  const result: ParsedSnapshotTask[] = []
-  for (const [index, item] of asArray(rawCourse.homeworks ?? rawCourse.assignments).entries()) {
-    const task = parseTask(item, index, 'homework', warnings)
-    if (task) result.push(task)
-  }
-  for (const [index, item] of asArray(rawCourse.exams).entries()) {
-    const task = parseTask(item, index, 'exam', warnings)
-    if (task) result.push(task)
-  }
-  return result
 }
 
 function parseChapter(
@@ -304,8 +313,8 @@ function parseTask(
       stableId('task', `${title}:${dueAt}:${index}`),
     title,
     description: firstString(value.description, value.content, value.remark) ?? '',
-    courseExternalId: firstString(value.courseId, value.course_id),
-    courseName: firstString(value.courseName, value.course),
+    courseExternalId: null,
+    courseName: null,
     priority,
     kind: taskKindMap[kindRaw] ?? fallbackKind,
     status,
@@ -313,20 +322,11 @@ function parseTask(
   }
 }
 
-function attachTaskCourse(
-  task: ParsedSnapshotTask,
-  raw: UnknownRecord,
-  courses: ParsedSnapshotCourse[],
-  byExternal: Map<string, ParsedSnapshotCourse>,
-  byName: Map<string, ParsedSnapshotCourse>,
-  byRawId: Map<string, ParsedSnapshotCourse>
-): void {
-  const course = resolveCourse(raw, courses, byExternal, byName, byRawId)
-  if (course) {
-    task.courseExternalId = course.externalId
-    task.courseName = course.name
-    task.externalId = courseTaskExternalId(course, task.externalId)
-  }
+function attachTaskCourse(task: ParsedSnapshotTask, course: ParsedSnapshotCourse | null): void {
+  if (!course) return
+  task.courseExternalId = course.externalId
+  task.courseName = course.name
+  task.externalId = `${escapeSegment(course.externalId)}:${escapeSegment(task.externalId)}`
 }
 
 function addParsedTask(
@@ -334,36 +334,55 @@ function addParsedTask(
   taskKeys: Set<string>,
   task: ParsedSnapshotTask
 ): void {
-  const key = task.externalId
+  const key = `${task.kind === 'exam' ? 'exam' : 'task'}:${task.externalId}`
   if (taskKeys.has(key)) return
   taskKeys.add(key)
   tasks.push(task)
 }
 
-function courseTaskExternalId(course: ParsedSnapshotCourse, externalId: string): string {
-  // Escape the escape marker too, so literal %3A and : remain distinct IDs.
-  const escapeSegment = (id: string): string => id.replaceAll('%', '%25').replaceAll(':', '%3A')
-  return `${escapeSegment(course.externalId)}:${escapeSegment(externalId)}`
+// Escape the escape marker too, so literal %3A and : remain distinct IDs.
+function escapeSegment(id: string): string {
+  return id.replaceAll('%', '%25').replaceAll(':', '%3A')
+}
+
+function examExternalId(legacyId: string, courseId: string | null): string {
+  if (!courseId) return `:exam:${escapeSegment(legacyId)}`
+  const separator = legacyId.indexOf(':')
+  return `${legacyId.slice(0, separator)}:exam:${legacyId.slice(separator + 1)}`
+}
+
+const courseIdFields = ['courseId', 'course_id', 'courseExternalId'] as const
+
+function courseIdValues(raw: UnknownRecord): unknown[] {
+  return courseIdFields.map((key) => raw[key])
 }
 
 function resolveCourse(
   raw: UnknownRecord,
   courses: ParsedSnapshotCourse[],
   byExternal: Map<string, ParsedSnapshotCourse>,
-  byName: Map<string, ParsedSnapshotCourse>,
-  byRawId: Map<string, ParsedSnapshotCourse>
-): ParsedSnapshotCourse | null {
-  const externalId = firstString(raw.courseId, raw.course_id, raw.courseExternalId)
-  if (externalId) {
-    const match = byExternal.get(externalId) ?? byRawId.get(externalId)
-    if (match) return match
+  byName: Map<string, ParsedSnapshotCourse[]>,
+  byRawId: Map<string, ParsedSnapshotCourse>,
+  warn: (reason: string) => void,
+  parent?: ParsedSnapshotCourse
+): ParsedSnapshotCourse | null | undefined {
+  // null = no reference to resolve; undefined = an explicit reference failed.
+  if (courseIdFields.some((key) => Object.hasOwn(raw, key))) {
+    const externalId = firstString(...courseIdValues(raw))
+    const match = externalId ? (byExternal.get(externalId) ?? byRawId.get(externalId)) : undefined
+    if (!match) warn(externalId ? `找不到课程 ID「${externalId}」` : '的课程 ID 无效')
+    return match
   }
   const name = firstString(raw.courseName, raw.course)
   if (name) {
-    const match = byName.get(name.trim().toLowerCase())
-    if (match) return match
+    const matches = byName.get(name.toLowerCase()) ?? []
+    if (matches.length !== 1) {
+      warn(matches.length > 1 ? `的课程名称「${name}」有歧义` : `找不到课程「${name}」`)
+      return undefined
+    }
+    return matches[0]
   }
-  return courses.length === 1 ? (courses[0] ?? null) : null
+  return parent ?? (courses.length === 1 ? (courses[0] ?? null) : null)
 }
 
 export function importStudySnapshot(
@@ -435,18 +454,11 @@ export function importStudySnapshot(
 
   const now = new Date().toISOString()
   for (const task of parsed.tasks) {
-    let courseId = task.courseExternalId ? (courseIds.get(task.courseExternalId) ?? null) : null
-    if (!courseId && task.courseName) {
-      const existing = store.findCourseByName(task.courseName, 'import')
-      if (existing) courseId = existing.id
-      else {
-        const created = store.createImportedCourse(task.courseName)
-        courseId = created.id
-      }
-    }
-    if (!courseId && task.courseExternalId) {
-      const existing = store.findCourseByExternalId('import', task.courseExternalId)
-      courseId = existing?.id ?? null
+    const courseId = task.courseExternalId ? (courseIds.get(task.courseExternalId) ?? null) : null
+    if (task.courseExternalId && !courseId) {
+      warnings.push(`任务「${task.title}」的所属课程未成功导入，已跳过`)
+      skipped += 1
+      continue
     }
     const taskInput: TaskUpsertInput = {
       title: task.title,
@@ -459,10 +471,20 @@ export function importStudySnapshot(
       status: task.status
     }
     try {
-      const result = store.upsertImportedTask(taskInput, {
-        externalId: task.externalId,
-        source: 'import',
-        sourceUpdatedAt: now
+      const legacyId = task.legacyExternalId ?? task.externalId
+      const examId = examExternalId(legacyId, task.courseExternalId)
+      // The parser preserves legacy IDs for non-conflicting entries. Persist exams
+      // in a fixed namespace regardless of what other entries this snapshot contains.
+      const result = store.runInTransaction(() => {
+        const legacy = store.findTaskByExternalId('import', legacyId)
+        if (legacy?.kind === 'exam' && legacy.courseId === courseId) {
+          store.rekeyImportedSnapshotExam(legacy.id, examId)
+        }
+        return store.upsertImportedTask(taskInput, {
+          externalId: task.kind === 'exam' ? examId : task.externalId,
+          source: 'import',
+          sourceUpdatedAt: now
+        })
       })
       if (result.action === 'created') importedTasks += 1
       else if (result.action === 'updated') updatedTasks += 1

@@ -2,7 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PERSONAL_BACKUP_FORMAT, parsePersonalBackupJson } from '../../src/shared/backup'
+import {
+  PERSONAL_BACKUP_FORMAT,
+  parsePersonalBackupJson,
+  serializePersonalBackup
+} from '../../src/shared/backup'
 import type { TaskUpsertInput } from '../../src/shared/types'
 import { StudyNextStore } from '../../src/main/storage/store'
 
@@ -321,6 +325,260 @@ describe('personal data backup export & non-destructive merge import', () => {
         })
       )
       expect(store.getSettings().agentNoteWriteEnabled).toBe(true)
+    } finally {
+      store.close()
+    }
+  })
+
+  it('restores original v1 identities and keeps them stable across edits and multiple devices', () => {
+    const a = createTempStore()
+    const b = createTempStore()
+    const c = createTempStore()
+    const note = {
+      courseId: null,
+      title: 'Source note',
+      content: 'First draft',
+      kind: 'draft' as const,
+      tags: []
+    }
+    const task: TaskUpsertInput = {
+      courseId: null,
+      title: 'Source task',
+      description: '',
+      kind: 'homework',
+      priority: 'medium',
+      dueAt: '2026-12-28T10:00:00.000Z',
+      reminderOffsets: []
+    }
+    try {
+      const initialNote = a.createStudyNote(note)
+      const initialTask = a.createTask(task)
+      const original = a.exportPersonalBackup('0.6.0')
+      // Old v1 backups carried only the local id.
+      const legacy = JSON.stringify({
+        ...original,
+        notes: original.notes.map(
+          ({
+            portableId: _portable,
+            chapterExternalId: _chapter,
+            taskExternalId: _task,
+            examExternalId: _exam,
+            materialExternalId: _material,
+            ...item
+          }) => item
+        ),
+        manualTasks: original.manualTasks.map(({ portableId: _portableId, ...item }) => item)
+      })
+      expect(b.importPersonalBackup(legacy)).toMatchObject({ importedNotes: 1, importedTasks: 1 })
+      const localNote = b.listStudyNotes()[0]!
+      const localTask = b.listTasks()[0]!
+      expect(localNote.id).not.toBe(initialNote.id)
+      expect(localNote.portableId).toBe(initialNote.id)
+      expect(localTask.id).not.toBe(initialTask.id)
+
+      b.updateStudyNote(localNote.id, { ...note, title: 'Edited on B' })
+      b.updateTask(localTask.id, { ...task, title: 'Edited on B' })
+      const backupB = b.exportPersonalBackup('0.6.0')
+      const jsonB = serializePersonalBackup(backupB)
+      expect(c.importPersonalBackup(jsonB)).toMatchObject({ importedNotes: 1, importedTasks: 1 })
+      expect(c.listStudyNotes()[0]).toMatchObject({
+        title: 'Edited on B',
+        portableId: initialNote.id
+      })
+      expect(c.listTasks()[0]?.title).toBe('Edited on B')
+      const backupC = c.exportPersonalBackup('0.6.0')
+      expect(backupC.manualTasks[0]?.portableId).toBe(backupB.manualTasks[0]?.portableId)
+
+      a.updateStudyNote(initialNote.id, { ...note, content: 'Edited on A' })
+      a.updateTask(initialTask.id, { ...task, title: 'Edited on A' })
+      const jsonA = serializePersonalBackup(a.exportPersonalBackup('0.6.0'))
+      for (const target of [b, c]) {
+        const result = target.importPersonalBackup(jsonA)
+        expect(result).toMatchObject({
+          importedNotes: 0,
+          importedTasks: 0,
+          skippedNotes: 1,
+          skippedTasks: 1
+        })
+        expect(result.warnings.join(' ')).toContain('同源笔记未覆盖')
+        expect(target.listStudyNotes()[0]?.title).toBe('Edited on B')
+        expect(target.listTasks()).toHaveLength(1)
+      }
+      expect(a.importPersonalBackup(serializePersonalBackup(backupC))).toMatchObject({
+        importedNotes: 0,
+        importedTasks: 0,
+        skippedNotes: 1,
+        skippedTasks: 1
+      })
+      expect(a.getStudyNote(initialNote.id)?.content).toBe('Edited on A')
+    } finally {
+      a.close()
+      b.close()
+      c.close()
+    }
+  })
+
+  it('restores course-scoped links and retains notes when related entities are absent', () => {
+    const a = createTempStore()
+    const b = createTempStore()
+    const unsynced = createTempStore()
+    const task: TaskUpsertInput = {
+      courseId: null,
+      title: '作业',
+      description: '',
+      priority: 'medium',
+      kind: 'homework',
+      dueAt: '2026-12-28T10:00:00.000Z',
+      reminderOffsets: []
+    }
+    const setup = (store: StudyNextStore) => {
+      const { course } = store.upsertProviderCourse({
+        externalId: 'course-1',
+        name: '算法',
+        teacher: '',
+        sourceUrl: null
+      })
+      const { course: otherCourse } = store.upsertProviderCourse({
+        externalId: 'course-2',
+        name: '数据结构',
+        teacher: '',
+        sourceUrl: null
+      })
+      const addChapter = (courseId: string, externalId: string) =>
+        store.upsertSnapshotChapter(
+          {
+            courseId,
+            externalId,
+            title: externalId,
+            sortOrder: 1,
+            progress: 0
+          },
+          'chaoxing'
+        ).chapter.id
+      addChapter(otherCourse.id, 'chapter-1')
+      const chapterId = addChapter(course.id, 'chapter-1')
+      const anotherChapterId = addChapter(course.id, 'chapter-2')
+      const taskId = store.createTask(
+        { ...task, courseId: course.id },
+        {
+          source: 'chaoxing',
+          externalId: 'work-1'
+        }
+      ).id
+      const examId = store.upsertProviderExam({
+        externalId: 'exam-1',
+        title: '期末',
+        courseName: course.name
+      }).exam.id
+      const providerMaterial = { externalId: 'material-1', name: '讲义', kind: 'file' as const }
+      store.replaceProviderMaterials(otherCourse.id, [providerMaterial])
+      store.replaceProviderMaterials(course.id, [providerMaterial])
+      const materialId = store
+        .listMaterials()
+        .find((material) => material.courseId === course.id)!.id
+      return { courseId: course.id, chapterId, anotherChapterId, taskId, examId, materialId }
+    }
+    try {
+      const { anotherChapterId, ...src } = setup(a)
+      const { anotherChapterId: otherTargetChapterId, ...dest } = setup(b)
+      const fields = { title: '复习', content: '相同正文', kind: 'review' as const, tags: [] }
+      a.createStudyNote({ ...src, ...fields })
+      a.createStudyNote({ ...src, ...fields, chapterId: anotherChapterId })
+      a.createStudyNote({ ...fields, courseId: null, title: 'a|b', content: 'c' })
+      a.createStudyNote({ ...fields, courseId: null, title: 'a', content: 'b|c' })
+      const backup = a.exportPersonalBackup('0.6.0')
+      expect(backup.notes).toContainEqual(
+        expect.objectContaining({
+          chapterExternalId: 'chapter-1',
+          taskExternalId: 'work-1',
+          examExternalId: 'exam-1',
+          materialExternalId: 'material-1'
+        })
+      )
+      const raw = serializePersonalBackup(backup)
+      expect(b.importPersonalBackup(raw)).toMatchObject({ importedNotes: 4, warnings: [] })
+      expect(b.listStudyNotes()).toContainEqual(expect.objectContaining(dest))
+      expect(b.listStudyNotes()).toContainEqual(
+        expect.objectContaining({ ...dest, chapterId: otherTargetChapterId })
+      )
+      const missing = unsynced.importPersonalBackup(raw)
+      expect(missing.importedNotes).toBe(4)
+      expect(missing.warnings.join(' ')).toContain('有 2 条笔记的章节/作业/考试/资料关联尚未')
+      expect(unsynced.listStudyNotes().filter((item) => item.title === fields.title)).toEqual(
+        Array.from({ length: 2 }, () =>
+          expect.objectContaining({
+            courseId: null,
+            chapterId: null,
+            taskId: null,
+            examId: null,
+            materialId: null,
+            content: fields.content
+          })
+        )
+      )
+    } finally {
+      a.close()
+      b.close()
+      unsynced.close()
+    }
+  })
+
+  it('redacts credentials on export and import without changing normal study text', () => {
+    const source = createTempStore()
+    const target = createTempStore()
+    try {
+      const academic =
+        '密码：定义，手机号：校验，临时账号：示例。\n`ticket=T&password=p&passwd=q&pwd=r&rt=42`'
+      source.createStudyNote({
+        courseId: null,
+        title: '密码：习题',
+        content: `${academic}\nCookie: session=fake-cookie`,
+        kind: 'review',
+        tags: ['rt=42']
+      })
+      const backup = source.exportPersonalBackup('0.6.0')
+      const note = backup.notes[0]!
+      expect(note).toMatchObject({
+        title: '密码：习题',
+        content: `${academic}\nCookie: [REDACTED]`,
+        tags: ['rt=42']
+      })
+      // Import can receive a file created by an older or third-party exporter.
+      note.content = `${academic}\nCookie: session=fake-cookie\nu-openid=fake-user`
+      target.importPersonalBackup(serializePersonalBackup(backup))
+      expect(target.listStudyNotes()[0]?.content).toBe(
+        `${academic}\nCookie: [REDACTED]\nu-openid=[REDACTED]`
+      )
+    } finally {
+      source.close()
+      target.close()
+    }
+  })
+
+  it('only serializes restorable exports, enforcing strict schema, item count and UTF-8 byte limits', () => {
+    const store = createTempStore()
+    try {
+      store.createStudyNote({
+        courseId: null,
+        title: '备份',
+        content: '',
+        kind: 'lecture',
+        tags: []
+      })
+      const backup = store.exportPersonalBackup('0.6.0')
+      const note = backup.notes[0]!
+      expect(parsePersonalBackupJson(serializePersonalBackup(backup))).toEqual(backup)
+      expect(() => serializePersonalBackup({ ...backup, notes: Array(2001).fill(note) })).toThrow(
+        /格式不匹配/
+      )
+      expect(() =>
+        serializePersonalBackup({
+          ...backup,
+          notes: Array.from({ length: 36 }, () => ({ ...note, content: '课'.repeat(100_000) }))
+        })
+      ).toThrow(/超过 10 MB/)
+      const invalid = { ...backup, notes: [{ ...note, unexpected: true }] }
+      expect(() => serializePersonalBackup(invalid)).toThrow(/格式不匹配/)
     } finally {
       store.close()
     }

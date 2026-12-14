@@ -1,13 +1,17 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { sanitizeMaterialText } from '@shared/agent-text'
-import type {
-  DocumentFormat,
-  ExtractedDocumentPage,
-  ExtractedDocumentResult
+import {
+  DOCUMENT_EXTRACTOR_VERSION,
+  type DocumentFormat,
+  type ExtractedDocumentPage,
+  type ExtractedDocumentResult
 } from '../../materials/document-extractor'
 import { hasTable, type TransactionRunner } from './common'
 
-type TerminalTextStatus = Exclude<ExtractedDocumentResult['status'], 'ok' | 'file_not_found'>
+type TerminalTextStatus = Exclude<
+  ExtractedDocumentResult['status'],
+  'ok' | 'file_not_found' | 'transient_error'
+>
 
 export interface MaterialTextCache {
   materialId: string
@@ -19,13 +23,13 @@ export interface MaterialTextCache {
   pageCount: number
   totalChars: number
   extractedAt: string
+  extractorVersion: number
 }
 
 export type MaterialTextCacheInput = Omit<
   MaterialTextCache,
-  'status' | 'pageCount' | 'totalChars'
-> &
-  (
+  'status' | 'pageCount' | 'totalChars' | 'extractorVersion'
+> & { extractorVersion?: number } & (
     | { status: 'ok'; format: DocumentFormat; pages: ExtractedDocumentPage[] }
     | { status: TerminalTextStatus }
   )
@@ -67,22 +71,32 @@ export interface MaterialTextHit {
   snippet: string
 }
 
-function cacheStatusColumn(db: DatabaseSync, readOnly: boolean): string {
-  // MCP can read pre-migration databases without opening the app or writing to SQLite.
-  return readOnly &&
-    !db
+function materialTextCacheColumnNames(db: DatabaseSync): ReadonlySet<string> {
+  return new Set(
+    db
       .prepare('PRAGMA table_info(material_text_cache)')
       .all()
-      .some((column) => column.name === 'status')
-    ? "'ok'"
-    : 'status'
+      .map((column) => String(column.name))
+  )
+}
+
+function hasExtractorVersionColumn(columns: ReadonlySet<string>): boolean {
+  return columns.has('extractor_version')
+}
+
+function cacheStatusColumn(columns: ReadonlySet<string> | null): string {
+  // MCP can read pre-migration databases without opening the app or writing to SQLite.
+  return columns !== null && !columns.has('status') ? "'ok'" : 'status'
 }
 
 function cacheColumns(db: DatabaseSync, readOnly: boolean): string {
+  const columns = readOnly ? materialTextCacheColumnNames(db) : null
+  const extractorVersion =
+    columns === null || hasExtractorVersionColumn(columns) ? 'extractor_version' : '1'
   return `material_id AS materialId, file_path AS filePath, file_size AS fileSize,
     file_mtime_ms AS fileMtimeMs, NULLIF(format, '') AS format,
-    ${cacheStatusColumn(db, readOnly)} AS status, page_count AS pageCount, total_chars AS totalChars,
-    extracted_at AS extractedAt`
+    ${cacheStatusColumn(columns)} AS status, page_count AS pageCount, total_chars AS totalChars,
+    extracted_at AS extractedAt, ${extractorVersion} AS extractorVersion`
 }
 
 export function getMaterialTextCache(
@@ -109,9 +123,10 @@ export function listMaterialTextCaches(db: DatabaseSync, readOnly: boolean): Mat
 
 export function listIndexedMaterialIds(db: DatabaseSync, readOnly: boolean): string[] {
   if (readOnly && !hasTable(db, 'material_text_cache')) return []
+  const columns = readOnly ? materialTextCacheColumnNames(db) : null
   return db
     .prepare(
-      `SELECT material_id FROM material_text_cache WHERE ${cacheStatusColumn(db, readOnly)} = 'ok' ORDER BY material_id`
+      `SELECT material_id FROM material_text_cache WHERE ${cacheStatusColumn(columns)} = 'ok' ORDER BY material_id`
     )
     .all()
     .map((row) => String(row.material_id))
@@ -149,16 +164,17 @@ export function upsertMaterialTextCache(
   const pageCount = pages.length
   const totalChars = pages.reduce((sum, page) => sum + page.text.length, 0)
   tx(() => {
+    const hasVersion = hasExtractorVersionColumn(materialTextCacheColumnNames(db))
     db.prepare('DELETE FROM material_text_fts WHERE material_id = ?').run(materialId)
     db.prepare('DELETE FROM material_text_pages WHERE material_id = ?').run(materialId)
     db.prepare(
       `INSERT INTO material_text_cache
-      (material_id, file_path, file_size, file_mtime_ms, format, status, page_count, total_chars, extracted_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (material_id, file_path, file_size, file_mtime_ms, format, status, page_count, total_chars, extracted_at${hasVersion ? ', extractor_version' : ''})
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?${hasVersion ? ', ?' : ''})
       ON CONFLICT(material_id) DO UPDATE SET file_path = excluded.file_path,
         file_size = excluded.file_size, file_mtime_ms = excluded.file_mtime_ms, format = excluded.format,
         status = excluded.status, page_count = excluded.page_count, total_chars = excluded.total_chars,
-        extracted_at = excluded.extracted_at`
+        extracted_at = excluded.extracted_at${hasVersion ? ', extractor_version = excluded.extractor_version' : ''}`
     ).run(
       materialId,
       filePath,
@@ -168,7 +184,8 @@ export function upsertMaterialTextCache(
       status,
       pageCount,
       totalChars,
-      extractedAt
+      extractedAt,
+      ...(hasVersion ? [input.extractorVersion ?? DOCUMENT_EXTRACTOR_VERSION] : [])
     )
     const page = db.prepare(
       'INSERT INTO material_text_pages (material_id, page_number, text) VALUES (?, ?, ?)'

@@ -94,11 +94,12 @@ export class StudyNextStore {
     try {
       this.configureConnection()
       if (this.readOnly) return
+      this.readWritableSchemaVersion()
       if (filePath !== ':memory:') {
         this.enableWal()
       }
       this.runInTransaction(() => {
-        const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version)
+        const version = this.readWritableSchemaVersion()
         // Even a versioned workspace may be missing tables or columns (e.g. an
         // older build rewrote it). Check and repair schema without rerunning data fixes.
         migrateSchema(this.db, version < LEGACY_DATA_MIGRATION_VERSION)
@@ -121,7 +122,34 @@ export class StudyNextStore {
     if (this.db.isOpen) return
     this.assertContainedPath()
     this.db.open()
-    this.configureConnection()
+    try {
+      this.configureConnection()
+      if (!this.readOnly) this.readWritableSchemaVersion()
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
+  }
+
+  private readWritableSchemaVersion(): number {
+    const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version)
+    if (version > CURRENT_SCHEMA_VERSION) {
+      throw new Error(
+        `数据库 schema 版本 ${version} 高于当前客户端支持的版本 ${CURRENT_SCHEMA_VERSION}，已拒绝写入以防损坏数据`
+      )
+    }
+    return version
+  }
+
+  /** For scheduler operations that can retry later rather than block the main process. */
+  withoutBusyWait<T>(work: () => T): T {
+    const timeout = Number(this.db.prepare('PRAGMA busy_timeout').get()?.timeout)
+    this.db.exec('PRAGMA busy_timeout = 0')
+    try {
+      return work()
+    } finally {
+      this.db.exec(`PRAGMA busy_timeout = ${timeout}`)
+    }
   }
 
   private assertContainedPath(): void {
@@ -218,12 +246,12 @@ export class StudyNextStore {
     return notesDomain.getStudyNote(this.db, this.readOnly, id)
   }
 
-  createStudyNote(input: StudyNoteUpsertInput): StudyNote {
-    return notesDomain.createStudyNote(this.db, input)
+  createStudyNote(input: StudyNoteUpsertInput, portableId?: string | null): StudyNote {
+    return notesDomain.createStudyNote(this.db, input, portableId)
   }
 
   updateStudyNote(id: string, input: StudyNoteUpsertInput): StudyNote {
-    return notesDomain.updateStudyNote(this.db, id, input)
+    return this.runInTransaction(() => notesDomain.updateStudyNote(this.db, id, input))
   }
 
   createAgentStudyNote(input: StudyNoteUpsertInput): StudyNote {
@@ -294,6 +322,10 @@ export class StudyNextStore {
     source: DataSource = 'chaoxing'
   ): number {
     return materialsDomain.replaceProviderMaterials(this.db, courseId, items, source)
+  }
+
+  getCompletedChapterResourceDownload(objectId: string): PortalDownload | null {
+    return materialsDomain.getCompletedChapterResourceDownload(this.db, objectId)
   }
 
   listDownloads(limit = 100, includeProgressing = false): PortalDownload[] {
@@ -466,6 +498,15 @@ export class StudyNextStore {
 
   findTaskByExternalId(source: DataSource, externalId: string): Task | null {
     return tasksDomain.findTaskByExternalId(this.db, source, externalId)
+  }
+
+  /** Move a legacy snapshot exam without replacing its task ID or reminder history. */
+  rekeyImportedSnapshotExam(id: string, externalId: string): void {
+    this.db
+      .prepare(
+        "UPDATE tasks SET external_id = ? WHERE id = ? AND source = 'import' AND kind = 'exam'"
+      )
+      .run(externalId, id)
   }
 
   createTask(input: TaskUpsertInput, options: tasksDomain.CreateTaskOptions = {}): Task {

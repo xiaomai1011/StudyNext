@@ -8,13 +8,13 @@ import { extractDocumentText } from '../../src/main/materials/document-extractor
 
 vi.mock('node:fs/promises', { spy: true })
 
-function zip(entries: Array<{ name: string; text: string; size?: number }>): Buffer {
+function zip(entries: Array<{ name: string; text: string | Buffer; size?: number }>): Buffer {
   const local: Buffer[] = []
   const directory: Buffer[] = []
   let offset = 0
   for (const entry of entries) {
     const name = Buffer.from(entry.name)
-    const data = Buffer.from(entry.text)
+    const data = typeof entry.text === 'string' ? Buffer.from(entry.text) : entry.text
     const compressed = deflateRawSync(data)
     const size = entry.size ?? data.length
     const checksum = crc32(data)
@@ -131,6 +131,61 @@ describe('bounded document extraction', () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['EBUSY', 'EAGAIN', 'EACCES', 'EPERM', 'EMFILE', 'ENFILE', 'ETIMEDOUT', 'EIO', 'EXDEV'])(
+    'reports %s from open as transient and can retry',
+    async (code) => {
+      const path = fixture('retry.txt', 'readable after retry')
+      vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error(code), { code }))
+
+      await expect(extractDocumentText(path)).resolves.toEqual({
+        status: 'transient_error',
+        format: 'text',
+        reason: '文件暂时被占用或无法读取，请稍后重试。'
+      })
+      await expect(extractDocumentText(path)).resolves.toMatchObject({ status: 'ok' })
+    }
+  )
+
+  it.each(['stat', 'read'] as const)(
+    'reports a transient %s error and closes the file',
+    async (method) => {
+      const path = fixture('io-error.txt', 'text')
+      const file = await open(path, 'r')
+      vi.spyOn(file, method).mockRejectedValueOnce(Object.assign(new Error('EIO'), { code: 'EIO' }))
+      const close = vi.spyOn(file, 'close')
+      vi.mocked(open).mockResolvedValueOnce(file)
+
+      await expect(extractDocumentText(path)).resolves.toMatchObject({
+        status: 'transient_error',
+        format: 'text'
+      })
+      expect(close).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each(['size', 'mtimeMs'] as const)(
+    'reports a change in file %s during reading as transient',
+    async (field) => {
+      const path = fixture('changing.txt', 'text')
+      const file = await open(path, 'r')
+      const before = await file.stat()
+      const after = await file.stat()
+      after[field] += field === 'size' ? -1 : 1
+      vi.spyOn(file, 'stat').mockResolvedValueOnce(before).mockResolvedValueOnce(after)
+      if (field === 'size') {
+        // A truncated file can reach EOF before the number of bytes from the first stat.
+        vi.spyOn(file, 'read').mockResolvedValueOnce({ bytesRead: 0, buffer: Buffer.alloc(0) })
+      }
+      vi.mocked(open).mockResolvedValueOnce(file)
+
+      await expect(extractDocumentText(path)).resolves.toEqual({
+        status: 'transient_error',
+        format: 'text',
+        reason: '文件在读取过程中发生变化，请稍后重试。'
+      })
+    }
+  )
+
   it('reads PDF pages in order and distinguishes documents without text', async () => {
     const text = fixture(
       'report.pdf',
@@ -224,6 +279,47 @@ describe('bounded document extraction', () => {
     })
   })
 
+  it.each([
+    ['GBK', 'd6d0cec4', '中文'],
+    ['GB18030', 'd6d0cec495328236', '中文𠀀']
+  ])('decodes %s plain text', async (_, hex, expected) => {
+    const path = fixture('chinese.txt', Buffer.from(hex, 'hex'))
+    await expect(extractDocumentText(path)).resolves.toMatchObject({
+      status: 'ok',
+      format: 'text',
+      pages: [{ pageNumber: 1, text: expected }]
+    })
+  })
+
+  it.each([
+    ['UTF-8 bytes', Buffer.from('text\0binary')],
+    ['GBK bytes', Buffer.from('d6d000cec4', 'hex')],
+    ['UTF-16 text', Buffer.from('\ufeff课\0件', 'utf16le')]
+  ])('rejects NUL in %s as corrupt plain text', async (_, bytes) => {
+    const path = fixture('binary.txt', bytes)
+    await expect(extractDocumentText(path)).resolves.toMatchObject({
+      status: 'corrupt_file',
+      format: 'text'
+    })
+  })
+
+  it('does not use the GB18030 fallback for Office XML', async () => {
+    const path = fixture(
+      'gbk.docx',
+      zip([
+        {
+          name: 'word/document.xml',
+          text: Buffer.concat([
+            Buffer.from('<w:document><w:p><w:t>'),
+            Buffer.from('d6d0cec4', 'hex'),
+            Buffer.from('</w:t></w:p></w:document>')
+          ])
+        }
+      ])
+    )
+    await expect(extractDocumentText(path)).resolves.toMatchObject({ status: 'corrupt_file' })
+  })
+
   it('extracts ordered slides with runs, numeric entities, and speaker notes', async () => {
     const wrap = (text: string) => '<p:sld><a:p><a:t>' + text + '</a:t></a:p></p:sld>'
     const path = fixture(
@@ -308,7 +404,40 @@ describe('bounded document extraction', () => {
     })
   })
 
-  it('rejects oversize files and ZIPs with excessive or forged sizes or counts', async () => {
+  const slideXml = '<p:sld><a:p><a:t>课件</a:t></a:p></p:sld>'
+  const mediaEntries = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ name: 'ppt/media/ignored-' + i, text: '' }))
+
+  it('extracts a slide from a PPTX with 600 ignored media entries', async () => {
+    const path = fixture(
+      'media.pptx',
+      zip([...mediaEntries(600), { name: 'ppt/slides/slide1.xml', text: slideXml }])
+    )
+    await expect(extractDocumentText(path)).resolves.toMatchObject({
+      status: 'ok',
+      pages: [{ pageNumber: 1, text: '课件' }]
+    })
+  })
+
+  it('rejects PPTX archives exceeding the total or wanted ZIP entry cap', async () => {
+    const media = fixture(
+      'too-many-media.pptx',
+      zip([...mediaEntries(2000), { name: 'ppt/slides/slide1.xml', text: slideXml }])
+    )
+    const slides = fixture(
+      'too-many-slides.pptx',
+      zip(
+        Array.from({ length: 601 }, (_, i) => ({
+          name: 'ppt/slides/slide' + (i + 1) + '.xml',
+          text: slideXml
+        }))
+      )
+    )
+    await expect(extractDocumentText(media)).resolves.toMatchObject({ status: 'corrupt_file' })
+    await expect(extractDocumentText(slides)).resolves.toMatchObject({ status: 'corrupt_file' })
+  })
+
+  it('rejects oversize files and ZIPs with excessive or forged sizes', async () => {
     const path = fixture('large.txt', '')
     truncateSync(path, 10 * 1024 * 1024 + 1)
     expect(await extractDocumentText(path)).toMatchObject({ status: 'file_too_large' })
@@ -333,11 +462,9 @@ describe('bounded document extraction', () => {
       )
     )
     expect(await extractDocumentText(slides)).toMatchObject({ status: 'corrupt_file' })
-    const entries = fixture(
-      'many.pptx',
-      zip(Array.from({ length: 501 }, (_, i) => ({ name: 'ignored-' + i, text: '' })))
-    )
-    expect(await extractDocumentText(entries)).toMatchObject({ status: 'corrupt_file' })
+  })
+
+  it('distinguishes missing files from unsupported formats', async () => {
     expect(await extractDocumentText(join(dir, 'missing.txt'))).toMatchObject({
       status: 'file_not_found'
     })

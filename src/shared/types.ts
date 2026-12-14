@@ -749,6 +749,8 @@ export type StudyNoteReviewState = 'none' | 'to_review' | 'mastered'
 
 export interface StudyNote {
   id: string
+  revision?: number
+  portableId?: string | null
   courseId: string | null
   chapterId: string | null
   taskId: string | null
@@ -778,6 +780,7 @@ export interface StudyNoteUpsertInput {
   tags: string[]
   pinned?: boolean
   reviewState?: StudyNoteReviewState
+  expectedRevision?: number | undefined
 }
 
 export interface StudyNoteExportResult {

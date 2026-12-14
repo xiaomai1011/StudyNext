@@ -1,8 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { SCHEMA } from './schema'
+import { SCHEMA, STUDY_NOTE_PORTABLE_INDEX_SCHEMA } from './schema'
 
 export const LEGACY_DATA_MIGRATION_VERSION = 1
-export const CURRENT_SCHEMA_VERSION = 2
+export const CURRENT_SCHEMA_VERSION = 3
 
 function ensureColumn(db: DatabaseSync, table: string, name: string, definition: string): void {
   if (
@@ -163,4 +163,8 @@ export function migrateSchema(db: DatabaseSync, runDataMigrations = true): void 
     'agent_managed',
     'INTEGER NOT NULL DEFAULT 0 CHECK (agent_managed IN (0, 1))'
   )
+  ensureColumn(db, 'study_notes', 'revision', 'INTEGER NOT NULL DEFAULT 1')
+  ensureColumn(db, 'study_notes', 'portable_id', 'TEXT')
+  db.exec(STUDY_NOTE_PORTABLE_INDEX_SCHEMA)
+  ensureColumn(db, 'material_text_cache', 'extractor_version', 'INTEGER NOT NULL DEFAULT 1')
 }

@@ -36,7 +36,26 @@ afterEach(() => {
   }
 })
 
-describe('v0.5 之前数据库的存储迁移', () => {
+describe('SQLite schema 迁移', () => {
+  it('拒绝写入比客户端更新的数据库，原有表和版本均不变', () => {
+    const file = tempDatabase()
+    const raw = new DatabaseSync(file)
+    try {
+      raw.exec('CREATE TABLE future_data (id INTEGER); PRAGMA user_version = 999')
+    } finally {
+      raw.close()
+    }
+    expect(() => new StudyNextStore(file)).toThrow(/数据库 schema 版本 999 高于.*拒绝写入/)
+    const inspected = new DatabaseSync(file, { readOnly: true })
+    try {
+      expect(inspected.prepare('PRAGMA user_version').get()?.user_version).toBe(999)
+      expect(
+        inspected.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()
+      ).toEqual([{ name: 'future_data' }])
+    } finally {
+      inspected.close()
+    }
+  })
   it('initializes fresh and legacy databases with concurrent writable opens', async () => {
     // Bundle the real store (including @shared aliases) in memory for the workers.
     const result = await build({
@@ -131,6 +150,73 @@ describe('v0.5 之前数据库的存储迁移', () => {
       }
     }
   }, 15_000)
+
+  it('migrates only on writable open and preserves legacy notes and material text cache rows', () => {
+    const file = tempDatabase()
+    const initial = new StudyNextStore(file)
+    let oldNoteId: string
+    try {
+      oldNoteId = initial.createStudyNote({
+        courseId: null,
+        title: '旧笔记',
+        content: '旧正文',
+        kind: 'lecture',
+        tags: []
+      }).id
+      initial.db.exec(`
+        INSERT INTO materials (id, course_id, external_id, name, updated_at)
+          VALUES ('legacy-material', 'course', 'legacy-material', '旧资料', '2026-01-01');
+        INSERT INTO material_text_cache
+          (material_id, file_path, file_size, file_mtime_ms, format, page_count, total_chars, extracted_at)
+          VALUES ('legacy-material', 'file.pdf', 1024, 0, 'pdf', 1, 42, '2026-01-01');
+        PRAGMA user_version = 2;
+        DROP INDEX idx_study_notes_portable_id;
+        ALTER TABLE study_notes DROP COLUMN revision;
+        ALTER TABLE study_notes DROP COLUMN portable_id;
+        ALTER TABLE material_text_cache DROP COLUMN extractor_version;
+      `)
+    } finally {
+      initial.close()
+    }
+
+    const historical = new StudyNextStore(file, { readOnly: true })
+    try {
+      expect(historical.getStudyNote(oldNoteId)).toMatchObject({
+        title: '旧笔记',
+        content: '旧正文',
+        revision: 1,
+        portableId: null
+      })
+      expect(columnNames(historical.db, 'study_notes')).not.toContain('revision')
+    } finally {
+      historical.close()
+    }
+
+    for (let i = 0; i < 2; i++) {
+      const migrated = new StudyNextStore(file)
+      try {
+        expect(migrated.db.prepare('PRAGMA user_version').get()?.user_version).toBe(
+          CURRENT_SCHEMA_VERSION
+        )
+        expect(migrated.getStudyNote(oldNoteId)).toMatchObject({
+          title: '旧笔记',
+          content: '旧正文',
+          revision: 1,
+          portableId: null
+        })
+        expect(
+          migrated.db
+            .prepare('SELECT total_chars, extractor_version FROM material_text_cache')
+            .get()
+        ).toEqual({ total_chars: 42, extractor_version: 1 })
+        expect(migrated.db.prepare('PRAGMA index_list(study_notes)').all()).toContainEqual(
+          expect.objectContaining({ name: 'idx_study_notes_portable_id', unique: 1, partial: 1 })
+        )
+      } finally {
+        migrated.close()
+      }
+    }
+  })
 
   it('rolls back schema changes and the version stamp when writable startup fails', () => {
     const file = tempDatabase()

@@ -435,7 +435,8 @@ async function initialize(): Promise<void> {
       syncSystemReminderTrigger()
     },
     getStartupCatchUpCount: () => processScheduler.getStartupCatchUpCount(),
-    getNextReminderAt: () => processScheduler.getNextReminderAt()
+    getNextReminderAt: (tasks) => processScheduler.getNextReminderAt(tasks),
+    handleSystemResume: () => processScheduler.handleSystemResume()
   }
   scheduler = notificationScheduler
 
@@ -473,6 +474,7 @@ async function initialize(): Promise<void> {
   )
   if (!store.readOnly) {
     unipusAutoSyncTimer = setInterval(runUnipusAutoSync, 30_000).unref()
+    powerMonitor.on('resume', handleReminderResume)
     powerMonitor.on('resume', runUnipusAutoSync)
   }
 
@@ -621,6 +623,15 @@ async function initialize(): Promise<void> {
     if (mainWindow) showMainWindow()
     else createMainWindow()
   })
+}
+
+function handleReminderResume(): void {
+  if (isQuitting || switchingAccount || installingUpdate) return
+  try {
+    scheduler?.handleSystemResume()
+  } catch (error) {
+    console.error('[notifications] System resume check failed', error)
+  }
 }
 
 function runUnipusAutoSync(): void {
@@ -971,15 +982,29 @@ function sendNavigate(target: NavigateTarget): void {
 
 function syncSystemReminderTrigger(): void {
   if (!store || !systemReminderService || installingUpdate) return
-  const settings = store.getSettings()
-  void systemReminderService
-    .syncNextTrigger({
-      enabled: settings.notificationsEnabled,
-      nextRunAt: earliestIso([findNextReminderAt(store.listTasks()), store.nextDeliveryRetryAt()])
+  const currentStore = store
+  const service = systemReminderService
+  try {
+    const trigger = currentStore.withoutBusyWait(() => {
+      const settings = currentStore.getSettings()
+      return {
+        enabled: settings.notificationsEnabled,
+        nextRunAt: settings.notificationsEnabled
+          ? earliestIso([
+              findNextReminderAt(currentStore.listTasks()),
+              currentStore.nextDeliveryRetryAt()
+            ])
+          : null
+      }
     })
-    .catch((error: unknown) => {
-      console.warn(`[notifications] 系统级提醒注册失败：${errorMessage(error)}`)
-    })
+    void service.syncNextTrigger(trigger).catch(logSystemReminderError)
+  } catch (error) {
+    logSystemReminderError(error)
+  }
+}
+
+function logSystemReminderError(error: unknown): void {
+  console.warn(`[notifications] 系统级提醒注册失败：${errorMessage(error)}`)
 }
 
 function applySettings(settings: AppSettings): void {
@@ -1116,6 +1141,7 @@ app.on('before-quit', () => {
   if (unipusAutoSyncTimer) {
     clearInterval(unipusAutoSyncTimer)
     unipusAutoSyncTimer = null
+    powerMonitor.removeListener('resume', handleReminderResume)
     powerMonitor.removeListener('resume', runUnipusAutoSync)
   }
   scheduler?.stop()

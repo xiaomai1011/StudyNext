@@ -1,7 +1,10 @@
-import type { PortalDownload } from '@shared/types'
+import type { ChapterResource, PortalDownload } from '@shared/types'
 import type { PortalService } from '../portal/service'
 import type { StudyNextStore } from '../storage/store'
-import { UserFacingError } from '../lib/errors'
+import { isAbsolute } from 'node:path'
+import { mapWithConcurrency } from '../integrations/chaoxing/concurrency'
+import { OBJECT_ID_PATTERN } from '../integrations/chaoxing/cookie-api/http'
+import { errorMessage, UserFacingError } from '../lib/errors'
 import { resolveMaterialDownloadSource } from '../materials/download-source'
 import { readVerifiedLocalFileSize } from '../materials/local-files'
 import {
@@ -12,13 +15,21 @@ import {
 import type {
   AgentBridgeBatchDownloadRequest,
   AgentBridgeBatchDownloadResult,
+  AgentBridgeChapterResourceBatchDownloadRequest,
+  AgentBridgeChapterResourceBatchDownloadResult,
+  AgentBridgeChapterResourceDownloadRequest,
+  AgentBridgeChapterResourceDownloadResult,
   AgentBridgeDownloadRequest,
   AgentBridgeDownloadResult
 } from './types'
 import { sanitizeBridgeText } from './redaction'
 
 export interface BridgeDownloadServices {
-  store: Pick<StudyNextStore, 'listMaterials' | 'getCourse' | 'getTask' | 'readOnly'>
+  store: Pick<
+    StudyNextStore,
+    'listMaterials' | 'getCourse' | 'getTask' | 'listChapters' | 'readOnly'
+  > &
+    Partial<Pick<StudyNextStore, 'getCompletedChapterResourceDownload'>>
   portal: Pick<
     PortalService,
     | 'listMaterialLocalFiles'
@@ -26,7 +37,13 @@ export interface BridgeDownloadServices {
     | 'onDownloadUpdate'
     | 'downloadFile'
     | 'downloadAttachment'
-  >
+  > &
+    Partial<
+      Pick<
+        PortalService,
+        'getMaterialLocalFile' | 'downloadChapterResource' | 'getChapterResourceLocalFile'
+      >
+    >
   requireVerifiedActiveAccount: (signal?: AbortSignal) => Promise<void>
 }
 
@@ -108,7 +125,9 @@ export async function downloadMaterial(
   { waitTimeoutMs }: AgentBridgeDownloadRequest,
   signal: AbortSignal
 ): Promise<AgentBridgeDownloadResult> {
-  const local = portal.listMaterialLocalFiles().find((entry) => entry.materialId === materialId)
+  const local = portal.getMaterialLocalFile
+    ? portal.getMaterialLocalFile(materialId)
+    : portal.listMaterialLocalFiles().find((entry) => entry.materialId === materialId)
   const localSize = readVerifiedLocalFileSize(local?.savePath)
   if (local && localSize !== null) {
     return {
@@ -258,6 +277,259 @@ export async function downloadBatchMaterials(
         name: details.filename,
         error: details.error ?? 'MATERIAL_NOT_LOCAL'
       })
+    }
+  }
+  output.ok = output.failed.length === 0
+  return output
+}
+
+interface CourseChapterResource {
+  courseId: string
+  chapterId: string
+  chapterTitle: string
+  sectionNumber: string
+  sectionTitle: string
+  sectionUrl: string
+  resource: ChapterResource
+  suggestedFilename: string
+}
+
+export function collectCourseChapterResources(
+  store: BridgeDownloadServices['store'],
+  courseId: string
+): CourseChapterResource[] {
+  const course = store.getCourse(courseId)
+  if (!course) throw new UserFacingError('COURSE_NOT_FOUND', '课程不存在')
+  const entries = store
+    .listChapters(courseId)
+    .filter((chapter) => chapter.courseId === courseId && chapter.source === 'chaoxing')
+    .flatMap((chapter) =>
+      chapter.sections.flatMap((section) =>
+        section.resources.map((resource) => ({
+          courseId,
+          chapterId: chapter.id,
+          chapterTitle: chapter.title,
+          sectionNumber: section.number,
+          sectionTitle: section.title,
+          sectionUrl:
+            section.sourceUrl ??
+            chapter.sourceUrl ??
+            course.sourceUrl ??
+            'https://mooc1.chaoxing.com/',
+          resource,
+          suggestedFilename: resource.name.trim()
+        }))
+      )
+    )
+  const counts = new Map<string, number>()
+  for (const { suggestedFilename } of entries) {
+    const key = suggestedFilename.toLowerCase()
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  for (const entry of entries) {
+    if ((counts.get(entry.suggestedFilename.toLowerCase()) ?? 0) > 1) {
+      entry.suggestedFilename = `${entry.sectionNumber}-${entry.suggestedFilename}`
+    }
+  }
+  return entries
+}
+
+function chapterResourceTarget(entry: CourseChapterResource, objectId: string) {
+  return { courseId: entry.courseId, sectionNumber: entry.sectionNumber, objectId }
+}
+
+function existingChapterResource({ portal, store }: BridgeDownloadServices, objectId: string) {
+  const tracked = portal.getChapterResourceLocalFile
+    ? portal.getChapterResourceLocalFile(objectId)
+    : (store.getCompletedChapterResourceDownload?.(objectId) ??
+      portal
+        .listDownloads()
+        .find(
+          (item) =>
+            item.state === 'completed' &&
+            !item.materialId &&
+            item.attachmentTaskId == null &&
+            item.attachmentObjectId === objectId
+        ))
+  const path = tracked?.savePath
+  if (!tracked || !path || !isAbsolute(path)) return null
+  const fileSize = readVerifiedLocalFileSize(path)
+  return fileSize !== null && fileSize > 0
+    ? { status: 'already_local' as const, filename: tracked.filename, savePath: path, fileSize }
+    : null
+}
+
+function activeChapterResource(portal: BridgeDownloadServices['portal'], objectId: string) {
+  return portal
+    .listDownloads()
+    .find(
+      (item) =>
+        item.state === 'progressing' &&
+        !item.materialId &&
+        item.attachmentTaskId == null &&
+        item.attachmentObjectId === objectId
+    )
+}
+
+async function startChapterResource(
+  portal: BridgeDownloadServices['portal'],
+  entry: CourseChapterResource,
+  objectId: string
+): Promise<PortalDownload> {
+  if (!portal.downloadChapterResource) {
+    throw new UserFacingError('CHAPTER_RESOURCE_DOWNLOAD_UNAVAILABLE', '桌面端无法下载章节附件。')
+  }
+  try {
+    return await portal.downloadChapterResource(
+      objectId,
+      entry.resource.name,
+      entry.sectionUrl,
+      entry.suggestedFilename
+    )
+  } catch (error) {
+    if (error instanceof UserFacingError && error.code === 'DOWNLOAD_BUSY') {
+      const active = activeChapterResource(portal, objectId)
+      if (active) return active
+    }
+    throw error
+  }
+}
+
+function chapterTransferResult(item: PortalDownload) {
+  const result = downloadResult(item)
+  if (result.status === 'completed') {
+    const size = readVerifiedLocalFileSize(result.savePath)
+    if (!result.savePath || !isAbsolute(result.savePath) || size === null || size <= 0) {
+      return { ...result, status: 'failed' as const, savePath: null, error: 'LOCAL_FILE_MISSING' }
+    }
+    return { ...result, fileSize: size }
+  }
+  return { ...result, savePath: null }
+}
+
+export async function downloadChapterResource(
+  services: BridgeDownloadServices,
+  courseId: string,
+  objectId: string,
+  input: AgentBridgeChapterResourceDownloadRequest,
+  signal: AbortSignal
+): Promise<AgentBridgeChapterResourceDownloadResult> {
+  const { store, portal, requireVerifiedActiveAccount } = services
+  const entry = collectCourseChapterResources(store, courseId).find(
+    (entry) => entry.resource.objectId === objectId
+  )
+  if (!entry) throw new UserFacingError('CHAPTER_RESOURCE_NOT_FOUND', '课程中不存在该章节附件。')
+  const target = chapterResourceTarget(entry, objectId)
+  if (input.skipExisting !== false) {
+    const local = existingChapterResource(services, objectId)
+    if (local) return { ...target, ...local }
+  }
+  requireWritableWorkspace(store)
+  signal.throwIfAborted()
+  await requireVerifiedActiveAccount(signal)
+  signal.throwIfAborted()
+  const started =
+    activeChapterResource(portal, objectId) ?? (await startChapterResource(portal, entry, objectId))
+  return {
+    ...target,
+    ...chapterTransferResult(await waitForDownload(portal, started, input.waitTimeoutMs, signal))
+  }
+}
+
+export async function downloadBatchChapterResources(
+  services: BridgeDownloadServices,
+  courseId: string,
+  input: AgentBridgeChapterResourceBatchDownloadRequest,
+  signal: AbortSignal
+): Promise<AgentBridgeChapterResourceBatchDownloadResult> {
+  const { store, portal, requireVerifiedActiveAccount } = services
+  requireWritableWorkspace(store)
+  const entries = collectCourseChapterResources(store, courseId)
+  signal.throwIfAborted()
+  await requireVerifiedActiveAccount(signal)
+  signal.throwIfAborted()
+  const output: AgentBridgeChapterResourceBatchDownloadResult = {
+    ok: true,
+    alreadyLocal: [],
+    completed: [],
+    inProgress: [],
+    failed: [],
+    skipped: []
+  }
+  const requested = input.objectIds ? new Set(input.objectIds) : null
+  const seen = new Set<string>()
+  const limit = Math.min(input.limit ?? 20, 50)
+  const planned: { entry: CourseChapterResource; objectId: string }[] = []
+  for (const entry of entries) {
+    const { objectId, name, type } = entry.resource
+    if (requested && (!objectId || !requested.has(objectId))) continue
+    const extensionName =
+      /\.[^./\\]+$/.test(name) || !type ? name : `${name}.${type.replace(/^\./, '')}`
+    if (!matchesMaterialExtension(extensionName, input.extensions)) continue
+    const filename = sanitizeBridgeText(entry.suggestedFilename)
+    const skipped = { courseId, sectionNumber: entry.sectionNumber, objectId, filename }
+    if (!objectId || !OBJECT_ID_PATTERN.test(objectId)) {
+      output.skipped.push({ ...skipped, reason: objectId ? 'invalid_object_id' : 'no_object_id' })
+      continue
+    }
+    if (seen.has(objectId)) continue
+    seen.add(objectId)
+    const target = chapterResourceTarget(entry, objectId)
+    const local = input.skipExisting !== false && existingChapterResource(services, objectId)
+    const active = activeChapterResource(portal, objectId)
+    if (local) output.alreadyLocal.push({ ...target, ...local })
+    else if (active)
+      output.inProgress.push({ ...target, ...downloadResult(active), savePath: null })
+    else if (planned.length >= limit) output.skipped.push({ ...skipped, reason: 'limit' })
+    else planned.push({ entry, objectId })
+  }
+  // Limit signed URL resolution to two concurrent requests; the Portal's
+  // shared download queue independently bounds active disk/network transfers.
+  const started = await mapWithConcurrency(
+    planned,
+    2,
+    async ({ entry, objectId }) => {
+      signal.throwIfAborted()
+      const target = chapterResourceTarget(entry, objectId)
+      try {
+        const item = await startChapterResource(portal, entry, objectId)
+        return { target, item } as const
+      } catch (error) {
+        signal.throwIfAborted()
+        return {
+          target,
+          error: sanitizeBridgeText(errorMessage(error)),
+          filename: sanitizeBridgeText(entry.suggestedFilename)
+        } as const
+      }
+    },
+    { signal }
+  )
+  const results = await Promise.all(
+    started.map(async (result) => {
+      if (!('item' in result) || !result.item) return result
+      return {
+        target: result.target,
+        transfer: chapterTransferResult(
+          await waitForDownload(portal, result.item, input.waitTimeoutMs ?? 15_000, signal)
+        )
+      }
+    })
+  )
+  for (const result of results) {
+    const { target } = result
+    if ('transfer' in result) {
+      const resolved = { ...target, ...result.transfer }
+      if (resolved.status === 'completed') output.completed.push(resolved)
+      else if (resolved.status === 'in_progress') output.inProgress.push(resolved)
+      else
+        output.failed.push({
+          ...target,
+          filename: resolved.filename,
+          error: resolved.error ?? 'DOWNLOAD_FAILED'
+        })
+    } else {
+      output.failed.push({ ...target, filename: result.filename, error: result.error })
     }
   }
   output.ok = output.failed.length === 0

@@ -17,7 +17,11 @@ import {
   sanitizeExportFilename,
   selectDashboardReviewNotes
 } from '../../src/shared/notes'
-import { studyNoteExportSchema, studyNoteUpsertSchema } from '../../src/shared/validation'
+import {
+  studyNoteExportSchema,
+  studyNotePatchSchema,
+  studyNoteUpsertSchema
+} from '../../src/shared/validation'
 import type { AppNotice, Exam, StudyNote } from '../../src/shared/types'
 
 describe('课程学习笔记存储、校验与领域模板', () => {
@@ -39,6 +43,7 @@ describe('课程学习笔记存储、校验与领域模板', () => {
       expect(store.updateAgentStudyNote(note.id, { pinned: true, content: '' })).toMatchObject({
         agentManaged: true,
         title: 'Agent note',
+        revision: 2,
         pinned: true,
         content: '',
         tags: ['keep']
@@ -60,6 +65,54 @@ describe('课程学习笔记存储、校验与领域模板', () => {
     } finally {
       store.close()
     }
+  })
+
+  it('guards against stale writes across connections and increments revisions for legacy writers', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studynext-note-revision-'))
+    const file = join(dir, 'notes.sqlite')
+    const first = new StudyNextStore(file)
+    const second = new StudyNextStore(file)
+    try {
+      const fields = {
+        courseId: null,
+        title: 'Initial',
+        content: '',
+        kind: 'review' as const,
+        tags: []
+      }
+      const created = first.createStudyNote(fields)
+      expect(created).toMatchObject({ revision: 1, portableId: created.id })
+      const snapshot = second.getStudyNote(created.id)
+      expect(snapshot?.revision).toBe(1)
+      expect(
+        first.updateStudyNote(created.id, { ...fields, title: 'First edit', expectedRevision: 1 })
+      ).toMatchObject({ title: 'First edit', revision: 2, portableId: created.id })
+      expect(() =>
+        second.updateStudyNote(created.id, { ...fields, title: 'Stale edit', expectedRevision: 1 })
+      ).toThrow(expect.objectContaining({ code: 'NOTE_CONFLICT' }))
+      expect(second.getStudyNote(created.id)).toMatchObject({ revision: 2, title: 'First edit' })
+      expect(second.updateStudyNote(created.id, { ...fields, title: 'Legacy edit' })).toMatchObject(
+        { title: 'Legacy edit', revision: 3 }
+      )
+    } finally {
+      first.close()
+      second.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('validates revisions without treating a revision-only patch as a content update', () => {
+    expect(
+      studyNoteUpsertSchema.parse({ courseId: null, title: '笔记', expectedRevision: 2 })
+        .expectedRevision
+    ).toBe(2)
+    for (const expectedRevision of [0, 1.5, '2']) {
+      expect(studyNotePatchSchema.safeParse({ title: '笔记', expectedRevision }).success).toBe(
+        false
+      )
+    }
+    expect(studyNotePatchSchema.safeParse({ expectedRevision: 2 }).success).toBe(false)
+    expect(studyNotePatchSchema.safeParse({ expectedRevision: 2, content: '' }).success).toBe(true)
   })
 
   it('adds agent_managed idempotently without losing older notes', () => {

@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { StudyNextStore } from '../../src/main/storage/store'
 import { migrateSchema } from '../../src/main/storage/migrations'
-import type { MaterialTextCacheInput } from '../../src/main/storage/domain/material-text'
+import {
+  getMaterialTextCache,
+  type MaterialTextCacheInput
+} from '../../src/main/storage/domain/material-text'
+import { DOCUMENT_EXTRACTOR_VERSION } from '../../src/main/materials/document-extractor'
 
 describe('material text repository', () => {
   let store: StudyNextStore
@@ -89,6 +93,22 @@ describe('material text repository', () => {
     expect(store.searchMaterialText({ query: 'lesson', limit: 5 })).toMatchObject([
       { materialId, snippet: expect.stringContaining('Public lesson') }
     ])
+  })
+
+  it('defaults to the current extractor version, updates it, and reads pre-version caches', () => {
+    const entry = cache('Public lesson')
+    store.upsertMaterialTextCache({ ...entry, extractorVersion: 1 })
+    expect(store.getMaterialTextCache(materialId)?.extractorVersion).toBe(1)
+
+    store.upsertMaterialTextCache(entry)
+    expect(store.getMaterialTextCache(materialId)?.extractorVersion).toBe(
+      DOCUMENT_EXTRACTOR_VERSION
+    )
+
+    store.db.exec('ALTER TABLE material_text_cache DROP COLUMN extractor_version')
+    expect(getMaterialTextCache(store.db, true, materialId)?.extractorVersion).toBe(1)
+    store.upsertMaterialTextCache(entry)
+    expect(getMaterialTextCache(store.db, true, materialId)?.extractorVersion).toBe(1)
   })
 
   it('migrates old entries to ok and stores terminal attempts without stale text', () => {

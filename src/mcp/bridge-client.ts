@@ -8,6 +8,9 @@ import type {
   AgentBridgeActivitiesRequest,
   AgentBridgeBatchDownloadRequest,
   AgentBridgeBatchDownloadResult,
+  AgentBridgeChapterResourceBatchDownloadRequest,
+  AgentBridgeChapterResourceBatchDownloadResult,
+  AgentBridgeChapterResourceDownloadResult,
   AgentBridgeExtractResult,
   AgentBridgeDiscovery,
   AgentBridgeDownloadResult,
@@ -227,6 +230,27 @@ export class AgentBridgeClient {
     return this.call<AgentBridgeBatchDownloadResult>(
       'POST',
       '/v1/materials/download-batch',
+      (input.waitTimeoutMs ?? 15_000) + 60_000,
+      input
+    )
+  }
+
+  downloadChapterResource(courseId: string, objectId: string, waitTimeoutMs = 45_000) {
+    return this.call<AgentBridgeChapterResourceDownloadResult>(
+      'POST',
+      `/v1/courses/${encodeURIComponent(courseId)}/resources/${encodeURIComponent(objectId)}/download`,
+      waitTimeoutMs + 30_000,
+      { waitTimeoutMs }
+    )
+  }
+
+  downloadCourseChapterResources(
+    courseId: string,
+    input: AgentBridgeChapterResourceBatchDownloadRequest
+  ) {
+    return this.call<AgentBridgeChapterResourceBatchDownloadResult>(
+      'POST',
+      `/v1/courses/${encodeURIComponent(courseId)}/resources/download-batch`,
       (input.waitTimeoutMs ?? 15_000) + 60_000,
       input
     )

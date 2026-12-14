@@ -1,7 +1,7 @@
 import { type BrowserWindow, WebContentsView, session, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type {
   BatchRetryResult,
   MaterialLocalFile,
@@ -47,7 +47,9 @@ import { recoverDownloads } from './download-recovery'
 import { isProtectedWorkUrl } from './guards'
 import { resolvePortalNavigation } from './navigation'
 import {
+  readVerifiedLocalFileSize,
   recordCompletedMaterialLocalFile,
+  resolveVerifiedMaterialLocalFile,
   resolveVerifiedMaterialLocalFiles
 } from '../materials/local-files'
 import {
@@ -79,6 +81,7 @@ import {
   chooseDownloadDirectoryDialog,
   executeBatchRetryDownloads,
   fetchAttachmentDownloadUrl,
+  fetchChapterResourceDownloadUrl,
   normalizeDownloadUrl,
   normalizeFilenameKey,
   openLocalDownloadFile,
@@ -222,6 +225,7 @@ export class PortalService {
   private readonly cdnReferers = new Map<string, string>()
   private readonly downloadRetryReferers = new Map<string, string>()
   private readonly reservedFilenames = new Set<string>()
+  private readonly resolvingChapterResources = new Set<string>()
   private downloadsHydrated = false
   private lastSubmitDetectedAt = 0
   private syncNavigationSnapshot: string | null = null
@@ -232,6 +236,7 @@ export class PortalService {
   private syncUserInteracted = false
   private readonly activeUploadRequestIds = new Set<number>()
   private writesSuspended = false
+  private chapterResourceWorkspace = new AbortController()
   private activeUploadCapture: ActiveUploadCapture | null = null
   private activeCloudDraftSaveWindow = false
   private cloudDraftSaveRequestIds = new Set<number>()
@@ -244,6 +249,9 @@ export class PortalService {
    */
   suspendWritesForAccountSwitch(): void {
     this.writesSuspended = true
+    this.chapterResourceWorkspace.abort(
+      new UserFacingError('ACCOUNT_SWITCHING', '下载期间切换了学习通账号，已停止下载')
+    )
     this.cancelUploadTracking()
     for (const id of this.queuedDownloadStarts.keys()) this.cancelDownload(id)
     for (const request of this.downloadRequests.values()) {
@@ -266,6 +274,8 @@ export class PortalService {
   }
 
   resumeWritesAfterAccountSwitch(): void {
+    if (this.chapterResourceWorkspace.signal.aborted)
+      this.chapterResourceWorkspace = new AbortController()
     this.writesSuspended = false
     this.downloadsHydrated = false
   }
@@ -1428,6 +1438,7 @@ export class PortalService {
     materialId: string | null = null,
     options: {
       allowCdn?: boolean
+      chapterResource?: { objectId: string; fileName: string } | null
       attachment?: {
         taskId: string
         objectId: string
@@ -1440,7 +1451,10 @@ export class PortalService {
       throw new UserFacingError('ACCOUNT_SWITCHING', '正在切换学习通账号，已停止下载')
     }
     this.hydrateDownloads()
-    assertNoActiveDownloadConflict(this.downloads.values(), materialId, options.attachment)
+    const attachment = options.chapterResource
+      ? { ...options.chapterResource, taskId: null, index: null }
+      : options.attachment
+    assertNoActiveDownloadConflict(this.downloads.values(), materialId, attachment)
     const target = normalizeDownloadUrl(url, { allowCdn: options.allowCdn === true })
     const normalizedReferer = normalizeDownloadUrl(referer)
     // 学习通下载接口依赖 Portal 分区内的登录 Cookie。入口预热不能阻塞下载
@@ -1469,12 +1483,12 @@ export class PortalService {
       completedAt: null,
       savePath,
       materialId,
-      ...(options.attachment
+      ...(attachment
         ? {
-            attachmentTaskId: options.attachment.taskId,
-            attachmentObjectId: options.attachment.objectId,
-            attachmentFileName: options.attachment.fileName,
-            attachmentIndex: options.attachment.index ?? null
+            attachmentTaskId: attachment.taskId,
+            attachmentObjectId: attachment.objectId,
+            attachmentFileName: attachment.fileName,
+            attachmentIndex: attachment.index ?? null
           }
         : {})
     }
@@ -1548,10 +1562,82 @@ export class PortalService {
     })
   }
 
+  async downloadChapterResource(
+    objectId: string,
+    fileName: string,
+    referer: string,
+    suggestedName?: string
+  ): Promise<PortalDownload> {
+    if (this.writesSuspended) {
+      throw new UserFacingError('ACCOUNT_SWITCHING', '正在切换学习通账号，已停止下载')
+    }
+    this.hydrateDownloads()
+    if (this.resolvingChapterResources.has(objectId)) {
+      throw new UserFacingError('DOWNLOAD_BUSY', '该章节附件正在准备下载')
+    }
+    assertNoActiveDownloadConflict(this.downloads.values(), null, {
+      taskId: null,
+      objectId,
+      fileName
+    })
+    const { signal } = this.chapterResourceWorkspace
+    this.resolvingChapterResources.add(objectId)
+    try {
+      const source = await fetchChapterResourceDownloadUrl(objectId, fileName, referer, signal)
+      signal.throwIfAborted()
+      return await this.downloadFile(
+        source.downloadUrl,
+        suggestedName || fileName,
+        source.referer,
+        null,
+        {
+          allowCdn: true,
+          chapterResource: { objectId, fileName }
+        }
+      )
+    } finally {
+      this.resolvingChapterResources.delete(objectId)
+    }
+  }
+
+  getChapterResourceLocalFile(
+    objectId: string
+  ): { filename: string; savePath: string; fileSize: number } | null {
+    const verify = (item: PortalDownload | null) => {
+      if (!item?.savePath || !isAbsolute(item.savePath)) return null
+      const fileSize = readVerifiedLocalFileSize(item.savePath)
+      return fileSize !== null && fileSize > 0
+        ? { filename: item.filename, savePath: item.savePath, fileSize }
+        : null
+    }
+    const cached = [...this.downloads.values()]
+      .filter(
+        (item) =>
+          item.state === 'completed' &&
+          !item.materialId &&
+          item.attachmentTaskId == null &&
+          item.attachmentObjectId === objectId
+      )
+      .sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''))
+    for (const item of cached) {
+      const local = verify(item)
+      if (local) return local
+    }
+    return verify(this.store.getCompletedChapterResourceDownload(objectId))
+  }
+
   listMaterialLocalFiles(): MaterialLocalFile[] {
     return resolveVerifiedMaterialLocalFiles(
       this.store,
       resolveDownloadDirectory(this.store, { create: false })
+    )
+  }
+
+  getMaterialLocalFile(materialId: string): MaterialLocalFile | null {
+    return resolveVerifiedMaterialLocalFile(
+      this.store,
+      resolveDownloadDirectory(this.store, { create: false }),
+      materialId
     )
   }
 
@@ -1611,6 +1697,14 @@ export class PortalService {
         resolved.objectId,
         resolved.fileName,
         resolved.referer
+      )
+    }
+    if (resolved.kind === 'chapter_resource') {
+      return await this.downloadChapterResource(
+        resolved.objectId,
+        resolved.fileName,
+        resolved.referer,
+        resolved.filename
       )
     }
     return await this.downloadFile(

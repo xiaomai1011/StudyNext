@@ -1,16 +1,20 @@
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import type { Task } from '@shared/types'
+import { OBJECT_ID_PATTERN } from '../../main/integrations/chaoxing/cookie-api/http'
+import type { DownloadOutcome } from '../../main/agent-bridge/types'
 import {
   matchesMaterialExtension,
   planBatchMaterialDownload
 } from '../../main/materials/batch-download'
 import { readVerifiedLocalFileSize } from '../../main/materials/local-files'
-import type { AgentBridgeClient } from '../bridge-client'
+import type { AgentBridgeClient, BridgeFailure } from '../bridge-client'
 import {
   attachmentLocalFile,
   bestMatches,
   byIdOrQuery,
+  chapterResourceLocalFile,
+  courseRef,
   courseName,
   matchesCourse,
   materialLocalFile,
@@ -19,24 +23,45 @@ import {
 } from '../records'
 import {
   bridgeOffline,
+  courseMatches,
   defineTool,
+  OFFLINE_REFRESH,
   reportBridgeFailure,
   resolveTargetCourse,
   taskLabels,
   unmatched,
   type ToolContext
 } from './context'
-import { batchMaterialSchema, text } from './schemas'
+import { batchMaterialSchema, chapterResourceSelection, text } from './schemas'
 
 const OFFLINE_DOWNLOAD = '该文件尚未下载到本机，且 StudyNext 桌面端未运行，无法自动下载。'
+const OFFLINE_DOWNLOAD_STATUS = {
+  status: 'bridge_offline',
+  needsBridge: true,
+  errorCode: 'BRIDGE_OFFLINE'
+} as const
+
+function resolveBatchStatus(data: {
+  ok: boolean
+  failed: readonly unknown[]
+  completed: readonly unknown[]
+  alreadyLocal: readonly unknown[]
+  inProgress: readonly unknown[]
+}): 'ok' | 'partial' | 'failed' {
+  if (data.failed.length === 0) return 'ok'
+  return data.completed.length || data.alreadyLocal.length || data.inProgress.length
+    ? 'partial'
+    : 'failed'
+}
 
 export const materialDownloadTools = [
   defineTool(
     'studynext_download_file',
-    'Locate a local material or task attachment, or ask the desktop app to download it.',
+    'Locate or download a material, task attachment, or chapter resource through the desktop app. For a chapter resource, pass objectId or a filename query; courseId and sectionNumber disambiguate same-name files.',
     z
       .strictObject({
-        kind: z.enum(['material', 'task_attachment']),
+        kind: z.enum(['material', 'task_attachment', 'chapter_resource']),
+        ...chapterResourceSelection,
         materialId: text.optional(),
         taskId: text.optional(),
         attachmentIndex: z.int().min(0).optional(),
@@ -44,9 +69,10 @@ export const materialDownloadTools = [
         waitTimeoutMs: z.int().min(1000).max(120_000).default(45_000)
       })
       .refine(
-        ({ kind, materialId, taskId, query }) =>
-          kind === 'material' ? materialId || query : taskId || query,
-        'Provide materialId or query for a material, or taskId or query for an attachment.'
+        ({ kind, materialId, taskId, objectId, query }) =>
+          query ||
+          (kind === 'material' ? materialId : kind === 'task_attachment' ? taskId : objectId),
+        'Provide query or the corresponding materialId, taskId, or objectId.'
       ),
     downloadFile,
     {
@@ -58,20 +84,27 @@ export const materialDownloadTools = [
         {
           properties: { kind: { const: 'task_attachment' } },
           anyOf: [{ required: ['taskId'] }, { required: ['query'] }]
+        },
+        {
+          properties: { kind: { const: 'chapter_resource' } },
+          anyOf: [{ required: ['objectId'] }, { required: ['query'] }]
         }
       ]
     }
   ),
   defineTool(
     'studynext_download_course_materials',
-    'Download a bounded batch of course materials, or list verified local files offline.',
+    'Download a bounded batch of materials, chapter resources, or both (sourceScope). Chapter-resource batches require a uniquely selected course. Offline, list verified local files.',
     batchMaterialSchema,
     downloadCourseMaterials
   )
 ]
 
 interface DownloadArgs {
-  kind: 'material' | 'task_attachment'
+  kind: 'material' | 'task_attachment' | 'chapter_resource'
+  courseId?: string | undefined
+  objectId?: string | undefined
+  sectionNumber?: string | undefined
   materialId?: string | undefined
   taskId?: string | undefined
   attachmentIndex?: number | undefined
@@ -80,11 +113,81 @@ interface DownloadArgs {
   waitTimeoutMs: number
 }
 
+function chapterResources(data: VisibleSnapshot, inCourse: (id: string) => boolean) {
+  return data.chapters
+    .filter((chapter) => chapter.source === 'chaoxing' && inCourse(chapter.courseId))
+    .flatMap((chapter) =>
+      chapter.sections.flatMap((section) =>
+        section.resources.map(({ name, size, type, objectId }) => ({
+          courseId: chapter.courseId,
+          courseName: courseName(data, chapter.courseId),
+          sectionNumber: section.number,
+          filename: name,
+          objectId,
+          size,
+          type
+        }))
+      )
+    )
+}
+
+function chapterResourceMatches(
+  data: VisibleSnapshot,
+  args: Omit<DownloadArgs, 'waitTimeoutMs'>,
+  inCourse: (id: string) => boolean
+) {
+  const resources = chapterResources(data, inCourse).filter(
+    (item) => !args.sectionNumber || item.sectionNumber === args.sectionNumber
+  )
+  const matches = args.objectId
+    ? resources.filter((item) => item.objectId === args.objectId)
+    : bestMatches(resources, args.query, (item) => [
+        item.filename,
+        `${item.courseName ?? ''} ${item.filename}`
+      ])
+  const seen = new Set<string>()
+  return matches.filter((item) => {
+    if (!item.objectId) return true
+    const key = JSON.stringify([item.courseId, item.objectId])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 export function resolveFile(args: Omit<DownloadArgs, 'waitTimeoutMs'>, data: VisibleSnapshot) {
   const inCourse = (id: string | null) => {
+    if (args.courseId && id !== args.courseId) return false
     if (!args.courseQuery) return true
     const course = data.courseById.get(id ?? '')
     return course !== undefined && matchesCourse(course, args.courseQuery)
+  }
+  if (args.kind === 'chapter_resource') {
+    const candidates = chapterResourceMatches(data, args, inCourse)
+    const target = candidates.length === 1 ? candidates[0] : undefined
+    if (!target)
+      return {
+        found: false as const,
+        status: candidates.length ? 'ambiguous' : 'not_found',
+        ...unmatched(candidates)
+      }
+    const { objectId, courseId } = target
+    if (!objectId || !OBJECT_ID_PATTERN.test(objectId))
+      return {
+        found: false as const,
+        ...target,
+        status: 'failed',
+        errorCode: 'CHAPTER_RESOURCE_NO_OBJECT_ID',
+        message: '该章节附件没有可用的平台标识，无法通过桌面端下载。'
+      }
+    return {
+      found: true as const,
+      materialId: undefined,
+      target,
+      local: chapterResourceLocalFile(data, objectId),
+      download: (client: AgentBridgeClient, timeout: number) =>
+        client.downloadChapterResource(courseId, objectId, timeout)
+    }
   }
   if (args.kind === 'material') {
     const materials = data.materials.filter(
@@ -95,7 +198,10 @@ export function resolveFile(args: Omit<DownloadArgs, 'waitTimeoutMs'>, data: Vis
       `${courseName(data, material.courseId) ?? ''} ${material.name}`
     ])
     const material = candidates.length === 1 ? candidates[0] : undefined
-    if (!material)
+    if (!material) {
+      const chapterResourceMatchesForQuery = candidates.length
+        ? []
+        : chapterResourceMatches(data, args, inCourse).slice(0, 20)
       return {
         found: false as const,
         status: candidates.length ? 'ambiguous' : 'not_found',
@@ -105,8 +211,15 @@ export function resolveFile(args: Omit<DownloadArgs, 'waitTimeoutMs'>, data: Vis
             filename: item.name,
             courseName: courseName(data, item.courseId)
           }))
-        )
+        ),
+        ...(chapterResourceMatchesForQuery.length
+          ? {
+              hint: '资料库未命中，但找到章节附件。请改用 studynext_download_file，并指定 kind: "chapter_resource" 和 objectId。',
+              chapterResourceMatches: chapterResourceMatchesForQuery
+            }
+          : {})
       }
+    }
     const target = {
       materialId: material.id,
       courseName: courseName(data, material.courseId),
@@ -194,8 +307,15 @@ async function downloadFile(args: DownloadArgs, context: ToolContext) {
   // Reuse the same target resolution and download path for both tools.
   const { target, local, download } = resolved
   if (local) return { status: 'already_local', ...target, ...local }
-  const result = await context.live((client) => download(client, args.waitTimeoutMs))
-  return { ...target, ...downloadResult(context, result) }
+  const result = await context.live<DownloadOutcome>((client) =>
+    download(client, args.waitTimeoutMs)
+  )
+  const outcome = downloadResult(context, result)
+  return {
+    ...target,
+    ...outcome,
+    ...(outcome.status === 'bridge_offline' ? { alreadyLocal: [] } : {})
+  }
 }
 
 async function downloadCourseMaterials(
@@ -203,9 +323,126 @@ async function downloadCourseMaterials(
   context: ToolContext
 ) {
   const data = context.snapshot()
-  const course = resolveTargetCourse(data, args.courseId, args.courseQuery)
+  if (args.sourceScope === 'materials') return downloadMaterialsBatch(args, context, data)
+  const candidates = courseMatches(data, args.courseId, args.courseQuery)
+  const courseId = candidates.length === 1 ? candidates[0]?.id : undefined
+  if (args.sourceScope === 'chapter_resources') {
+    return courseId
+      ? downloadChapterBatch(args, context, data, courseId)
+      : {
+          status: candidates.length > 1 ? 'ambiguous' : 'not_found',
+          ...unmatched(candidates.map(courseRef))
+        }
+  }
+  const materials = await downloadMaterialsBatch(args, context, data, courseId)
+  if (!courseId || !('alreadyLocal' in materials)) {
+    return {
+      ...materials,
+      chapterResources: {
+        status: candidates.length > 1 ? 'ambiguous' : 'not_found',
+        ...unmatched(candidates.map(courseRef))
+      }
+    }
+  }
+  const chapterResources = await downloadChapterBatch(args, context, data, courseId)
+  const merged = {
+    ok: materials.ok && chapterResources.ok,
+    alreadyLocal: [...materials.alreadyLocal, ...chapterResources.alreadyLocal],
+    completed: [...materials.completed, ...chapterResources.completed],
+    inProgress: [...materials.inProgress, ...chapterResources.inProgress],
+    failed: [...materials.failed, ...chapterResources.failed],
+    skipped: [...materials.skipped, ...chapterResources.skipped]
+  }
+  const offline =
+    materials.status === 'bridge_offline' || chapterResources.status === 'bridge_offline'
+  const bridgeFailed = 'errorCode' in materials || 'errorCode' in chapterResources
+  return {
+    ...merged,
+    ...(offline
+      ? { ...OFFLINE_DOWNLOAD_STATUS, message: OFFLINE_REFRESH }
+      : { status: bridgeFailed ? 'failed' : resolveBatchStatus(merged) }),
+    materials,
+    chapterResources
+  }
+}
+
+async function downloadChapterBatch(
+  {
+    objectIds,
+    extensions,
+    limit,
+    skipExisting,
+    waitTimeoutMs
+  }: z.infer<typeof batchMaterialSchema>,
+  context: ToolContext,
+  data: VisibleSnapshot,
+  courseId: string
+) {
+  const online = await context.live((client) =>
+    client.downloadCourseChapterResources(courseId, {
+      objectIds,
+      extensions,
+      limit,
+      skipExisting,
+      waitTimeoutMs
+    })
+  )
+  if (online.ok) return { ...online.data, status: resolveBatchStatus(online.data) }
+  const offline = bridgeOffline(online)
+  const message = reportBridgeFailure(context, online)
+  const requested = objectIds ? new Set(objectIds) : null
+  const seen = new Set<string>()
+  const alreadyLocal = []
+  if (skipExisting && offline) {
+    for (const entry of chapterResources(data, (id) => id === courseId)) {
+      const { objectId, filename, type, sectionNumber } = entry
+      const extensionName =
+        /\.[^./\\]+$/.test(filename) || !type ? filename : `${filename}.${type.replace(/^\./, '')}`
+      if (
+        !objectId ||
+        seen.has(objectId) ||
+        (requested && !requested.has(objectId)) ||
+        !matchesMaterialExtension(extensionName, extensions)
+      )
+        continue
+      seen.add(objectId)
+      const file = chapterResourceLocalFile(data, objectId)
+      if (file)
+        alreadyLocal.push({ ...file, status: 'already_local', courseId, sectionNumber, objectId })
+      if (alreadyLocal.length >= limit) break
+    }
+  }
+  return {
+    ...(offline
+      ? OFFLINE_DOWNLOAD_STATUS
+      : { status: 'failed' as const, errorCode: online.errorCode }),
+    ok: false,
+    message,
+    alreadyLocal,
+    completed: [],
+    inProgress: [],
+    failed: [],
+    skipped: []
+  }
+}
+
+async function downloadMaterialsBatch(
+  {
+    courseQuery,
+    courseId,
+    sourceScope: _scope,
+    objectIds: _objects,
+    skipExisting: _skip,
+    ...input
+  }: z.infer<typeof batchMaterialSchema>,
+  context: ToolContext,
+  data: VisibleSnapshot,
+  resolvedCourseId?: string
+) {
+  const course = resolvedCourseId
+    ? { id: resolvedCourseId }
+    : resolveTargetCourse(data, courseId, courseQuery)
   if (course.error) return course.error
-  const { courseQuery: _query, courseId: _id, ...input } = args
   const materials = (input.materialIds?.length === 0 ? [] : data.materials).filter((material) =>
     matchesMaterialExtension(material.name, input.extensions)
   )
@@ -214,7 +451,8 @@ async function downloadCourseMaterials(
   const online = await context.live((client) =>
     client.downloadCourseMaterials({ ...input, courseId: course.id })
   )
-  if (online.ok) return { status: 'ok', ...online.data }
+  if (online.ok) return { ...online.data, status: resolveBatchStatus(online.data) }
+  const offline = bridgeOffline(online)
   const message = reportBridgeFailure(context, online)
   const localFiles = materials.flatMap((material) => {
     const file = materialLocalFile(data, material)
@@ -244,13 +482,14 @@ async function downloadCourseMaterials(
   })
   const byId = new Map(localFiles.map((file) => [file.materialId, file]))
   return {
-    status: bridgeOffline(online) ? 'bridge_offline' : 'failed',
+    ...(offline
+      ? OFFLINE_DOWNLOAD_STATUS
+      : { status: 'failed' as const, errorCode: online.errorCode }),
     ok: false,
-    errorCode: online.errorCode,
     message,
     alreadyLocal: plan.skipped
       .filter((item) => item.reason === 'already_local')
-      .slice(0, args.limit)
+      .slice(0, input.limit)
       .map(({ materialId }) => {
         const file = byId.get(materialId)!
         return {
@@ -270,7 +509,7 @@ async function downloadCourseMaterials(
 
 export function downloadResult(
   context: ToolContext,
-  result: Awaited<ReturnType<AgentBridgeClient['downloadMaterial']>>
+  result: { ok: true; data: DownloadOutcome } | BridgeFailure
 ) {
   if (result.ok) {
     const { status, filename, savePath, fileSize } = result.data
@@ -293,7 +532,7 @@ export function downloadResult(
   }
   if (bridgeOffline(result)) {
     context.warn(OFFLINE_DOWNLOAD)
-    return { status: 'bridge_offline', message: OFFLINE_DOWNLOAD }
+    return { ...OFFLINE_DOWNLOAD_STATUS, message: OFFLINE_DOWNLOAD }
   }
   return {
     status: 'failed',

@@ -1513,6 +1513,28 @@ describe('学习通课表解析', () => {
     )
   })
 
+  it('parses escaped brackets and quotes, top-level object IDs and original file types', () => {
+    const name = 'slides ] [ "quote".pptx'
+    const html = JSON.stringify({
+      attachments: [
+        {
+          objectid: '  top-id  ',
+          property: {
+            name,
+            src: 'https://p.ananas.chaoxing.com/star3/origin/preview.pdf',
+            type: '.pptx',
+            objectid: ' '
+          }
+        },
+        { objectId: 'other-id', property: { name: 'manual.pdf' } }
+      ]
+    })
+    expect(parseKnowledgeCardResources(html)).toMatchObject([
+      { objectId: 'top-id', name, type: '.pptx' },
+      { objectId: 'other-id', name: 'manual.pdf', type: '.pdf', url: null }
+    ])
+  })
+
   it('解析章节小节 ID 与 knowledge/cards 内的附件', () => {
     const chapterHtml =
       '<div class="progress">已完成任务点: <span>0</span>/0</div>' +
@@ -2721,6 +2743,63 @@ describe('学习通资料文件夹递归读取', () => {
       async () => materialHtml
     )
   }
+
+  it('scans chapter attachments despite task points, follows extra cards, and reports failed sections', async () => {
+    const section = (id: string, number: string) =>
+      `<div class="chapter_item" title="${number}" onclick="toOld('1001', '${id}', '3001',0)"><span class="catalog_sbar">${number}</span></div></li>`
+    const chapterHtml =
+      '<div>已完成任务点: <span>1</span>/2</div>' +
+      '<div class="catalog_num fl"><span><i><em>1</em></i></span></div>' +
+      '<div class="catalog_name newCatalog_name"><a class="clicktitle"><span title="第一章"></span></a></div>' +
+      section('2002', '1.1') +
+      section('2003', '1.2') +
+      section('2004', '1.3')
+    const cards = (names: string[]) =>
+      JSON.stringify({
+        attachments: names.map((name) => ({ property: { name, objectid: name } }))
+      })
+    const calls: string[] = []
+    const adapter = new ChaoxingSessionAdapter(
+      {
+        countCookieDomains: async () => 1,
+        request: async ({ url }) => {
+          const { pathname, searchParams } = new URL(url)
+          let body = ''
+          let status = 200
+          if (pathname === '/base') body = '<div id="frame_content">个人空间</div>'
+          if (pathname.endsWith('/studentcourse')) body = chapterHtml
+          if (pathname.endsWith('/knowledge/cards')) {
+            const id = searchParams.get('knowledgeid')
+            const num = searchParams.get('num')
+            calls.push(`${id}:${num}`)
+            if (id === '2003') status = 404
+            else if (id === '2002')
+              body =
+                num === '0'
+                  ? '<a onclick="changeDisplayContent(1)">2</a>' + cards(['a.pdf'])
+                  : cards(['a.pdf', 'b.docx'])
+          }
+          return { status, finalUrl: url, body, transport: 'session_fetch' }
+        }
+      },
+      async () => courseListHtml
+    )
+    const result = await adapter.pullCourse('1001:2001')
+    expect(calls.sort()).toEqual(['2002:0', '2002:1', '2003:0', '2004:0'])
+    expect(result.chapters?.[0]).toMatchObject({
+      total: 2,
+      chapters: [
+        {
+          contentSections: [
+            { number: '1.1', resources: [{ name: 'a.pdf' }, { name: 'b.docx' }] },
+            { number: '1.2', resources: [] },
+            { number: '1.3', resources: [] }
+          ]
+        }
+      ]
+    })
+    expect(result.warnings).toContain('章节附件 数据结构：1 个小节读取失败（1.2）')
+  })
 
   it('递归读取子文件夹并附带 folderPath / parentExternalId', async () => {
     const rootHtml = `${folderRow('137', '课件', 'folder-enc')}${fileRow('11', '课程说明.pdf')}`

@@ -1,12 +1,22 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { app, dialog, ipcMain, Notification, shell } from 'electron'
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { IPC } from '@shared/ipc'
 import { encodeIpcErrorMessage } from '@shared/ipc-error'
-import { MAX_PERSONAL_BACKUP_BYTES } from '@shared/backup'
+import { MAX_PERSONAL_BACKUP_BYTES, serializePersonalBackup } from '@shared/backup'
 import { serializeRedactedDiagnostics } from '@shared/diagnostics'
 import { MAX_HOMEWORK_ATTACHMENT_BYTES } from '@shared/homework-submission'
 import { exportCoursesScheduleToIcs, sanitizeIcsFilename } from '@shared/ics-export'
@@ -538,6 +548,35 @@ export function registerIpc(options: RegisterIpcOptions): void {
   }
 
   handle(IPC.bootstrap, () => {
+    const tasks = store.listTasks()
+    const settings = store.getSettings()
+    const systemStatus = systemReminder?.getStatus() ?? {
+      supported: false,
+      taskName: null,
+      registered: false,
+      executablePath: null,
+      nextRunAt: null,
+      lastCheckAt: null,
+      lastDeliveryAt: null,
+      lastError: null,
+      lastDeliveryError: null,
+      lastScheduleError: null,
+      needsReregister: false
+    }
+    const systemActive =
+      settings.notificationsEnabled &&
+      systemStatus.supported &&
+      systemStatus.registered &&
+      !systemStatus.needsReregister
+    const note = !settings.notificationsEnabled
+      ? 'DDL 提醒已关闭，当前不会发送通知或注册系统计划任务。'
+      : systemActive
+        ? '应用运行时由进程内调度器提醒；完全退出后由 Windows 任务计划程序启动无界面检查。'
+        : systemStatus.supported && systemStatus.needsReregister
+          ? '应用运行时由进程内调度器提醒；Windows 计划任务需要重新注册，修复前退出应用后可能无法提醒。'
+          : systemStatus.supported && !systemStatus.registered
+            ? '应用运行时由进程内调度器提醒；Windows 计划任务尚未注册成功，当前退出应用后不会触发提醒。'
+            : '提醒仅在 StudyNext 运行期间调度；完全退出应用后定时器停止，不会在退出后发送通知。重新启动时会检查并补发最近 10 分钟内错过的提醒。'
     const bootstrap: BootstrapData = {
       courses: store.listCourses(),
       chapters: store.listChapters(),
@@ -545,12 +584,12 @@ export function registerIpc(options: RegisterIpcOptions): void {
       scoreOverviews: Object.fromEntries(
         store.listCourseScoreOverviews().map(({ courseId, overview }) => [courseId, overview])
       ),
-      tasks: store.listTasks(),
+      tasks,
       exams: store.listExams(),
       materials: store.listMaterials(),
       studyNotes: store.listStudyNotes(),
       homeworkDraftSummaries: store.listHomeworkDraftSummaries(),
-      settings: store.getSettings(),
+      settings,
       notices: (() => {
         const providerNotices = store.listNotices()
         if (providerNotices.length > 0) return providerNotices
@@ -562,26 +601,12 @@ export function registerIpc(options: RegisterIpcOptions): void {
       officialEntries: store.listOfficialEntries(),
       appInfo,
       reminderRuntime: {
-        mode: systemReminder?.getStatus().supported ? 'system_task' : 'process_running',
-        note: systemReminder?.getStatus().supported
-          ? '应用运行时由进程内调度器提醒；完全退出后由 Windows 任务计划程序启动无界面检查。'
-          : '提醒仅在 StudyNext 运行期间调度；完全退出应用后定时器停止，不会在退出后发送通知。重新启动时会检查并补发最近 10 分钟内错过的提醒。',
+        mode: systemActive ? 'system_task' : 'process_running',
+        note,
         systemNotificationsSupported: Notification.isSupported(),
         startupCatchUpCount: scheduler.getStartupCatchUpCount(),
-        nextReminderAt: scheduler.getNextReminderAt(),
-        system: systemReminder?.getStatus() ?? {
-          supported: false,
-          taskName: null,
-          registered: false,
-          executablePath: null,
-          nextRunAt: null,
-          lastCheckAt: null,
-          lastDeliveryAt: null,
-          lastError: null,
-          lastDeliveryError: null,
-          lastScheduleError: null,
-          needsReregister: false
-        }
+        nextReminderAt: scheduler.getNextReminderAt(tasks),
+        system: systemStatus
       }
     }
     return bootstrap
@@ -1231,7 +1256,7 @@ export function registerIpc(options: RegisterIpcOptions): void {
     IPC.materialsReadLocalPdf,
     async (_event, rawMaterialId): Promise<MaterialPdfBytesResult> => {
       const materialId = parseInput(z.string().min(1).max(120), rawMaterialId)
-      const entry = portal.listMaterialLocalFiles().find((item) => item.materialId === materialId)
+      const entry = portal.getMaterialLocalFile(materialId)
       if (!entry || !entry.savePath) {
         throw new UserFacingError('PDF_LOCAL_NOT_FOUND', '该资料暂无可用的本地下载文件')
       }
@@ -1241,7 +1266,15 @@ export function registerIpc(options: RegisterIpcOptions): void {
 
   handle(IPC.backupExport, async (): Promise<PersonalBackupExportResult> => {
     const payload = store.exportPersonalBackup(appInfo.version)
-    const content = JSON.stringify(payload, null, 2)
+    let content: string
+    try {
+      content = serializePersonalBackup(payload)
+    } catch (error) {
+      throw new UserFacingError(
+        'BACKUP_EXPORT_LIMIT_EXCEEDED',
+        `备份必须满足 10 MB、笔记与任务各 2,000 条的上限及恢复格式；为避免导出无法恢复的文件，已中止导出。${error instanceof Error ? error.message : ''}`
+      )
+    }
     const window = getWindow()
     const stamp = new Date().toISOString().slice(0, 10)
     const defaultPath = join(app.getPath('documents'), `studynext-backup-${stamp}.json`)
@@ -1261,7 +1294,20 @@ export function registerIpc(options: RegisterIpcOptions): void {
         adjustmentCount: payload.settings.scheduleAdjustments?.length ?? 0
       }
     }
-    writeFileSync(result.filePath, content, 'utf8')
+    const tempPath = join(dirname(result.filePath), `.studynext-backup-${randomUUID()}.tmp`)
+    const fd = openSync(tempPath, 'wx', 0o600)
+    try {
+      try {
+        writeFileSync(fd, content, 'utf8')
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+      renameSync(tempPath, result.filePath)
+    } catch (error) {
+      rmSync(tempPath, { force: true })
+      throw error
+    }
     return {
       saved: true,
       path: result.filePath,
@@ -1438,7 +1484,12 @@ export function registerIpc(options: RegisterIpcOptions): void {
   handle(IPC.notesUpdate, (_event, id, input) => {
     const noteId = parseInput(studyNoteIdSchema, id)
     const parsed = parseInput(studyNoteUpsertSchema, input)
-    return store.updateStudyNote(noteId, toStudyNoteUpsertInput(parsed))
+    return store.updateStudyNote(noteId, {
+      ...toStudyNoteUpsertInput(parsed),
+      ...(parsed.expectedRevision !== undefined
+        ? { expectedRevision: parsed.expectedRevision }
+        : {})
+    })
   })
   handle(IPC.notesRemove, (_event, id) => {
     store.deleteStudyNote(parseInput(studyNoteIdSchema, id))

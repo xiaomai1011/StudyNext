@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { OBJECT_ID_PATTERN } from '../../main/integrations/chaoxing/cookie-api/http'
 
 export const text = z.string().trim().min(1)
 export const date = z.iso.date().describe('Local calendar date (YYYY-MM-DD)')
@@ -20,6 +21,13 @@ export const taskScope = z.enum([
 ])
 
 const entityId = z.string().trim().min(1).max(120)
+const chapterObjectId = z.string().trim().regex(OBJECT_ID_PATTERN)
+export const chapterResourceSelection = {
+  courseId: entityId.optional(),
+  courseQuery,
+  objectId: chapterObjectId.optional(),
+  sectionNumber: text.max(120).optional()
+}
 export const batchMaterialSchema = z.strictObject({
   courseId: entityId.optional(),
   courseQuery,
@@ -36,17 +44,20 @@ export const batchMaterialSchema = z.strictObject({
     .max(20)
     .optional(),
   materialIds: z.array(entityId).max(50).optional(),
+  sourceScope: z.enum(['materials', 'chapter_resources', 'all']).default('materials'),
+  objectIds: z.array(chapterObjectId).max(50).optional(),
+  skipExisting: z.boolean().default(true),
   limit: limit(50, 20),
   waitTimeoutMs: z.int().min(0).max(60_000).default(15_000)
 })
 export const contentSchema = z
   .strictObject({
-    kind: z.enum(['material', 'task_attachment']).default('material'),
+    kind: z.enum(['material', 'task_attachment', 'chapter_resource']).default('material'),
+    ...chapterResourceSelection,
     materialId: entityId.optional(),
     taskId: entityId.optional(),
     attachmentIndex: z.int().min(0).optional(),
     query: text.optional(),
-    courseQuery,
     pageStart: z.int().min(1).default(1),
     charOffset: z.int().min(0).default(0),
     force: z.boolean().default(false),
@@ -56,8 +67,13 @@ export const contentSchema = z
   })
   .refine(
     (args) =>
-      args.kind === 'material' ? args.materialId || args.query : args.taskId || args.query,
-    'Provide a materialId or query, or a taskId or query for an attachment.'
+      args.query ||
+      (args.kind === 'material'
+        ? args.materialId
+        : args.kind === 'task_attachment'
+          ? args.taskId
+          : args.objectId),
+    'Provide query or the corresponding materialId, taskId, or objectId.'
   )
   .refine(
     ({ pageEnd, pageStart }) => pageEnd === undefined || pageEnd >= pageStart,
@@ -73,6 +89,7 @@ export const materialSearchSchema = z.strictObject({
 })
 export const upsertNoteSchema = z.strictObject({
   noteId: entityId.optional(),
+  expectedRevision: z.int().min(1).optional(),
   courseId: entityId.optional(),
   courseQuery,
   chapterId: entityId.optional(),

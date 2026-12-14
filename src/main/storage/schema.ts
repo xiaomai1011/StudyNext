@@ -1,3 +1,9 @@
+// Install after migrations have added portable_id to legacy tables.
+export const STUDY_NOTE_PORTABLE_INDEX_SCHEMA = `
+CREATE UNIQUE INDEX IF NOT EXISTS idx_study_notes_portable_id
+  ON study_notes(portable_id) WHERE portable_id IS NOT NULL;
+`
+
 export const COURSE_SCORE_OVERVIEWS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS course_score_overviews (
   course_id TEXT PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE,
@@ -23,6 +29,7 @@ CREATE TABLE IF NOT EXISTS material_text_cache (
   file_mtime_ms INTEGER NOT NULL,
   format TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'ok',
+  extractor_version INTEGER NOT NULL DEFAULT 1,
   page_count INTEGER NOT NULL,
   total_chars INTEGER NOT NULL,
   extracted_at TEXT NOT NULL
@@ -315,6 +322,8 @@ CREATE TABLE IF NOT EXISTS study_notes (
   review_state TEXT NOT NULL DEFAULT 'none'
     CHECK (review_state IN ('none', 'to_review', 'mastered')),
   agent_managed INTEGER NOT NULL DEFAULT 0 CHECK (agent_managed IN (0, 1)),
+  revision INTEGER NOT NULL DEFAULT 1,
+  portable_id TEXT,
   source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('demo', 'manual')),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL

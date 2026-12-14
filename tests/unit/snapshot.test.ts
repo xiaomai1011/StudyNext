@@ -140,6 +140,126 @@ describe('学习快照导入', () => {
     expect(importStudySnapshot(store, { fileName: 'snapshot.json', content }).importedTasks).toBe(3)
   })
 
+  it.each(['courseId', 'course_id', 'courseExternalId'])(
+    '未知 %s 不会回退到同名或唯一课程，也不会覆写原作业',
+    (idField) => {
+      const deadline = '2026-12-20T09:00:00Z'
+      const course = { id: 'a', name: '课程 A' }
+      const original = { id: 'shared', title: '原作业', deadline }
+      const run = (data: object) =>
+        importStudySnapshot(store, { fileName: 'snapshot.json', content: JSON.stringify(data) })
+      // The original unlabelled task exercises the single-course fallback.
+      expect(run({ courses: [course], homeworks: [original] }).importedTasks).toBe(1)
+      const badCourse = { [idField]: 'missing', courseName: course.name }
+      const result = run({
+        courses: [{ ...course, homeworks: [original] }],
+        homeworks: [{ ...original, ...badCourse, title: '错误覆盖' }],
+        chapters: [{ id: 'bad-chapter', title: '错误章节', ...badCourse }]
+      })
+      expect(result).toMatchObject({ importedTasks: 0, updatedTasks: 0, importedChapters: 0 })
+      expect(result.warnings).toEqual([
+        '章节「错误章节」找不到课程 ID「missing」，已跳过',
+        '任务「错误覆盖」找不到课程 ID「missing」，已跳过'
+      ])
+      expect(store.listTasks().map((task) => task.title)).toEqual(['原作业'])
+      expect(store.listChapters()).toEqual([])
+    }
+  )
+
+  it('拒绝按歧义名称匹配任务和章节，精确 ID 仍可关联同名课程', () => {
+    const parsed = parseStudySnapshot(
+      JSON.stringify({
+        courses: [
+          { id: 'a', name: '英语' },
+          { id: 'b', name: '英语' }
+        ],
+        homeworks: [
+          { id: 'ambiguous', title: '歧义作业', deadline: '2026-12-20', course: '英语' },
+          {
+            id: 'exact',
+            title: '精确作业',
+            deadline: '2026-12-20',
+            courseExternalId: 'b',
+            course: '英语'
+          }
+        ],
+        chapters: [{ id: 'ambiguous', title: '歧义章节', courseName: '英语' }]
+      })
+    )
+    expect(parsed.tasks).toMatchObject([{ title: '精确作业', courseExternalId: 'b' }])
+    expect(parsed.courses.flatMap((course) => course.chapters)).toEqual([])
+    expect(parsed.warnings).toEqual([
+      '章节「歧义章节」的课程名称「英语」有歧义，已跳过',
+      '任务「歧义作业」的课程名称「英语」有歧义，已跳过'
+    ])
+  })
+
+  it('同课同 ID 的作业与考试均可导入，重导更新原任务且不受另一类是否存在影响', () => {
+    const course = { id: 'a', name: '课程 A' }
+    const homework = { id: 'shared', title: '作业', deadline: '2026-12-20' }
+    const exam = { id: 'shared', title: '考试', deadline: '2026-12-21' }
+    const run = (exams: object[], homeworks: object[] = []) =>
+      importStudySnapshot(store, {
+        fileName: 'snapshot.json',
+        content: JSON.stringify({ courses: [{ ...course, homeworks, exams }] })
+      })
+    expect(run([], [homework]).importedTasks).toBe(1)
+    expect(run([exam], [homework])).toMatchObject({
+      importedTasks: 1,
+      skipped: 1,
+      state: 'success'
+    })
+    const hw = store.findTaskByExternalId('import', 'a:shared')
+    const test = store.findTaskByExternalId('import', 'a:exam:shared')
+    expect(hw?.kind).toBe('homework')
+    expect(test?.kind).toBe('exam')
+    expect(run([{ ...exam, title: '更新考试' }])).toMatchObject({
+      importedTasks: 0,
+      updatedTasks: 1
+    })
+    expect(store.listTasks()).toHaveLength(2)
+    expect(store.findTaskByExternalId('import', 'a:exam:shared')).toMatchObject({
+      id: test?.id,
+      title: '更新考试'
+    })
+  })
+
+  it('为旧键上的考试腾出作业键，同时保留考试的历史主键', () => {
+    const course = store.upsertSnapshotCourse({
+      externalId: 'a',
+      name: '课程 A',
+      teacher: '',
+      code: '',
+      category: '学习通',
+      sourceUrl: null,
+      schedule: []
+    }).course
+    const oldExam = store.createTask(
+      {
+        title: '旧考试',
+        description: '',
+        courseId: course.id,
+        kind: 'exam',
+        priority: 'medium',
+        dueAt: '2026-12-20T00:00:00.000Z',
+        reminderOffsets: []
+      },
+      { source: 'import', externalId: 'a:shared' }
+    )
+    const content = JSON.stringify({
+      courses: [
+        {
+          id: 'a',
+          name: '课程 A',
+          homeworks: [{ id: 'shared', title: '新作业', deadline: '2026-12-21' }]
+        }
+      ]
+    })
+    expect(importStudySnapshot(store, { fileName: 'snapshot.json', content }).importedTasks).toBe(1)
+    expect(store.findTaskByExternalId('import', 'a:exam:shared')?.id).toBe(oldExam.id)
+    expect(store.findTaskByExternalId('import', 'a:shared')?.kind).toBe('homework')
+  })
+
   it('把 0–1 小数和显式百分号分别规范化为 0–100 进度', () => {
     const parsed = parseStudySnapshot(
       JSON.stringify({

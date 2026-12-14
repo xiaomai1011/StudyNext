@@ -237,6 +237,8 @@ export interface StudyNoteRow {
   pinned: number
   review_state: string
   agent_managed?: number
+  revision?: number
+  portable_id?: string | null
   source: string
   created_at: string
   updated_at: string

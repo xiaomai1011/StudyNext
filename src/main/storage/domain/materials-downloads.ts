@@ -82,6 +82,20 @@ export function replaceProviderMaterials(
   return items.length
 }
 
+function mapTrackedDownloadRow(row: DownloadRow): PortalDownload {
+  const item = mapDownloadRow(row)
+  // The legacy mapper only includes attachment metadata for task attachments.
+  if (row.material_id == null && row.attachment_task_id == null && row.attachment_object_id) {
+    return {
+      ...item,
+      attachmentTaskId: null,
+      attachmentObjectId: row.attachment_object_id,
+      attachmentFileName: row.attachment_file_name
+    }
+  }
+  return item
+}
+
 export function listDownloads(
   db: DatabaseSync,
   limit = 100,
@@ -97,7 +111,22 @@ export function listDownloads(
         : 'SELECT * FROM downloads ORDER BY started_at DESC LIMIT ?'
     )
     .all(limit) as unknown as DownloadRow[]
-  return rows.map(mapDownloadRow)
+  return rows.map(mapTrackedDownloadRow)
+}
+
+export function getCompletedChapterResourceDownload(
+  db: DatabaseSync,
+  objectId: string
+): PortalDownload | null {
+  const row = db
+    .prepare(
+      `SELECT * FROM downloads
+       WHERE state = 'completed' AND material_id IS NULL
+         AND attachment_task_id IS NULL AND attachment_object_id = ?
+       ORDER BY completed_at DESC LIMIT 1`
+    )
+    .get(objectId) as DownloadRow | undefined
+  return row ? mapTrackedDownloadRow(row) : null
 }
 
 export function upsertDownload(db: DatabaseSync, item: PortalDownload): void {

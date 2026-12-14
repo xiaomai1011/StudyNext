@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, net, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, net, session, shell, type Session } from 'electron'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -21,6 +21,12 @@ import {
   parseAttachmentDownloadUrl,
   resolveTaskAttachmentSource
 } from '../integrations/chaoxing/attachment-download'
+import {
+  buildAnanasStatusUrl,
+  parseAnanasPdfStatus
+} from '../integrations/chaoxing/cookie-api/ananas-pdf'
+import { ANANAS_PDF_REFERER, safeAnanasHttpsUrl } from '../integrations/chaoxing/cookie-api/http'
+import { isManualRedirectCancelledError } from '../integrations/chaoxing/session-client'
 import { errorMessage, UserFacingError } from '../lib/errors'
 import { isIsolatedRuntime } from '../lib/runtime-isolation'
 import { isPathCanonicallyWithinDir } from '../storage/workspace-path'
@@ -33,16 +39,34 @@ import type { StudyNextStore } from '../storage/store'
 import { partialDownloadPath } from './download-recovery'
 import { resolveDownloadFinishState } from './download-state'
 import { extractContentDispositionFilename } from './download-filename'
-import { isAllowedPortalUrl, safeDisplayUrl, upgradePortalHttpUrl } from './security'
+import {
+  isAllowedPortalUrl,
+  safeDisplayUrl,
+  upgradeChaoxingResourceHttpUrl,
+  upgradePortalHttpUrl
+} from './security'
 
 export { extractContentDispositionFilename } from './download-filename'
 
 export interface DownloadAttachmentMeta {
-  taskId: string
+  taskId: string | null
   objectId: string
   fileName: string
   index?: number | null
 }
+
+const ANANAS_DOWNLOADFILE_REFERER =
+  'https://mooc1.chaoxing.com/ananas/modules/downloadfile/index.html'
+const ANANAS_ORIGINAL_DOWNLOAD_FIELDS = [
+  'download',
+  'downloadUrl',
+  'downloadurl',
+  'download_url',
+  'http'
+] as const
+const ATTACHMENT_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+const PORTAL_ATTACHMENT_DOWNLOAD_PATH =
+  /^\/(?:download|file\/download|ananas\/(?:file\/)?download)(?:\/|$)/
 
 const MAX_FILENAME_LENGTH = 140
 const WINDOWS_DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
@@ -167,7 +191,9 @@ export async function chooseDownloadDirectoryDialog(
 }
 
 export function normalizeDownloadUrl(raw: string, options: { allowCdn?: boolean } = {}): string {
-  const target = upgradePortalHttpUrl(raw) ?? raw
+  const target =
+    (options.allowCdn === true ? upgradeChaoxingResourceHttpUrl(raw) : upgradePortalHttpUrl(raw)) ??
+    raw
   const parsed = new URL(target)
   if (!target.startsWith('https://')) {
     throw new UserFacingError('PORTAL_URL_BLOCKED', '仅支持从学习通官方 HTTPS 域名下载')
@@ -208,7 +234,8 @@ export function assertNoActiveDownloadConflict(
   if (attachment) {
     for (const item of downloads) {
       if (
-        item.attachmentTaskId === attachment.taskId &&
+        (item.attachmentTaskId ?? null) === attachment.taskId &&
+        (attachment.taskId !== null || !item.materialId) &&
         item.attachmentObjectId === attachment.objectId &&
         item.state === 'progressing'
       ) {
@@ -449,27 +476,194 @@ export function startNetDownloadTransfer(options: NetDownloadTransferOptions): v
   }
 }
 
+function resolveAttachmentDownloadRedirect(location: string, previewUrl: string): string | null {
+  try {
+    const resolved = new URL(location, previewUrl)
+    const normalized = normalizeDownloadUrl(resolved.href, { allowCdn: true })
+    const { hostname, pathname } = new URL(normalized)
+    const isDownload = hostname.endsWith('.cldisk.com')
+      ? pathname.startsWith('/download/')
+      : isAllowedPortalUrl(normalized) && PORTAL_ATTACHMENT_DOWNLOAD_PATH.test(pathname)
+    return isDownload ? normalized : null
+  } catch {
+    return null
+  }
+}
+
+function attachmentPreviewFailure(status: number): UserFacingError {
+  return new UserFacingError(
+    'ATTACHMENT_PREVIEW_FAILED',
+    `附件预览页读取失败（HTTP ${status}），请确认登录状态后重试。`
+  )
+}
+
+function captureAttachmentDownloadRedirect(
+  portalSession: Session,
+  previewUrl: string,
+  referer: string,
+  signal: AbortSignal
+): Promise<string> {
+  signal.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const request = net.request({
+      url: previewUrl,
+      session: portalSession,
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { Referer: referer },
+      redirect: 'manual'
+    })
+    const onAbort = (): void => {
+      reject(signal.reason)
+      request.abort()
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    request.once('close', () => signal.removeEventListener('abort', onAbort))
+    request.once('error', reject)
+    request.once('redirect', (status, _method, location) => {
+      const downloadUrl =
+        ATTACHMENT_REDIRECT_STATUSES.has(status) &&
+        resolveAttachmentDownloadRedirect(location, previewUrl)
+      if (downloadUrl) resolve(downloadUrl)
+      else reject(attachmentPreviewFailure(status))
+      // Never follow the redirect from the preview request.
+      request.abort()
+    })
+    request.once('response', ({ statusCode }) => {
+      reject(attachmentPreviewFailure(statusCode))
+      request.abort()
+    })
+    request.end()
+  })
+}
+
 export async function fetchAttachmentDownloadUrl(
   objectId: string,
   fileName: string,
-  referer: string
+  referer: string,
+  signal?: AbortSignal
 ): Promise<{ previewUrl: string; downloadUrl: string }> {
   const previewUrl = buildAttachmentPreviewUrl(objectId, fileName)
   const normalizedReferer = normalizeDownloadUrl(referer)
   const portalSession = session.fromPartition(PORTAL_PARTITION)
-  const response = await portalSession.fetch(previewUrl, {
-    credentials: 'include',
-    cache: 'no-store',
-    headers: { Referer: normalizedReferer }
-  })
-  if (!response.ok) {
-    throw new UserFacingError(
-      'ATTACHMENT_PREVIEW_FAILED',
-      `附件预览页读取失败（HTTP ${response.status}），请确认登录状态后重试。`
+  let response: Response
+  try {
+    response = await portalSession.fetch(previewUrl, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { Referer: normalizedReferer },
+      ...(signal ? { signal, redirect: 'manual' } : {})
+    })
+  } catch (error) {
+    if (!signal || !isManualRedirectCancelledError(error)) throw error
+    // Electron 45 can reject manual redirects before exposing Location.
+    const downloadUrl = await captureAttachmentDownloadRedirect(
+      portalSession,
+      previewUrl,
+      normalizedReferer,
+      signal
     )
+    return { previewUrl, downloadUrl }
   }
+  if (signal && ATTACHMENT_REDIRECT_STATUSES.has(response.status)) {
+    const location = response.headers.get('location')
+    void response.body?.cancel().catch(() => undefined)
+    const downloadUrl = location && resolveAttachmentDownloadRedirect(location, previewUrl)
+    if (downloadUrl) return { previewUrl, downloadUrl }
+  }
+  if (!response.ok) throw attachmentPreviewFailure(response.status)
   const html = await response.text()
   return { previewUrl, downloadUrl: parseAttachmentDownloadUrl(html) }
+}
+
+export async function fetchChapterResourceDownloadUrl(
+  objectId: string,
+  fileName: string,
+  referer: string,
+  signal?: AbortSignal
+): Promise<{ downloadUrl: string; referer: string }> {
+  const statusUrl = buildAnanasStatusUrl(objectId)
+  if (!statusUrl) {
+    throw new UserFacingError('CHAPTER_RESOURCE_INVALID_OBJECT_ID', '章节附件的平台标识无效。')
+  }
+
+  signal?.throwIfAborted()
+  const forRequest = () => {
+    const timeout = AbortSignal.timeout(10_000)
+    return signal ? AbortSignal.any([signal, timeout]) : timeout
+  }
+  const isPdf = extname(fileName.trim()).toLowerCase() === '.pdf'
+  const statusReferer = isPdf ? ANANAS_PDF_REFERER : ANANAS_DOWNLOADFILE_REFERER
+  let status: ReturnType<typeof parseAnanasPdfStatus> = null
+  let authFailed = false
+  try {
+    const response = await session.fromPartition(PORTAL_PARTITION).fetch(statusUrl, {
+      credentials: 'include',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: forRequest(),
+      headers: { Referer: statusReferer }
+    })
+    authFailed = response.status === 401 || response.status === 403
+    if (response.ok) {
+      const payload: unknown = await response.json()
+      const record =
+        payload &&
+        typeof payload === 'object' &&
+        'data' in payload &&
+        payload.data &&
+        typeof payload.data === 'object'
+          ? payload.data
+          : payload
+      if (record && typeof record === 'object') {
+        const fields = { ...record } as Record<string, unknown>
+        // src can be a transcoded preview, not the original file.
+        delete fields.src
+        const parsed = parseAnanasPdfStatus(fields, objectId)
+        if (parsed?.objectId === objectId) {
+          status = parsed
+          for (const field of ANANAS_ORIGINAL_DOWNLOAD_FIELDS) {
+            const raw = fields[field]
+            if (typeof raw !== 'string' || !raw.trim()) continue
+            const downloadUrl = safeAnanasHttpsUrl(upgradeChaoxingResourceHttpUrl(raw) ?? raw)
+            if (downloadUrl && (isPdf || downloadUrl !== status.pdfUrl)) {
+              return { downloadUrl, referer: statusReferer }
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Older chapter attachments may only expose the download on the preview page.
+  }
+  try {
+    signal?.throwIfAborted()
+    const attachment = await fetchAttachmentDownloadUrl(objectId, fileName, referer, forRequest())
+    return {
+      downloadUrl: normalizeDownloadUrl(attachment.downloadUrl, { allowCdn: true }),
+      referer: attachment.previewUrl
+    }
+  } catch (error) {
+    authFailed ||=
+      error instanceof UserFacingError &&
+      error.code === 'ATTACHMENT_PREVIEW_FAILED' &&
+      /HTTP (401|403)\b/.test(error.message)
+  }
+  signal?.throwIfAborted()
+  if (status?.pdfUrl && isPdf) {
+    return {
+      downloadUrl: normalizeDownloadUrl(status.pdfUrl, { allowCdn: true }),
+      referer: ANANAS_PDF_REFERER
+    }
+  }
+  throw new UserFacingError(
+    'CHAPTER_RESOURCE_DOWNLOAD_UNAVAILABLE',
+    authFailed
+      ? '章节附件下载签发被拒绝，请确认学习通登录状态后重试。'
+      : status?.status === 'converting'
+        ? '章节附件正在转码，暂未提供原文件下载，请稍后重试。'
+        : '学习通暂未提供该章节附件的原文件下载。'
+  )
 }
 
 export async function openVerifiedMaterialLocalFile(
@@ -552,6 +746,13 @@ export type ResolvedRetryDownloadTarget =
       fileName: string
       referer: string
     }
+  | {
+      kind: 'chapter_resource'
+      objectId: string
+      fileName: string
+      filename: string
+      referer: string
+    }
 
 export function resolveRetryDownloadTarget(
   store: StudyNextStore,
@@ -601,6 +802,28 @@ export function resolveRetryDownloadTarget(
       fileName: source.fileName,
       referer: source.referer
     }
+  }
+  if (item.attachmentObjectId) {
+    for (const chapter of store.listChapters()) {
+      if (chapter.source !== 'chaoxing') continue
+      for (const section of chapter.sections) {
+        const resource = section.resources.find(
+          (entry) => entry.objectId === item.attachmentObjectId
+        )
+        if (!resource?.objectId) continue
+        return {
+          kind: 'chapter_resource',
+          objectId: resource.objectId,
+          fileName: resource.name,
+          filename: item.filename,
+          referer: section.sourceUrl ?? chapter.sourceUrl ?? ANANAS_PDF_REFERER
+        }
+      }
+    }
+    throw new UserFacingError(
+      'CHAPTER_RESOURCE_NOT_FOUND',
+      '原章节附件已不存在，请刷新课程后重试。'
+    )
   }
   const target = downloadRetryUrls.get(item.id)
   if (!target) {

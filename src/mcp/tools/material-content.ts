@@ -1,6 +1,8 @@
 import type { z } from 'zod'
+import type { DownloadOutcome } from '../../main/agent-bridge/types'
 import { sanitizeMaterialText } from '@shared/agent-text'
 import {
+  DOCUMENT_EXTRACTOR_VERSION,
   extractDocumentText,
   type ExtractedDocumentPage
 } from '../../main/materials/document-extractor'
@@ -24,7 +26,7 @@ import { contentSchema, materialSearchSchema } from './schemas'
 export const materialContentTools = [
   defineTool(
     'studynext_read_material_content',
-    'Read bounded pages of text from a local material or task attachment. No OCR.',
+    'Read bounded pages of text from a material, task attachment, or chapter resource. Optionally download missing files through the desktop app. No OCR.',
     contentSchema,
     readMaterialContent
   ),
@@ -37,7 +39,8 @@ export const materialContentTools = [
 ]
 
 function cacheMatchesFile(cache: MaterialTextCache, savePath: string): boolean {
-  if (cache.filePath !== savePath) return false
+  if (cache.extractorVersion !== DOCUMENT_EXTRACTOR_VERSION || cache.filePath !== savePath)
+    return false
   const stat = readVerifiedLocalFileStat(savePath)
   return stat !== null && stat.size === cache.fileSize && stat.mtimeMs === cache.fileMtimeMs
 }
@@ -100,7 +103,9 @@ async function readMaterialContent(args: z.infer<typeof contentSchema>, context:
   const { target, materialId } = resolved
   let savePath = resolved.local?.savePath
   if (!savePath && args.downloadIfMissing) {
-    const result = await context.live((client) => resolved.download(client, 45_000))
+    const result = await context.live<DownloadOutcome>((client) =>
+      resolved.download(client, 45_000)
+    )
     const downloaded = downloadResult(context, result)
     if (
       'savePath' in downloaded &&
@@ -174,7 +179,7 @@ async function readMaterialContent(args: z.infer<typeof contentSchema>, context:
   return resultFor(
     extracted.format,
     extracted.pageCount,
-    extracted.totalChars,
+    extracted.pages.reduce((sum, page) => sum + sanitizeMaterialText(page.text).length, 0),
     extracted.pages.slice(pageStart - 1, pageEnd),
     false
   )

@@ -75,8 +75,12 @@ export function getStudyNote(db: DatabaseSync, readOnly: boolean, id: string): S
   return row ? mapStudyNoteRow(row) : null
 }
 
-export function createStudyNote(db: DatabaseSync, input: StudyNoteUpsertInput): StudyNote {
-  return insertNote(db, input, false)
+export function createStudyNote(
+  db: DatabaseSync,
+  input: StudyNoteUpsertInput,
+  portableId?: string | null
+): StudyNote {
+  return insertNote(db, input, false, portableId)
 }
 
 export function createAgentStudyNote(db: DatabaseSync, input: StudyNoteUpsertInput): StudyNote {
@@ -86,7 +90,8 @@ export function createAgentStudyNote(db: DatabaseSync, input: StudyNoteUpsertInp
 function insertNote(
   db: DatabaseSync,
   input: StudyNoteUpsertInput,
-  agentManaged: boolean
+  agentManaged: boolean,
+  portableId?: string | null
 ): StudyNote {
   const now = new Date().toISOString()
   const id = randomUUID()
@@ -103,8 +108,8 @@ function insertNote(
   db.prepare(
     `INSERT INTO study_notes
           (id, course_id, chapter_id, task_id, exam_id, material_id, title, content, kind,
-           tags_json, pinned, review_state, agent_managed, source, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`
+           tags_json, pinned, review_state, agent_managed, revision, portable_id, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'manual', ?, ?)`
   ).run(
     id,
     courseId,
@@ -119,6 +124,7 @@ function insertNote(
     pinned,
     reviewState,
     Number(agentManaged),
+    portableId === undefined ? id : portableId,
     now,
     now
   )
@@ -161,6 +167,10 @@ function updateNote(
       '该笔记由用户手动创建或已手动编辑，禁止外部 Agent 覆盖。'
     )
   }
+  const { expectedRevision } = input
+  if (expectedRevision !== undefined && existing.revision !== expectedRevision) {
+    throw noteConflict()
+  }
   const now = new Date().toISOString()
   const courseId =
     input.courseId === undefined
@@ -181,29 +191,39 @@ function updateNote(
   const pinned = input.pinned !== undefined ? (input.pinned ? 1 : 0) : existing.pinned ? 1 : 0
   const reviewState: StudyNoteReviewState = input.reviewState ?? existing.reviewState
 
-  db.prepare(
-    `UPDATE study_notes
+  const result = db
+    .prepare(
+      `UPDATE study_notes
          SET course_id = ?, chapter_id = ?, task_id = ?, exam_id = ?, material_id = ?,
              title = ?, content = ?, kind = ?, tags_json = ?, pinned = ?, review_state = ?,
-             source = 'manual', agent_managed = ?, updated_at = ?
-         WHERE id = ?`
-  ).run(
-    courseId,
-    chapterId,
-    taskId,
-    examId,
-    materialId,
-    input.title?.trim() ?? existing.title,
-    input.content ?? existing.content,
-    input.kind ?? existing.kind,
-    JSON.stringify(tags),
-    pinned,
-    reviewState,
-    Number(agentManaged),
-    now,
-    id
-  )
+             source = 'manual', agent_managed = ?, updated_at = ?, revision = revision + 1
+         WHERE id = ?${expectedRevision === undefined ? '' : ' AND revision = ?'}`
+    )
+    .run(
+      courseId,
+      chapterId,
+      taskId,
+      examId,
+      materialId,
+      input.title?.trim() ?? existing.title,
+      input.content ?? existing.content,
+      input.kind ?? existing.kind,
+      JSON.stringify(tags),
+      pinned,
+      reviewState,
+      Number(agentManaged),
+      now,
+      id,
+      ...(expectedRevision === undefined ? [] : [expectedRevision])
+    )
+  if (expectedRevision !== undefined && result.changes === 0) {
+    throw noteConflict()
+  }
   return getStudyNote(db, false, id)!
+}
+
+function noteConflict(): UserFacingError {
+  return new UserFacingError('NOTE_CONFLICT', '该笔记已被其他操作更新，请先刷新或确认后再保存。')
 }
 
 export function deleteStudyNote(db: DatabaseSync, id: string): void {

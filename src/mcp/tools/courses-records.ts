@@ -6,6 +6,8 @@ import { classifyExamBucket, countActionableTasksByCourse } from '@shared/today-
 import type { Course } from '@shared/types'
 import { activityCourseFromCourse } from '../../main/integrations/chaoxing/activities/course'
 import {
+  chapterResourceDownloadMeta,
+  chapterResourceLocalFile,
   courseName,
   courseRef,
   examInfo,
@@ -36,7 +38,7 @@ import { courseQuery, includeDemo, limit, sourceFilter as source, text } from '.
 export const courseRecordTools = [
   defineTool(
     'studynext_list_courses',
-    'List courses or materials, or read a course overview with chapters, study points, and cached scores.',
+    'List courses or materials, or read a course overview. For chapter resources requiring the desktop bridge, use studynext_download_file with kind chapter_resource and objectId instead of the raw URL.',
     z.strictObject({
       type: z.enum(['courses', 'overview', 'materials']).default('courses'),
       courseId: text.optional(),
@@ -111,6 +113,18 @@ export const courseRecordTools = [
               ? {
                   chapters: chapters.map((chapter) => ({
                     ...chapter,
+                    sections: chapter.sections.map((section) => ({
+                      ...section,
+                      resources: section.resources.map((resource) => {
+                        const meta = chapterResourceDownloadMeta(resource)
+                        return {
+                          ...resource,
+                          ...meta,
+                          url: meta.directUrlUsable ? resource.url : null,
+                          localFile: chapterResourceLocalFile(data, resource.objectId)
+                        }
+                      })
+                    })),
                     studyPoints: pointsByChapter.get(chapter.id) ?? []
                   }))
                 }
@@ -131,7 +145,26 @@ export const courseRecordTools = [
         const [overview] = courses
         if (!overview) return unmatched([])
         const { chapters, scoreOverview, materials, ...course } = overview
-        return { matched: true, course, chapters, scoreOverview, materials }
+        const needsChapterResourceScan =
+          course.source === 'chaoxing' &&
+          chapters?.some(
+            (chapter) =>
+              chapter.sections.some((section) => Boolean(section.chapterId)) &&
+              chapter.sections.every((section) => section.resources.length === 0)
+          )
+        return {
+          matched: true,
+          course,
+          chapters,
+          scoreOverview,
+          materials,
+          ...(needsChapterResourceScan
+            ? {
+                chapterResourceScanHint:
+                  '全量同步默认不扫描章节附件；如需拉取各小节最新附件，请调用 studynext_refresh_data({ scope: "course", courseId, force: true })。'
+              }
+            : {})
+        }
       }
       return { courses }
     }

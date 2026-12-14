@@ -3,6 +3,7 @@ import { readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'nod
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { sanitizeMaterialText } from '@shared/agent-text'
 import type {
   ChaoxingSessionStatus,
   CourseActivitiesSnapshot,
@@ -15,10 +16,11 @@ import {
   studyNoteUpsertSchema,
   unipusSyncSchema
 } from '@shared/validation'
-import { extractDocumentText } from '../materials/document-extractor'
+import { DOCUMENT_EXTRACTOR_VERSION, extractDocumentText } from '../materials/document-extractor'
 import { readVerifiedLocalFileStat } from '../materials/local-files'
 import { activityCoursesFromCourses } from '../integrations/chaoxing/activities/course'
 import type { ChaoxingActivityService } from '../integrations/chaoxing/activities/service'
+import { OBJECT_ID_PATTERN } from '../integrations/chaoxing/cookie-api/http'
 import type { ChaoxingSessionService } from '../integrations/chaoxing/service'
 import type { UnipusSessionService } from '../integrations/unipus/service'
 import { UserFacingError } from '../lib/errors'
@@ -31,7 +33,9 @@ import {
 import { describeMaterialTextCache } from '../storage/domain/material-text'
 import type { StudyNextStore } from '../storage/store'
 import {
+  downloadBatchChapterResources,
   downloadBatchMaterials,
+  downloadChapterResource,
   downloadMaterial,
   downloadTaskAttachment,
   requireWritableWorkspace,
@@ -82,8 +86,16 @@ const batchDownloadSchema = z.strictObject({
   limit: z.int().min(1).max(50).optional(),
   waitTimeoutMs: z.int().min(0).max(60_000).optional()
 })
+const chapterObjectIdSchema = z.string().regex(OBJECT_ID_PATTERN)
+const chapterDownloadSchema = downloadSchema.extend({ skipExisting: z.boolean().optional() })
+const chapterBatchDownloadSchema = batchDownloadSchema
+  .pick({ extensions: true, limit: true, waitTimeoutMs: true })
+  .extend({
+    objectIds: z.array(chapterObjectIdSchema).max(50).optional(),
+    skipExisting: z.boolean().optional()
+  })
 const extractSchema = z.strictObject({ force: z.boolean().optional() })
-const createNoteSchema = studyNoteUpsertSchema.extend({
+const createNoteSchema = studyNoteUpsertSchema.omit({ expectedRevision: true }).extend({
   courseId: studyNoteUpsertSchema.shape.courseId.default(null)
 })
 const attachmentIndexSchema = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(0))
@@ -158,7 +170,12 @@ function bridgeError(error: unknown): BridgeRequestError {
   const { code } = error
   if (code.endsWith('_NOT_FOUND') || code === 'MATERIAL_NOT_LOCAL')
     return new BridgeRequestError(404, code)
-  if (code.endsWith('_BUSY') || code === 'WORKSPACE_READ_ONLY' || code === 'TASK_DETAIL_CHANGED') {
+  if (
+    code.endsWith('_BUSY') ||
+    code === 'WORKSPACE_READ_ONLY' ||
+    code === 'TASK_DETAIL_CHANGED' ||
+    code === 'NOTE_CONFLICT'
+  ) {
     return new BridgeRequestError(409, code)
   }
   if (code === 'ACCOUNT_SWITCHING' || code === 'UPDATE_INSTALLING') {
@@ -265,6 +282,14 @@ function syncResult(status: ChaoxingSessionStatus, isCourseRetry: boolean): Agen
     authState: status.authState,
     needsLogin,
     message: sanitizeBridgeText(status.message),
+    ...(isCourseRetry
+      ? {
+          checkedAt: status.checkedAt,
+          ...(state === 'partial' && status.detail
+            ? { warnings: [sanitizeBridgeText(status.detail)] }
+            : {})
+        }
+      : {}),
     lastSyncAt: status.lastSyncAt,
     lastCompleteSyncAt: status.lastCompleteSyncAt ?? null,
     syncedCourses: status.syncedCourses,
@@ -496,6 +521,25 @@ export class AgentBridgeService {
     }
     if (path === '/v1/materials/download-batch')
       return downloadBatchMaterials(this.options, parseInput(batchDownloadSchema, input), signal)
+    const chapterBatch = /^\/v1\/courses\/([^/]+)\/resources\/download-batch$/.exec(path)
+    if (chapterBatch) {
+      return downloadBatchChapterResources(
+        this.options,
+        parsePathParameter(entityIdSchema, chapterBatch[1]),
+        parseInput(chapterBatchDownloadSchema, input),
+        signal
+      )
+    }
+    const chapterResource = /^\/v1\/courses\/([^/]+)\/resources\/([^/]+)\/download$/.exec(path)
+    if (chapterResource) {
+      return downloadChapterResource(
+        this.options,
+        parsePathParameter(entityIdSchema, chapterResource[1]),
+        parsePathParameter(chapterObjectIdSchema, chapterResource[2]),
+        parseInput(chapterDownloadSchema, input),
+        signal
+      )
+    }
     const extraction = /^\/v1\/materials\/([^/]+)\/extract$/.exec(path)
     if (extraction)
       return this.extractMaterial(
@@ -563,13 +607,16 @@ export class AgentBridgeService {
     const { store, portal } = this.options
     const material = store.getMaterial(materialId)
     if (!material) throw new BridgeRequestError(404, 'MATERIAL_NOT_FOUND')
-    const file = portal.listMaterialLocalFiles().find((entry) => entry.materialId === material.id)
+    const file = portal.getMaterialLocalFile
+      ? portal.getMaterialLocalFile(material.id)
+      : portal.listMaterialLocalFiles().find((entry) => entry.materialId === material.id)
     const stat = readVerifiedLocalFileStat(file?.savePath)
     if (!file || !stat) throw new BridgeRequestError(404, 'MATERIAL_NOT_LOCAL')
     const cache = store.getMaterialTextCache(materialId)
     if (
       !force &&
       cache &&
+      cache.extractorVersion === DOCUMENT_EXTRACTOR_VERSION &&
       cache.filePath === file.savePath &&
       cache.fileSize === stat.size &&
       cache.fileMtimeMs === stat.mtimeMs
@@ -591,6 +638,18 @@ export class AgentBridgeService {
     )
     this.requireAvailable(signal)
     if (result.status === 'file_not_found') throw new BridgeRequestError(404, 'MATERIAL_NOT_LOCAL')
+    if (result.status === 'transient_error') {
+      return {
+        status: 'transient_error',
+        materialId,
+        format: result.format ?? null,
+        pageCount: 0,
+        totalChars: 0,
+        cached: false,
+        extractedAt: null,
+        reason: result.reason
+      }
+    }
     const latest = readVerifiedLocalFileStat(file.savePath)
     if (!latest) throw new BridgeRequestError(404, 'MATERIAL_NOT_LOCAL')
     if (
@@ -611,7 +670,13 @@ export class AgentBridgeService {
     }
     if (result.status === 'ok') {
       const counts = store.readOnly
-        ? result
+        ? {
+            pageCount: result.pages.length,
+            totalChars: result.pages.reduce(
+              (sum, page) => sum + sanitizeMaterialText(page.text).length,
+              0
+            )
+          }
         : store.upsertMaterialTextCache({ ...metadata, ...result })
       return {
         status: 'ok',

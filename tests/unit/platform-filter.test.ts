@@ -1,32 +1,6 @@
-import { fileURLToPath } from 'node:url'
-import { beforeAll, describe, expect, it } from 'vitest'
-import type { Course, DataSource, Task } from '../../src/shared/types'
-
-interface PlatformFilterModule {
-  DEFAULT_SOURCE_FILTER: 'all' | 'chaoxing' | 'unipus'
-  SOURCE_FILTER_OPTIONS: ReadonlyArray<{ value: 'all' | 'chaoxing' | 'unipus'; label: string }>
-  isUnipusSource: (source: DataSource | null | undefined) => boolean
-  hasUnipusItems: (items: readonly { source?: DataSource | null | undefined }[]) => boolean
-  hasNonUnipusItems: (items: readonly { source?: DataSource | null | undefined }[]) => boolean
-  shouldShowSourceFilter: (items: readonly { source?: DataSource | null | undefined }[]) => boolean
-  matchesSourceFilter: (
-    source: DataSource | null | undefined,
-    filter: 'all' | 'chaoxing' | 'unipus'
-  ) => boolean
-  filterBySource: <T extends { source?: DataSource | null | undefined }>(
-    items: readonly T[],
-    filter: 'all' | 'chaoxing' | 'unipus'
-  ) => T[]
-}
-
-let platformFilter: PlatformFilterModule
-
-beforeAll(async () => {
-  const modulePath = fileURLToPath(
-    new URL('../../src/renderer/src/lib/platform-filter.ts', import.meta.url)
-  )
-  platformFilter = (await import(modulePath)) as PlatformFilterModule
-})
+import { describe, expect, it } from 'vitest'
+import type { Course, Task } from '../../src/shared/types'
+import * as platformFilter from '../../src/renderer/src/lib/platform-filter'
 
 function course(overrides: Partial<Course> & Pick<Course, 'id' | 'source'>): Course {
   return {
@@ -84,12 +58,7 @@ const mixedCourses: Course[] = [
   course({ id: 'demo-course', source: 'demo' })
 ]
 
-const chaoxingOnlyCourses: Course[] = [
-  course({ id: 'cx-course', source: 'chaoxing' }),
-  course({ id: 'manual-course', source: 'manual' }),
-  course({ id: 'import-course', source: 'import' }),
-  course({ id: 'demo-course', source: 'demo' })
-]
+const chaoxingOnlyCourses: Course[] = [course({ id: 'cx-course', source: 'chaoxing' })]
 
 describe('defaults', () => {
   it('defaults to showing every source', () => {
@@ -100,12 +69,14 @@ describe('defaults', () => {
     expect(platformFilter.SOURCE_FILTER_OPTIONS.map((option) => option.value)).toEqual([
       'all',
       'chaoxing',
-      'unipus'
+      'unipus',
+      'local'
     ])
     expect(platformFilter.SOURCE_FILTER_OPTIONS.map((option) => option.label)).toEqual([
       '全部',
       '学习通',
-      'U校园'
+      'U校园',
+      '本地与导入'
     ])
   })
 })
@@ -145,9 +116,22 @@ describe('shouldShowSourceFilter', () => {
     expect(platformFilter.shouldShowSourceFilter(mixedCourses)).toBe(true)
   })
 
-  it('hides the filter when no unipus data exists', () => {
+  it('hides the filter for one source with no active condition', () => {
     expect(platformFilter.shouldShowSourceFilter(chaoxingOnlyCourses)).toBe(false)
     expect(platformFilter.shouldShowSourceFilter([])).toBe(false)
+  })
+
+  it('keeps the active condition when its source disappears', () => {
+    expect(platformFilter.shouldShowSourceFilter([], 'local')).toBe(true)
+    expect(
+      platformFilter.sourceFilterOptions(chaoxingOnlyCourses, 'local').map((option) => option.value)
+    ).toEqual(['all', 'chaoxing', 'local'])
+    expect(
+      platformFilter.shouldShowSourceFilter([
+        course({ id: 'local-only', source: 'manual' }),
+        ...chaoxingOnlyCourses
+      ])
+    ).toBe(true)
   })
 
   it('hides the filter when only unipus data exists', () => {
@@ -176,12 +160,13 @@ describe('matchesSourceFilter', () => {
     expect(platformFilter.matchesSourceFilter(undefined, 'unipus')).toBe(false)
   })
 
-  it('keeps every non-unipus source for the chaoxing filter', () => {
-    for (const source of ['chaoxing', 'manual', 'import', 'demo'] as const) {
-      expect(platformFilter.matchesSourceFilter(source, 'chaoxing')).toBe(true)
+  it('distinguishes chaoxing from local data', () => {
+    expect(platformFilter.matchesSourceFilter('chaoxing', 'chaoxing')).toBe(true)
+    for (const source of ['manual', 'import', 'demo', undefined] as const) {
+      expect(platformFilter.matchesSourceFilter(source, 'chaoxing')).toBe(false)
+      expect(platformFilter.matchesSourceFilter(source, 'local')).toBe(true)
     }
     expect(platformFilter.matchesSourceFilter('unipus', 'chaoxing')).toBe(false)
-    expect(platformFilter.matchesSourceFilter(undefined, 'chaoxing')).toBe(true)
   })
 })
 
@@ -196,9 +181,8 @@ describe('filterBySource', () => {
     ])
   })
 
-  it('keeps chaoxing + manual + import + demo rows', () => {
-    expect(platformFilter.filterBySource(mixedCourses, 'chaoxing').map((item) => item.id)).toEqual([
-      'cx-course',
+  it('keeps only manual, imported and demo rows under local', () => {
+    expect(platformFilter.filterBySource(mixedCourses, 'local').map((item) => item.id)).toEqual([
       'manual-course',
       'import-course',
       'demo-course'
@@ -212,15 +196,14 @@ describe('filterBySource', () => {
       task({ id: 'manual-task', source: 'manual', courseId: 'up-course' })
     ]
     expect(platformFilter.filterBySource(tasks, 'chaoxing').map((item) => item.id)).toEqual([
-      'cx-task',
-      'manual-task'
+      'cx-task'
     ])
     expect(platformFilter.filterBySource(tasks, 'unipus').map((item) => item.id)).toEqual([
       'up-task'
     ])
   })
 
-  it('is a no-op when there is no unipus data at all', () => {
+  it('keeps the rows when all are from the chosen source', () => {
     expect(platformFilter.filterBySource(chaoxingOnlyCourses, 'chaoxing')).toEqual(
       chaoxingOnlyCourses
     )
