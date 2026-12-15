@@ -8,6 +8,7 @@ import {
 } from '../../src/main/integrations/jwxt/adapter'
 import { parseGenericJwxtPageHtml } from '../../src/main/integrations/jwxt/adapters/generic-page'
 import {
+  candidateTerms,
   formatZfsoftSemester,
   isZfsoftAuthHtml,
   parseZfsoftAdjustmentsResponse,
@@ -148,26 +149,29 @@ afterEach(() => {
   for (const dispose of cleanup.splice(0).reverse()) dispose()
 })
 
-function serviceFixture(db = ':memory:') {
+function serviceFixture(db = ':memory:', options: { loginSettleMs?: number } = {}) {
   const store = new StudyNextStore(db)
   cleanup.push(() => store.close())
   const { portal, overrides } = portalFixture()
   const onProgress = vi.fn()
   const onDataUpdated = vi.fn()
+  const onFocusMainWindow = vi.fn()
   const service = new JwxtSessionService({
     store,
     portal,
     onProgress,
     onDataUpdated,
+    onFocusMainWindow,
     now: () => NOW,
-    delayMs: 0
+    delayMs: 0,
+    ...(options.loginSettleMs === undefined ? {} : { loginSettleMs: options.loginSettleMs })
   })
   expect(service.configure(BASE + '/xtgl/index_initMenu.html?token=omit').status).toMatchObject({
     baseUrl: BASE,
     adapterKind: 'zfsoft',
     isHttp: true
   })
-  return { store, portal, overrides, service, onProgress, onDataUpdated }
+  return { store, portal, overrides, service, onProgress, onDataUpdated, onFocusMainWindow }
 }
 
 describe('ZFSoft read-only parsers', () => {
@@ -196,6 +200,13 @@ describe('ZFSoft read-only parsers', () => {
       })
     expect(parseZfsoftExamTime('2026/12/28 14:30-16:30').endAt).toBe('2026-12-28T08:30:00.000Z')
     expect(parseZfsoftExamTime('2026-02-30(09:00-11:00)').startAt).toBeNull()
+  })
+
+  it('keeps January in the autumn term of the previous academic year when guessing terms', () => {
+    expect(candidateTerms(null, '2027-01-10T04:00:00.000Z')).toEqual([
+      { xnm: '2026', xqm: '3' },
+      { xnm: '2025', xqm: '12' }
+    ])
   })
 
   it('parses all modules without retaining the raw student ID or unsafe notice URLs', () => {
@@ -301,6 +312,237 @@ describe('ZFSoft read-only parsers', () => {
       portal.fetchInSession.mock.calls.find(([url]) => url.includes('cxXsKb'))?.[1]?.body
     ).toBe('xnm=2026&xqm=3&kzlx=ck')
   })
+
+  it('falls back across candidate terms when the portal defaults to next semester', async () => {
+    const indexHtml =
+      '<select id="xnm"><option value="2026" selected>2026</option></select><select id="xqm"><option value="12" selected>春</option><option value="3">秋</option></select>'
+    const fetchInSession = vi.fn<JwxtHttpFetcher>(async (url, init) => {
+      expect(isJwxtReadRequest(BASE, new URL(url), init ?? {})).toBe(true)
+      const path = new URL(url).pathname.split('/').at(-1) ?? ''
+      const form = new URLSearchParams(init?.body ?? '')
+      const term = `${form.get('xnm') ?? ''}/${form.get('xqm') ?? ''}`
+      switch (path) {
+        case 'xskbcx_cxXskbcxIndex.html':
+          return result(url, indexHtml)
+        case 'xskbcx_cxXsgrkb.html':
+          return result(
+            url,
+            form.get('xqm') === '12'
+              ? { xsxx: { xm: '回退同学', xh: STUDENT_ID }, kbList: [] }
+              : SCHEDULE
+          )
+        case 'xskbcx_cxXstkxx.html':
+          return result(url, ADJUSTMENTS)
+        case 'cjcx_cxXsgrcj.html':
+          return result(url, GRADES)
+        case 'kscx_cxXsksxxIndex.html':
+          return result(url, term === '2026/3' ? EXAMS : { items: [] })
+        case 'xsxyqk_cxXsxyqkIndex.html':
+          return result(url, PROGRESS)
+        case 'index_cxNews.html':
+          return result(url, NOTICE)
+        default:
+          return result(url, '', 404)
+      }
+    })
+    const pulled = await zfsoftAdapter.pullAll(BASE, fetchInSession, { nowIso: NOW, delayMs: 0 })
+    expect(pulled.schedule).toMatchObject({
+      state: 'valid',
+      data: { courses: [{ name: '高等数学' }] }
+    })
+    expect(pulled.exams).toMatchObject({
+      state: 'valid',
+      data: [{ semester: '2026-2027-1' }]
+    })
+    expect(pulled.profile).toMatchObject({
+      state: 'valid',
+      data: {
+        studentName: '回退同学',
+        studentIdMasked: '2033****8901',
+        currentTerm: '2026-2027-1'
+      }
+    })
+    expect(
+      fetchInSession.mock.calls
+        .filter(([url]) => url.includes('cxXsgrkb'))
+        .map(([, init]) => init?.body)
+    ).toEqual(['xnm=2026&xqm=12&kzlx=ck', 'xnm=2026&xqm=3&kzlx=ck'])
+  })
+
+  it('falls back to all-term and alternate exam endpoints when a term query is empty or missing', async () => {
+    const empty = { items: [] }
+    const baseResponses: Record<string, unknown> = {
+      'xskbcx_cxXskbcxIndex.html': TERM_HTML,
+      'xskbcx_cxXsgrkb.html': SCHEDULE,
+      'xskbcx_cxXstkxx.html': ADJUSTMENTS,
+      'cjcx_cxXsgrcj.html': GRADES,
+      'xsxyqk_cxXsxyqkIndex.html': PROGRESS,
+      'index_cxNews.html': NOTICE,
+      'xsgrxxwh_cxXsgrxx.html': PROFILE
+    }
+    const fetchAllTerms = vi.fn<JwxtHttpFetcher>(async (url, init) => {
+      expect(isJwxtReadRequest(BASE, new URL(url), init ?? {})).toBe(true)
+      const parsedUrl = new URL(url)
+      const path = parsedUrl.pathname.split('/').at(-1) ?? ''
+      const form = new URLSearchParams(init?.body ?? '')
+      if (path === 'kscx_cxXsksxxIndex.html')
+        return result(
+          url,
+          parsedUrl.searchParams.get('gnmkdm') === 'N358105' &&
+            form.get('xnm') === '' &&
+            form.get('xqm') === ''
+            ? EXAMS
+            : empty
+        )
+      return path in baseResponses ? result(url, baseResponses[path]) : result(url, '', 404)
+    })
+    const pulled = await zfsoftAdapter.pullAll(BASE, fetchAllTerms, { nowIso: NOW, delayMs: 0 })
+    expect(pulled.exams).toMatchObject({ state: 'valid' })
+    expect(
+      fetchAllTerms.mock.calls
+        .filter(([url]) => url.includes('kscx_cxXsksxxIndex.html'))
+        .map(([url, init]) => [new URL(url).searchParams.get('gnmkdm'), init?.body])
+    ).toEqual([
+      ['N358105', 'xnm=2026&xqm=3&_search=false&queryModel.showCount=100&queryModel.currentPage=1'],
+      ['N358105', 'xnm=&xqm=&_search=false&queryModel.showCount=100&queryModel.currentPage=1']
+    ])
+
+    const fetchAlt = vi.fn<JwxtHttpFetcher>(async (url, init) => {
+      expect(isJwxtReadRequest(BASE, new URL(url), init ?? {})).toBe(true)
+      const parsedUrl = new URL(url)
+      const path = parsedUrl.pathname.split('/').at(-1) ?? ''
+      if (path === 'kscx_cxXsksxxIndex.html') {
+        if (parsedUrl.searchParams.get('gnmkdm') === 'N358110') return result(url, EXAMS)
+        return result(url, '', 404)
+      }
+      return path in baseResponses ? result(url, baseResponses[path]) : result(url, '', 404)
+    })
+    const alternate = await zfsoftAdapter.pullAll(BASE, fetchAlt, { nowIso: NOW, delayMs: 0 })
+    expect(alternate.exams).toMatchObject({ state: 'valid' })
+    expect(fetchAlt.mock.calls.some(([url]) => url.includes('gnmkdm=N358110'))).toBe(true)
+  })
+
+  it('parses real ZFSoft exam time variants and separate date/time fields', () => {
+    const expected = {
+      startAt: '2026-12-28T01:00:00.000Z',
+      endAt: '2026-12-28T03:00:00.000Z'
+    }
+    for (const raw of [
+      '2026-12-28 星期一 09:00-11:00',
+      '2026-12-28(周一) 09:00-11:00',
+      '第18周 周一 2026-12-28 09:00-11:00',
+      '2026-12-28 09:00 至 2026-12-28 11:00',
+      '星期一 2026年12月28日 09:00-11:00'
+    ])
+      expect(parseZfsoftExamTime(raw)).toEqual(expected)
+    expect(parseZfsoftExamTime('2026-12-28(14:30:00-16:30:00)')).toEqual({
+      startAt: '2026-12-28T06:30:00.000Z',
+      endAt: '2026-12-28T08:30:00.000Z'
+    })
+    expect(parseZfsoftExamTime('2026-02-30(09:00-11:00)')).toEqual({
+      startAt: null,
+      endAt: null
+    })
+    expect(parseZfsoftExamTime('2026-12-28 25:00-26:00')).toEqual({
+      startAt: null,
+      endAt: null
+    })
+    const [exam] = parseZfsoftExamsResponse(
+      {
+        items: [
+          {
+            kcmc: '力学',
+            ksrq: '2026-12-28',
+            kssjd: '14:30-16:30',
+            jsmc: 'B202',
+            ksxqmc: '西校区',
+            zwxh: '12',
+            khfs: '开卷'
+          }
+        ]
+      },
+      NOW
+    )
+    expect(exam).toMatchObject({
+      startAt: '2026-12-28T06:30:00.000Z',
+      endAt: '2026-12-28T08:30:00.000Z',
+      location: 'B202',
+      campus: '西校区',
+      seatNumber: '12',
+      mode: '开卷'
+    })
+  })
+
+  it('parses ZFSoft 9.x Bootstrap profile markup and col_* fields with masked student ID', () => {
+    const bootstrap = `
+      <div class="form-group"><label class="col-sm-4 control-label">姓名：</label><div class="col-sm-8"><p class="form-control-static">王小明</p></div></div>
+      <div class="form-group"><label class="col-sm-4 control-label">学号：</label><div class="col-sm-8"><p class="form-control-static">${STUDENT_ID}</p></div></div>
+      <div class="form-group"><label class="col-sm-4 control-label">学院：</label><div class="col-sm-8"><p class="form-control-static">信息学院</p></div></div>
+      <div class="form-group"><label class="col-sm-4 control-label">专业：</label><div class="col-sm-8"><p class="form-control-static">软件工程</p></div></div>
+      <div class="form-group"><label class="col-sm-4 control-label">班级：</label><div class="col-sm-8"><p class="form-control-static">软工2301</p></div></div>
+      <div class="form-group"><label class="col-sm-4 control-label">年级：</label><div class="col-sm-8"><p class="form-control-static">2023</p></div></div>
+      <div class="form-group"><label class="col-sm-4 control-label">学籍状态：</label><div class="col-sm-8"><p class="form-control-static">在读</p></div></div>
+    `
+    const bootstrapProfile = parseZfsoftProfileHtml(bootstrap, NOW)
+    expect(bootstrapProfile).toMatchObject({
+      studentName: '王小明',
+      studentIdMasked: '2033****8901',
+      college: '信息学院',
+      major: '软件工程',
+      className: '软工2301',
+      gradeYear: '2023',
+      statusLabel: '在读'
+    })
+    expect(JSON.stringify(bootstrapProfile)).not.toContain(STUDENT_ID)
+    const columnProfile = parseZfsoftProfileHtml(
+      `<div class="row">
+        <div class="col-sm-8" id="col_xm"><p class="form-control-static">李同学</p></div>
+        <span id="col_xh">${STUDENT_ID}</span>
+        <div id="col_jg_id">理学院</div>
+        <p id="col_zyh_id">数学</p>
+        <span id="col_bh_id">数学2301</span>
+        <span id="col_njdm_id">2023</span>
+        <span id="col_xjztdm">在读</span>
+      </div>`,
+      NOW
+    )
+    expect(columnProfile).toMatchObject({
+      studentName: '李同学',
+      studentIdMasked: '2033****8901',
+      college: '理学院',
+      major: '数学',
+      className: '数学2301',
+      gradeYear: '2023',
+      statusLabel: '在读'
+    })
+    expect(JSON.stringify(columnProfile)).not.toContain(STUDENT_ID)
+  })
+
+  it('filters ZFSoft notice navigation links and extracts dates from HTML notices', () => {
+    const notices = parseZfsoftNoticesResponse(
+      `<ul>
+        <li><a href="xwck_cxMoreXwList.html">更多</a></li>
+        <li><a href="/jwglxt/xtgl/notice1.html">【通知】选课安排 2026-09-10</a></li>
+        <li><a href="/jwglxt/xtgl/notice2.html">考试安排</a><span class="time">2026-09-11</span></li>
+        <li><a href="/jwglxt/xtgl/notice3.html">查看更多</a></li>
+      </ul>`,
+      BASE,
+      NOW
+    )
+    expect(notices).toHaveLength(2)
+    expect(notices).toMatchObject([
+      {
+        title: '【通知】选课安排',
+        url: BASE + '/xtgl/notice1.html',
+        publishedAt: '2026-09-09T16:00:00.000Z'
+      },
+      {
+        title: '考试安排',
+        url: BASE + '/xtgl/notice2.html',
+        publishedAt: '2026-09-10T16:00:00.000Z'
+      }
+    ])
+  })
 })
 
 describe('generic page capture', () => {
@@ -366,38 +608,130 @@ describe('manual-only JWXT service', () => {
     expect(store.getSettings().jwxtLoginEntryUrl).toBe('')
   })
 
-  it.each([
-    {
-      baseUrl: BASE,
-      adapterKind: 'zfsoft',
-      message: '已检测到教务系统登录成功，可点击「手动同步教务」。'
-    },
-    {
-      baseUrl: 'http://jw.example.edu/jsxsd',
+  it('records a detected generic login once and keeps the page open for manual capture', () => {
+    const { service, store, portal, onProgress, onFocusMainWindow } = serviceFixture()
+    service.configure('http://jw.example.edu/jsxsd')
+    onProgress.mockClear()
+    portal.closeLogin.mockClear()
+    service.handleLoginDetected()
+    expect(store.getJwxtSnapshot().status).toMatchObject({
       adapterKind: 'generic',
+      authState: 'authenticated',
+      checkedAt: NOW,
       message: '已检测到教务系统登录成功，可在教务页面使用「抓取当前页」导入。'
-    }
-  ])(
-    'records a detected $adapterKind login once and leaves synchronization manual',
-    ({ baseUrl, adapterKind, message }) => {
-      const { service, store, portal, onProgress } = serviceFixture()
-      service.configure(baseUrl)
-      onProgress.mockClear()
-      service.handleLoginDetected()
-      expect(store.getJwxtSnapshot().status).toMatchObject({
-        adapterKind,
-        authState: 'authenticated',
-        checkedAt: NOW,
-        message
+    })
+    service.handleLoginDetected()
+    expect(onProgress).toHaveBeenCalledOnce()
+    expect(portal.closeLogin).not.toHaveBeenCalled()
+    expect(onFocusMainWindow).not.toHaveBeenCalled()
+    expect(portal.fetchInSession).not.toHaveBeenCalled()
+    service.configure('')
+    service.handleLoginDetected()
+    expect(store.getJwxtSnapshot().status.authState).not.toBe('authenticated')
+  })
+
+  it('completes a detected zfsoft login once: closes popups, focuses the main window and syncs', async () => {
+    const { service, store, portal, onFocusMainWindow } = serviceFixture()
+    vi.useFakeTimers()
+    cleanup.push(() => vi.useRealTimers())
+    portal.closeLogin.mockClear()
+    service.handleLoginDetected()
+    expect(store.getJwxtSnapshot().status).toMatchObject({
+      adapterKind: 'zfsoft',
+      authState: 'authenticated',
+      checkedAt: NOW,
+      message: '已检测到教务系统登录成功，正在自动同步教务数据…'
+    })
+    await vi.advanceTimersByTimeAsync(799)
+    expect(portal.closeLogin).not.toHaveBeenCalled()
+    expect(onFocusMainWindow).not.toHaveBeenCalled()
+    expect(portal.fetchInSession).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1)
+    for (
+      let tick = 0;
+      tick < 500 && store.getJwxtSnapshot().status.lastOutcome !== 'success';
+      tick++
+    )
+      await Promise.resolve()
+    expect(store.getJwxtSnapshot().status).toMatchObject({
+      authState: 'authenticated',
+      syncState: 'success',
+      lastOutcome: 'success',
+      message: '教务数据已同步。'
+    })
+    expect(portal.closeLogin).toHaveBeenCalledOnce()
+    expect(onFocusMainWindow).toHaveBeenCalledOnce()
+    expect(portal.closeLogin.mock.invocationCallOrder[0]).toBeLessThan(
+      portal.fetchInSession.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY
+    )
+
+    // Reopening an already authenticated portal must neither close it nor sync again.
+    portal.closeLogin.mockClear()
+    onFocusMainWindow.mockClear()
+    portal.fetchInSession.mockClear()
+    service.handleLoginDetected()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(portal.closeLogin).not.toHaveBeenCalled()
+    expect(onFocusMainWindow).not.toHaveBeenCalled()
+    expect(portal.fetchInSession).not.toHaveBeenCalled()
+  })
+
+  it.each(['suspend', 'logout'] as const)(
+    'cancels a pending login auto-sync when %s interrupts it',
+    async (interrupt) => {
+      const { service, store, portal, onFocusMainWindow } = serviceFixture(undefined, {
+        loginSettleMs: 800
       })
+      vi.useFakeTimers()
+      cleanup.push(() => vi.useRealTimers())
       service.handleLoginDetected()
-      expect(onProgress).toHaveBeenCalledOnce()
+      if (interrupt === 'suspend') service.suspend()
+      else await service.logout()
+      portal.closeLogin.mockClear()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(portal.closeLogin).not.toHaveBeenCalled()
+      expect(onFocusMainWindow).not.toHaveBeenCalled()
       expect(portal.fetchInSession).not.toHaveBeenCalled()
-      service.configure('')
-      service.handleLoginDetected()
-      expect(store.getJwxtSnapshot().status.authState).not.toBe('authenticated')
+      expect(store.getJwxtSnapshot().status.authState).toBe(
+        interrupt === 'suspend' ? 'authenticated' : 'logged_out'
+      )
     }
   )
+
+  it.each([
+    { label: 'base url', patch: { jwxtBaseUrl: 'http://other.example.edu/jwglxt' } },
+    { label: 'login entry', patch: { jwxtLoginEntryUrl: 'https://ids.example.edu/login' } },
+    { label: 'trusted domains', patch: { jwxtTrustedDomains: ['sso.example.edu'] } }
+  ])('cancels a pending login auto-sync when the $label changes', async ({ patch }) => {
+    const { service, portal, onFocusMainWindow } = serviceFixture(undefined, { loginSettleMs: 800 })
+    vi.useFakeTimers()
+    cleanup.push(() => vi.useRealTimers())
+    service.handleLoginDetected()
+    service.updateSettings(patch)
+    portal.closeLogin.mockClear()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(portal.closeLogin).not.toHaveBeenCalled()
+    expect(onFocusMainWindow).not.toHaveBeenCalled()
+    expect(portal.fetchInSession).not.toHaveBeenCalled()
+  })
+
+  it('drops a pending login auto-sync once the user syncs manually', async () => {
+    const { service, store, portal, onFocusMainWindow } = serviceFixture(undefined, {
+      loginSettleMs: 800
+    })
+    vi.useFakeTimers()
+    cleanup.push(() => vi.useRealTimers())
+    service.handleLoginDetected()
+    expect((await service.syncNow()).status.lastOutcome).toBe('success')
+    portal.closeLogin.mockClear()
+    portal.fetchInSession.mockClear()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(portal.closeLogin).not.toHaveBeenCalled()
+    expect(onFocusMainWindow).not.toHaveBeenCalled()
+    expect(portal.fetchInSession).not.toHaveBeenCalled()
+    expect(store.getJwxtSnapshot().status.lastOutcome).toBe('success')
+  })
 
   it('syncs six modules, projects schedules, binds courses, and restores their original schedules on logout', async () => {
     const { store, portal, service, onProgress, onDataUpdated } = serviceFixture()
@@ -474,7 +808,12 @@ describe('manual-only JWXT service', () => {
     expect(expired.adjustments).toEqual(first.adjustments)
     expect(
       portal.fetchInSession.mock.calls.map(([url]) => new URL(url).pathname.split('/').at(-1))
-    ).toEqual(['xskbcx_cxXskbcxIndex.html', 'xskbcx_cxXsgrkb.html', 'cjcx_cxXsgrcj.html'])
+    ).toEqual([
+      'xskbcx_cxXskbcxIndex.html',
+      'xskbcx_cxXsgrkb.html',
+      'xskbcx_cxXsgrkb.html',
+      'cjcx_cxXsgrcj.html'
+    ])
     overrides.set(
       'xskbcx_cxXskbcxIndex.html',
       result('https://sso.example.edu/cas/login', '<form>login</form>')

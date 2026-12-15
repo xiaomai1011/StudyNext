@@ -141,6 +141,7 @@ export class JwxtPortalController {
       ...this.loginWindowOptions(),
       ...(parent && !parent.isDestroyed() ? { parent } : {})
     })
+    window.setMenuBarVisibility?.(false)
     this.loginWindow = window
     window.on('closed', () => {
       if (this.loginWindow === window) {
@@ -161,6 +162,7 @@ export class JwxtPortalController {
       width: 1120,
       height: 820,
       title: 'StudyNext · 教务系统',
+      autoHideMenuBar: true,
       webPreferences: buildPortalWebPreferences({
         partition: JWXT_PORTAL_PARTITION,
         allowDevTools: false
@@ -229,6 +231,7 @@ export class JwxtPortalController {
         child.destroy()
         return
       }
+      child.setMenuBarVisibility?.(false)
       this.childWindows.add(child)
       child.once('closed', () => this.childWindows.delete(child))
       this.attachWindowGuards(child)

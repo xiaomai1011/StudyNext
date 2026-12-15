@@ -40,6 +40,9 @@ interface ServiceOptions {
   >
   onProgress?: (event: JwxtSyncProgress) => void
   onDataUpdated?: (snapshot: JwxtSnapshot) => void
+  onFocusMainWindow?: () => void
+  /** Delay before completing a detected ZFSoft login so the final session cookies settle. */
+  loginSettleMs?: number
   now?: () => string
   delayMs?: number
 }
@@ -90,8 +93,15 @@ export class JwxtSessionService {
   private operation: AbortController | null = null
   private activeSync = false
   private suspended = false
+  private loginSyncTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(private readonly options: ServiceOptions) {}
+
+  private clearLoginSyncTimer(): void {
+    if (this.loginSyncTimer === null) return
+    clearTimeout(this.loginSyncTimer)
+    this.loginSyncTimer = null
+  }
 
   private now(): string {
     return this.options.now?.() ?? new Date().toISOString()
@@ -220,22 +230,39 @@ export class JwxtSessionService {
   }
 
   closeLogin(): void {
+    this.clearLoginSyncTimer()
     this.options.portal.closeLogin()
   }
 
   handleLoginDetected(): void {
     if (this.suspended || this.options.store.readOnly || this.activeSync) return
     const { status } = this.getSnapshot()
+    // An already authenticated user may reopen the portal just to browse or capture a page.
     if (!status.configured || status.authState === 'authenticated') return
+    if (status.adapterKind !== 'zfsoft') {
+      this.setStatus({
+        ...status,
+        authState: 'authenticated',
+        checkedAt: this.now(),
+        message: '已检测到教务系统登录成功，可在教务页面使用「抓取当前页」导入。'
+      })
+      return
+    }
     this.setStatus({
       ...status,
       authState: 'authenticated',
       checkedAt: this.now(),
-      message:
-        status.adapterKind === 'zfsoft'
-          ? '已检测到教务系统登录成功，可点击「手动同步教务」。'
-          : '已检测到教务系统登录成功，可在教务页面使用「抓取当前页」导入。'
+      message: '已检测到教务系统登录成功，正在自动同步教务数据…'
     })
+    this.clearLoginSyncTimer()
+    // One-shot completion of the explicit login action, never a background poll.
+    this.loginSyncTimer = setTimeout(() => {
+      this.loginSyncTimer = null
+      if (this.suspended || this.options.store.readOnly || this.activeSync || this.operation) return
+      this.options.portal.closeLogin()
+      this.options.onFocusMainWindow?.()
+      void this.syncNow().catch(() => undefined)
+    }, this.options.loginSettleMs ?? 800)
   }
 
   async checkSession(): Promise<JwxtStatus> {
@@ -270,6 +297,7 @@ export class JwxtSessionService {
   }
 
   async syncNow(): Promise<JwxtSnapshot> {
+    this.clearLoginSyncTimer()
     const { status } = this.getSnapshot()
     if (!status.baseUrl) throw new UserFacingError('JWXT_NOT_CONFIGURED', '请先配置教务系统地址。')
     if (status.adapterKind !== 'zfsoft')
@@ -441,6 +469,7 @@ export class JwxtSessionService {
 
   suspend(): void {
     this.suspended = true
+    this.clearLoginSyncTimer()
     this.operation?.abort()
     this.operation = null
     this.activeSync = false

@@ -93,6 +93,7 @@ function simulatedWindow(
     isDestroyed: vi.fn(() => false),
     isFocused: vi.fn(() => false),
     focus: vi.fn(),
+    setMenuBarVisibility: vi.fn(),
     loadURL: vi.fn(async () => {}),
     destroy: vi.fn(() => {
       browser.isDestroyed.mockReturnValue(true)
@@ -167,6 +168,22 @@ it.each([
     expect(window.loadURL).toHaveBeenCalledExactlyOnceWith(url)
   }
 )
+
+it('hides the default Electron menu bar on the login window and every SSO popup', async () => {
+  const { portal } = controller('first', loginEntryUrl)
+  const window = simulatedWindow()
+  await portal.openLogin()
+  expect(mock.window).toHaveBeenCalledWith(expect.objectContaining({ autoHideMenuBar: true }))
+  expect(window.setMenuBarVisibility).toHaveBeenCalledExactlyOnceWith(false)
+  const open = window.webContents.setWindowOpenHandler.mock.calls[0]?.[0]
+  expect(open({ url: loginEntryUrl })).toMatchObject({
+    action: 'allow',
+    overrideBrowserWindowOptions: { autoHideMenuBar: true }
+  })
+  const child = simulatedWindow(undefined, true)
+  window.webContents.emit('did-create-window', child)
+  expect(child.setMenuBarVisibility).toHaveBeenCalledExactlyOnceWith(false)
+})
 
 it('allows native SSO popups in the same sandbox and caps the number of children', async () => {
   const { portal, onUntrustedDomain } = controller('first', loginEntryUrl)

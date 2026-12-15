@@ -560,6 +560,12 @@ async function initialize(): Promise<void> {
   const jwxt = new JwxtSessionService({
     store: jwxtStore,
     portal: jwxtPortal,
+    onFocusMainWindow: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore()
+        mainWindow.focus()
+      }
+    },
     onProgress: (event) => {
       if (mainWindow && !mainWindow.isDestroyed())
         mainWindow.webContents.send(IPC.jwxtSyncProgress, event)

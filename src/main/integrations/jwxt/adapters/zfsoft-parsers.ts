@@ -116,18 +116,46 @@ export function parseZfsoftExamTime(kssj: string): {
   startAt: string | null
   endAt: string | null
 } {
-  const found =
-    /^(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?)\s*\(?\s*(\d{1,2}:\d{2})(?:\s*[-~—–至]\s*(\d{1,2}:\d{2}))?\s*\)?$/u.exec(
-      kssj.normalize('NFKC').trim()
-    )
-  const date = dateKey(found?.[1] ?? '')
-  const timestamp = (time: string | undefined) => {
-    if (!date || !time || !/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(time)) return null
-    return new Date(`${date}T${time.padStart(5, '0')}:00+08:00`).toISOString()
+  const text = kssj.normalize('NFKC').trim()
+  const dates = Array.from(
+    text.matchAll(/(\d{4})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})\s*日?/gu),
+    (match) => ({
+      index: match.index ?? 0,
+      end: (match.index ?? 0) + match[0].length,
+      date: dateKey(`${match[1]}-${match[2]}-${match[3]}`)
+    })
+  )
+  const first = dates[0]
+  if (!first?.date) return { startAt: null, endAt: null }
+  const times = Array.from(
+    text.slice(first.end).matchAll(/(\d{1,2}):(\d{2})(?::(\d{2}))?/gu),
+    (match) => {
+      const hour = Number(match[1])
+      const minute = Number(match[2])
+      const second = match[3] === undefined ? 0 : Number(match[3])
+      const index = first.end + (match.index ?? 0)
+      return {
+        index,
+        end: index + match[0].length,
+        time: `${match[1]?.padStart(2, '0')}:${match[2]}`,
+        valid: hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 && second <= 59
+      }
+    }
+  )
+  const start = times[0]
+  if (!start?.valid) return { startAt: null, endAt: null }
+  const timestamp = (date: string, time: string) =>
+    new Date(`${date}T${time}:00+08:00`).toISOString()
+  const startAt = timestamp(first.date, start.time)
+  const end = times[1]
+  let endAt: string | null = null
+  if (end?.valid) {
+    const endDate =
+      dates.find((item) => item.index > start.end && item.end <= end.index)?.date ?? first.date
+    const candidate = timestamp(endDate, end.time)
+    if (candidate >= startAt) endAt = candidate
   }
-  const startAt = timestamp(found?.[2])
-  const endAt = timestamp(found?.[3])
-  return { startAt, endAt: startAt && endAt && endAt >= startAt ? endAt : null }
+  return { startAt, endAt }
 }
 
 export function formatZfsoftSemester(
@@ -289,11 +317,15 @@ export function parseZfsoftExamsResponse(
     const courseName = field(row, 'kcmc')
     if (!courseName) continue
     const semester = term(row) || fallbackTerm
-    const rawTime = field(row, 'kssj')
+    let rawTime = field(row, 'kssj')
+    if (!/\d{4}\s*[-/年]\s*\d{1,2}/u.test(rawTime)) {
+      const combined = [field(row, 'ksrq'), field(row, 'kssj', 'kssjd')].filter(Boolean).join(' ')
+      if (combined) rawTime = combined
+    }
     const time = parseZfsoftExamTime(rawTime)
     const title = field(row, 'ksmc') || courseName
-    const location = field(row, 'cdmc') || null
-    const mode = field(row, 'ksfs', 'ksfsmc') || null
+    const location = field(row, 'cdmc', 'jsmc', 'kscdmc') || null
+    const mode = field(row, 'ksfs', 'ksfsmc', 'khfs') || null
     exams.push({
       id: jwxtRowKey(semester, courseName, title, time.startAt ?? rawTime, location, mode),
       semester,
@@ -302,8 +334,8 @@ export function parseZfsoftExamsResponse(
       ...time,
       location,
       mode,
-      campus: field(row, 'cdxqmc', 'xqmc') || null,
-      seatNumber: field(row, 'zwh') || null,
+      campus: field(row, 'cdxqmc', 'xqmc', 'ksxqmc') || null,
+      seatNumber: field(row, 'zwh', 'zwxh', 'kszw') || null,
       updatedAt: nowIso
     })
   }
@@ -348,18 +380,19 @@ export function parseZfsoftProgressResponse(
   const result: JwxtAcademicProgressItem[] = []
   for (const item of items ?? []) {
     const row = record(item)
-    const category = field(row, 'xfyqjd_mc', 'xfyqjdmc', 'kclbmc')
-    const requiredCredits = decimal(field(row, 'yqzxf'))
-    const earnedCredits = decimal(field(row, 'hdxf'))
+    const category = field(row, 'xfyqjd_mc', 'xfyqjdmc', 'kclbmc', 'kcxzmc')
+    const requiredCredits = decimal(field(row, 'yqzxf', 'yqxf', 'zdxf'))
+    const earnedCredits = decimal(field(row, 'hdxf', 'yxxf'))
     if (!category || requiredCredits === null || earnedCredits === null) continue
-    const inProgressCredits = decimal(field(row, 'zxxf')) ?? 0
+    const inProgressCredits = decimal(field(row, 'zxxf', 'xdzxf')) ?? 0
     result.push({
       id: jwxtRowKey(category, field(row, 'xfyqjd_id')),
       category,
       requiredCredits,
       earnedCredits,
       inProgressCredits,
-      remainingCredits: decimal(field(row, 'qkxf')) ?? Math.max(0, requiredCredits - earnedCredits),
+      remainingCredits:
+        decimal(field(row, 'qkxf', 'syxf', 'wxxf')) ?? Math.max(0, requiredCredits - earnedCredits),
       sortOrder: result.length,
       updatedAt: nowIso
     })
@@ -383,24 +416,55 @@ export function parseZfsoftNoticesResponse(
   baseUrl: string,
   nowIso: string
 ): JwxtNotice[] {
-  const items =
-    typeof jsonOrHtml === 'string'
-      ? Array.from(
-          stripNonContent(jsonOrHtml).matchAll(/(<a\b[^>]*>)(.*?)<\/a\s*>/gis),
-          ([, tag, body]) => ({
-            title: htmlText(body ?? ''),
-            url: attr(tag ?? '', 'href')
-          })
-        ).filter(({ url }) => noticeUrl(url, baseUrl) !== null)
-      : rows(jsonOrHtml, ['items', 'rows', 'list', 'data', 'newsList'])
   const result: JwxtNotice[] = []
-  for (const item of items ?? []) {
+  if (typeof jsonOrHtml === 'string') {
+    const body = stripNonContent(jsonOrHtml)
+    const blocks: { start: number; end: number; date: string }[] = []
+    for (const match of body.matchAll(/<(li|tr)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi)) {
+      const inner = match[2] ?? ''
+      const siblingText = htmlText(inner.replace(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi, ' '))
+      const date = /(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})/u.exec(siblingText)?.[1] ?? ''
+      const start = match.index ?? 0
+      blocks.push({ start, end: start + match[0].length, date })
+    }
+    for (const match of body.matchAll(/(<a\b[^>]*>)([\s\S]*?)<\/a\s*>/gi)) {
+      const href = attr(match[1] ?? '', 'href')
+      if (/cxMoreXwList/iu.test(href)) continue
+      let rawTitle = htmlText(match[2] ?? '')
+      if (/^(?:更多|查看更多|全部|more)$/iu.test(rawTitle.trim())) continue
+      const url = noticeUrl(href, baseUrl)
+      if (url === null) continue
+      const index = match.index ?? 0
+      const containing = blocks.filter((block) => block.start <= index && index < block.end)
+      const block = containing.sort((a, b) => a.end - a.start - (b.end - b.start))[0]
+      let dateText = ''
+      const trailing = /\s*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})\s*$/u.exec(rawTitle)
+      if (trailing) {
+        dateText = trailing[1] ?? ''
+        rawTitle = rawTitle.slice(0, trailing.index).trim()
+      }
+      if (!dateText) dateText = block?.date ?? ''
+      const title = rawTitle.trim()
+      if (!title) continue
+      const date = dateKey(dateText.replace(/[./]/g, '-'))
+      result.push({
+        id: jwxtRowKey('', title, url, dateText),
+        title,
+        body: '',
+        url,
+        publishedAt: date ? new Date(date + 'T00:00:00+08:00').toISOString() : nowIso,
+        updatedAt: nowIso
+      })
+    }
+    return unique(result, (item) => item.id)
+  }
+  for (const item of rows(jsonOrHtml, ['items', 'rows', 'list', 'data', 'newsList']) ?? []) {
     const row = record(item)
     const title = field(row, 'title', 'xwbt', 'ggbt', 'bt')
     if (!title) continue
     const url = noticeUrl(field(row, 'url', 'href', 'xwlj', 'lj'), baseUrl)
     const published = field(row, 'publishedAt', 'fbsj', 'fbrq')
-    const date = dateKey(published.slice(0, 10))
+    const date = dateKey(published.slice(0, 10).replace(/[./]/g, '-'))
     result.push({
       id: jwxtRowKey(field(row, 'xw_id', 'xwid', 'id'), title, url, published),
       title,
@@ -451,6 +515,16 @@ export function parseZfsoftAdjustmentsResponse(
   return unique(result, (item) => item.id)
 }
 
+const PROFILE_ID_FIELDS: Readonly<Record<string, string>> = {
+  col_xm: 'xm',
+  col_xh: 'xh',
+  col_jg_id: 'jgmc',
+  col_zyh_id: 'zymc',
+  col_bh_id: 'bjmc',
+  col_njdm_id: 'njmc',
+  col_xjztdm: 'xjztmc'
+}
+
 export function parseZfsoftProfileHtml(html: string, nowIso: string): JwxtProfile | null {
   const fields: Row = {}
   for (const table of htmlTables(html)) {
@@ -464,12 +538,23 @@ export function parseZfsoftProfileHtml(html: string, nowIso: string): JwxtProfil
   }
   const body = stripNonContent(html)
   for (const match of body.matchAll(
-    /<(?:label|span|div|p|td|th)\b[^>]*>\s*(姓名|学号|学院|专业|班级|年级|学籍状态)\s*[:：]?\s*<\/(?:label|span|div|p|td|th)>\s*(?:<(?:span|div|p|td)\b[^>]*>([^<]*)|(<input\b[^>]*>))/giu
+    /<(?:label|span|div|p|td|th)\b[^>]*>\s*(姓名|学号|学院|专业|班级|年级|学籍状态)\s*[:：]?\s*<\/(?:label|span|div|p|td|th)>\s*(?:<div\b[^>]*>([\s\S]{0,400}?)<\/div\s*>|<(?:span|p|td)\b[^>]*>([\s\S]{0,200}?)<\/(?:span|p|td)\s*>|(<input\b[^>]*>))/giu
   )) {
-    if (match[1]) fields[match[1]] ||= htmlText(match[2] ?? attr(match[3] ?? '', 'value'))
+    if (match[1])
+      fields[match[1]] ||= htmlText(match[2] ?? match[3] ?? attr(match[4] ?? '', 'value'))
+  }
+  for (const match of body.matchAll(
+    /<([a-z][\w:-]*)\b[^>]*\bid\s*=\s*(?:"(col_[\w-]+)"|'(col_[\w-]+)'|(col_[\w-]+))[^>]*>([\s\S]*?)<\/\1\s*>/giu
+  )) {
+    const key = PROFILE_ID_FIELDS[match[2] ?? match[3] ?? match[4] ?? '']
+    if (!key || fields[key]) continue
+    const inner = match[5] ?? ''
+    const value = /<p\b[^>]*>([\s\S]*?)<\/p\s*>/iu.exec(inner)?.[1]
+    fields[key] = htmlText(value ?? inner)
   }
   for (const [tag] of body.matchAll(/<input\b[^>]*>/gi)) {
-    const key = attr(tag, 'name') || attr(tag, 'id')
+    const rawKey = attr(tag, 'name') || attr(tag, 'id')
+    const key = PROFILE_ID_FIELDS[rawKey] ?? rawKey
     if (/^(?:xm|xh|jgmc|xymc|zymc|bjmc|njmc|njdm_id|xjztmc|xjzt)$/.test(key))
       fields[key] = attr(tag, 'value')
   }

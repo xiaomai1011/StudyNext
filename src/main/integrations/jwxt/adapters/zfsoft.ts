@@ -73,13 +73,18 @@ function decodeResponse(text: string | null): unknown {
   return data
 }
 
-function termFromIndex(html: string | null, nowIso: string): Form {
+function calendarTermFor(nowIso: string): Form {
   const date = new Date(new Date(nowIso).getTime() + 8 * 3600_000)
   const month = date.getUTCMonth() + 1
-  const guess = {
-    xnm: String(date.getUTCFullYear() - (month < 8 ? 1 : 0)),
+  const year = date.getUTCFullYear()
+  return {
+    xnm: String(year - (month < 8 ? 1 : 0)),
     xqm: month >= 8 || month === 1 ? '3' : '12'
   }
+}
+
+function termFromIndex(html: string | null, nowIso: string): Form {
+  const guess = calendarTermFor(nowIso)
   for (const [, opening, body] of stripNonContent(html ?? '').matchAll(
     /(<select\b[^>]*>)(.*?)<\/select\s*>/gis
   )) {
@@ -92,6 +97,29 @@ function termFromIndex(html: string | null, nowIso: string): Form {
     }
   }
   return guess
+}
+
+function previousTerm(base: Form): Form {
+  const xnm = base.xnm ?? ''
+  if (base.xqm === '12') return { xnm, xqm: '3' }
+  if (base.xqm === '3') return { xnm: String(Number(xnm) - 1), xqm: '12' }
+  if (base.xqm === '16') return { xnm, xqm: '12' }
+  return { xnm, xqm: '12' }
+}
+
+export function candidateTerms(indexHtml: string | null, nowIso: string): Form[] {
+  const selectedTerm = termFromIndex(indexHtml, nowIso)
+  const calendarTerm = calendarTermFor(nowIso)
+  const terms = [selectedTerm, calendarTerm, previousTerm(selectedTerm)]
+  const seen = new Set<string>()
+  return terms
+    .filter((term) => {
+      const key = `${term.xnm ?? ''}:${term.xqm ?? ''}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .slice(0, 3)
 }
 
 function listResult<T>(
@@ -168,47 +196,58 @@ export const zfsoftAdapter: JwxtAdapter = {
     }
 
     const index = await optional(() => request('term'))
-    const terms = termFromIndex(index ?? null, nowIso)
-    const semester = formatZfsoftSemester(terms.xnm ?? '', terms.xqm ?? '')
+    const selectedTerm = termFromIndex(index ?? null, nowIso)
+    const termsList = candidateTerms(index ?? null, nowIso)
+    let effectiveTerms = selectedTerm
+    let effectiveSemester = formatZfsoftSemester(effectiveTerms.xnm ?? '', effectiveTerms.xqm ?? '')
     let fallbackProfile = null as ReturnType<typeof parseZfsoftProfileHtml>
 
     const schedule = await run('schedule', async () => {
       let result: PullResult<'schedule'> = unavailable
       let failed = false
-      for (const endpoint of ['schedule', 'scheduleFallback'] as const) {
-        const page = await optional(async () => {
-          const data = decodeResponse(await request(endpoint, { ...terms, kzlx: 'ck' }))
-          return {
-            raw: rows(data, ['kbList', 'data']),
-            ...parseZfsoftScheduleResponse(data, nowIso, semester)
-          }
-        })
-        if (!page) {
-          failed = true
-          continue
-        }
-        fallbackProfile ??= page.fallbackProfile
-        if (page.courses.length) {
-          const extra = await optional(async () => {
-            const raw = decodeResponse(await request('adjustments', { ...terms, kzlx: 'ck' }))
-            const parsed = parseZfsoftAdjustmentsResponse(raw, nowIso)
-            return parsed.length ||
-              rows(raw, ['items', 'rows', 'list', 'data', 'tkList'])?.length === 0
-              ? parsed
-              : undefined
+      const outcomes: ('empty' | 'other' | 'failed')[] = []
+      outer: for (const candidate of termsList) {
+        let outcome: 'empty' | 'other' | 'failed' = 'failed'
+        for (const endpoint of ['schedule', 'scheduleFallback'] as const) {
+          const candidateSemester = formatZfsoftSemester(candidate.xnm ?? '', candidate.xqm ?? '')
+          const page = await optional(async () => {
+            const data = decodeResponse(await request(endpoint, { ...candidate, kzlx: 'ck' }))
+            return {
+              raw: rows(data, ['kbList', 'data']),
+              ...parseZfsoftScheduleResponse(data, nowIso, candidateSemester)
+            }
           })
-          result = {
-            state: 'valid',
-            data: { courses: page.courses, ...(extra ? { adjustments: extra } : {}) }
+          if (!page) {
+            failed = true
+            continue
           }
-          break
+          outcome = page.raw?.length === 0 ? 'empty' : 'other'
+          fallbackProfile ??= page.fallbackProfile
+          if (page.courses.length) {
+            effectiveTerms = candidate
+            effectiveSemester = candidateSemester
+            const extra = await optional(async () => {
+              const raw = decodeResponse(await request('adjustments', { ...candidate, kzlx: 'ck' }))
+              const parsed = parseZfsoftAdjustmentsResponse(raw, nowIso)
+              return parsed.length ||
+                rows(raw, ['items', 'rows', 'list', 'data', 'tkList'])?.length === 0
+                ? parsed
+                : undefined
+            })
+            result = {
+              state: 'valid',
+              data: { courses: page.courses, ...(extra ? { adjustments: extra } : {}) }
+            }
+            break outer
+          }
+          if (page.raw?.length === 0) break
         }
-        if (page.raw?.length === 0) {
-          result = { state: 'empty' }
-          break
-        }
+        outcomes.push(outcome)
       }
-      return failed && result.state === 'unavailable' ? moduleError : result
+      if (result.state === 'valid') return result
+      if (outcomes.length && outcomes.every((outcome) => outcome === 'empty'))
+        return { state: 'empty' }
+      return failed ? moduleError : unavailable
     })
 
     const grades = await run('grades', async () => {
@@ -225,10 +264,55 @@ export const zfsoftAdapter: JwxtAdapter = {
       return failed ? moduleError : unavailable
     })
     const exams = await run('exams', async () => {
-      const raw = await queryPages(request, 'exams', terms, '100')
-      return listResult(raw, parseZfsoftExamsResponse(raw, nowIso, semester))
+      const calendarTerm = calendarTermFor(nowIso)
+      const attempts: { endpoint: Endpoint; form: Form }[] = []
+      const seen = new Set<string>()
+      const add = (endpoint: Endpoint, form: Form) => {
+        const key = endpoint + '?' + new URLSearchParams(form).toString()
+        if (seen.has(key)) return
+        seen.add(key)
+        attempts.push({ endpoint, form })
+      }
+      const termForm = (term: Form): Form => ({ xnm: term.xnm ?? '', xqm: term.xqm ?? '' })
+      const allForm: Form = { xnm: '', xqm: '' }
+      add('exams', termForm(effectiveTerms))
+      add('exams', allForm)
+      if (
+        `${effectiveTerms.xnm ?? ''}:${effectiveTerms.xqm ?? ''}` !==
+        `${calendarTerm.xnm ?? ''}:${calendarTerm.xqm ?? ''}`
+      )
+        add('exams', termForm(calendarTerm))
+      for (const endpoint of ['examsAltGnmkdm', 'examsFallback'] as const) {
+        add(endpoint, termForm(effectiveTerms))
+        add(endpoint, allForm)
+      }
+      let failed = false
+      let sawEmpty = false
+      for (const attempt of attempts) {
+        const raw = await optional(() => queryPages(request, attempt.endpoint, attempt.form, '100'))
+        if (raw === undefined) {
+          failed = true
+          continue
+        }
+        if (raw === null) continue
+        const attemptSemester =
+          attempt.form.xnm && attempt.form.xqm
+            ? formatZfsoftSemester(attempt.form.xnm, attempt.form.xqm)
+            : effectiveSemester
+        const parsed = Array.from(
+          new Map(
+            parseZfsoftExamsResponse(raw, nowIso, attemptSemester).map((exam) => [exam.id, exam])
+          ).values()
+        )
+        if (parsed.length) return { state: 'valid', data: parsed }
+        if (raw.length === 0) sawEmpty = true
+      }
+      if (sawEmpty) return { state: 'empty' }
+      return failed ? moduleError : unavailable
     })
     const academicProgress = await run('academicProgress', async () => {
+      let failed = 0
+      let sawEmpty = false
       const first = await optional(async () => {
         const raw = decodeResponse(await request('progress'))
         return listResult(
@@ -236,13 +320,31 @@ export const zfsoftAdapter: JwxtAdapter = {
           parseZfsoftProgressResponse(raw, nowIso)
         )
       })
-      if (first && first.state !== 'unavailable') return first
-      const raw = decodeResponse(await request('progressFallback', { ...terms, kzlx: 'ck' }))
-      const result = listResult(
-        rows(raw, ['items', 'rows', 'list', 'data', 'xfyqList']),
-        parseZfsoftProgressResponse(raw, nowIso)
-      )
-      return !first && result.state === 'unavailable' ? moduleError : result
+      if (first === undefined) failed++
+      else if (first.state === 'valid') return first
+      else if (first.state === 'empty') sawEmpty = true
+      const second = await optional(async () => {
+        const raw = await queryPages(request, 'progressQuery', { xnm: '', xqm: '' }, '100')
+        if (raw === null) return unavailable
+        return listResult(raw, parseZfsoftProgressResponse(raw, nowIso))
+      })
+      if (second === undefined) failed++
+      else if (second.state === 'valid') return second
+      else if (second.state === 'empty') sawEmpty = true
+      const third = await optional(async () => {
+        const raw = decodeResponse(
+          await request('progressFallback', { ...effectiveTerms, kzlx: 'ck' })
+        )
+        return listResult(
+          rows(raw, ['items', 'rows', 'list', 'data', 'xfyqList']),
+          parseZfsoftProgressResponse(raw, nowIso)
+        )
+      })
+      if (third === undefined) failed++
+      else if (third.state === 'valid') return third
+      else if (third.state === 'empty') sawEmpty = true
+      if (sawEmpty) return { state: 'empty' }
+      return failed === 3 ? moduleError : unavailable
     })
     const notices = await run('notices', async () => {
       const raw = decodeResponse(await request('notices'))
@@ -268,7 +370,7 @@ export const zfsoftAdapter: JwxtAdapter = {
           className: merged.className ?? fallback?.className ?? null,
           gradeYear: merged.gradeYear ?? fallback?.gradeYear ?? null,
           statusLabel: merged.statusLabel ?? fallback?.statusLabel ?? null,
-          currentTerm: merged.currentTerm || fallback?.currentTerm || semester || null,
+          currentTerm: merged.currentTerm || fallback?.currentTerm || effectiveSemester || null,
           updatedAt: nowIso
         }
       }
