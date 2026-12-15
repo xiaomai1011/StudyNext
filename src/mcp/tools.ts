@@ -1,8 +1,10 @@
+import { z } from 'zod'
 import { WorkspaceReadError } from './reader'
 import { sanitizeAgentResult, type Freshness } from './sanitize'
 import { briefingAndTaskTools } from './tools/briefing-tasks'
 import {
   createContext,
+  defineTool,
   ToolError,
   unavailableFreshness,
   type ToolContext,
@@ -24,13 +26,22 @@ const tools = [
   refreshDataTool,
   ...materialDownloadTools,
   ...materialContentTools,
-  upsertStudyNoteTool
+  upsertStudyNoteTool,
+  defineTool(
+    'studynext_get_academic_summary',
+    'Read cached JWXT grades, weighted GPA and credit progress, only if explicitly enabled in StudyNext.',
+    z.strictObject({}),
+    (_args, context) => context.academicSummary(),
+    {},
+    false
+  )
 ]
 
 export const toolDefinitions: ToolDefinition[] = tools.map(({ definition }) => definition)
 
 // Keep the existing tools/list contract while accepting the platform-neutral names.
 const toolAliases = new Map<string, { name: string; args: Record<string, unknown> }>([
+  ['get_academic_summary', { name: 'studynext_get_academic_summary', args: {} }],
   ['studynext_get_today_brief', { name: 'studynext_get_briefing', args: {} }],
   ['studynext_list_exams', { name: 'studynext_list_exams_and_notices', args: { type: 'exams' } }],
   [

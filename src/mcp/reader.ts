@@ -32,6 +32,7 @@ import {
   listMaterialLocalFiles,
   listMaterials
 } from '../main/storage/domain/materials-downloads'
+import { NO_JWXT_ACADEMIC_ACCESS, readJwxtAcademicSummary } from '../main/storage/domain/jwxt'
 import { getMeta } from '../main/storage/domain/meta'
 import { listExams, listNotices, listStudyNotes } from '../main/storage/domain/notes-notices-exams'
 import { listCourseScoreOverviews } from '../main/storage/domain/score-overviews'
@@ -383,6 +384,14 @@ export function readMaterialTextSearch(workspace: ResolvedWorkspace, options: Ma
   return workspace.exists
     ? readDatabase(workspace, (db) => searchMaterialText(db, true, options))
     : []
+}
+
+export function readWorkspaceAcademicSummary(workspace: ResolvedWorkspace) {
+  return workspace.exists
+    ? readDatabase(workspace, (db) =>
+        readJwxtAcademicSummary(db, hasTable(db, 'settings') ? getSettings(db) : DEFAULT_SETTINGS)
+      )
+    : NO_JWXT_ACADEMIC_ACCESS
 }
 
 export function readWorkspaceSessions(workspace: ResolvedWorkspace) {

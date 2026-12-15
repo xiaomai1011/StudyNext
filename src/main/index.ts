@@ -44,6 +44,8 @@ import { readCurrentUserSid, SystemReminderService } from './notifications/syste
 import { openHeadlessReminderWorkspace, openStartupWorkspace } from './startup-workspace'
 import { SyncService } from './integrations/sync'
 import { UnipusClient } from './integrations/unipus/client'
+import { JwxtSessionService } from './integrations/jwxt/service'
+import { JwxtPortalController } from './portal/jwxt-portal'
 import { UnipusSessionService } from './integrations/unipus/service'
 import { ChaoxingSessionService } from './integrations/chaoxing/service'
 import { createChaoxingAccountAccess } from './integrations/chaoxing/account-access'
@@ -77,6 +79,7 @@ let systemReminderService: SystemReminderService | null = null
 let portal: PortalService | null = null
 let workspaceManager: WorkspaceManager | null = null
 let chaoxingService: ChaoxingSessionService | null = null
+let jwxtService: JwxtSessionService | null = null
 let unipusService: UnipusSessionService | null = null
 let unipusAutoSyncTimer: ReturnType<typeof setInterval> | null = null
 let agentBridge: AgentBridgeService | null = null
@@ -535,7 +538,40 @@ async function initialize(): Promise<void> {
   const persistSessionCookies = (): Promise<void> =>
     persistPortalPartitionSessionCookies().then(() => undefined)
 
+  const jwxtStore = store
+  const jwxtPortal = new JwxtPortalController({
+    getParentWindow: () => mainWindow,
+    getConfig: () => {
+      const settings = jwxtStore.getSettings()
+      return {
+        baseUrl: settings.jwxtBaseUrl ?? '',
+        trustedDomains: settings.jwxtTrustedDomains ?? []
+      }
+    },
+    ownerPath: join(app.getPath('userData'), 'jwxt-session-owner.json'),
+    workspaceId: startupWorkspace.id,
+    onUntrustedDomain: (event) => {
+      if (mainWindow && !mainWindow.isDestroyed())
+        mainWindow.webContents.send(IPC.jwxtUntrustedDomain, event)
+    }
+  })
+  const jwxt = new JwxtSessionService({
+    store: jwxtStore,
+    portal: jwxtPortal,
+    onProgress: (event) => {
+      if (mainWindow && !mainWindow.isDestroyed())
+        mainWindow.webContents.send(IPC.jwxtSyncProgress, event)
+    },
+    onDataUpdated: (snapshot) => {
+      notificationScheduler.refresh()
+      if (mainWindow && !mainWindow.isDestroyed())
+        mainWindow.webContents.send(IPC.jwxtDataUpdated, snapshot)
+    }
+  })
+  jwxtService = jwxt
+
   registerIpc({
+    jwxt,
     store,
     scheduler: notificationScheduler,
     systemReminder: systemReminderService,
@@ -667,6 +703,7 @@ async function prepareUpdateInstall(): Promise<() => void> {
     currentPortal.resumeWritesAfterAccountSwitch()
     installingUpdate = false
     unipusService?.resume()
+    jwxtService?.resume()
     startAgentBridge()
     if (!currentStore.readOnly) scheduler?.start()
   }
@@ -689,6 +726,7 @@ async function prepareUpdateInstall(): Promise<() => void> {
   try {
     chaoxingService?.beginAccountSwitch()
     unipusService?.suspend()
+    jwxtService?.suspend()
     currentPortal.suspendWritesForAccountSwitch()
     scheduler?.stop()
     currentStore.close()
@@ -712,6 +750,7 @@ function requestRestartForVerifiedAccount(account: WorkspaceAccount): void {
     workspaces.setActive(workspace.id)
     chaoxingService?.beginAccountSwitch()
     unipusService?.suspend()
+    jwxtService?.suspend()
     scheduler?.stop()
     portal?.suspendWritesForAccountSwitch()
     scheduleRelaunch()
@@ -738,9 +777,11 @@ async function requestLogoutToSafeWorkspace(): Promise<ChaoxingLogoutResult> {
       switchingAccount = switching
       if (switching) {
         unipusService?.suspend()
+        jwxtService?.suspend()
         void agentBridge?.stop()
       } else {
         unipusService?.resume()
+        jwxtService?.resume()
         startAgentBridge()
       }
     },
@@ -1138,6 +1179,7 @@ app.on('before-quit', () => {
   void agentBridge?.stop()
   chaoxingService?.beginAccountSwitch()
   unipusService?.suspend()
+  jwxtService?.suspend()
   if (unipusAutoSyncTimer) {
     clearInterval(unipusAutoSyncTimer)
     unipusAutoSyncTimer = null

@@ -111,6 +111,7 @@ interface AgentBridgeOptions extends BridgeDownloadServices {
       StudyNextStore,
       | 'listCourses'
       | 'getSettings'
+      | 'getJwxtAcademicSummary'
       | 'getMaterial'
       | 'getMaterialTextCache'
       | 'upsertMaterialTextCache'
@@ -491,6 +492,10 @@ export class AgentBridgeService {
     signal: AbortSignal
   ): Promise<unknown> {
     if (method === 'GET' && path === '/v1/health') return this.health()
+    if (method === 'GET' && path === '/v1/academic-summary') {
+      parseInput(z.strictObject({}), body ?? {})
+      return this.options.store.getJwxtAcademicSummary()
+    }
     const input = body === undefined ? {} : body
     const note = method === 'PATCH' ? NOTE_PATH.exec(path) : null
     if (note) {

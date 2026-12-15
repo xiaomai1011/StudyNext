@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
 import { hasIpcErrorCode } from '@shared/ipc-error'
 import type {
+  AppSettings,
   BootstrapData,
   HomeworkStageRequest,
+  JwxtSnapshot,
   TaskUpsertInput,
   UnipusLoginDetectedEvent
 } from '@shared/types'
@@ -66,6 +68,10 @@ function install(targetStore: StudyNextStore = store) {
     sync: new SyncService(store),
     unipus,
     chaoxing,
+    jwxt: {
+      getSnapshot: vi.fn((stored?: JwxtSnapshot) => stored ?? targetStore.getJwxtSnapshot()),
+      updateSettings: vi.fn((patch: Partial<AppSettings>) => targetStore.updateSettings(patch))
+    },
     workspaces: {},
     scheduler: { getStartupCatchUpCount: () => 0, getNextReminderAt: () => null, refresh: vi.fn() },
     systemReminder: null,

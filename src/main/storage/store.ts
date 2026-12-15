@@ -667,6 +667,10 @@ export class StudyNextStore {
     return jwxtDomain.readJwxtSnapshot(this.db, settings)
   }
 
+  getJwxtAcademicSummary() {
+    return jwxtDomain.readJwxtAcademicSummary(this.db, this.getSettings())
+  }
+
   saveJwxtStatus(status: JwxtStatus): void {
     if (!this.readOnly) jwxtDomain.saveJwxtStatus(this.db, status)
   }

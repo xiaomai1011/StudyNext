@@ -225,6 +225,42 @@ const api: StudyNextApi = {
     pdfPreview: (objectId: string) =>
       ipcRenderer.invoke(IPC.chaoxingPdfPreview, objectId) as Promise<AnanasPdfPreviewDto | null>
   },
+  jwxt: {
+    snapshot: () =>
+      ipcRenderer.invoke(IPC.jwxtSnapshot) as ReturnType<StudyNextApi['jwxt']['snapshot']>,
+    configure: (baseUrl) =>
+      ipcRenderer.invoke(IPC.jwxtConfigure, baseUrl) as ReturnType<
+        StudyNextApi['jwxt']['configure']
+      >,
+    openLogin: () =>
+      ipcRenderer.invoke(IPC.jwxtOpenLogin) as ReturnType<StudyNextApi['jwxt']['openLogin']>,
+    closeLogin: () =>
+      ipcRenderer.invoke(IPC.jwxtCloseLogin) as ReturnType<StudyNextApi['jwxt']['closeLogin']>,
+    check: () => ipcRenderer.invoke(IPC.jwxtCheck) as ReturnType<StudyNextApi['jwxt']['check']>,
+    sync: () => ipcRenderer.invoke(IPC.jwxtSync) as ReturnType<StudyNextApi['jwxt']['sync']>,
+    cancel: () => ipcRenderer.invoke(IPC.jwxtCancel) as ReturnType<StudyNextApi['jwxt']['cancel']>,
+    capturePage: (kind, commit) =>
+      ipcRenderer.invoke(IPC.jwxtCapturePage, kind, commit) as ReturnType<
+        StudyNextApi['jwxt']['capturePage']
+      >,
+    trustDomain: (hostname) =>
+      ipcRenderer.invoke(IPC.jwxtTrustDomain, hostname) as ReturnType<
+        StudyNextApi['jwxt']['trustDomain']
+      >,
+    removeTrustedDomain: (hostname) =>
+      ipcRenderer.invoke(IPC.jwxtRemoveTrustedDomain, hostname) as ReturnType<
+        StudyNextApi['jwxt']['removeTrustedDomain']
+      >,
+    setCourseLink: (courseKey, targetCourseId, matchMode) =>
+      ipcRenderer.invoke(IPC.jwxtSetCourseLink, courseKey, targetCourseId, matchMode) as ReturnType<
+        StudyNextApi['jwxt']['setCourseLink']
+      >,
+    logout: (options) =>
+      ipcRenderer.invoke(IPC.jwxtLogout, options) as ReturnType<StudyNextApi['jwxt']['logout']>,
+    onSyncProgress: (callback) => subscribe(IPC.jwxtSyncProgress, callback),
+    onDataUpdated: (callback) => subscribe(IPC.jwxtDataUpdated, callback),
+    onUntrustedDomain: (callback) => subscribe(IPC.jwxtUntrustedDomain, callback)
+  },
   unipus: {
     status: () => ipcRenderer.invoke(IPC.unipusStatus) as Promise<UnipusSessionStatus>,
     check: () => ipcRenderer.invoke(IPC.unipusCheck) as Promise<UnipusSessionStatus>,

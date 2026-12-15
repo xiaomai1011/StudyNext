@@ -1,3 +1,9 @@
+import type {
+  JwxtCaptureKind,
+  JwxtPagePreview,
+  JwxtSyncProgress,
+  JwxtUntrustedDomain
+} from './jwxt-contract'
 import type { ScheduleAdjustment } from './schedule-rules'
 import type {
   PersonalBackupExportResult,
@@ -1334,6 +1340,29 @@ export interface StudyNextApi {
     logout: () => Promise<ChaoxingLogoutResult>
     courseScoreOverview: (courseId: string) => Promise<CourseScoreOverviewDto>
     pdfPreview: (objectId: string) => Promise<AnanasPdfPreviewDto | null>
+  }
+  jwxt: {
+    snapshot: () => Promise<JwxtSnapshot>
+    configure: (baseUrl: string) => Promise<JwxtSnapshot>
+    openLogin: () => Promise<void>
+    closeLogin: () => Promise<void>
+    check: () => Promise<JwxtStatus>
+    sync: () => Promise<JwxtSnapshot>
+    cancel: () => Promise<JwxtStatus>
+    capturePage: (kind: JwxtCaptureKind, commit: boolean) => Promise<JwxtPagePreview>
+    trustDomain: (hostname: string) => Promise<{ trustedDomains: string[]; snapshot: JwxtSnapshot }>
+    removeTrustedDomain: (
+      hostname: string
+    ) => Promise<{ trustedDomains: string[]; snapshot: JwxtSnapshot }>
+    setCourseLink: (
+      jwxtCourseKey: string,
+      targetCourseId: string | null,
+      matchMode: JwxtCourseLink['matchMode']
+    ) => Promise<JwxtSnapshot>
+    logout: (options?: { clearLocalData?: boolean }) => Promise<JwxtSnapshot>
+    onSyncProgress: (callback: (event: JwxtSyncProgress) => void) => () => void
+    onDataUpdated: (callback: (snapshot: JwxtSnapshot) => void) => () => void
+    onUntrustedDomain: (callback: (event: JwxtUntrustedDomain) => void) => () => void
   }
   unipus: {
     status: () => Promise<UnipusSessionStatus>

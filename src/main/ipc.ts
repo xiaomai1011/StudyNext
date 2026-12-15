@@ -83,6 +83,8 @@ import type { SyncService } from './integrations/sync'
 import type { PortalService } from './portal/service'
 import { probeHomeworkPage, stageHomeworkToPortal } from './portal/homework-staging'
 import { probeUnipusHomeworkPage, stageUnipusHomework } from './portal/unipus-staging'
+import { JWXT_CAPTURE_KINDS } from '@shared/jwxt-contract'
+import type { JwxtSessionService } from './integrations/jwxt/service'
 import type { UnipusSessionService } from './integrations/unipus/service'
 import type { ChaoxingSessionService } from './integrations/chaoxing/service'
 import { createChaoxingAccountAccess } from './integrations/chaoxing/account-access'
@@ -129,6 +131,14 @@ const READ_ONLY_BLOCKED_CHANNELS = new Set<string>([
   IPC.syncRun,
   IPC.chaoxingSync,
   IPC.chaoxingRetryCourse,
+  IPC.jwxtConfigure,
+  IPC.jwxtOpenLogin,
+  IPC.jwxtCheck,
+  IPC.jwxtSync,
+  IPC.jwxtTrustDomain,
+  IPC.jwxtRemoveTrustedDomain,
+  IPC.jwxtSetCourseLink,
+  IPC.jwxtLogout,
   IPC.unipusOpenLogin,
   IPC.unipusCompleteWebLogin,
   IPC.unipusSync,
@@ -161,6 +171,7 @@ interface RegisterIpcOptions {
   sync: SyncService
   chaoxing: ChaoxingSessionService
   unipus: UnipusSessionService
+  jwxt: JwxtSessionService
   activities?: ChaoxingActivityService
   workspaces: WorkspaceManager
   portal: PortalService
@@ -382,6 +393,7 @@ export function registerIpc(options: RegisterIpcOptions): void {
     sync,
     chaoxing,
     unipus,
+    jwxt,
     activities,
     workspaces,
     portal,
@@ -588,6 +600,7 @@ export function registerIpc(options: RegisterIpcOptions): void {
       syncStatus: effectiveSyncStatus(),
       chaoxing: chaoxing.getStatus(),
       unipus: unipus.getStatus(),
+      ...(jwxt ? { jwxt: jwxt.getSnapshot(stored.jwxt) } : {}),
       appInfo,
       reminderRuntime: {
         mode: systemActive ? 'system_task' : 'process_running',
@@ -845,7 +858,11 @@ export function registerIpc(options: RegisterIpcOptions): void {
   })
 
   handle(IPC.settingsUpdate, (_event, patch) => {
-    const settings = store.updateSettings(toSettingsPatch(parseInput(settingsPatchSchema, patch)))
+    const parsed = toSettingsPatch(parseInput(settingsPatchSchema, patch))
+    const settings =
+      parsed.jwxtBaseUrl !== undefined || parsed.jwxtTrustedDomains !== undefined
+        ? jwxt.updateSettings(parsed)
+        : store.updateSettings(parsed)
     onSettingsChanged(settings)
     scheduler.refresh()
     return settings
@@ -982,6 +999,43 @@ export function registerIpc(options: RegisterIpcOptions): void {
       return action()
     })
   }
+  handleNoArguments(IPC.jwxtSnapshot, () => jwxt.getSnapshot())
+  handleNoArguments(IPC.jwxtOpenLogin, () => jwxt.openLogin())
+  handleNoArguments(IPC.jwxtCloseLogin, () => jwxt.closeLogin())
+  handleNoArguments(IPC.jwxtCheck, () => jwxt.checkSession())
+  handleNoArguments(IPC.jwxtSync, () => jwxt.syncNow())
+  handleNoArguments(IPC.jwxtCancel, () => jwxt.cancelSync())
+  handle(IPC.jwxtConfigure, (_event, ...args) => {
+    const [url] = parseInput(z.tuple([z.string().trim().max(2048)]), args)
+    return jwxt.configure(url)
+  })
+  const jwxtDomainArgs = z.tuple([z.string().trim().min(1).max(253)])
+  handle(IPC.jwxtTrustDomain, (_event, ...args) =>
+    jwxt.trustDomain(parseInput(jwxtDomainArgs, args)[0])
+  )
+  handle(IPC.jwxtRemoveTrustedDomain, (_event, ...args) =>
+    jwxt.removeTrustedDomain(parseInput(jwxtDomainArgs, args)[0])
+  )
+  handle(IPC.jwxtCapturePage, (_event, ...args) => {
+    const [kind, commit] = parseInput(z.tuple([z.enum(JWXT_CAPTURE_KINDS), z.boolean()]), args)
+    return jwxt.captureCurrentPage(kind, commit)
+  })
+  handle(IPC.jwxtSetCourseLink, (_event, ...args) => {
+    const id = z.string().trim().min(1).max(200)
+    const [key, target, mode] = parseInput(
+      z.tuple([id, id.nullable(), z.enum(['auto', 'manual', 'unlinked'])]),
+      args
+    )
+    return jwxt.setCourseLink(key, target, mode)
+  })
+  handle(IPC.jwxtLogout, (_event, ...args) => {
+    const [request] = parseInput(
+      z.tuple([z.strictObject({ clearLocalData: z.boolean().optional() }).optional()]),
+      args.length ? args : [undefined]
+    )
+    return jwxt.logout({ clearLocalData: request?.clearLocalData === true })
+  })
+
   handleNoArguments(IPC.unipusStatus, () => unipus.getStatus())
   handleNoArguments(IPC.unipusCheck, () => unipus.checkAuth())
   handleNoArguments(IPC.unipusOpenLogin, () => unipus.openLoginWindow())

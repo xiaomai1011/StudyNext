@@ -619,6 +619,63 @@ describe('local read-only agent bridge', () => {
     })
   })
 
+  it('does not expose cached academic data through the Bridge without explicit opt-in', async () => {
+    const { store } = fixture.options
+    store.persistJwxtSyncAndMerge({
+      profile: {
+        state: 'valid',
+        data: {
+          studentName: '测试同学',
+          studentIdMasked: '111122223333',
+          currentTerm: '2026-2027-2',
+          college: null,
+          major: null,
+          className: null,
+          gradeYear: null,
+          statusLabel: null,
+          updatedAt: '2026-09-01T00:00:00.000Z'
+        }
+      },
+      academicProgress: {
+        state: 'valid',
+        data: [
+          {
+            id: 'private-progress',
+            category: '专业必修',
+            requiredCredits: 10,
+            earnedCredits: 5,
+            inProgressCredits: 1,
+            remainingCredits: 5,
+            sortOrder: 0,
+            updatedAt: '2026-09-01T00:00:00.000Z'
+          }
+        ]
+      }
+    })
+    await expectError(await request('/v1/academic-summary', { token: null }), 401, 'UNAUTHORIZED')
+    expect(await (await request('/v1/academic-summary')).json()).toEqual({
+      allowed: false,
+      message: expect.stringContaining('未授权')
+    })
+    store.updateSettings({ jwxtAllowAgentAcademicRead: true })
+    const allowed: unknown = await (await request('/v1/academic-summary')).json()
+    expect(allowed).toMatchObject({
+      allowed: true,
+      academicProgress: [{ category: '专业必修' }],
+      currentTerm: '2026-2027-2'
+    })
+    const serialized = JSON.stringify(allowed)
+    for (const value of [
+      '测试同学',
+      '111122223333',
+      '1111****3333',
+      'studentName',
+      'studentIdMasked'
+    ])
+      expect(serialized).not.toContain(value)
+    await expectError(await post('/v1/academic-summary'), 404, 'NOT_FOUND')
+  })
+
   it('syncs Unipus independently and redacts credential fragments from its result', async () => {
     await expectError(await post('/v1/unipus/sync', { force: 'yes' }), 400, 'INVALID_REQUEST')
     await expectError(

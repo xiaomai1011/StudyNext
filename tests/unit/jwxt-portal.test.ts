@@ -1,0 +1,291 @@
+import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { runInNewContext } from 'node:vm'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { JwxtAuthExpiredError } from '../../src/main/integrations/jwxt/adapter'
+import { JwxtPortalController } from '../../src/main/portal/jwxt-portal'
+
+const mock = vi.hoisted(() => {
+  const partition = {
+    clearStorageData: vi.fn(async () => {}),
+    closeAllConnections: vi.fn(async () => {}),
+    webRequest: { onBeforeRequest: vi.fn() },
+    setPermissionRequestHandler: vi.fn(),
+    setPermissionCheckHandler: vi.fn(),
+    on: vi.fn()
+  }
+  return { fromPartition: vi.fn(() => partition), partition, request: vi.fn(), window: vi.fn() }
+})
+
+vi.mock('electron', () => ({
+  app: { isPackaged: true },
+  session: { fromPartition: mock.fromPartition },
+  net: { request: mock.request },
+  BrowserWindow: class {
+    constructor(options: unknown) {
+      return mock.window(options)
+    }
+  }
+}))
+
+const baseUrl = 'http://campus.example.edu/jwglxt'
+const term = baseUrl + '/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151'
+const mainMenu = baseUrl + '/xtgl/index_initMenu.html'
+const loginPage = baseUrl + '/xtgl/login_slogin.html'
+let directory: string
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  directory = mkdtempSync(join(tmpdir(), 'studynext-jwxt-portal-'))
+})
+afterEach(() => rmSync(directory, { recursive: true, force: true }))
+
+function controller(workspaceId = 'first') {
+  const trustedDomains: string[] = []
+  const onUntrustedDomain = vi.fn()
+  return {
+    portal: new JwxtPortalController({
+      getParentWindow: () => null,
+      getConfig: () => ({ baseUrl, trustedDomains }),
+      ownerPath: join(directory, 'owner.json'),
+      workspaceId,
+      onUntrustedDomain
+    }),
+    onUntrustedDomain,
+    trustedDomains
+  }
+}
+
+function simulatedRequest(end: (client: EventEmitter) => void) {
+  const client = Object.assign(new EventEmitter(), {
+    setHeader: vi.fn(),
+    write: vi.fn(),
+    abort: vi.fn(),
+    followRedirect: vi.fn(),
+    end: () => end(client)
+  })
+  mock.request.mockReturnValueOnce(client)
+  return client
+}
+
+function simulatedWindow(mainFrame?: {
+  url: string
+  executeJavaScript: (code: string) => unknown
+}) {
+  const webContents = Object.assign(new EventEmitter(), {
+    mainFrame,
+    setWindowOpenHandler: vi.fn()
+  })
+  const browser = Object.assign(new EventEmitter(), {
+    webContents,
+    isDestroyed: () => false,
+    loadURL: vi.fn(async () => {}),
+    destroy: vi.fn()
+  })
+  mock.window.mockReturnValueOnce(browser)
+  return browser
+}
+
+const shellHtml = '<html><body>教务菜单<iframe></iframe></body></html>'
+const tableHtml = '<html><body><table><tr><td>课表</td></tr></table></body></html>'
+
+function iframeDocument(url: string, html: string) {
+  return {
+    contentWindow: { location: new URL(url) },
+    contentDocument: { documentElement: { outerHTML: html } }
+  }
+}
+
+function simulatedPage(iframes: unknown[]) {
+  const frame = {
+    url: mainMenu,
+    executeJavaScript: vi.fn((code: string): unknown =>
+      runInNewContext(code, {
+        location: new URL(mainMenu),
+        document: {
+          documentElement: { outerHTML: shellHtml },
+          querySelectorAll: (selector: string) => (selector === 'iframe' ? iframes : [])
+        },
+        TextEncoder
+      })
+    )
+  }
+  simulatedWindow(frame)
+  return frame
+}
+
+it('decodes real GBK response bytes using the Content-Type charset', async () => {
+  const { portal } = controller()
+  simulatedRequest((client) => {
+    const response = Object.assign(new EventEmitter(), {
+      statusCode: 200,
+      headers: { 'content-type': 'text/html; charset=gbk' }
+    })
+    client.emit('response', response)
+    response.emit('data', Buffer.from([0xbf, 0xce, 0xb1, 0xed]))
+    response.emit('end')
+  })
+  await expect(portal.fetchInSession(term)).resolves.toMatchObject({ text: '课表' })
+})
+
+it.each([
+  [true, mainMenu],
+  [false, loginPage]
+])('opens the correct ZFSoft entry point when authenticated is %s', async (authenticated, url) => {
+  const { portal } = controller()
+  const window = simulatedWindow()
+  await portal.openLogin(authenticated)
+  expect(window.loadURL).toHaveBeenCalledExactlyOnceWith(url)
+})
+
+it('appends same-origin iframe tables and skips inaccessible frames', async () => {
+  const { portal } = controller()
+  simulatedPage([
+    {
+      get contentWindow() {
+        throw new Error('Cross-origin frame')
+      }
+    },
+    iframeDocument(term, tableHtml)
+  ])
+  await portal.openLogin(true)
+  await expect(portal.captureActivePageHtml()).resolves.toEqual({
+    url: mainMenu,
+    html: shellHtml + '\n' + tableHtml
+  })
+})
+
+it('rejects capture when a same-origin iframe has navigated to login', async () => {
+  const { portal } = controller()
+  simulatedPage([iframeDocument(term, tableHtml), iframeDocument(loginPage, '<html></html>')])
+  await portal.openLogin(true)
+  await expect(portal.captureActivePageHtml()).rejects.toBeInstanceOf(JwxtAuthExpiredError)
+})
+
+it('discards returned frame HTML outside the main page origin even on a trusted domain', async () => {
+  const { portal, trustedDomains } = controller()
+  trustedDomains.push('trusted.example.edu')
+  const frame = simulatedPage([])
+  frame.executeJavaScript.mockResolvedValueOnce({
+    url: mainMenu,
+    html: shellHtml,
+    frames: [
+      { url: 'https://trusted.example.edu/grades', html: tableHtml },
+      { url: 'https://untrusted.example.edu/grades', html: tableHtml }
+    ]
+  })
+  await portal.openLogin(true)
+  await expect(portal.captureActivePageHtml()).resolves.toEqual({ url: mainMenu, html: shellHtml })
+})
+
+it('bounds combined capture by UTF-8 bytes, not the number of characters', async () => {
+  const { portal } = controller()
+  const html = '课'.repeat(2 * 1024 * 1024)
+  simulatedPage([iframeDocument(term, html), iframeDocument(term, html)])
+  await portal.openLogin(true)
+  await expect(portal.captureActivePageHtml()).rejects.toMatchObject({ code: 'JWXT_PAGE_CHANGED' })
+})
+
+it('follows a read-only same-host HTTPS upgrade, never following login or external redirects', async () => {
+  const { portal } = controller()
+  const httpsTerm = term.replace('http:', 'https:')
+  const normal = simulatedRequest((client) => {
+    client.emit('redirect', 301, 'GET', httpsTerm)
+    const response = Object.assign(new EventEmitter(), {
+      statusCode: 200,
+      headers: { 'content-type': 'text/html' }
+    })
+    client.emit('response', response)
+    response.emit('data', Buffer.from('<p>课表</p>'))
+    response.emit('end')
+  })
+  expect(await portal.fetchInSession(term)).toEqual({
+    status: 200,
+    url: httpsTerm,
+    contentType: 'text/html',
+    text: '<p>课表</p>'
+  })
+  expect(normal.followRedirect).toHaveBeenCalledOnce()
+  expect(mock.request).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      session: mock.partition,
+      redirect: 'manual',
+      useSessionCookies: true
+    })
+  )
+  expect(mock.fromPartition).toHaveBeenCalledWith('persist:studynext-jwxt', { cache: false })
+  expect(mock.partition.clearStorageData).toHaveBeenCalledOnce()
+
+  const login = simulatedRequest((client) =>
+    client.emit('redirect', 302, 'GET', 'https://cas.example.edu/cas/login?ticket=private')
+  )
+  await expect(portal.fetchInSession(term)).rejects.toBeInstanceOf(JwxtAuthExpiredError)
+  expect(login.followRedirect).not.toHaveBeenCalled()
+  const external = simulatedRequest((client) =>
+    client.emit('redirect', 302, 'GET', term.replace('campus.example.edu', 'other.example.edu'))
+  )
+  await expect(portal.fetchInSession(term)).rejects.toMatchObject({ code: 'JWXT_REDIRECT_BLOCKED' })
+  expect(external.followRedirect).not.toHaveBeenCalled()
+  const writes = simulatedRequest((client) =>
+    client.emit('redirect', 302, 'GET', baseUrl + '/selection/save.html')
+  )
+  await expect(portal.fetchInSession(term)).rejects.toMatchObject({ code: 'JWXT_REDIRECT_BLOCKED' })
+  expect(writes.followRedirect).not.toHaveBeenCalled()
+  expect(mock.partition.clearStorageData).toHaveBeenCalledOnce()
+})
+
+it('uses hardened web preferences, prompts with only an origin, and resumes only a confirmed navigation', async () => {
+  const { portal, onUntrustedDomain, trustedDomains } = controller()
+  const browser = simulatedWindow()
+  await portal.openLogin()
+  expect(browser.loadURL).toHaveBeenCalledExactlyOnceWith(loginPage)
+  expect(mock.window).toHaveBeenCalledWith(
+    expect.objectContaining({
+      webPreferences: expect.objectContaining({
+        partition: 'persist:studynext-jwxt',
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInWorker: false,
+        nodeIntegrationInSubFrames: false,
+        webviewTag: false,
+        devTools: false
+      })
+    })
+  )
+  expect(mock.window.mock.calls[0]?.[0].webPreferences).not.toHaveProperty('preload')
+  const url = 'https://sso.example.edu/login/secret-path?service=secret-query'
+  const preventDefault = vi.fn()
+  browser.webContents.emit('will-redirect', { isMainFrame: true, url, preventDefault })
+  expect(preventDefault).toHaveBeenCalledOnce()
+  expect(onUntrustedDomain).toHaveBeenCalledWith({
+    hostname: 'sso.example.edu',
+    origin: 'https://sso.example.edu',
+    displayUrl: 'https://sso.example.edu'
+  })
+  portal.approveTrustedDomainAndResume('sso.example.edu')
+  expect(browser.loadURL).toHaveBeenCalledTimes(1)
+  trustedDomains.push('sso.example.edu')
+  portal.approveTrustedDomainAndResume('sso.example.edu')
+  expect(browser.loadURL).toHaveBeenCalledWith(url)
+  portal.suspend()
+  expect(browser.destroy).toHaveBeenCalledOnce()
+})
+
+it('clears isolated portal storage before any requests from a different workspace', async () => {
+  const first = controller().portal
+  const logout = () =>
+    simulatedRequest((client) => {
+      const response = Object.assign(new EventEmitter(), { statusCode: 401, headers: {} })
+      client.emit('response', response)
+    })
+  logout()
+  await expect(first.fetchInSession(term)).rejects.toBeInstanceOf(JwxtAuthExpiredError)
+  first.suspend()
+  const second = controller('second').portal
+  logout()
+  await expect(second.fetchInSession(term)).rejects.toBeInstanceOf(JwxtAuthExpiredError)
+  expect(mock.partition.clearStorageData).toHaveBeenCalledTimes(2)
+})

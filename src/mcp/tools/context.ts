@@ -27,6 +27,7 @@ import {
   readMaterialText,
   readMaterialTextCaches,
   readMaterialTextSearch,
+  readWorkspaceAcademicSummary,
   readWorkspaceSessions,
   readWorkspaceSnapshot,
   type WorkspaceSnapshot
@@ -49,6 +50,7 @@ export interface ToolOptions {
 export interface ToolContext {
   now: Date
   snapshot(source?: SourceFilter): VisibleSnapshot
+  academicSummary(): ReturnType<typeof readWorkspaceAcademicSummary>
   sessions(): Pick<WorkspaceSnapshot, 'session' | 'unipusSession'>
   activities(
     query: string | undefined,
@@ -110,6 +112,10 @@ export function createContext(
       return view
     },
     sessions,
+    academicSummary() {
+      checkWorkspace()
+      return readWorkspaceAcademicSummary(workspace)
+    },
     activities(query, excludeIgnored, source = 'all') {
       checkWorkspace()
       return readActivitySnapshot(
@@ -336,7 +342,8 @@ export function defineTool<A extends object, R extends object>(
   description: string,
   schema: z.ZodType<A>,
   handler: ToolHandler<A, R>,
-  conditions: Record<string, unknown> = {}
+  conditions: Record<string, unknown> = {},
+  includeFreshness = true
 ) {
   const { $schema: _schemaVersion, ...jsonSchema } = z.toJSONSchema(schema, {
     io: 'input',
@@ -359,7 +366,7 @@ export function defineTool<A extends object, R extends object>(
       }
       const context = makeContext('includeDemo' in args.data && args.data.includeDemo === true)
       const result = await handler(args.data, context)
-      return { ...result, freshness: await context.freshness() }
+      return includeFreshness ? { ...result, freshness: await context.freshness() } : result
     }
   }
 }

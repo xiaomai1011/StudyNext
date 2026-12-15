@@ -1,7 +1,10 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { z } from 'zod'
+import type { JwxtModulePayload, JwxtModuleResult } from '@shared/jwxt-contract'
+export type { JwxtModulePayload } from '@shared/jwxt-contract'
 import { redactDiagnosticText } from '@shared/diagnostics'
-import { maskStudentId, normalizeJwxtBaseUrl } from '@shared/jwxt-url'
+import { sanitizeTextForAgent } from '@shared/agent-text'
+import { computeJwxtGpaSummary, maskStudentId, normalizeJwxtBaseUrl } from '@shared/jwxt-url'
 import type {
   AppSettings,
   JwxtAcademicProgressItem,
@@ -123,22 +126,6 @@ export function saveJwxtStatus(db: DatabaseSync, status: JwxtStatus): void {
   if (parsed.success) setMeta(db, JWXT_SESSION_STATUS_KEY, JSON.stringify(parsed.data))
 }
 
-type ModuleResult<T> =
-  | { state: 'valid'; data: T; message?: string }
-  | { state: 'empty' | 'unread' | 'unavailable' | 'error'; message?: string }
-
-export interface JwxtModulePayload {
-  schedule?: ModuleResult<{
-    courses: readonly JwxtCourse[]
-    adjustments?: readonly JwxtScheduleAdjustment[]
-  }>
-  grades?: ModuleResult<readonly JwxtGrade[]>
-  academicProgress?: ModuleResult<readonly JwxtAcademicProgressItem[]>
-  exams?: ModuleResult<readonly JwxtExam[]>
-  notices?: ModuleResult<readonly JwxtNotice[]>
-  profile?: ModuleResult<JwxtProfile>
-}
-
 /** SAVEPOINTs also protect standalone repository calls and compose with store transactions. */
 export function withJwxtSavepoint<T>(db: DatabaseSync, work: () => T): T {
   db.exec('SAVEPOINT studynext_jwxt')
@@ -191,7 +178,7 @@ function safeStudentIdMasked(raw: string | null): string | null {
 }
 
 function persistModule<T>(
-  module: ModuleResult<T> | undefined,
+  module: JwxtModuleResult<T> | undefined,
   nowIso: string,
   write: (value: T | null) => number
 ): JwxtModuleStatus | undefined {
@@ -421,20 +408,8 @@ export function readJwxtNotices(db: DatabaseSync): JwxtNotice[] {
   )
 }
 
-export function readJwxtSnapshot(
-  db: DatabaseSync,
-  settings: Pick<AppSettings, 'jwxtBaseUrl'>
-): JwxtSnapshot {
-  const [profile] = query<JwxtProfile>(
-    db,
-    'jwxt_profile',
-    `
-    student_name AS studentName, student_id_masked AS studentIdMasked, college, major,
-    class_name AS className, grade_year AS gradeYear, current_term AS currentTerm,
-    status_label AS statusLabel, updated_at AS updatedAt
-  `
-  )
-  const grades = query<
+function readJwxtGrades(db: DatabaseSync): JwxtGrade[] {
+  return query<
     Omit<JwxtGrade, 'passed' | 'retake' | 'components'> & {
       passed: number | null
       retake: number
@@ -455,6 +430,95 @@ export function readJwxtSnapshot(
     retake: retake === 1,
     components: parseArray(componentsJson, componentsSchema)
   }))
+}
+
+function readJwxtProgress(db: DatabaseSync): JwxtAcademicProgressItem[] {
+  return query<JwxtAcademicProgressItem>(
+    db,
+    'jwxt_academic_progress',
+    `
+      id, category, required_credits AS requiredCredits, earned_credits AS earnedCredits,
+      in_progress_credits AS inProgressCredits, remaining_credits AS remainingCredits,
+      sort_order AS sortOrder, updated_at AS updatedAt
+    `,
+    'ORDER BY sort_order, id'
+  )
+}
+
+export const NO_JWXT_ACADEMIC_ACCESS = {
+  allowed: false,
+  message:
+    '未授权本机 Agent 读取教务成绩与学业进度，可在 StudyNext「设置 → 账号与同步 → 教务系统」中手动开启。'
+} as const
+
+function academicText(value: string): string {
+  return sanitizeTextForAgent(value.normalize('NFKC'))
+    .replace(/(?:https?:)?\/\/[^\s<>"'，。；）】]+/giu, '')
+    .replace(/(?:学号|student[ _-]?id)\s*[:=：]?\s*[\w*.-]+/giu, '[REDACTED]')
+    .replace(/\d{6,}|[\p{L}\p{N}]*\*{3,}[\p{L}\p{N}]*/gu, '[REDACTED]')
+    .trim()
+    .slice(0, 240)
+}
+
+export function readJwxtAcademicSummary(
+  db: DatabaseSync,
+  settings: Pick<AppSettings, 'jwxtAllowAgentAcademicRead'>
+) {
+  if (settings.jwxtAllowAgentAcademicRead !== true) return NO_JWXT_ACADEMIC_ACCESS
+  const grades = readJwxtGrades(db)
+  const academicProgress = readJwxtProgress(db)
+  // Select only the term: no student name, ID, profile fields or portal session
+  // metadata enters an Agent result, even when access is enabled.
+  const [profile] = query<{ currentTerm: string | null }>(
+    db,
+    'jwxt_profile',
+    'current_term AS currentTerm'
+  )
+  const gpaSummary = computeJwxtGpaSummary(grades)
+  return {
+    allowed: true as const,
+    gpaSummary: {
+      ...gpaSummary,
+      bySemester: gpaSummary.bySemester.map((row) => ({
+        ...row,
+        semester: academicText(row.semester)
+      }))
+    },
+    grades: grades.map((row) => ({
+      semester: academicText(row.semester),
+      courseName: academicText(row.courseName),
+      score: academicText(row.score),
+      numericScore: row.numericScore,
+      credit: row.credit,
+      gpa: row.gpa,
+      passed: row.passed,
+      retake: row.retake
+    })),
+    academicProgress: academicProgress.map((row) => ({
+      category: academicText(row.category),
+      requiredCredits: row.requiredCredits,
+      earnedCredits: row.earnedCredits,
+      inProgressCredits: row.inProgressCredits,
+      remainingCredits: row.remainingCredits
+    })),
+    currentTerm: profile?.currentTerm ? academicText(profile.currentTerm) || null : null
+  }
+}
+
+export function readJwxtSnapshot(
+  db: DatabaseSync,
+  settings: Pick<AppSettings, 'jwxtBaseUrl'>
+): JwxtSnapshot {
+  const [profile] = query<JwxtProfile>(
+    db,
+    'jwxt_profile',
+    `
+    student_name AS studentName, student_id_masked AS studentIdMasked, college, major,
+    class_name AS className, grade_year AS gradeYear, current_term AS currentTerm,
+    status_label AS statusLabel, updated_at AS updatedAt
+  `
+  )
+
   const adjustments = query<
     Omit<JwxtScheduleAdjustment, 'sourceWeekday'> & { weekday: number | null }
   >(
@@ -478,17 +542,8 @@ export function readJwxtSnapshot(
       'jwxt_course_key AS jwxtCourseKey, target_course_id AS targetCourseId, match_mode AS matchMode, updated_at AS updatedAt',
       'ORDER BY jwxt_course_key'
     ),
-    grades,
-    academicProgress: query<JwxtAcademicProgressItem>(
-      db,
-      'jwxt_academic_progress',
-      `
-      id, category, required_credits AS requiredCredits, earned_credits AS earnedCredits,
-      in_progress_credits AS inProgressCredits, remaining_credits AS remainingCredits,
-      sort_order AS sortOrder, updated_at AS updatedAt
-    `,
-      'ORDER BY sort_order, id'
-    ),
+    grades: readJwxtGrades(db),
+    academicProgress: readJwxtProgress(db),
     exams: readJwxtExams(db),
     notices: readJwxtNotices(db),
     adjustments

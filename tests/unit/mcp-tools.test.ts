@@ -645,8 +645,12 @@ describe('StudyNext cache queries', () => {
     expect(store.getMaterialTextCache(material.id)?.extractorVersion).toBe(1)
   })
 
-  it('exposes sixteen tools, reads local text offline without writing SQLite, and bounds pagination', async () => {
-    expect(registry.definitions).toHaveLength(16)
+  it('exposes seventeen tools, reads local text offline without writing SQLite, and bounds pagination', async () => {
+    // The academic-summary tool is listed even when academic access is disabled.
+    expect(registry.definitions).toHaveLength(17)
+    expect(
+      registry.definitions.some((tool) => tool.name === 'studynext_get_academic_summary')
+    ).toBe(true)
     const lines = Array.from({ length: 23 }, (_, index) => '第' + index + '页' + '课'.repeat(2100))
     const { material, savePath } = addTextMaterial(
       'Cookie: SID=offline-private\n' + lines.join('\n')
