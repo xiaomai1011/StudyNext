@@ -2116,6 +2116,192 @@ html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-session-m
   border-color: var(--ds-accent-border);
 }
 
+/* --------------------------------------------------------------------------
+   7.0 统一规格：完整周课表 —— 7 列永远等宽、5 个节次行等高、单卡永远同一尺寸。
+   这里只写布局几何属性（grid / flex / height / min-height / padding / gap /
+   align / justify / white-space / overflow / -webkit-line-clamp），
+   绝不触碰 background / border-color / color，
+   因此不会与 html[data-theme='dark'] 的配色规则发生特异性倒挂。
+   -------------------------------------------------------------------------- */
+
+.studio-shell .today-timetable-section {
+  min-width: 0;
+}
+
+/* 7 列永远等宽：切周时列宽绝不跳变（覆盖 studio.css 的周末窄列 0.48fr / 1.32fr）。 */
+.studio-shell .studio-full-week-table,
+.studio-shell .studio-full-week-table[data-sat-empty='true'][data-sun-empty='true'] {
+  grid-template-columns: 86px repeat(7, minmax(0, 1fr));
+  min-width: 0;
+}
+
+/* 7 天表头统一横排规格：空周末列不再单独纵向居中折成两行。 */
+.studio-shell .studio-full-week-table .week-table-day,
+.studio-shell .studio-full-week-table .week-table-day.is-empty-weekend {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 10px;
+  text-align: left;
+}
+
+.studio-shell .studio-full-week-table .week-table-day .week-table-day-top,
+.studio-shell .studio-full-week-table .week-table-day.is-empty-weekend .week-table-day-top {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  width: auto;
+}
+
+.studio-shell .studio-full-week-table .week-table-day .week-table-day-badges,
+.studio-shell .studio-full-week-table .week-table-day.is-empty-weekend .week-table-day-badges {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 5 个节次行高统一。 */
+.studio-shell .studio-full-week-table .week-table-time,
+.studio-shell .studio-full-week-table .week-table-cell {
+  min-height: 116px;
+}
+
+.studio-shell .studio-full-week-table .week-table-cell {
+  min-width: 0;
+  padding: 6px;
+  gap: 5px;
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+/* 标准单卡规格：`flex: 0 0 auto` 覆盖 studio.css 的 `flex: 1`，
+   同行叠卡再也不会把单卡拉伸成 2.5 倍高的巨无霸。 */
+.studio-shell .studio-full-week-table .week-session {
+  flex: 0 0 auto;
+  height: 104px;
+  min-width: 0;
+  padding: 9px 10px;
+  gap: 4px;
+  justify-content: space-between;
+}
+
+.studio-shell .studio-full-week-table .week-session-head {
+  min-width: 0;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.studio-shell .studio-full-week-table .week-session-title-wrap {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* 课程名 2 行截断，长班级名单行省略 —— 单卡永远不被文字撑变形。 */
+.studio-shell .studio-full-week-table .week-session-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.studio-shell .studio-full-week-table .week-session-class {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+
+.studio-shell .studio-full-week-table .week-session-meta {
+  flex-wrap: nowrap;
+  min-width: 0;
+  gap: 6px;
+}
+
+.studio-shell .studio-full-week-table .week-session-place {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-shell .studio-full-week-table .week-session-time {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 同格多卡叠加态：仅当单个格子内确实有 2 张及以上课程卡时，这些叠卡自动切换为紧凑规格；
+   同行其他单卡单元格仍严格保持 height: 104px，绝不被拉伸。 */
+.studio-shell
+  .studio-full-week-table
+  .week-table-cell:has(> .week-session:nth-child(2))
+  > .week-session {
+  height: 68px;
+  padding: 6px 9px;
+  gap: 3px;
+}
+
+.studio-shell
+  .studio-full-week-table
+  .week-table-cell:has(> .week-session:nth-child(2))
+  > .week-session
+  .week-session-name {
+  -webkit-line-clamp: 1;
+}
+
+.studio-shell
+  .studio-full-week-table
+  .week-table-cell:has(> .week-session:nth-child(2))
+  > .week-session
+  .week-session-motif {
+  width: 30px;
+  height: 30px;
+  opacity: 0.14;
+}
+
+/* 窄屏 / 高缩放：表头允许自然折行防横向溢出，其余规格等比收紧但仍然统一。 */
+@media (max-width: 1024px) {
+  .studio-shell .studio-full-week-table .week-table-day,
+  .studio-shell .studio-full-week-table .week-table-day.is-empty-weekend {
+    min-height: 40px;
+    padding: 7px 6px;
+    flex-wrap: wrap;
+  }
+
+  .studio-shell .studio-full-week-table .week-table-time,
+  .studio-shell .studio-full-week-table .week-table-cell {
+    min-height: 100px;
+  }
+
+  .studio-shell .studio-full-week-table .week-table-cell {
+    padding: 5px;
+    gap: 4px;
+  }
+
+  .studio-shell .studio-full-week-table .week-session {
+    height: 90px;
+  }
+
+  .studio-shell
+    .studio-full-week-table
+    .week-table-cell:has(> .week-session:nth-child(2))
+    > .week-session {
+    height: 60px;
+    padding: 5px 7px;
+  }
+}
+
 /* 7.1 简略版周课表（本周模式）。 */
 .studio-shell .opal-compact-week,
 .studio-shell .opal-compact-month {
@@ -2265,6 +2451,63 @@ html[data-theme] .app-shell.studio-shell .opal-cw-block:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 7.1.1 统一规格：本周缩略课表 —— 所有单卡 100% 等高、底边严丝合缝对齐。
+   只写布局几何属性，不触碰 background / border-color / color。 */
+.studio-shell .opal-compact-week-grid .opal-cw-day {
+  min-height: 42px;
+}
+
+.studio-shell .opal-compact-week-grid .opal-cw-period {
+  min-height: 60px;
+}
+
+.studio-shell .opal-compact-week-grid .opal-cw-cell {
+  min-height: 60px;
+  padding: 3px;
+  gap: 3px;
+  justify-content: flex-start;
+}
+
+/* 标准单卡规格：无论 1 行还是 2 行课程名，高度永远一致。 */
+.studio-shell .opal-compact-week-grid .opal-cw-cell > .opal-cw-block {
+  flex: 0 0 auto;
+  height: 54px;
+  min-width: 0;
+  justify-content: space-between;
+  padding: 5px 6px;
+  gap: 2px;
+}
+
+.studio-shell .opal-compact-week-grid .opal-cw-cell > .opal-cw-block .opal-cw-block-title {
+  font-size: 11px;
+  line-height: 1.24;
+  -webkit-line-clamp: 2;
+}
+
+.studio-shell .opal-compact-week-grid .opal-cw-cell > .opal-cw-block .opal-cw-block-meta {
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+/* 缩略格多卡叠加态：仅当单个格子里确实有 2 张及以上课程卡时切换为紧凑规格；
+   同行单卡缩略块保持 height: 54px 不被拉伸。 */
+.studio-shell
+  .opal-compact-week-grid
+  .opal-cw-cell:has(> .opal-cw-block:nth-child(2))
+  > .opal-cw-block {
+  height: 36px;
+  padding: 3px 5px;
+  gap: 1px;
+}
+
+.studio-shell
+  .opal-compact-week-grid
+  .opal-cw-cell:has(> .opal-cw-block:nth-child(2))
+  > .opal-cw-block
+  .opal-cw-block-title {
+  -webkit-line-clamp: 1;
 }
 
 .studio-shell .opal-compact-week-foot {

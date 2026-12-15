@@ -26,6 +26,81 @@ export function areSemestersCompatible(a: string, b: string): boolean {
   return !left || !right || left === right
 }
 
+/** Teaching-class separators that may follow a repeated course name in `课程名-教学班名` labels. */
+const CLASS_NAME_SEPARATORS = ['-', '_', ':', '：', '/', '·', '—', '–'] as const
+
+/**
+ * Normalizes a teaching-class label and strips a leading course-name prefix so
+ * `程序设计基础-26计科10班(智能系统)` compares equal to `26计科10班(智能系统)`.
+ * Any other label is returned as a plain normalized string.
+ */
+export function normalizeClassMatchName(className: string, courseName: string): string {
+  const normalized = normalizeCourseMatchName(className)
+  const prefix = normalizeCourseMatchName(courseName)
+  if (!prefix || normalized.length <= prefix.length || !normalized.startsWith(prefix)) {
+    return normalized
+  }
+  const remainder = normalized.slice(prefix.length)
+  const separator = CLASS_NAME_SEPARATORS.find((candidate) => remainder.startsWith(candidate))
+  return separator ? remainder.slice(separator.length) : normalized
+}
+
+/** Roman numerals that must never be treated as a school/platform abbreviation. */
+const ROMAN_SUFFIX_TOKENS = new Set(['III', 'IV', 'VI', 'VII', 'VIII', 'IX', 'XI', 'XII'])
+const YEAR_SUFFIX_PATTERN = /^20\d{2}(?:[-–]\d{2,4})?[春夏秋冬]?$/u
+const UPPERCASE_SUFFIX_PATTERN = /^[A-Z]{3,12}$/
+const PLATFORM_SUFFIX_PATTERN = /^(?:spoc|mooc|慕课|校本|在线|网课|公选|通识)$/iu
+const BRACKETED_PLATFORM_SUFFIX_PATTERN = /^(?:spoc|mooc|慕课|校本|在线|网课)$/iu
+const BASE_NAME_SEPARATORS = new Set<string>(['-', '_', '·', '—', '–', '/'])
+
+function isNonDistinctiveSuffixToken(token: string, allowPublicLabels: boolean): boolean {
+  const value = token.trim()
+  if (!value) return false
+  if (YEAR_SUFFIX_PATTERN.test(value)) return true
+  if (UPPERCASE_SUFFIX_PATTERN.test(value) && !ROMAN_SUFFIX_TOKENS.has(value)) return true
+  return allowPublicLabels
+    ? PLATFORM_SUFFIX_PATTERN.test(value)
+    : BRACKETED_PLATFORM_SUFFIX_PATTERN.test(value)
+}
+
+function stripTrailingBracketSuffix(value: string): string | null {
+  const close = value.at(-1)
+  if (close !== ')' && close !== '）') return null
+  const start = Math.max(value.lastIndexOf('('), value.lastIndexOf('（'))
+  if (start <= 0) return null
+  const inner = value.slice(start + 1, -1)
+  return isNonDistinctiveSuffixToken(inner, false) ? value.slice(0, start).trim() : null
+}
+
+function stripTrailingSeparatorSuffix(value: string): string | null {
+  for (let index = value.length - 1; index > 0; index -= 1) {
+    const char = value[index]
+    if (!char || !BASE_NAME_SEPARATORS.has(char)) continue
+    const token = value.slice(index + 1)
+    if (!isNonDistinctiveSuffixToken(token, true)) continue
+    const head = value.slice(0, index).trim()
+    if (head) return head
+  }
+  return null
+}
+
+/**
+ * Normalizes a course name for suffix-tolerant matching by stripping trailing
+ * platform, school-abbreviation and term labels (`-ABC`, `-MOOC`, `-2026秋`,
+ * `（校本）`) at most twice. Distinguishing suffixes such as `-实践`, `（上）`,
+ * `-A`, `-III`, `-Web` are always preserved.
+ */
+export function normalizeCourseBaseName(raw: string): string {
+  let value = raw.normalize('NFKC').trim()
+  for (let round = 0; round < 2; round += 1) {
+    const next = stripTrailingBracketSuffix(value) ?? stripTrailingSeparatorSuffix(value)
+    if (next === null) break
+    value = next
+  }
+  const stripped = normalizeCourseMatchName(value)
+  return stripped.length >= 2 ? stripped : normalizeCourseMatchName(raw)
+}
+
 function autoCourseTarget(
   course: JwxtCourse,
   candidates: readonly CourseRow[]
@@ -33,9 +108,21 @@ function autoCourseTarget(
   const matches = candidates.filter((row) => areSemestersCompatible(course.semester, row.semester))
   if (matches.length === 1) return matches[0]
   const teacher = normalizeCourseMatchName(course.teacher)
-  if (!teacher) return undefined
-  const sameTeacher = matches.filter((row) => normalizeCourseMatchName(row.teacher) === teacher)
-  return sameTeacher.length === 1 ? sameTeacher[0] : undefined
+  const sameTeacher = teacher
+    ? matches.filter((row) => normalizeCourseMatchName(row.teacher) === teacher)
+    : []
+  if (sameTeacher.length === 1) return sameTeacher[0]
+  // Several teaching classes share this name/teacher (theory + lab, parallel classes).
+  // Only an exact teaching-class match may break the tie; anything else stays unmerged.
+  const pool = sameTeacher.length > 0 ? sameTeacher : matches
+  const jwxtClass = normalizeClassMatchName(course.className ?? '', course.name)
+  if (!jwxtClass) return undefined
+  const classMatches = pool.filter(
+    (row) =>
+      normalizeClassMatchName(row.class_name ?? '', row.name) === jwxtClass ||
+      normalizeCourseMatchName(row.class_name ?? '') === jwxtClass
+  )
+  return classMatches.length === 1 ? classMatches[0] : undefined
 }
 
 function planCourseTargets(
@@ -67,11 +154,46 @@ function planCourseTargets(
   for (const course of courses) {
     const mode = links.get(course.courseKey)?.match_mode
     if (mode === 'unlinked' || mode === 'manual') continue
+    // Always pass the complete candidate list so ambiguity is judged on the full
+    // picture; ownership is checked only when claiming, which keeps the result
+    // independent of JWXT course ordering.
     const target = autoCourseTarget(course, byName.get(normalizeCourseMatchName(course.name)) ?? [])
     if (target && !occupied.has(target.id)) {
       targets.set(course.courseKey, target)
       occupied.add(target.id)
     }
+  }
+  // Pass 3: suffix-tolerant fallback for names that only differ by a platform,
+  // school or term label (e.g. `职业生涯规划` vs `职业生涯规划-MOOC`). A strict
+  // bijection guard keeps this from ever guessing between two plausible rows.
+  const jwxtBases = new Map<string, string>()
+  for (const course of courses)
+    jwxtBases.set(course.courseKey, normalizeCourseBaseName(course.name))
+  const providerBases = new Map<string, string>()
+  for (const row of existing) providerBases.set(row.id, normalizeCourseBaseName(row.name))
+  for (const course of courses) {
+    if (targets.has(course.courseKey)) continue
+    const mode = links.get(course.courseKey)?.match_mode
+    if (mode === 'manual' || mode === 'unlinked') continue
+    const base = jwxtBases.get(course.courseKey) ?? ''
+    if (base.length < 2) continue
+    const jwxtTwins = courses.filter(
+      (other) =>
+        areSemestersCompatible(course.semester, other.semester) &&
+        jwxtBases.get(other.courseKey) === base
+    )
+    if (jwxtTwins.length !== 1) continue
+    const providerTwins = existing.filter(
+      (row) =>
+        (row.source === 'chaoxing' || row.source === 'unipus') &&
+        areSemestersCompatible(course.semester, row.semester) &&
+        providerBases.get(row.id) === base
+    )
+    if (providerTwins.length !== 1) continue
+    const target = providerTwins[0]
+    if (!target || occupied.has(target.id)) continue
+    targets.set(course.courseKey, target)
+    occupied.add(target.id)
   }
   return targets
 }

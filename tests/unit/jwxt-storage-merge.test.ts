@@ -10,6 +10,8 @@ import {
 import {
   applyJwxtMerge,
   areSemestersCompatible,
+  normalizeClassMatchName,
+  normalizeCourseBaseName,
   normalizeCourseMatchName
 } from '../../src/main/integrations/jwxt/merge'
 import { upsertProviderCourse } from '../../src/main/storage/domain/courses'
@@ -375,6 +377,36 @@ describe('JWXT shared contracts', () => {
   it('normalizes semester and course labels and gives manual date adjustments precedence', () => {
     expect(normalizeCourseMatchName(' Ｃａｌｃ　１ ')).toBe('calc1')
     expect(normalizeCourseMatchName('C++')).not.toBe(normalizeCourseMatchName('C#'))
+    expect(normalizeClassMatchName('程序设计基础-26计科10班(智能系统)', '程序设计基础')).toBe(
+      normalizeClassMatchName('26计科10班(智能系统)', '程序设计基础')
+    )
+    expect(normalizeClassMatchName('程序设计基础-26计科10班(智能系统)-实践', '程序设计基础')).toBe(
+      '26计科10班(智能系统)-实践'
+    )
+    expect(normalizeClassMatchName('程序设计基础', '程序设计基础')).toBe('程序设计基础')
+    expect(normalizeCourseBaseName('职业生涯规划-GZIST')).toBe(
+      normalizeCourseBaseName('职业生涯规划')
+    )
+    for (const variant of [
+      '职业生涯规划-MOOC',
+      '职业生涯规划-SPOC',
+      '职业生涯规划-2026秋',
+      '职业生涯规划（校本）',
+      '职业生涯规划(校本)-MOOC'
+    ]) {
+      expect(normalizeCourseBaseName(variant)).toBe(normalizeCourseBaseName('职业生涯规划'))
+    }
+    for (const [distinct, base] of [
+      ['高等数学Ⅰ（上）', '高等数学Ⅰ（下）'],
+      ['体育Ⅰ（篮球）', '体育Ⅰ（足球）'],
+      ['Python-Web', 'Python'],
+      ['Python-AI', 'Python'],
+      ['大学英语-III', '大学英语'],
+      ['大学物理-A', '大学物理'],
+      ['程序设计基础-实践', '程序设计基础']
+    ] as const) {
+      expect(normalizeCourseBaseName(distinct)).not.toBe(normalizeCourseBaseName(base))
+    }
     for (const semester of ['2026-2027 第一学期', '2026秋', '2026-2027 秋季学期', '']) {
       expect(areSemestersCompatible('2026-2027-1', semester)).toBe(true)
     }
@@ -667,6 +699,215 @@ describe('JWXT v4 storage and merge', () => {
       credit: null
     })
     expect(store.listCourses().some((row) => row.source === 'jwxt')).toBe(false)
+  })
+
+  it('merges same-name same-teacher theory and practice classes by teaching class and cleans stale JWXT rows', () => {
+    const store = storeAt()
+    const provider = (externalId: string, className: string) =>
+      upsertProviderCourse(store.db, {
+        externalId,
+        name: '程序设计基础',
+        teacher: '王五',
+        semester: '2026-2027-1',
+        className,
+        schedule: originalSchedule,
+        semesterStart: null,
+        maxWeek: 10,
+        sourceUrl: 'https://i.chaoxing.com/base'
+      }).course
+    const jwxtCourse = (courseKey: string, className: string) => ({
+      ...course,
+      courseKey,
+      name: '程序设计基础',
+      teacher: '王五',
+      semester: '2026-2027-1',
+      className
+    })
+    const theory = jwxtCourse('jwxt-theory', '程序设计基础-26计科10班(智能系统)')
+    const practice = jwxtCourse('jwxt-practice', '程序设计基础-26计科10班(智能系统)-实践')
+    // The first sync runs before any platform course exists, so both teaching
+    // classes were persisted as standalone JWXT projections.
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [theory, practice] } }
+    })
+    expect(
+      store
+        .listCourses()
+        .filter((row) => row.source === 'jwxt')
+        .map((row) => row.externalId)
+        .sort()
+    ).toEqual(['jwxt-practice', 'jwxt-theory'])
+    const theoryProvider = provider('theory', '26计科10班(智能系统)')
+    const practiceProvider = provider('practice', '26计科10班(智能系统)-实践')
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [theory, practice] } }
+    })
+    const links = store.getJwxtSnapshot().links
+    expect(links.find((row) => row.jwxtCourseKey === 'jwxt-theory')).toMatchObject({
+      targetCourseId: theoryProvider.id,
+      matchMode: 'auto'
+    })
+    expect(links.find((row) => row.jwxtCourseKey === 'jwxt-practice')).toMatchObject({
+      targetCourseId: practiceProvider.id,
+      matchMode: 'auto'
+    })
+    for (const [id, teacher] of [
+      [theoryProvider.id, '王五'],
+      [practiceProvider.id, '王五']
+    ] as const) {
+      expect(store.getCourse(id)).toMatchObject({
+        source: 'chaoxing',
+        teacher,
+        scheduleSource: 'jwxt',
+        schedule
+      })
+    }
+    // No notes, tasks, chapters or materials hang off the stale projections, so
+    // mergeCourses drops them instead of leaving duplicate cards in the timetable.
+    expect(store.listCourses().some((row) => row.source === 'jwxt')).toBe(false)
+  })
+
+  it('never guesses a teaching class when only one of two classes matches, in any input order', () => {
+    const run = (order: readonly string[]) => {
+      const store = storeAt()
+      const provider = (externalId: string, className: string) =>
+        upsertProviderCourse(store.db, {
+          externalId,
+          name: '程序设计基础',
+          teacher: '王五',
+          semester: '2026-2027-1',
+          className,
+          schedule: originalSchedule,
+          semesterStart: null,
+          maxWeek: 10,
+          sourceUrl: null
+        }).course
+      const theoryProvider = provider('theory', '26计科10班(智能系统)')
+      const practiceProvider = provider('practice', '26计科10班(智能系统)-实践')
+      const byKey: Record<string, JwxtCourse> = {
+        theory: {
+          ...course,
+          courseKey: 'jwxt-theory',
+          name: '程序设计基础',
+          teacher: '王五',
+          semester: '2026-2027-1',
+          className: '程序设计基础-26计科10班(智能系统)'
+        },
+        // A third teaching class that matches neither platform class name.
+        extra: {
+          ...course,
+          courseKey: 'jwxt-extra',
+          name: '程序设计基础',
+          teacher: '王五',
+          semester: '2026-2027-1',
+          className: '程序设计基础-26计科10班(智能系统)-研讨'
+        }
+      }
+      store.persistJwxtSyncAndMerge({
+        schedule: { state: 'valid', data: { courses: order.map((key) => byKey[key]!) } }
+      })
+      const links = store.getJwxtSnapshot().links
+      const standalone = store.listCourses().find((row) => row.externalId === 'jwxt-extra')
+      return {
+        theory: links.find((row) => row.jwxtCourseKey === 'jwxt-theory'),
+        extra: links.find((row) => row.jwxtCourseKey === 'jwxt-extra'),
+        theoryProvider: store.getCourse(theoryProvider.id),
+        practiceProvider: store.getCourse(practiceProvider.id),
+        standalone
+      }
+    }
+    for (const order of [
+      ['theory', 'extra'],
+      ['extra', 'theory']
+    ]) {
+      const result = run(order)
+      expect(result.theory).toMatchObject({ targetCourseId: result.theoryProvider?.id })
+      expect(result.extra).toMatchObject({ targetCourseId: null, matchMode: 'auto' })
+      expect(result.standalone).toMatchObject({ source: 'jwxt' })
+      expect(result.theoryProvider?.scheduleSource).toBe('jwxt')
+      // The practice class is never mis-bound to the unmatched teaching class.
+      expect(result.practiceProvider).toMatchObject({
+        scheduleSource: null,
+        schedule: originalSchedule
+      })
+    }
+  })
+
+  it('falls back to a unique suffix-tolerant match and refuses every ambiguous or distinguishing name', () => {
+    const run = (jwxtName: string, providerNames: readonly string[]) => {
+      const store = storeAt()
+      const providers = providerNames.map(
+        (name, index) =>
+          upsertProviderCourse(store.db, {
+            externalId: `provider-${index}`,
+            name,
+            teacher: '李四',
+            semester: '2026秋',
+            schedule: originalSchedule,
+            semesterStart: null,
+            maxWeek: 10,
+            sourceUrl: null
+          }).course
+      )
+      store.persistJwxtSyncAndMerge({
+        schedule: {
+          state: 'valid',
+          data: {
+            courses: [
+              {
+                ...course,
+                courseKey: 'jwxt-pass3',
+                name: jwxtName,
+                teacher: '张三',
+                semester: '2026-2027-1'
+              }
+            ]
+          }
+        }
+      })
+      return {
+        link: store.getJwxtSnapshot().links.find((row) => row.jwxtCourseKey === 'jwxt-pass3'),
+        providers: providers.map((row) => store.getCourse(row.id)),
+        standalone: store.listCourses().filter((row) => row.source === 'jwxt')
+      }
+    }
+
+    const merged = run('职业生涯规划', ['职业生涯规划-GZIST'])
+    expect(merged.link).toMatchObject({
+      targetCourseId: merged.providers[0]?.id,
+      matchMode: 'auto'
+    })
+    expect(merged.providers[0]).toMatchObject({ scheduleSource: 'jwxt', schedule })
+    expect(merged.standalone).toEqual([])
+
+    for (const [jwxtName, providerName] of [
+      ['高等数学Ⅰ（上）', '高等数学Ⅰ（下）'],
+      ['体育Ⅰ（篮球）', '体育Ⅰ（足球）'],
+      ['Python', 'Python-Web'],
+      ['Python', 'Python-AI'],
+      ['大学英语', '大学英语-III'],
+      ['大学物理', '大学物理-A'],
+      ['Python', 'Python-OS'],
+      ['Python', 'Python-DB'],
+      ['Python', 'Python-EE'],
+      ['Python', 'Python-CS'],
+      ['Python', 'Python-Java'],
+      ['Python', 'Python-I'],
+      ['Python', 'Python-II']
+    ] as const) {
+      const result = run(jwxtName, [providerName])
+      expect(result.link).toMatchObject({ targetCourseId: null })
+      expect(result.providers[0]).toMatchObject({
+        scheduleSource: null,
+        schedule: originalSchedule
+      })
+      expect(result.standalone).toHaveLength(1)
+    }
+
+    const ambiguous = run('职业生涯规划', ['职业生涯规划-MOOC', '职业生涯规划-SPOC'])
+    expect(ambiguous.link).toMatchObject({ targetCourseId: null })
+    expect(ambiguous.providers.map((row) => row?.scheduleSource)).toEqual([null, null])
+    expect(ambiguous.standalone).toHaveLength(1)
   })
 
   it('respects manual bindings, restores on unlink and target changes, and retains local tasks on stale courses', () => {
