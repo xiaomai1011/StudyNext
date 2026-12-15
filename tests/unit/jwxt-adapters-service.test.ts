@@ -11,6 +11,7 @@ import {
   candidateTerms,
   formatZfsoftSemester,
   isZfsoftAuthHtml,
+  jwxtRowKey,
   parseZfsoftAdjustmentsResponse,
   parseZfsoftExamTime,
   parseZfsoftExamsResponse,
@@ -471,6 +472,46 @@ describe('ZFSoft read-only parsers', () => {
       seatNumber: '12',
       mode: '开卷'
     })
+  })
+
+  it('prefixes generic ZFSoft exam batch titles with the course name once', () => {
+    const parsed = parseZfsoftExamsResponse(
+      {
+        items: [
+          { kcmc: '程序设计基础', ksmc: '期末考', kssj: '2026-12-28(09:00-11:00)' },
+          { kcmc: '高等数学', ksmc: '高等数学期末考试', kssj: '2026-12-29(09:00-11:00)' },
+          { kcmc: '大学物理', kssj: '2026-12-30(09:00-11:00)' }
+        ]
+      },
+      NOW
+    )
+    expect(parsed.map((exam) => exam.title)).toEqual([
+      '程序设计基础 · 期末考',
+      '高等数学期末考试',
+      '大学物理'
+    ])
+  })
+
+  it('keeps exam ids stable when display titles add the course-name prefix', () => {
+    const [exam] = parseZfsoftExamsResponse(
+      {
+        items: [
+          {
+            kcmc: '高等数学',
+            ksmc: '期末考',
+            kssj: '2026-12-28(09:00-11:00)',
+            cdmc: 'A101',
+            ksfs: '闭卷'
+          }
+        ]
+      },
+      NOW,
+      '2026-2027-1'
+    )
+    expect(exam?.title).toBe('高等数学 · 期末考')
+    expect(exam?.id).toBe(
+      jwxtRowKey('2026-2027-1', '高等数学', '期末考', '2026-12-28T01:00:00.000Z', 'A101', '闭卷')
+    )
   })
 
   it('parses ZFSoft 9.x Bootstrap profile markup and col_* fields with masked student ID', () => {

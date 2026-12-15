@@ -4,6 +4,10 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  jwxtRowKey,
+  parseZfsoftExamsResponse
+} from '../../src/main/integrations/jwxt/adapters/zfsoft'
+import {
   applyJwxtMerge,
   areSemestersCompatible,
   normalizeCourseMatchName
@@ -885,5 +889,296 @@ describe('JWXT v4 storage and merge', () => {
       'test-grade'
     ])
       expect(backup).not.toContain(secret)
+  })
+
+  it('preserves or inherits semester_start when JWXT omits it and self-heals wiped links', () => {
+    const store = storeAt()
+    const provider = upsertProviderCourse(store.db, {
+      externalId: 'math-provider',
+      name: '高等数学',
+      teacher: '张三',
+      semester: '2026秋',
+      schedule: originalSchedule,
+      semesterStart: '2026-08-31',
+      maxWeek: 10,
+      sourceUrl: null
+    }).course
+    const undated = { ...course, semesterStart: null }
+    const standaloneUndated = {
+      ...course,
+      courseKey: 'offline-undated',
+      name: '独立无日期课程',
+      semester: '2026-2027-1',
+      semesterStart: null
+    }
+    const payload = {
+      schedule: { state: 'valid', data: { courses: [undated, standaloneUndated] } }
+    } as const
+    store.persistJwxtSyncAndMerge(payload)
+    expect(store.getCourse(provider.id)?.semesterStart).toBe('2026-08-31')
+    const standalone = () => store.listCourses().find((row) => row.externalId === 'offline-undated')
+    expect(standalone()?.semesterStart).toBe('2026-08-31')
+
+    // Simulate the historical bug that wiped the linked course's semester_start to NULL.
+    store.db.prepare('UPDATE courses SET semester_start = NULL WHERE id = ?').run(provider.id)
+    store.persistJwxtSyncAndMerge(payload)
+    expect(store.getCourse(provider.id)?.semesterStart).toBe('2026-08-31')
+
+    store.clearJwxtData()
+    expect(store.getCourse(provider.id)).toMatchObject({
+      schedule: originalSchedule,
+      semesterStart: '2026-08-31',
+      scheduleSource: null
+    })
+  })
+
+  it('keeps exam identity and linked study notes across display-title changes', () => {
+    const store = storeAt()
+    const legacyExam: JwxtExam = {
+      id: jwxtRowKey(
+        '2026-2027-1',
+        '高等数学',
+        '期末考',
+        '2026-12-28T01:00:00.000Z',
+        'A101',
+        '闭卷'
+      ),
+      semester: '2026-2027-1',
+      courseName: '高等数学',
+      title: '期末考',
+      startAt: '2026-12-28T01:00:00.000Z',
+      endAt: '2026-12-28T03:00:00.000Z',
+      location: 'A101',
+      campus: null,
+      seatNumber: null,
+      mode: '闭卷',
+      updatedAt: now
+    }
+    store.persistJwxtSyncAndMerge({ exams: { state: 'valid', data: [legacyExam] } })
+    const synced = store.listExams().find((row) => row.source === 'jwxt')
+    expect(synced).toMatchObject({ externalId: 'jwxt:' + legacyExam.id, title: '期末考' })
+    const note = store.createStudyNote({
+      courseId: null,
+      examId: synced?.id ?? null,
+      title: '考前复习笔记',
+      content: '重点公式',
+      kind: 'review',
+      tags: []
+    })
+    const [reparsed] = parseZfsoftExamsResponse(
+      {
+        items: [
+          {
+            kcmc: '高等数学',
+            ksmc: '期末考',
+            xnm: 2026,
+            xqm: 3,
+            kssj: '2026-12-28(09:00-11:00)',
+            cdmc: 'A101',
+            ksfs: '闭卷'
+          }
+        ]
+      },
+      now
+    )
+    expect(reparsed).toMatchObject({ id: legacyExam.id, title: '高等数学 · 期末考' })
+    store.persistJwxtSyncAndMerge({ exams: { state: 'valid', data: [reparsed!] } })
+    expect(store.listExams().filter((row) => row.source === 'jwxt')).toEqual([
+      expect.objectContaining({ id: synced?.id, title: '高等数学 · 期末考' })
+    ])
+    expect(store.getStudyNote(note.id)?.examId).toBe(synced?.id)
+  })
+
+  it('inherits semester_start from previously persisted standalone JWXT courses', () => {
+    const store = storeAt()
+    const first = {
+      ...course,
+      courseKey: 'offline-first',
+      name: '独立课程A',
+      semesterStart: '2026-08-31'
+    }
+    const second = {
+      ...course,
+      courseKey: 'offline-second',
+      name: '独立课程B',
+      semesterStart: null
+    }
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [first] } }
+    })
+    expect(
+      store.listCourses().find((row) => row.externalId === 'offline-first')?.semesterStart
+    ).toBe('2026-08-31')
+    store.persistJwxtSyncAndMerge({
+      schedule: {
+        state: 'valid',
+        data: { courses: [{ ...first, semesterStart: null }, second] }
+      }
+    })
+    const courses = store.listCourses()
+    expect(courses.find((row) => row.externalId === 'offline-first')?.semesterStart).toBe(
+      '2026-08-31'
+    )
+    expect(courses.find((row) => row.externalId === 'offline-second')?.semesterStart).toBe(
+      '2026-08-31'
+    )
+  })
+
+  it('uses restored semester_start instead of stale pre-restore target dates when rematching', () => {
+    const store = storeAt()
+    const provider = upsertProviderCourse(store.db, {
+      externalId: 'math-provider-restore',
+      name: '高等数学',
+      teacher: '张三',
+      semester: '2026-2027-1',
+      schedule: originalSchedule,
+      semesterStart: '2026-08-31',
+      maxWeek: 10,
+      sourceUrl: null
+    }).course
+    const courseA = {
+      ...course,
+      courseKey: 'jwxt-a',
+      name: '高等数学',
+      teacher: '张三',
+      semesterStart: '2026-09-07',
+      maxWeek: 16
+    }
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [courseA] } }
+    })
+    expect(store.getCourse(provider.id)).toMatchObject({
+      scheduleSource: 'jwxt',
+      semesterStart: '2026-09-07'
+    })
+    const courseB = {
+      ...course,
+      courseKey: 'jwxt-b',
+      name: '高等数学',
+      teacher: '张三',
+      semesterStart: null,
+      maxWeek: 16
+    }
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [courseB] } }
+    })
+    expect(store.getCourse(provider.id)).toMatchObject({
+      scheduleSource: 'jwxt',
+      semesterStart: '2026-08-31',
+      maxWeek: 16
+    })
+    expect(store.getJwxtSnapshot().links[0]).toMatchObject({
+      jwxtCourseKey: 'jwxt-b',
+      targetCourseId: provider.id
+    })
+  })
+
+  it('does not let a cross-semester manual link vote or inherit semester starts across terms', () => {
+    const store = storeAt()
+    const historical = upsertProviderCourse(store.db, {
+      externalId: 'historical-math',
+      name: '高等数学',
+      teacher: '',
+      semester: '2025-2026-1',
+      schedule: originalSchedule,
+      semesterStart: '2025-09-01',
+      maxWeek: 18,
+      sourceUrl: null
+    }).course
+    const manualCourse = {
+      ...course,
+      courseKey: 'jwxt-2026',
+      name: '高等数学',
+      teacher: '',
+      semester: '2026-2027-1',
+      semesterStart: null,
+      maxWeek: 16
+    }
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [manualCourse] } }
+    })
+    store.setJwxtCourseLink(manualCourse.courseKey, historical.id, 'manual')
+    expect(store.getCourse(historical.id)?.scheduleSource).toBe('jwxt')
+    store.db.prepare('UPDATE courses SET semester_start = NULL WHERE id = ?').run(historical.id)
+    const standalone = {
+      ...course,
+      courseKey: 'jwxt-undated',
+      name: '独立无日期课程',
+      teacher: '',
+      semester: '2026-2027-1',
+      semesterStart: null
+    }
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [manualCourse, standalone] } }
+    })
+    expect(
+      store.listCourses().find((row) => row.externalId === 'jwxt-undated')?.semesterStart
+    ).toBeNull()
+    expect(store.getCourse(historical.id)?.semesterStart).toBeNull()
+  })
+
+  it('uses the majority valid semester_start per normalized term with latest-date tie-break', () => {
+    const store = storeAt()
+    const addProvider = (externalId: string, name: string, semesterStart: string) =>
+      upsertProviderCourse(store.db, {
+        externalId,
+        name,
+        teacher: '',
+        semester: '2026-2027-1',
+        schedule: [],
+        semesterStart,
+        maxWeek: 18,
+        sourceUrl: null
+      }).course
+    addProvider('a', '其他课程A', '2026-08-31')
+    addProvider('b', '其他课程B', '2026-08-31')
+    addProvider('c', '其他课程C', '2026-09-07')
+    const undatedStandalone = {
+      ...course,
+      courseKey: 'offline-majority',
+      name: '独立统计课程',
+      semester: '2026-2027 秋季学期',
+      semesterStart: null
+    }
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [undatedStandalone] } }
+    })
+    expect(
+      store.listCourses().find((row) => row.externalId === 'offline-majority')?.semesterStart
+    ).toBe('2026-08-31')
+
+    const tieStore = storeAt()
+    const addTieProvider = (externalId: string, name: string, semesterStart: string) =>
+      upsertProviderCourse(tieStore.db, {
+        externalId,
+        name,
+        teacher: '',
+        semester: '2026-2027-1',
+        schedule: [],
+        semesterStart,
+        maxWeek: 18,
+        sourceUrl: null
+      }).course
+    addTieProvider('a', '其他课程A', '2026-08-31')
+    addTieProvider('b', '其他课程B', '2026-09-07')
+    tieStore.persistJwxtSyncAndMerge({
+      schedule: {
+        state: 'valid',
+        data: {
+          courses: [
+            {
+              ...course,
+              courseKey: 'offline-tie',
+              name: '独立平票课程',
+              semester: '2026-2027 秋季学期',
+              semesterStart: null
+            }
+          ]
+        }
+      }
+    })
+    expect(
+      tieStore.listCourses().find((row) => row.externalId === 'offline-tie')?.semesterStart
+    ).toBe('2026-09-07')
   })
 })

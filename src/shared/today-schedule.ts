@@ -12,6 +12,7 @@ import {
 } from './domain'
 import { findUniqueCourseByName } from './course-context'
 import { getCourseClassLabel, shortStableId } from './course-identity'
+import { jwxtSemesterKey } from './jwxt-semester'
 import {
   coursesForSemester,
   getCourseSemester,
@@ -153,22 +154,56 @@ function hasValidSemesterStart(course: Course): boolean {
   return parseCivilDateUtcMs(course.semesterStart) !== null
 }
 
+function inferSemesterStartMap(courses: readonly Course[]): Map<string, string> {
+  const votes = new Map<string, Map<string, number>>()
+  for (const course of courses) {
+    const start = course.semesterStart
+    if (!start || parseCivilDateUtcMs(start) === null) continue
+    const key = jwxtSemesterKey(course.semester ?? '')
+    if (!key) continue
+    const counts = votes.get(key) ?? new Map<string, number>()
+    counts.set(start, (counts.get(start) ?? 0) + 1)
+    votes.set(key, counts)
+  }
+  const result = new Map<string, string>()
+  for (const [key, counts] of votes) {
+    const best = [...counts.entries()].sort(
+      (a, b) => b[1] - a[1] || (parseCivilDateUtcMs(b[0]) ?? 0) - (parseCivilDateUtcMs(a[0]) ?? 0)
+    )[0]
+    if (best) result.set(key, best[0])
+  }
+  return result
+}
+
 /**
  * Resolves courses that are genuinely active on `date` across semesters.
  * Pre-enrolled future semesters (week < 1 on `date`) or ended historical semesters
  * (week > maxWeek on `date`) never mask currently active courses.
  */
 export function selectCoursesActiveAt(courses: readonly Course[], date: Date): Course[] {
-  const activeDated = courses.filter(
+  const inferredStarts = inferSemesterStartMap(courses)
+  const effectiveCourses = courses.map((course) => {
+    if (hasValidSemesterStart(course)) return course
+    const inferred = inferredStarts.get(jwxtSemesterKey(course.semester ?? ''))
+    return inferred ? { ...course, semesterStart: inferred } : course
+  })
+  const activeDated = effectiveCourses.filter(
     (course) => hasValidSemesterStart(course) && isCourseActiveAt(course, date)
   )
-  const undated = courses.filter((course) => !hasValidSemesterStart(course))
+  const undated = effectiveCourses.filter((course) => !hasValidSemesterStart(course))
 
   if (activeDated.length > 0) {
     const activeSemesters = new Set(activeDated.map((course) => getCourseSemester(course)))
+    const activeNormalizedSemesters = new Set(
+      activeDated
+        .map((course) => jwxtSemesterKey(course.semester ?? ''))
+        .filter((key) => key !== '')
+    )
     const matchingUndated = undated.filter((course) => {
       const sem = getCourseSemester(course)
-      return sem === UNKNOWN_SEMESTER || activeSemesters.has(sem)
+      if (sem === UNKNOWN_SEMESTER || activeSemesters.has(sem)) return true
+      const normalized = jwxtSemesterKey(course.semester ?? '')
+      return normalized !== '' && activeNormalizedSemesters.has(normalized)
     })
     return [...activeDated, ...matchingUndated]
   }
@@ -228,6 +263,26 @@ export function resolveEffectiveCalendarSemesterKey(
     if (exists) return manualSemesterKey
   }
   return resolveDefaultCalendarSemesterKey(courses, now)
+}
+
+/**
+ * Selects courses for the calendar semester view. Manual selections keep exact
+ * raw-label semantics, while auto mode also matches normalized JWXT terms
+ * (e.g. `2026-2027-1` with `2026-2027 秋季学期`).
+ */
+export function selectCalendarSemesterCourses(
+  courses: readonly Course[],
+  semesterKey: string | null,
+  autoMode: boolean
+): Course[] {
+  if (!semesterKey) return [...courses]
+  if (!autoMode) return coursesForSemester([...courses], semesterKey)
+  const normalizedKey = jwxtSemesterKey(semesterKey)
+  return courses.filter(
+    (course) =>
+      getCourseSemester(course) === semesterKey ||
+      (normalizedKey !== '' && jwxtSemesterKey(course.semester ?? '') === normalizedKey)
+  )
 }
 
 /**
@@ -333,10 +388,18 @@ export function getSessionsForDate(
   const dayAdjustment = findAdjustmentForDate(adjustments, dateKey)
   if (dayAdjustment?.kind === 'holiday') return []
 
+  const inferredStarts = inferSemesterStartMap(courses)
   return dedupeCourseSessions(
     courses.flatMap((course) => {
-      if (!isCourseActiveAt(course, date)) return []
-      const rawWeek = getCourseWindow(course, date).currentWeek
+      const effectiveCourse =
+        hasValidSemesterStart(course) || !course.semester
+          ? course
+          : (() => {
+              const inferred = inferredStarts.get(jwxtSemesterKey(course.semester))
+              return inferred ? { ...course, semesterStart: inferred } : course
+            })()
+      if (!isCourseActiveAt(effectiveCourse, date)) return []
+      const rawWeek = getCourseWindow(effectiveCourse, date).currentWeek
       const adjusted = resolveAdjustedDateSpec(dateKey, defaultWeekday, rawWeek, adjustments)
       if (adjusted.suppressed) return []
       const effectiveWeekday = adjusted.effectiveWeekday

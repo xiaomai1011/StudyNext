@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from '@shared/ipc'
 import type {
   AnanasPdfPreviewDto,
+  AppNotice,
   AppSettings,
   AppUpdateCheckResult,
   AppUpdateState,
@@ -130,6 +131,11 @@ const api: StudyNextApi = {
     remove: (id: string) => ipcRenderer.invoke(IPC.notesRemove, id) as Promise<void>,
     exportMarkdown: (payload: { suggestedName: string; content: string }) =>
       ipcRenderer.invoke(IPC.notesExportMarkdown, payload) as Promise<StudyNoteExportResult>
+  },
+  notices: {
+    markRead: (id: string) => ipcRenderer.invoke(IPC.noticesMarkRead, id) as Promise<AppNotice[]>,
+    markAllRead: (ids?: string[]) =>
+      ipcRenderer.invoke(IPC.noticesMarkAllRead, ids) as Promise<AppNotice[]>
   },
   settings: {
     update: (patch: Partial<AppSettings>) =>

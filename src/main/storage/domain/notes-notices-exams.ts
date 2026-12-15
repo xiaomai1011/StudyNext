@@ -302,7 +302,8 @@ export function upsertProviderNotice(
   if (existing) {
     db.prepare(
       `UPDATE app_notices SET title = ?, body = ?, category = ?, sender = ?, course_name = ?,
-             published_at = ?, is_read = ?, url = ?, updated_at = ? WHERE id = ? AND source = ?`
+             published_at = ?, is_read = CASE WHEN is_read = 1 THEN 1 ELSE ? END,
+             url = ?, updated_at = ? WHERE id = ? AND source = ?`
     ).run(
       input.title,
       input.body,
@@ -337,6 +338,46 @@ export function upsertProviderNotice(
     now
   )
   return { created: true }
+}
+
+export function markNoticeRead(db: DatabaseSync, id: string): boolean {
+  const now = new Date().toISOString()
+  const result = db
+    .prepare(
+      `UPDATE app_notices
+          SET is_read = 1, updated_at = CASE WHEN is_read = 1 THEN updated_at ELSE ? END
+        WHERE id = ?`
+    )
+    .run(now, id)
+  return Number(result.changes ?? 0) > 0
+}
+
+export function markAllNoticesRead(db: DatabaseSync, ids?: readonly string[]): number {
+  const now = new Date().toISOString()
+  if (ids !== undefined) {
+    const unique: string[] = []
+    const seen = new Set<string>()
+    for (const raw of ids) {
+      if (typeof raw !== 'string') continue
+      const id = raw.trim()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      unique.push(id)
+    }
+    if (unique.length === 0) return 0
+    const placeholders = unique.map(() => '?').join(', ')
+    const result = db
+      .prepare(
+        `UPDATE app_notices SET is_read = 1, updated_at = ?
+          WHERE is_read = 0 AND id IN (${placeholders})`
+      )
+      .run(now, ...unique)
+    return Number(result.changes ?? 0)
+  }
+  const result = db
+    .prepare('UPDATE app_notices SET is_read = 1, updated_at = ? WHERE is_read = 0')
+    .run(now)
+  return Number(result.changes ?? 0)
 }
 
 export function upsertProviderExam(

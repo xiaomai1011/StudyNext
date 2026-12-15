@@ -37,7 +37,7 @@ import {
 } from 'lucide-react'
 import type { Course, Exam, Task } from '@shared/types'
 import { resolveCourseMotif } from '@shared/course-motif'
-import { coursesForSemester, getSemesterWindow, listSemesterOptions } from '@shared/semesters'
+import { getSemesterWindow, listSemesterOptions } from '@shared/semesters'
 import {
   getTaskPortalAction,
   getTaskStatusView,
@@ -57,6 +57,7 @@ import {
   isCalendarTaskOverdue,
   parseTimeToMinutes,
   resolveEffectiveCalendarSemesterKey,
+  selectCalendarSemesterCourses,
   sliceMonthCellEvents,
   type DayExamItem,
   type ExamScheduleBucket
@@ -204,8 +205,8 @@ export function Calendar({
   )
 
   const semesterCourses = useMemo(
-    () => coursesForSemester(courses, semesterKey),
-    [courses, semesterKey]
+    () => selectCalendarSemesterCourses(courses, semesterKey, manualSemesterKey === undefined),
+    [courses, semesterKey, manualSemesterKey]
   )
   const courseById = useMemo(() => new Map(courses.map((course) => [course.id, course])), [courses])
   const courseDisplayMap = useMemo(() => buildCourseDisplayMap(courses), [courses])

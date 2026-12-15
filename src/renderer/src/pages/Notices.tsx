@@ -1,5 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { BellRing, ExternalLink, LogIn, NotebookPen, Plus, RefreshCw, Search } from 'lucide-react'
+import {
+  BellRing,
+  Check,
+  CheckCheck,
+  ExternalLink,
+  LogIn,
+  NotebookPen,
+  Plus,
+  RefreshCw,
+  Search
+} from 'lucide-react'
 import type { AppNotice, Course } from '@shared/types'
 import { findUniqueCourseByName } from '@shared/course-context'
 import { Button, EmptyState } from '../ui/primitives'
@@ -26,6 +36,10 @@ interface NoticesProps {
   onOpenCourse: (course: Course) => void
   onCreateTaskFromNotice?: ((notice: AppNotice, course: Course | null) => void) | undefined
   onSaveNoticeAsNote?: ((notice: AppNotice, course: Course | null) => void) | undefined
+  /** 只读历史工作区：不可修改已读状态。 */
+  readOnly?: boolean | undefined
+  onMarkNoticeRead?: ((id: string) => Promise<void>) | undefined
+  onMarkAllNoticesRead?: ((ids?: string[]) => Promise<void>) | undefined
 }
 
 const FOCUS_HIGHLIGHT_MS = 2400
@@ -60,12 +74,18 @@ export function Notices({
   onConsumeFocusedNotice,
   onOpenCourse,
   onCreateTaskFromNotice,
-  onSaveNoticeAsNote
+  onSaveNoticeAsNote,
+  readOnly = false,
+  onMarkNoticeRead,
+  onMarkAllNoticesRead
 }: NoticesProps) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'unread'>('all')
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>(DEFAULT_SOURCE_FILTER)
   const [highlightedNoticeId, setHighlightedNoticeId] = useState<string | null>(null)
+  // 标记已读进行中：防止重复点击与并发批量操作。
+  const [markingId, setMarkingId] = useState<string | null>(null)
+  const [markingAll, setMarkingAll] = useState(false)
   const highlightTimerRef = useRef<number | null>(null)
   const lastFocusedNoticeRef = useRef<string | null>(null)
   const filterSwitchRef = useRef<HTMLDivElement | null>(null)
@@ -149,6 +169,37 @@ export function Notices({
   }, [])
 
   const unread = allNotices.filter((notice) => notice.read === false).length
+  // 当前筛选 / 搜索下可见的未读通知：批量按钮只作用于它们，避免误伤被过滤掉的未读。
+  const visibleUnreadIds = useMemo(
+    () => notices.filter((notice) => notice.read === false).map((notice) => notice.id),
+    [notices]
+  )
+  const hasFilter = filter !== 'all' || sourceFilter !== 'all' || query.trim() !== ''
+  const scopedMarkAll = hasFilter && visibleUnreadIds.length > 0 && visibleUnreadIds.length < unread
+
+  const runMarkRead = async (id: string): Promise<void> => {
+    if (!onMarkNoticeRead || readOnly || markingAll || markingId === id) return
+    setMarkingId(id)
+    try {
+      await onMarkNoticeRead(id)
+    } catch {
+      // 上层已用 toast 反馈失败；这里只负责复位进行中状态。
+    } finally {
+      setMarkingId((current) => (current === id ? null : current))
+    }
+  }
+
+  const runMarkAllRead = async (ids?: string[]): Promise<void> => {
+    if (!onMarkAllNoticesRead || readOnly || markingAll) return
+    setMarkingAll(true)
+    try {
+      await onMarkAllNoticesRead(ids)
+    } catch {
+      // 同上：失败反馈由上层 toast 负责。
+    } finally {
+      setMarkingAll(false)
+    }
+  }
 
   // 「全部 / 未读」分段器的平滑滑动底板：纯装饰，不参与命中测试。
   useLayoutEffect(() => {
@@ -195,6 +246,21 @@ export function Notices({
           <span>
             未读 <strong>{unread}</strong>
           </span>
+          {unread > 0 && onMarkAllNoticesRead ? (
+            <button
+              type="button"
+              className="btn small notice-mark-all-btn"
+              data-testid="notices-mark-all-read"
+              disabled={readOnly || markingAll}
+              title={readOnly ? '只读工作区无法修改已读状态' : '标为已读后，后续同步仍保持已读'}
+              onClick={() => {
+                void (scopedMarkAll ? runMarkAllRead(visibleUnreadIds) : runMarkAllRead())
+              }}
+            >
+              <CheckCheck size={13} aria-hidden="true" />
+              {scopedMarkAll ? `本页已读 (${visibleUnreadIds.length})` : '全部标为已读'}
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -332,6 +398,18 @@ export function Notices({
                   </div>
                 </div>
                 <div className="notice-actions">
+                  {onMarkNoticeRead && notice.read === false ? (
+                    <button
+                      type="button"
+                      className="btn ghost small notice-mark-read-btn"
+                      data-testid="notice-mark-read"
+                      title="标记为已读（同步后仍保持已读）"
+                      disabled={readOnly || markingAll || markingId === notice.id}
+                      onClick={() => void runMarkRead(notice.id)}
+                    >
+                      <Check size={13} aria-hidden="true" /> 已读
+                    </button>
+                  ) : null}
                   {onCreateTaskFromNotice ? (
                     <button
                       type="button"

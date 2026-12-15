@@ -3963,3 +3963,163 @@ html[data-theme='dark'] .source-pill.jwxt {
   border: 1px solid var(--ds-border);
   color: var(--ds-text-secondary);
 }
+
+/* --------------------------------------------------------------------------
+   13. 通知已读控件（单条 / 批量）与「今天」近期考试来源胶囊
+   纪律：全部走 `--ds-*` 语义 token，浅色 / 深色天然同构；
+   只新增类，不改任何既有 DOM 类、ARIA 标签或文本契约；
+   任何宽度下都不产生横向溢出（窄屏靠 `flex-wrap` / `min-width: 0` 收敛）。
+   -------------------------------------------------------------------------- */
+
+/* 13.1 通知中心页头摘要：计数与批量已读胶囊同排，窄屏自动换行。 */
+.notices-summary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-sm);
+}
+
+.notices-summary strong {
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 13.2 批量已读：主色胶囊（晨光琉璃 / 极光琉璃同一套语义 token）。 */
+.notices-summary .notice-mark-all-btn {
+  height: var(--ds-control-sm);
+  padding: 0 10px;
+  gap: 5px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+  white-space: nowrap;
+}
+
+.notices-summary .notice-mark-all-btn:hover:not(:disabled) {
+  border-color: var(--ds-accent);
+  background: color-mix(in srgb, var(--ds-accent) 16%, transparent);
+  color: var(--ds-accent);
+}
+
+.notices-summary .notice-mark-all-btn:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: 2px;
+}
+
+.notices-summary .notice-mark-all-btn:disabled {
+  border-color: var(--ds-border);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-faint);
+  cursor: not-allowed;
+}
+
+/* 13.3 单条已读：位于 `.notice-actions` 首位，随其它行内操作一起显隐。 */
+html[data-theme] .studio-shell .notices-list .notice-row .notice-actions .notice-mark-read-btn {
+  border-radius: var(--ds-radius-pill);
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-weight: var(--ds-weight-semibold);
+}
+
+html[data-theme]
+  .studio-shell
+  .notices-list
+  .notice-row
+  .notice-actions
+  .notice-mark-read-btn:hover:not(:disabled) {
+  border-color: var(--ds-accent);
+  background: color-mix(in srgb, var(--ds-accent) 16%, transparent);
+  color: var(--ds-accent);
+}
+
+html[data-theme]
+  .studio-shell
+  .notices-list
+  .notice-row
+  .notice-actions
+  .notice-mark-read-btn:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: 2px;
+}
+
+html[data-theme]
+  .studio-shell
+  .notices-list
+  .notice-row
+  .notice-actions
+  .notice-mark-read-btn:disabled {
+  border-color: var(--ds-border);
+  background: transparent;
+  color: var(--ds-text-faint);
+  cursor: not-allowed;
+}
+
+/* 13.4 「今天」内联通知的紧凑已读控件：仅未读行渲染，贴在行尾，不拦截整行点击以外的导航。 */
+.today-notice-row .today-notice-read-btn {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+  color: var(--ds-text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-ease-standard),
+    border-color var(--ds-duration-fast) var(--ds-ease-standard),
+    color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.today-notice-row .today-notice-read-btn:hover {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.today-notice-row .today-notice-read-btn:active {
+  transform: scale(0.94);
+}
+
+/* 13.5 「今天」近期考试：标题与来源胶囊同排，长标题仍以省略号收敛。 */
+.today-exam-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.today-exam-title-row .today-exam-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.today-exam-title-row .source-pill {
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+
+/* 13.6 动效收敛：与其它晨光琉璃控件一致，减少动态效果时只保留即时状态反馈。 */
+@media (prefers-reduced-motion: reduce) {
+  .notices-summary .notice-mark-all-btn,
+  .today-notice-row .today-notice-read-btn {
+    transition: none;
+  }
+
+  .today-notice-row .today-notice-read-btn:active {
+    transform: none;
+  }
+}

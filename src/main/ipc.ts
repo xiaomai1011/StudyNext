@@ -125,6 +125,8 @@ const READ_ONLY_BLOCKED_CHANNELS = new Set<string>([
   IPC.notesCreate,
   IPC.notesUpdate,
   IPC.notesRemove,
+  IPC.noticesMarkRead,
+  IPC.noticesMarkAllRead,
   IPC.settingsUpdate,
   IPC.demoReset,
   IPC.importsCsvIcs,
@@ -1543,6 +1545,17 @@ export function registerIpc(options: RegisterIpcOptions): void {
   })
   handle(IPC.notesRemove, (_event, id) => {
     store.deleteStudyNote(parseInput(studyNoteIdSchema, id))
+  })
+  handle(IPC.noticesMarkRead, (_event, ...args) => {
+    const [id] = parseInput(z.tuple([z.string().trim().min(1).max(200)]), args)
+    return store.markNoticeRead(id)
+  })
+  handle(IPC.noticesMarkAllRead, (_event, ...args) => {
+    const [ids] = parseInput(
+      z.tuple([z.array(z.string().trim().min(1).max(200)).max(500).optional()]),
+      args.length ? args : [undefined]
+    )
+    return store.markAllNoticesRead(ids)
   })
   handle(IPC.notesExportMarkdown, async (_event, payload): Promise<StudyNoteExportResult> => {
     const parsed = parseInput(studyNoteExportSchema, payload)

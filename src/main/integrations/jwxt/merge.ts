@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { COURSE_COLORS } from '@shared/constants'
+import { parseCivilDateUtcMs } from '@shared/domain'
 import { jwxtSemesterKey } from '@shared/jwxt-semester'
 import type { JwxtCourse } from '@shared/types'
 import {
@@ -75,6 +76,40 @@ function planCourseTargets(
   return targets
 }
 
+function buildSemesterStartByTerm(
+  courses: readonly JwxtCourse[],
+  semesterStartRows: readonly Pick<CourseRow, 'semester' | 'semester_start'>[],
+  existing: readonly Pick<CourseRow, 'id' | 'semester'>[],
+  linkRows: readonly JwxtCourseLinkRow[]
+): Map<string, string> {
+  const votes = new Map<string, Map<string, number>>()
+  const add = (semester: string | null | undefined, start: string | null | undefined) => {
+    if (!semester || !start || parseCivilDateUtcMs(start) === null) return
+    const key = jwxtSemesterKey(semester)
+    if (!key) return
+    const counts = votes.get(key) ?? new Map<string, number>()
+    counts.set(start, (counts.get(start) ?? 0) + 1)
+    votes.set(key, counts)
+  }
+  for (const course of courses) add(course.semester, course.semesterStart)
+  for (const row of semesterStartRows) add(row.semester, row.semester_start)
+  const existingById = new Map(existing.map((row) => [row.id, row]))
+  for (const link of linkRows) {
+    const targetSemester = link.target_course_id
+      ? existingById.get(link.target_course_id)?.semester
+      : undefined
+    add(targetSemester, link.previous_semester_start)
+  }
+  const result = new Map<string, string>()
+  for (const [key, counts] of votes) {
+    const best = [...counts.entries()].sort(
+      (a, b) => b[1] - a[1] || (parseCivilDateUtcMs(b[0]) ?? 0) - (parseCivilDateUtcMs(a[0]) ?? 0)
+    )[0]
+    if (best) result.set(key, best[0])
+  }
+  return result
+}
+
 function mergeCourses(db: DatabaseSync, nowIso: string): void {
   const courses = readJwxtCourses(db)
   const existing = db
@@ -84,17 +119,36 @@ function mergeCourses(db: DatabaseSync, nowIso: string): void {
     .prepare('SELECT * FROM jwxt_course_links ORDER BY jwxt_course_key')
     .all() as unknown as JwxtCourseLinkRow[]
   const links = new Map(linkRows.map((row) => [row.jwxt_course_key, row]))
-  const targets = planCourseTargets(courses, existing, links)
+  const plannedTargets = planCourseTargets(courses, existing, links)
   // Release old ownership before claiming any new target. This also handles
   // swaps between two targets without saving somebody else's JWXT schedule.
   for (const link of linkRows) {
-    if (link.target_course_id !== targets.get(link.jwxt_course_key)?.id)
+    if (link.target_course_id !== plannedTargets.get(link.jwxt_course_key)?.id)
       restoreJwxtCourseLink(db, link)
   }
   db.exec(`
     DELETE FROM jwxt_course_links WHERE match_mode = 'auto'
       AND jwxt_course_key NOT IN (SELECT course_key FROM jwxt_courses)
   `)
+  // Re-read after releasing old links so restored semester_start values and
+  // persisted standalone JWXT dates are reflected in this merge pass.
+  const refreshedExisting = db
+    .prepare("SELECT * FROM courses WHERE source <> 'jwxt'")
+    .all() as unknown as CourseRow[]
+  const refreshedLinkRows = db
+    .prepare('SELECT * FROM jwxt_course_links ORDER BY jwxt_course_key')
+    .all() as unknown as JwxtCourseLinkRow[]
+  const refreshedLinks = new Map(refreshedLinkRows.map((row) => [row.jwxt_course_key, row]))
+  const targets = planCourseTargets(courses, refreshedExisting, refreshedLinks)
+  const semesterStartRows = db
+    .prepare('SELECT semester, semester_start FROM courses WHERE semester_start IS NOT NULL')
+    .all() as unknown as Pick<CourseRow, 'semester' | 'semester_start'>[]
+  const semesterStartByTerm = buildSemesterStartByTerm(
+    courses,
+    semesterStartRows,
+    refreshedExisting,
+    refreshedLinkRows
+  )
 
   const upsertLink = db.prepare(`
     INSERT INTO jwxt_course_links (jwxt_course_key, target_course_id, match_mode, updated_at)
@@ -107,7 +161,7 @@ function mergeCourses(db: DatabaseSync, nowIso: string): void {
     WHERE jwxt_course_key = ? AND previous_schedule_json IS NULL
   `)
   const updateSchedule = db.prepare(`
-    UPDATE courses SET schedule_json = ?, semester_start = ?, max_week = ?, schedule_source = 'jwxt', updated_at = ?
+    UPDATE courses SET schedule_json = ?, semester_start = COALESCE(?, semester_start), max_week = ?, schedule_source = 'jwxt', updated_at = ?
     WHERE id = ?
   `)
   const enrich = db.prepare(`
@@ -121,12 +175,14 @@ function mergeCourses(db: DatabaseSync, nowIso: string): void {
     ON CONFLICT(source, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
       name = excluded.name, code = excluded.code, teacher = excluded.teacher, semester = excluded.semester,
       class_name = excluded.class_name, credit = excluded.credit, course_nature = excluded.course_nature,
-      schedule_json = excluded.schedule_json, semester_start = excluded.semester_start, max_week = excluded.max_week,
+      schedule_json = excluded.schedule_json,
+      semester_start = COALESCE(excluded.semester_start, courses.semester_start),
+      max_week = excluded.max_week,
       schedule_source = excluded.schedule_source, updated_at = excluded.updated_at
   `)
   for (const course of courses) {
     const target = targets.get(course.courseKey)
-    const link = links.get(course.courseKey)
+    const link = refreshedLinks.get(course.courseKey)
     const mode = link?.match_mode ?? 'auto'
     const targetId = target?.id ?? (mode === 'manual' ? (link?.target_course_id ?? null) : null)
     upsertLink.run(course.courseKey, targetId, mode, nowIso)
@@ -134,12 +190,22 @@ function mergeCourses(db: DatabaseSync, nowIso: string): void {
     if (target) {
       enrich.run(course.credit, course.courseNature, nowIso, target.id)
       if (course.schedule.length > 0) {
+        const compatibleTarget = areSemestersCompatible(course.semester, target.semester)
+        const previousStart =
+          link && link.target_course_id === target.id ? link.previous_semester_start : null
+        const effectiveStart =
+          course.semesterStart ??
+          (compatibleTarget ? (target.semester_start ?? previousStart) : null) ??
+          semesterStartByTerm.get(jwxtSemesterKey(course.semester)) ??
+          null
         backup.run(course.courseKey)
-        updateSchedule.run(schedule, course.semesterStart, course.maxWeek, nowIso, target.id)
+        updateSchedule.run(schedule, effectiveStart, course.maxWeek, nowIso, target.id)
       }
     } else {
       const hash = createHash('sha256').update(course.courseKey).digest().readUInt32BE(0)
       const color = COURSE_COLORS[hash % COURSE_COLORS.length] ?? COURSE_COLORS[0]
+      const effectiveStart =
+        course.semesterStart ?? semesterStartByTerm.get(jwxtSemesterKey(course.semester)) ?? null
       upsertStandalone.run(
         randomUUID(),
         course.courseKey,
@@ -151,7 +217,7 @@ function mergeCourses(db: DatabaseSync, nowIso: string): void {
         course.credit,
         course.courseNature,
         schedule,
-        course.semesterStart,
+        effectiveStart,
         course.maxWeek,
         color,
         nowIso,

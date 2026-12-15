@@ -323,11 +323,19 @@ export function parseZfsoftExamsResponse(
       if (combined) rawTime = combined
     }
     const time = parseZfsoftExamTime(rawTime)
-    const title = field(row, 'ksmc') || courseName
+    const batchTitle = field(row, 'ksmc')
+    const identityTitle = batchTitle || courseName
+    const normalizedBatchTitle = batchTitle.normalize('NFKC').trim()
+    const normalizedCourseName = courseName.normalize('NFKC').trim()
+    const title = !normalizedBatchTitle
+      ? courseName
+      : normalizedBatchTitle.includes(normalizedCourseName)
+        ? batchTitle
+        : `${courseName} · ${batchTitle}`
     const location = field(row, 'cdmc', 'jsmc', 'kscdmc') || null
     const mode = field(row, 'ksfs', 'ksfsmc', 'khfs') || null
     exams.push({
-      id: jwxtRowKey(semester, courseName, title, time.startAt ?? rawTime, location, mode),
+      id: jwxtRowKey(semester, courseName, identityTitle, time.startAt ?? rawTime, location, mode),
       semester,
       courseName,
       title,

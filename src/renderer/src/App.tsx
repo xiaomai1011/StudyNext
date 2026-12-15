@@ -1430,6 +1430,32 @@ export default function App(): JSX.Element {
     navigate('notices')
   }
 
+  // 通知已读状态由主进程持久化（同步后仍保持已读）；这里只负责即时回写本地快照，
+  // 让顶栏未读角标、「今天」内联通知与通知中心同一帧内一起更新。
+  const handleMarkNoticeRead = async (id: string): Promise<void> => {
+    try {
+      const next = await api.notices?.markRead(id)
+      if (!next) throw new Error('当前版本不支持通知已读状态')
+      setData((current) => (current ? { ...current, notices: next } : current))
+    } catch (error) {
+      notify('error', errorMessage(error))
+    }
+  }
+
+  const handleMarkAllNoticesRead = async (ids?: string[]): Promise<void> => {
+    try {
+      const next = await api.notices?.markAllRead(ids)
+      if (!next) throw new Error('当前版本不支持通知已读状态')
+      setData((current) => (current ? { ...current, notices: next } : current))
+      notify(
+        'success',
+        ids && ids.length > 0 ? '已将当前筛选的未读通知标为已读' : '已将全部未读通知标为已读'
+      )
+    } catch (error) {
+      notify('error', errorMessage(error))
+    }
+  }
+
   const resolveCourseByActivityKey = (courseKey: string): Course | null => {
     const courses = dataRef.current?.courses ?? []
     return (
@@ -1824,6 +1850,8 @@ export default function App(): JSX.Element {
           handleToggleFavorite={handleToggleFavorite}
           handleChaoxingRetryCourse={handleChaoxingRetryCourse}
           handleTogglePoint={handleTogglePoint}
+          onMarkNoticeRead={handleMarkNoticeRead}
+          onMarkAllNoticesRead={handleMarkAllNoticesRead}
           handlePaletteTheme={handlePaletteTheme}
           handleSettingsUpdate={handleSettingsUpdate}
           refreshBootstrap={refreshBootstrap}

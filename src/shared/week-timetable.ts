@@ -24,10 +24,21 @@ const FIXED_PERIOD_MATCH_WINDOWS: ReadonlyArray<{ start: string; end: string }> 
   { start: '18:20', end: '20:20' }
 ]
 
+const FIXED_PERIOD_MAX_END = ['10:30', '12:30', '16:15', '18:15', '22:30'] as const
+const LONG_SESSION_THRESHOLD_MINUTES = 150
+
 function fixedPeriodIndex(session: CourseSession): number {
   return FIXED_PERIOD_MATCH_WINDOWS.findIndex(
     (window) => session.startTime >= window.start && session.startTime < window.end
   )
+}
+
+function sessionDurationMinutes(session: CourseSession): number {
+  const [startHour = '0', startMinute = '0'] = session.startTime.split(':')
+  const [endHour = '0', endMinute = '0'] = session.endTime.split(':')
+  const start = Number(startHour) * 60 + Number(startMinute)
+  const end = Number(endHour) * 60 + Number(endMinute)
+  return Number.isFinite(start) && Number.isFinite(end) ? end - start : 0
 }
 
 /**
@@ -45,18 +56,31 @@ export function weekPeriodKey(session: CourseSession): string {
 
 export function buildWeekPeriods(sessions: CourseSession[]): WeekPeriod[] {
   const fixedBounds = new Map<string, { start: string; end: string }>()
+  const longSessionStarts = new Map<string, string>()
   const custom = new Map<string, WeekPeriod>()
   for (const session of sessions) {
     const fixedIdx = fixedPeriodIndex(session)
     if (fixedIdx >= 0) {
       const key = FIXED_WEEK_PERIODS[fixedIdx]!.key
+      // Multi-period/all-day blocks (e.g. a 08:00–17:40 internship) must not
+      // stretch a single fixed period row into an all-day bar. Normal sessions
+      // still refine the row bounds, capped at the block's reasonable end.
+      if (sessionDurationMinutes(session) > LONG_SESSION_THRESHOLD_MINUTES) {
+        const existingStart = longSessionStarts.get(key)
+        if (!existingStart || session.startTime < existingStart) {
+          longSessionStarts.set(key, session.startTime)
+        }
+        continue
+      }
+      const endCap = FIXED_PERIOD_MAX_END[fixedIdx]!
+      const end = session.endTime > endCap ? endCap : session.endTime
       const existing = fixedBounds.get(key)
       if (!existing) {
-        fixedBounds.set(key, { start: session.startTime, end: session.endTime })
+        fixedBounds.set(key, { start: session.startTime, end })
       } else {
         fixedBounds.set(key, {
           start: session.startTime < existing.start ? session.startTime : existing.start,
-          end: session.endTime > existing.end ? session.endTime : existing.end
+          end: end > existing.end ? end : existing.end
         })
       }
       continue
@@ -73,7 +97,10 @@ export function buildWeekPeriods(sessions: CourseSession[]): WeekPeriod[] {
   }
   const fixedPeriods = FIXED_WEEK_PERIODS.map((period) => {
     const actual = fixedBounds.get(period.key)
-    return actual ? { ...period, start: actual.start, end: actual.end } : period
+    if (actual) return { ...period, start: actual.start, end: actual.end }
+    const longStart = longSessionStarts.get(period.key)
+    if (longStart && longStart < period.end) return { ...period, start: longStart }
+    return period
   })
   return [...fixedPeriods, ...custom.values()].sort(
     (a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end)

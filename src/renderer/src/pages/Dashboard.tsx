@@ -27,6 +27,7 @@ import {
   BellRing,
   BookOpen,
   CalendarClock,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -193,6 +194,8 @@ interface DashboardProps {
   onToggleTheme?: (() => void) | undefined
   onOpenChaoxingHome: () => void
   onNavigate: (target: NavigateTarget) => void
+  /** 单条通知标记已读（主进程持久化，同步后仍保持已读）。 */
+  onMarkNoticeRead?: ((id: string) => Promise<void>) | undefined
 }
 
 const WEEKDAY_SHORT = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日']
@@ -479,7 +482,8 @@ export function Dashboard({
   onOpenCommandPalette,
   onToggleTheme,
   onOpenChaoxingHome,
-  onNavigate
+  onNavigate,
+  onMarkNoticeRead
 }: DashboardProps): JSX.Element {
   const now = useMinuteClock()
   const semesterTipId = useId()
@@ -594,7 +598,7 @@ export function Dashboard({
   )
 
   const upcomingExams = useMemo(
-    () => getUpcomingDashboardExams(exams, courses, now, { windowDays: 14, limit: 3 }),
+    () => getUpcomingDashboardExams(exams, courses, now, { windowDays: 14, limit: 6 }),
     [exams, courses, now]
   )
 
@@ -2346,7 +2350,10 @@ export function Dashboard({
                       title={course ? `进入课程「${course.name}」` : '查看考试安排'}
                     >
                       <span className="today-exam-copy">
-                        <span className="today-exam-title">{exam.title}</span>
+                        <span className="today-exam-title-row">
+                          <span className="today-exam-title">{exam.title}</span>
+                          <SourcePill source={exam.source} />
+                        </span>
                         <span className="today-exam-meta">
                           {exam.courseName || '课程未标注'}
                           {exam.startAt ? ` · ${formatDateTime(exam.startAt)}` : ''}
@@ -2488,6 +2495,21 @@ export function Dashboard({
                               : notice.courseName || notice.sender || platformName}
                           </span>
                         </span>
+                        {!readOnly && onMarkNoticeRead && notice.read === false ? (
+                          <span
+                            className="today-notice-read-btn"
+                            role="button"
+                            tabIndex={-1}
+                            aria-label="标记已读"
+                            title="标记为已读"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              void onMarkNoticeRead(notice.id)
+                            }}
+                          >
+                            <Check size={12} aria-hidden="true" />
+                          </span>
+                        ) : null}
                       </button>
                     ))}
                   </div>

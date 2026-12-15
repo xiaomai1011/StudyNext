@@ -16,6 +16,7 @@ import {
   prioritizeDashboardNotices,
   resolveDefaultCalendarSemesterKey,
   resolveEffectiveCalendarSemesterKey,
+  selectCalendarSemesterCourses,
   selectCoursesActiveAt,
   sliceMonthCellEvents
 } from '@shared/today-schedule'
@@ -783,5 +784,203 @@ describe('today-schedule', () => {
     expect(nextFromHoliday?.kind).toBe('upcoming_day')
     expect(nextFromHoliday?.dayOffset).toBe(2)
     expect(nextFromHoliday?.session.id).toBe('s-fri')
+  })
+
+  it('matches undated courses by normalized semester and infers sibling semester starts', () => {
+    const datedCourse = makeCourse({
+      id: 'dated',
+      name: '有日期课程',
+      semester: '2026-2027-1',
+      semesterStart: '2026-09-07',
+      maxWeek: 18,
+      schedule: []
+    })
+    const sameTermUndated = makeCourse({
+      id: 'same-term',
+      name: '同归一化学期无日期课程',
+      semester: '2026-2027 秋季学期',
+      semesterStart: null,
+      maxWeek: 18
+    })
+    const otherTermUndated = makeCourse({
+      id: 'other-term',
+      name: '另一学期无日期课程',
+      semester: '2026-2027-2',
+      semesterStart: null,
+      maxWeek: 18
+    })
+    expect(
+      selectCoursesActiveAt([datedCourse, sameTermUndated, otherTermUndated], WED_EVENING).map(
+        (course) => course.id
+      )
+    ).toEqual(['dated', 'same-term'])
+
+    const endedInternship = makeCourse({
+      id: 'internship',
+      name: '实习',
+      semester: '2026-2027-1',
+      semesterStart: null,
+      maxWeek: 8,
+      schedule: [
+        {
+          id: 'internship-s',
+          weekday: 3,
+          startTime: '08:00',
+          endTime: '17:40',
+          location: '',
+          weeks: '1-16'
+        }
+      ]
+    })
+    const earlyEnded = makeCourse({
+      id: 'early',
+      name: '早结课',
+      semester: '2026-2027-1',
+      semesterStart: null,
+      maxWeek: 18,
+      schedule: [
+        {
+          id: 'early-s',
+          weekday: 3,
+          startTime: '10:00',
+          endTime: '11:40',
+          location: '',
+          weeks: '1-8'
+        }
+      ]
+    })
+    const ongoing = makeCourse({
+      id: 'ongoing',
+      name: '进行中',
+      semester: '2026-2027-1',
+      semesterStart: null,
+      maxWeek: 18,
+      schedule: [
+        {
+          id: 'ongoing-s',
+          weekday: 3,
+          startTime: '14:00',
+          endTime: '15:40',
+          location: '',
+          weeks: '1-16'
+        }
+      ]
+    })
+    const sessions = getSessionsForDate(
+      [datedCourse, endedInternship, earlyEnded, ongoing],
+      WED_EVENING
+    )
+    expect(sessions.map(({ session }) => session.id)).toEqual(['ongoing-s'])
+  })
+
+  it('keeps inferred semester starts from ended dated siblings when filtering active courses', () => {
+    const endedDated = makeCourse({
+      id: 'dated-ended',
+      name: '早结课有日期',
+      semester: '2026-2027-1',
+      semesterStart: '2026-08-31',
+      maxWeek: 8,
+      schedule: [
+        {
+          id: 'dated-ended-s',
+          weekday: 3,
+          startTime: '08:00',
+          endTime: '09:40',
+          location: '',
+          weeks: '1-8'
+        }
+      ]
+    })
+    const stillActiveUndated = makeCourse({
+      id: 'undated-active',
+      name: '无日期进行中',
+      semester: '2026-2027-1',
+      semesterStart: null,
+      maxWeek: 16,
+      schedule: [
+        {
+          id: 'undated-active-s',
+          weekday: 3,
+          startTime: '10:00',
+          endTime: '11:40',
+          location: '',
+          weeks: '1-8'
+        }
+      ]
+    })
+    const endedUndated = makeCourse({
+      id: 'undated-ended',
+      name: '无日期早结课',
+      semester: '2026-2027-1',
+      semesterStart: null,
+      maxWeek: 8,
+      schedule: [
+        {
+          id: 'undated-ended-s',
+          weekday: 3,
+          startTime: '14:00',
+          endTime: '15:40',
+          location: '',
+          weeks: '1-8'
+        }
+      ]
+    })
+    const week9 = new Date('2026-10-28T09:00:00')
+    const active = selectCoursesActiveAt([endedDated, stillActiveUndated, endedUndated], week9)
+    expect(active.map((course) => course.id)).toEqual(['undated-active'])
+    expect(active[0]?.semesterStart).toBe('2026-08-31')
+    expect(getSessionsForDate(active, week9)).toEqual([])
+    expect(getSessionsForDate([endedDated, stillActiveUndated], week9)).toEqual([])
+
+    const trulyUndated = makeCourse({
+      id: 'truly-undated',
+      name: '无同期日期',
+      semester: '2026-2027-1',
+      semesterStart: null,
+      maxWeek: 16,
+      schedule: []
+    })
+    const fallback = selectCoursesActiveAt([trulyUndated], week9)
+    expect(fallback.map((course) => course.id)).toEqual(['truly-undated'])
+    expect(fallback[0]?.semesterStart).toBeNull()
+  })
+
+  it('selects calendar semester courses by normalized JWXT term in auto mode only', () => {
+    const standalone = makeCourse({
+      id: 'jwxt-fall',
+      name: '独立教务课程',
+      semester: '2026-2027-1',
+      semesterStart: '2026-08-31'
+    })
+    const provider = makeCourse({
+      id: 'provider-fall',
+      name: '学习通课程',
+      semester: '2026-2027 秋季学期',
+      semesterStart: '2026-08-31'
+    })
+    const spring = makeCourse({
+      id: 'spring',
+      name: '春季课程',
+      semester: '2026-2027-2',
+      semesterStart: '2027-02-22'
+    })
+    const courses = [standalone, provider, spring]
+    expect(
+      selectCalendarSemesterCourses(courses, '2026-2027 秋季学期', true).map((course) => course.id)
+    ).toEqual(['jwxt-fall', 'provider-fall'])
+    expect(
+      selectCalendarSemesterCourses(courses, '2026-2027-1', true).map((course) => course.id)
+    ).toEqual(['jwxt-fall', 'provider-fall'])
+    expect(
+      selectCalendarSemesterCourses(courses, '2026-2027 秋季学期', false).map((course) => course.id)
+    ).toEqual(['provider-fall'])
+    expect(
+      selectCalendarSemesterCourses(courses, '2026-2027-1', false).map((course) => course.id)
+    ).toEqual(['jwxt-fall'])
+    expect(selectCalendarSemesterCourses(courses, null, true).map((course) => course.id)).toEqual([
+      'jwxt-fall',
+      'provider-fall',
+      'spring'
+    ])
   })
 })

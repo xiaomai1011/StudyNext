@@ -78,4 +78,18 @@ describe('week timetable period assignment', () => {
     expect(periods[0]).toMatchObject({ key: 'fixed-0', start: '08:00', end: '09:40' })
     expect(periods[1]).toMatchObject({ key: 'fixed-1', start: '10:00', end: '11:40' })
   })
+
+  it('超长跨节次/全天课程不会把固定节次行拉伸为全天', () => {
+    const normal = session('normal', '08:00', '09:40')
+    const internship = session('internship', '08:00', '17:40')
+    const periods = buildWeekPeriods([normal, internship])
+
+    expect(weekPeriodKey(internship)).toBe('fixed-0')
+    expect(periods[0]).toMatchObject({ key: 'fixed-0', start: '08:00', end: '09:40' })
+    expect(periods[0]!.end <= '10:30').toBe(true)
+
+    const onlyLong = buildWeekPeriods([internship])
+    expect(onlyLong[0]).toMatchObject({ key: 'fixed-0', start: '08:00', end: '10:00' })
+    expect(internship).toMatchObject({ startTime: '08:00', endTime: '17:40' })
+  })
 })

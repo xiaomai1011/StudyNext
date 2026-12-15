@@ -16,6 +16,8 @@ export const IPC = {
   notesUpdate: 'notes:update',
   notesRemove: 'notes:remove',
   notesExportMarkdown: 'notes:export-markdown',
+  noticesMarkRead: 'notices:mark-read',
+  noticesMarkAllRead: 'notices:mark-all-read',
   settingsUpdate: 'settings:update',
   settingsTestNotification: 'settings:test-notification',
   notificationsSystemStatus: 'notifications:system-status',

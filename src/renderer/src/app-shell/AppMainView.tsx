@@ -202,6 +202,10 @@ interface AppMainViewProps {
   handleToggleFavorite: (id: string, current: boolean) => Promise<void>
   handleChaoxingRetryCourse: (course: Course) => Promise<void>
   handleTogglePoint: (point: StudyPoint, completed: boolean) => Promise<void>
+  /** 单条通知标记已读（主进程持久化）。 */
+  onMarkNoticeRead?: ((id: string) => Promise<void>) | undefined
+  /** 批量 / 全部通知标记已读；传入 ids 时只标记这些通知。 */
+  onMarkAllNoticesRead?: ((ids?: string[]) => Promise<void>) | undefined
   handlePaletteTheme: () => void
   handleSettingsUpdate: (patch: Partial<AppSettings>) => Promise<void>
   refreshBootstrap: () => Promise<BootstrapData>
@@ -339,6 +343,8 @@ export function AppMainView({
   handleToggleFavorite,
   handleChaoxingRetryCourse,
   handleTogglePoint,
+  onMarkNoticeRead,
+  onMarkAllNoticesRead,
   handlePaletteTheme,
   handleSettingsUpdate,
   refreshBootstrap,
@@ -400,6 +406,7 @@ export function AppMainView({
         activitiesSnapshot={activitiesSnapshot}
         activitiesLoading={activitiesLoading}
         capabilities={capabilities}
+        readOnly={capabilities.readOnly}
         unipusConnected={unipus.authState === 'authenticated'}
         onOpenExam={handleOpenExam}
         syncStatus={effectiveSyncStatus}
@@ -438,6 +445,7 @@ export function AppMainView({
         onToggleTheme={handlePaletteTheme}
         onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
         onNavigate={navigate}
+        onMarkNoticeRead={onMarkNoticeRead}
       />
     ) : isCourseRoute ? (
       <CourseWorkspace
@@ -628,6 +636,9 @@ export function AppMainView({
         notices={data.notices}
         courses={data.courses}
         authenticated={chaoxingConnected}
+        readOnly={capabilities.readOnly}
+        onMarkNoticeRead={onMarkNoticeRead}
+        onMarkAllNoticesRead={onMarkAllNoticesRead}
         onConnectChaoxing={() => void handleStartLogin()}
         onQuickSync={handleTopSync}
         focusCourseName={noticeFocusCourseName}

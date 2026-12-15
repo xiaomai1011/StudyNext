@@ -407,6 +407,22 @@ export class StudyNextStore {
     return notesDomain.listNotices(this.db, limit)
   }
 
+  markNoticeRead(id: string): AppNotice[] {
+    if (this.readOnly) {
+      throw new Error('只读历史工作区不能修改通知状态')
+    }
+    this.runInTransaction(() => notesDomain.markNoticeRead(this.db, id))
+    return this.listNotices()
+  }
+
+  markAllNoticesRead(ids?: readonly string[]): AppNotice[] {
+    if (this.readOnly) {
+      throw new Error('只读历史工作区不能修改通知状态')
+    }
+    this.runInTransaction(() => notesDomain.markAllNoticesRead(this.db, ids))
+    return this.listNotices()
+  }
+
   upsertProviderNotice(
     input: notesDomain.ProviderNoticeInput,
     source: DataSource = 'chaoxing'

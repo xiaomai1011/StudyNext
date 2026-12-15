@@ -1300,6 +1300,10 @@ export interface StudyNextApi {
       content: string
     }) => Promise<StudyNoteExportResult>
   }
+  notices: {
+    markRead: (id: string) => Promise<AppNotice[]>
+    markAllRead: (ids?: string[]) => Promise<AppNotice[]>
+  }
   settings: {
     update: (patch: Partial<AppSettings>) => Promise<AppSettings>
     testNotification: () => Promise<void>
