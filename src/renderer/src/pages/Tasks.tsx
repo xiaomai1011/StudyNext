@@ -8,7 +8,6 @@ import {
   type JSX,
   type KeyboardEvent
 } from 'react'
-import '../ui/today-tasks-polish.css'
 import {
   AlertTriangle,
   Archive,

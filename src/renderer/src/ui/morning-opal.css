@@ -3,7 +3,7 @@
    Wave 1 «全盘优化第一版» dedicated design layer.
 
    本文件在 `main.tsx` 里作为**最后一张**样式表引入，因此同特异度下自然胜出；
-   需要压过 `craft-delight.css` / `global-atelier.css` 的高特异规则时，
+   需要压过 `craft-delight.css` / `pages.css`（Global Atelier 层）的高特异规则时，
    统一使用 `html[data-theme] .app-shell.studio-shell …` 前缀抬高特异度。
 
    纪律（与 E2E 契约一致）：
@@ -48,6 +48,31 @@
   --opal-ink-soft: #3d4c6b;
   --opal-ink-muted: #4a5873;
   --opal-chip-ink: #24498f;
+
+  /* 琉璃书页插画色彩令牌：浅色为晨光四色 */
+  --opal-page-1-a: #c8bcff;
+  --opal-page-1-b: #9b90f6;
+  --opal-page-1-c: #7d7cf0;
+  --opal-page-2-a: #9bc5ff;
+  --opal-page-2-b: #6ea6ff;
+  --opal-page-2-c: #5b86e8;
+  --opal-page-3-a: #fff6df;
+  --opal-page-3-b: #b9e5ff;
+  --opal-page-3-c: #7ac4ff;
+  --opal-page-4-a: #ffffff;
+  --opal-page-4-b: #ddf2ff;
+  --opal-page-4-c: #a8cfff;
+  --opal-hero-halo-a: #fffdf5;
+  --opal-hero-halo-b: #fff0d6;
+  --opal-hero-shadow: #4e66b8;
+  --opal-hero-rim: #ffffff;
+  --opal-hero-edge-a: #fff3d1;
+  --opal-hero-edge-b: #ffffff;
+  --opal-hero-edge-c: #627bcb;
+  --opal-hero-node-a: #366ae0;
+  --opal-hero-node-b: #6f67f0;
+  --opal-hero-node-fill: #ffffff;
+  --opal-hero-node-gold: #fff3d1;
 }
 
 html[data-theme='dark'] {
@@ -74,6 +99,31 @@ html[data-theme='dark'] {
   --opal-ink-soft: #c3cfe8;
   --opal-ink-muted: #a9b6d1;
   --opal-chip-ink: #cfe0ff;
+
+  /* 琉璃书页插画色彩令牌：深色为月光紫 / 蓝宝石 / 青色 */
+  --opal-page-1-a: #9a86ff;
+  --opal-page-1-b: #6f63e6;
+  --opal-page-1-c: #4b45bd;
+  --opal-page-2-a: #6b9dfa;
+  --opal-page-2-b: #3f76e4;
+  --opal-page-2-c: #2a56bb;
+  --opal-page-3-a: #a6d8ff;
+  --opal-page-3-b: #5fa9f2;
+  --opal-page-3-c: #3a79d2;
+  --opal-page-4-a: #d6e8ff;
+  --opal-page-4-b: #86b4f8;
+  --opal-page-4-c: #4c7ada;
+  --opal-hero-halo-a: #93abff;
+  --opal-hero-halo-b: #7161e4;
+  --opal-hero-shadow: #040813;
+  --opal-hero-rim: #e2ebff;
+  --opal-hero-edge-a: #fff0c8;
+  --opal-hero-edge-b: #cfe0ff;
+  --opal-hero-edge-c: #809cf2;
+  --opal-hero-node-a: #a6c8ff;
+  --opal-hero-node-b: #c0b0ff;
+  --opal-hero-node-fill: #111b32;
+  --opal-hero-node-gold: #ffe9b8;
 }
 
 /* --------------------------------------------------------------------------
@@ -124,9 +174,9 @@ html[data-theme='dark'] .app-shell.studio-shell {
 }
 
 /* 让环境光场在工作区四周呼吸：主滚动区与路由舞台全部透明。 */
-html[data-theme] .app-shell.studio-shell .studio-main.main-scroll,
-html[data-theme] .app-shell.studio-shell .main-scroll,
-html[data-theme] .app-shell.studio-shell .studio-route-stage {
+html[data-theme] .studio-shell .studio-main.main-scroll,
+html[data-theme] .studio-shell .main-scroll,
+html[data-theme] .studio-shell .studio-route-stage {
   background: transparent;
   background-image: none;
 }
@@ -177,11 +227,11 @@ html[data-theme='dark'] .app-shell.studio-shell .page {
 }
 
 /* 课程空间是 100% 高的 master-detail 网格：只给材质，不改几何。 */
-html[data-theme='light'] .app-shell.studio-shell .studio-course-shell {
+html[data-theme='light'] .studio-shell .studio-course-shell {
   background: linear-gradient(150deg, rgba(255, 255, 255, 0.72) 0%, rgba(248, 251, 255, 0.6) 100%);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-course-shell {
+html[data-theme='dark'] .studio-shell .studio-course-shell {
   background: linear-gradient(152deg, rgba(19, 25, 39, 0.72) 0%, rgba(14, 19, 31, 0.6) 100%);
 }
 
@@ -228,12 +278,12 @@ html[data-theme='dark'] .app-shell.studio-shell .studio-topbar .studio-pill-nav 
 }
 
 /* 滑动激活拇指：两个主题都是通透的蓝宝石光学玻璃。 */
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-pill-slider {
+.studio-shell .studio-topbar .studio-pill-slider {
   inset-block: 3.5px;
   border-radius: 999px;
 }
 
-html[data-theme='light'] .app-shell.studio-shell .studio-topbar .studio-pill-slider {
+html[data-theme='light'] .studio-shell .studio-topbar .studio-pill-slider {
   border: 1px solid rgba(255, 255, 255, 0.28);
   background: var(--opal-glass-fill-strong);
   box-shadow:
@@ -241,7 +291,7 @@ html[data-theme='light'] .app-shell.studio-shell .studio-topbar .studio-pill-sli
     0 4px 14px rgba(38, 89, 206, 0.3);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-topbar .studio-pill-slider {
+html[data-theme='dark'] .studio-shell .studio-topbar .studio-pill-slider {
   border: 1px solid rgba(164, 200, 255, 0.32);
   background: var(--opal-glass-fill-strong);
   box-shadow:
@@ -249,7 +299,7 @@ html[data-theme='dark'] .app-shell.studio-shell .studio-topbar .studio-pill-slid
     0 4px 16px rgba(34, 82, 200, 0.42);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-pill-nav .studio-pill-item {
+.studio-shell .studio-topbar .studio-pill-nav .studio-pill-item {
   height: 31px;
   padding: 0 14px;
   border-radius: 999px;
@@ -261,53 +311,38 @@ html[data-theme] .app-shell.studio-shell .studio-topbar .studio-pill-nav .studio
   box-shadow: 0 0 0 0 transparent;
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-topbar .studio-pill-nav .studio-pill-item {
+html[data-theme='dark'] .studio-shell .studio-topbar .studio-pill-nav .studio-pill-item {
   color: var(--opal-ink-soft);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-pill-nav .studio-pill-item svg {
+.studio-shell .studio-topbar .studio-pill-nav .studio-pill-item svg {
   color: currentColor;
 }
 
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-topbar
-  .studio-pill-nav
-  .studio-pill-item:hover:not(.active) {
+.studio-shell .studio-topbar .studio-pill-nav .studio-pill-item:hover:not(.active) {
   background: color-mix(in srgb, var(--ds-accent) 9%, transparent);
   color: var(--opal-ink);
 }
 
 /* 激活态（无滑块时的回退）：自带蓝宝石玻璃填充。 */
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-pill-nav .studio-pill-item.active {
+.studio-shell .studio-topbar .studio-pill-nav .studio-pill-item.active {
   border-color: transparent;
   background: var(--opal-glass-fill-strong);
   color: #ffffff;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-topbar
-  .studio-pill-nav
-  .studio-pill-item.active
-  svg {
+.studio-shell .studio-topbar .studio-pill-nav .studio-pill-item.active svg {
   color: #ffffff;
 }
 
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-topbar
-  .studio-pill-nav
-  .studio-pill-item.active
-  .studio-pill-badge {
+.studio-shell .studio-topbar .studio-pill-nav .studio-pill-item.active .studio-pill-badge {
   background: rgba(255, 255, 255, 0.22);
   color: #ffffff;
 }
 
 /* 滑块就绪后，填充交给滑块，激活项只保留雪白墨色。 */
-html[data-theme]
-  .app-shell.studio-shell
+.studio-shell
   .studio-topbar
   .studio-pill-nav
   .studio-pill-slider.is-ready
@@ -318,8 +353,7 @@ html[data-theme]
   box-shadow: 0 0 0 0 transparent;
 }
 
-html[data-theme]
-  .app-shell.studio-shell
+.studio-shell
   .studio-topbar
   .studio-pill-nav
   .studio-pill-slider.is-ready
@@ -328,8 +362,7 @@ html[data-theme]
   color: #ffffff;
 }
 
-html[data-theme]
-  .app-shell.studio-shell
+.studio-shell
   .studio-topbar
   .studio-pill-nav
   .studio-pill-slider.is-ready
@@ -340,11 +373,7 @@ html[data-theme]
 }
 
 /* 键盘焦点环必须永远可见（E2E 断言 .nav-item:focus-visible 的 box-shadow ≠ none）。 */
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-topbar
-  .studio-pill-nav
-  .studio-pill-item:focus-visible {
+.studio-shell .studio-topbar .studio-pill-nav .studio-pill-item:focus-visible {
   outline: 0;
   box-shadow: var(--ds-focus-ring);
 }
@@ -353,7 +382,7 @@ html[data-theme]
 html[data-theme] .app-shell.studio-shell .studio-topbar .sidebar-search-trigger,
 html[data-theme] .app-shell.studio-shell .studio-topbar .studio-icon-btn,
 html[data-theme] .app-shell.studio-shell .studio-topbar .studio-account-btn {
-  height: 32px;
+  height: 30px;
   border-radius: 999px;
   transition:
     background-color var(--opal-motion-fast),
@@ -395,18 +424,19 @@ html[data-theme='dark'] .app-shell.studio-shell .studio-topbar .titlebar-display
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-topbar .titlebar-display-group {
-  height: 32px;
+.studio-shell .studio-topbar .titlebar-display-group {
+  height: 30px;
   border-radius: 999px;
 }
 
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-icon-btn {
-  width: 32px;
+html[data-theme] .studio-shell .studio-topbar .studio-icon-btn {
+  width: 30px;
+  height: 30px;
 }
 
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-icon-btn.titlebar-status {
-  width: 32px;
-  height: 32px;
+html[data-theme] .studio-shell .studio-topbar .studio-icon-btn.titlebar-status {
+  width: 30px;
+  height: 30px;
   border-radius: 999px;
 }
 
@@ -416,9 +446,9 @@ html[data-theme] .app-shell.studio-shell .studio-topbar .studio-account-btn:hove
   transform: translateY(-1px);
 }
 
-html[data-theme='light'] .app-shell.studio-shell .studio-topbar .studio-icon-btn:hover,
-html[data-theme='light'] .app-shell.studio-shell .studio-topbar .sidebar-search-trigger:hover,
-html[data-theme='light'] .app-shell.studio-shell .studio-topbar .studio-account-btn:hover {
+html[data-theme='light'] .studio-shell .studio-topbar .studio-icon-btn:hover,
+html[data-theme='light'] .studio-shell .studio-topbar .sidebar-search-trigger:hover,
+html[data-theme='light'] .studio-shell .studio-topbar .studio-account-btn:hover {
   border-color: rgba(255, 255, 255, 0.98);
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.96) 0%, rgba(250, 252, 255, 0.84) 100%);
   box-shadow:
@@ -427,44 +457,53 @@ html[data-theme='light'] .app-shell.studio-shell .studio-topbar .studio-account-
   color: var(--opal-ink);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-topbar .studio-icon-btn:hover,
-html[data-theme='dark'] .app-shell.studio-shell .studio-topbar .sidebar-search-trigger:hover,
-html[data-theme='dark'] .app-shell.studio-shell .studio-topbar .studio-account-btn:hover {
+html[data-theme='dark'] .studio-shell .studio-topbar .studio-icon-btn:hover,
+html[data-theme='dark'] .studio-shell .studio-topbar .sidebar-search-trigger:hover,
+html[data-theme='dark'] .studio-shell .studio-topbar .studio-account-btn:hover {
   border-color: rgba(196, 218, 255, 0.26);
   background: linear-gradient(160deg, rgba(34, 46, 72, 0.9) 0%, rgba(24, 32, 52, 0.78) 100%);
   color: var(--opal-ink);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-icon-btn.active {
+.studio-shell .studio-topbar .studio-icon-btn.active {
   border-color: var(--ds-accent-border);
   background: var(--ds-accent-soft);
   color: var(--ds-accent);
 }
 
 /* 窗口控制键保持利落，不参与玻璃胶囊。 */
-html[data-theme] .app-shell.studio-shell .studio-topbar .window-control {
+.studio-shell .studio-topbar .window-control {
   border-radius: 8px;
+}
+
+/* 品牌标提亮 + 右侧工具簇收紧，保证胶囊导航永远居中。 */
+.studio-shell .studio-topbar .studio-brand-mark {
+  width: 24px;
+  height: 24px;
+}
+
+html[data-theme='light'] .studio-shell .studio-topbar .studio-brand-mark {
+  filter: drop-shadow(0 2px 5px rgba(32, 62, 130, 0.24))
+    drop-shadow(0 0.5px 1px rgba(32, 62, 130, 0.14));
+}
+
+.studio-shell .studio-topbar .studio-topbar-right {
+  gap: 5px;
 }
 
 /* --------------------------------------------------------------------------
    4. Today Header —— 标题、周次胶囊、学期脉搏与 Liquid Glass 按钮
    -------------------------------------------------------------------------- */
 
-html[data-theme] .app-shell.studio-shell .studio-today .today-hero {
-  padding-bottom: 18px;
-  margin-bottom: 22px;
-  border-bottom: 1px solid var(--opal-hairline-strong);
+.studio-shell .studio-today .today-hero {
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 0;
+  margin-bottom: 16px;
+  border-bottom: 0;
 }
 
-html[data-theme] .app-shell.studio-shell .studio-today .page-title.today-title {
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.2;
-  color: var(--opal-ink);
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-week-pill {
+.studio-shell .studio-today .today-week-pill {
   border-radius: 999px;
   border: 1px solid var(--opal-hairline-strong);
   background: color-mix(in srgb, #ffffff 78%, transparent);
@@ -472,14 +511,14 @@ html[data-theme] .app-shell.studio-shell .studio-today .today-week-pill {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-week-pill {
+html[data-theme='dark'] .studio-shell .studio-today .today-week-pill {
   border-color: rgba(190, 214, 255, 0.16);
   background: rgba(30, 40, 64, 0.7);
   color: var(--opal-chip-ink);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-today .semester-pulse {
+.studio-shell .studio-today .semester-pulse {
   height: 26px;
   border-radius: 999px;
   border: 1px solid var(--opal-hairline-strong);
@@ -487,26 +526,22 @@ html[data-theme] .app-shell.studio-shell .studio-today .semester-pulse {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .semester-pulse {
+html[data-theme='dark'] .studio-shell .studio-today .semester-pulse {
   border-color: rgba(190, 214, 255, 0.16);
   background: rgba(30, 40, 64, 0.7);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-today .today-hero-actions .ds-button,
-html[data-theme] .app-shell.studio-shell .studio-today .today-hero-actions .btn {
+.studio-shell .studio-today .today-hero-actions .ds-button,
+.studio-shell .studio-today .today-hero-actions .btn {
   height: 32px;
   padding: 0 14px;
   border-radius: 999px;
   font-weight: 600;
 }
 
-html[data-theme='light']
-  .app-shell.studio-shell
-  .studio-today
-  .today-hero-actions
-  .ds-button--secondary,
-html[data-theme='light'] .app-shell.studio-shell .studio-today .today-hero-actions .btn.secondary {
+html[data-theme='light'] .studio-shell .studio-today .today-hero-actions .ds-button--secondary,
+html[data-theme='light'] .studio-shell .studio-today .today-hero-actions .btn.secondary {
   border: 1px solid rgba(255, 255, 255, 0.95);
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.9) 0%, rgba(246, 250, 255, 0.72) 100%);
   box-shadow:
@@ -515,20 +550,16 @@ html[data-theme='light'] .app-shell.studio-shell .studio-today .today-hero-actio
   color: var(--opal-ink);
 }
 
-html[data-theme='dark']
-  .app-shell.studio-shell
-  .studio-today
-  .today-hero-actions
-  .ds-button--secondary,
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-hero-actions .btn.secondary {
+html[data-theme='dark'] .studio-shell .studio-today .today-hero-actions .ds-button--secondary,
+html[data-theme='dark'] .studio-shell .studio-today .today-hero-actions .btn.secondary {
   border: 1px solid rgba(196, 218, 255, 0.16);
   background: linear-gradient(160deg, rgba(28, 38, 60, 0.86) 0%, rgba(20, 27, 44, 0.74) 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
   color: var(--opal-ink);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-today .today-hero-actions .ds-button--primary,
-html[data-theme] .app-shell.studio-shell .studio-today .today-hero-actions .btn.primary {
+.studio-shell .studio-today .today-hero-actions .ds-button--primary,
+.studio-shell .studio-today .today-hero-actions .btn.primary {
   border-color: transparent;
   background: var(--opal-glass-fill);
   color: #ffffff;
@@ -537,40 +568,118 @@ html[data-theme] .app-shell.studio-shell .studio-today .today-hero-actions .btn.
     0 6px 18px -6px rgba(36, 86, 200, 0.5);
 }
 
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-today
-  .today-hero-actions
-  .ds-button--primary:hover:not(:disabled),
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-today
-  .today-hero-actions
-  .btn.primary:hover:not(:disabled) {
+.studio-shell .studio-today .today-hero-actions .ds-button--primary:hover:not(:disabled),
+.studio-shell .studio-today .today-hero-actions .btn.primary:hover:not(:disabled) {
   background: linear-gradient(180deg, #4d84f6 0%, #2a5fd6 100%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.42),
     0 8px 22px -6px rgba(36, 86, 200, 0.56);
 }
 
+/* 今天页眉：单行、通透、无线条。 */
+.studio-shell .studio-today .today-hero-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.studio-shell .studio-today .today-date-line {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.studio-shell .studio-today .page-title.today-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--opal-ink);
+}
+
+.studio-shell .studio-today .today-h1-word {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--opal-ink);
+}
+
+.studio-shell .studio-today .today-h1-date {
+  font-size: 14.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--opal-ink-muted);
+  white-space: nowrap;
+}
+
+.studio-shell .studio-today .today-summary {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--opal-ink-muted);
+}
+
+.studio-shell .studio-today .today-summary-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.studio-shell .studio-today .today-summary-dot.is-live {
+  display: inline-block;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 999px;
+  background: #1fa971;
+  box-shadow: 0 0 0 3px rgba(31, 169, 113, 0.16);
+  opacity: 1;
+}
+
+/* 问候低语与新的单行摘要重复：干净隐藏，不占首屏。 */
+.studio-shell .studio-today .today-chill-whisper {
+  display: none;
+}
+
+.studio-shell .studio-today .today-sync-strip {
+  padding: 7px 14px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--opal-hairline-strong);
+  background: color-mix(in srgb, #ffffff 58%, transparent);
+  box-shadow: none;
+}
+
+html[data-theme='dark'] .studio-shell .studio-today .today-sync-strip {
+  border-color: rgba(190, 214, 255, 0.12);
+  background: rgba(24, 32, 52, 0.6);
+}
+
 /* --------------------------------------------------------------------------
    5. Signature Morning Opal Focus Hero Card
    -------------------------------------------------------------------------- */
 
-html[data-theme] .app-shell.studio-shell .opal-focus-hero {
+.studio-shell .opal-focus-hero {
   position: relative;
   display: flex;
   align-items: center;
   gap: 20px;
-  min-height: 162px;
   margin: 0 0 22px;
-  padding: 22px 28px;
   border-radius: 22px;
   overflow: hidden;
   isolation: isolate;
 }
 
-html[data-theme='light'] .app-shell.studio-shell .opal-focus-hero {
+html[data-theme='light'] .studio-shell .opal-focus-hero {
   border: 1px solid rgba(255, 255, 255, 0.95);
   background:
     radial-gradient(ellipse 36% 120% at 88% 12%, #fff1d8 0%, transparent 82%),
@@ -582,7 +691,7 @@ html[data-theme='light'] .app-shell.studio-shell .opal-focus-hero {
     0 16px 36px -10px rgba(82, 107, 160, 0.11);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .opal-focus-hero {
+html[data-theme='dark'] .studio-shell .opal-focus-hero {
   border: 1px solid rgba(178, 206, 255, 0.18);
   background:
     radial-gradient(ellipse 40% 130% at 86% 14%, rgba(116, 164, 255, 0.24) 0%, transparent 80%),
@@ -598,17 +707,18 @@ html[data-theme='dark'] .app-shell.studio-shell .opal-focus-hero {
     0 14px 36px -12px rgba(0, 0, 0, 0.55);
 }
 
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-copy {
+.studio-shell .opal-focus-hero-copy {
   position: relative;
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
+  max-width: 600px;
   min-width: 0;
   flex: 1 1 auto;
 }
 
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-kicker {
+.studio-shell .opal-focus-hero-kicker {
   align-self: flex-start;
   max-width: 100%;
   padding: 3px 10px;
@@ -621,45 +731,41 @@ html[data-theme] .app-shell.studio-shell .opal-focus-hero-kicker {
   overflow-wrap: anywhere;
 }
 
-html[data-theme] .app-shell.studio-shell .opal-focus-hero.is-live .opal-focus-hero-kicker {
+.studio-shell .opal-focus-hero.is-live .opal-focus-hero-kicker {
   background: color-mix(in srgb, var(--ds-success) 14%, transparent);
   color: var(--ds-success);
 }
 
 html[data-theme] .app-shell.studio-shell .opal-focus-hero-title {
   margin: 0;
-  font-size: 22px;
+  font-size: 27.5px;
   font-weight: 700;
-  line-height: 1.28;
-  letter-spacing: -0.01em;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
   color: var(--opal-ink);
   overflow-wrap: anywhere;
 }
 
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-meta {
+.studio-shell .opal-focus-hero-meta {
   margin: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
-  font-size: 13px;
+  gap: 6px 16px;
+  font-size: 14px;
   line-height: 1.5;
   color: var(--opal-ink-muted);
   overflow-wrap: anywhere;
 }
 
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-meta-item {
+.studio-shell .opal-focus-hero-meta-item {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-meta-dot {
-  color: color-mix(in srgb, var(--opal-ink-muted) 60%, transparent);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-actions {
+.studio-shell .opal-focus-hero-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -670,11 +776,14 @@ html[data-theme] .app-shell.studio-shell .opal-focus-hero-actions {
 html[data-theme] .app-shell.studio-shell .opal-focus-hero-cta {
   -webkit-appearance: none;
   appearance: none;
-  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
   padding: 0 18px;
   border-radius: 999px;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 620;
   line-height: 1;
   white-space: nowrap;
@@ -686,7 +795,7 @@ html[data-theme] .app-shell.studio-shell .opal-focus-hero-cta {
     transform var(--opal-motion-fast);
 }
 
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-cta.is-primary {
+.studio-shell .opal-focus-hero-cta.is-primary {
   border: 1px solid transparent;
   background: var(--opal-glass-fill);
   color: #ffffff;
@@ -695,7 +804,7 @@ html[data-theme] .app-shell.studio-shell .opal-focus-hero-cta.is-primary {
     0 6px 18px -6px rgba(36, 86, 200, 0.5);
 }
 
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-cta.is-primary:hover:not(:disabled) {
+html[data-theme] .studio-shell .opal-focus-hero-cta.is-primary:hover:not(:disabled) {
   transform: translateY(-1px);
   background: linear-gradient(180deg, #4d84f6 0%, #2a5fd6 100%);
   box-shadow:
@@ -703,7 +812,7 @@ html[data-theme] .app-shell.studio-shell .opal-focus-hero-cta.is-primary:hover:n
     0 10px 24px -8px rgba(36, 86, 200, 0.58);
 }
 
-html[data-theme='light'] .app-shell.studio-shell .opal-focus-hero-cta.is-secondary {
+html[data-theme='light'] .studio-shell .opal-focus-hero-cta.is-secondary {
   border: 1px solid rgba(255, 255, 255, 0.96);
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.9) 0%, rgba(246, 250, 255, 0.72) 100%);
   color: var(--opal-ink);
@@ -712,30 +821,29 @@ html[data-theme='light'] .app-shell.studio-shell .opal-focus-hero-cta.is-seconda
     0 3px 12px rgba(42, 66, 120, 0.08);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .opal-focus-hero-cta.is-secondary {
+html[data-theme='dark'] .studio-shell .opal-focus-hero-cta.is-secondary {
   border: 1px solid rgba(196, 218, 255, 0.2);
   background: linear-gradient(160deg, rgba(30, 41, 66, 0.86) 0%, rgba(21, 29, 48, 0.74) 100%);
   color: var(--opal-ink);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-cta.is-secondary:hover:not(:disabled) {
+html[data-theme] .studio-shell .opal-focus-hero-cta.is-secondary:hover:not(:disabled) {
   transform: translateY(-1px);
 }
 
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-cta:focus-visible {
+.studio-shell .opal-focus-hero-cta:focus-visible {
   outline: 0;
   box-shadow: var(--ds-focus-ring);
 }
 
 /* 琉璃书页插画：左侧用遮罩柔和淡出，保证正文对比度永远清澈。 */
-html[data-theme] .app-shell.studio-shell .opal-hero-art {
+.studio-shell .opal-hero-art {
   position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
   z-index: 0;
-  width: min(620px, 62%);
   height: 100%;
   color: var(--opal-art-ink);
   pointer-events: none;
@@ -755,11 +863,45 @@ html[data-theme] .app-shell.studio-shell .opal-hero-art {
   }
 }
 
+/* 焦点卡：更通透的磨砂胶囊 kicker + 更醒目的课程标题。 */
+html[data-theme] .app-shell.studio-shell .opal-focus-hero {
+  min-height: 192px;
+  padding: 24px 36px;
+  margin-bottom: 22px;
+}
+
+html[data-theme='light'] .studio-shell .opal-focus-hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4.5px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.74);
+  box-shadow: 0 3px 10px rgba(40, 72, 140, 0.06);
+  color: #2455be;
+  font-size: 12.5px;
+}
+
+html[data-theme='dark'] .studio-shell .opal-focus-hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4.5px 12px;
+  border: 1px solid rgba(196, 218, 255, 0.2);
+  background: rgba(28, 38, 62, 0.72);
+  color: var(--opal-chip-ink);
+  font-size: 12.5px;
+}
+
+html[data-theme] .app-shell.studio-shell .opal-hero-art {
+  width: min(660px, 62%);
+}
+
 /* --------------------------------------------------------------------------
    6. Today Classes Ribbon / Tasks / Rhythm / Exams / Notes / Notices
    -------------------------------------------------------------------------- */
 
-html[data-theme] .app-shell.studio-shell .studio-today .today-ribbon-card {
+.studio-shell .studio-today .today-ribbon-card {
   border-radius: 16px;
   background: linear-gradient(
     146deg,
@@ -770,7 +912,7 @@ html[data-theme] .app-shell.studio-shell .studio-today .today-ribbon-card {
   box-shadow: var(--opal-card-shadow);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-ribbon-card {
+html[data-theme='dark'] .studio-shell .studio-today .today-ribbon-card {
   background: linear-gradient(
     146deg,
     color-mix(in srgb, var(--course-color, #74a4ff) 24%, #151e34) 0%,
@@ -809,27 +951,28 @@ html[data-theme='dark']
     0 12px 26px -12px color-mix(in srgb, var(--course-color, #74a4ff) 42%, transparent);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-today .today-ribbon-card.is-ended {
+.studio-shell .studio-today .today-ribbon-card.is-ended {
   opacity: 0.66;
   border-color: var(--opal-hairline-strong);
   background: color-mix(in srgb, #ffffff 70%, transparent);
   box-shadow: none;
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-ribbon-card.is-ended {
+html[data-theme='dark'] .studio-shell .studio-today .today-ribbon-card.is-ended {
   background: rgba(22, 29, 46, 0.6);
 }
 
 /* 今日作业行：宽敞的悬浮瓷白玻璃卡片 */
-html[data-theme] .app-shell.studio-shell .studio-today .today-work-list {
+.studio-shell .studio-today .today-work-list {
   gap: 10px;
 }
 
 html[data-theme] .app-shell.studio-shell .studio-today .today-work-list .today-task-row {
-  min-height: 56px;
-  padding: 12px 14px;
+  min-height: 62px;
+  padding: 11px 15px;
+  gap: 12px;
   border: 1px solid var(--opal-hairline-strong);
-  border-radius: 16px;
+  border-radius: 17px;
   background: linear-gradient(150deg, rgba(255, 255, 255, 0.92) 0%, rgba(249, 252, 255, 0.78) 100%);
   box-shadow: var(--opal-card-shadow);
   transition:
@@ -845,23 +988,9 @@ html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-work-list .
   box-shadow: var(--opal-card-shadow);
 }
 
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-today
-  .today-work-list
-  > .today-task-row:first-child,
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-today
-  .today-work-list
-  .today-task-row
-  + .today-task-row,
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-today
-  .today-work-list
-  .today-clear-state
-  + .today-task-row {
+.studio-shell .studio-today .today-work-list > .today-task-row:first-child,
+.studio-shell .studio-today .today-work-list .today-task-row + .today-task-row,
+.studio-shell .studio-today .today-work-list .today-clear-state + .today-task-row {
   border-top: 1px solid var(--opal-hairline-strong);
 }
 
@@ -908,11 +1037,7 @@ html[data-theme='dark']
 }
 
 /* 焦点环必须最后声明并压过逾期描边。 */
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-today
-  .today-work-list
-  .today-task-row:focus-visible {
+html[data-theme] .studio-shell .studio-today .today-work-list .today-task-row:focus-visible {
   outline: none;
   box-shadow:
     inset 0 0 0 2px var(--ds-accent),
@@ -920,69 +1045,875 @@ html[data-theme]
 }
 
 /* 节奏卡 / 考试块 / 笔记 / 通知：统一的磨砂玻璃面板 */
-html[data-theme] .app-shell.studio-shell .studio-today .today-rhythm-card,
-html[data-theme] .app-shell.studio-shell .studio-today .today-exam-block,
-html[data-theme] .app-shell.studio-shell .studio-today .today-notes-inline,
-html[data-theme] .app-shell.studio-shell .studio-today .today-notices-inline,
-html[data-theme] .app-shell.studio-shell .studio-today .today-review-block {
+.studio-shell .studio-today .today-rhythm-card,
+.studio-shell .studio-today .today-exam-block,
+.studio-shell .studio-today .today-notices-inline,
+.studio-shell .studio-today .today-review-block {
   border-radius: 18px;
   border: 1px solid var(--opal-hairline-strong);
   background: linear-gradient(150deg, rgba(255, 255, 255, 0.92) 0%, rgba(249, 252, 255, 0.8) 100%);
   box-shadow: var(--opal-card-shadow);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-rhythm-card,
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-exam-block,
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-notes-inline,
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-notices-inline,
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-review-block {
+html[data-theme='dark'] .studio-shell .studio-today .today-rhythm-card,
+html[data-theme='dark'] .studio-shell .studio-today .today-exam-block,
+html[data-theme='dark'] .studio-shell .studio-today .today-notices-inline,
+html[data-theme='dark'] .studio-shell .studio-today .today-review-block {
   border-color: rgba(190, 214, 255, 0.12);
   background: linear-gradient(150deg, rgba(26, 34, 54, 0.92) 0%, rgba(19, 26, 42, 0.8) 100%);
   box-shadow: var(--opal-card-shadow);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-today .today-side-col .notice-item {
+.studio-shell .studio-today .today-side-col .notice-item {
   border-radius: 14px;
+}
+
+/* 6.1 中部双栏工作区：左「今日课表」多模式面板 + 右「待交作业」瓷白流。 */
+html[data-theme] .app-shell.studio-shell .opal-mid-grid {
+  display: grid;
+  grid-template-columns: minmax(360px, 44%) minmax(0, 1fr);
+  gap: 26px;
+  align-items: start;
+  margin-bottom: 22px;
+}
+
+html[data-theme] .app-shell.studio-shell .opal-schedule-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-right: 22px;
+  border-right: 1px solid var(--opal-hairline-strong);
+}
+
+.studio-shell .opal-schedule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.studio-shell .opal-schedule-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.studio-shell .opal-schedule-title h2 {
+  margin: 0;
+  font-size: 18.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--opal-ink);
+}
+
+.studio-shell .opal-count-pill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
+  color: var(--opal-chip-ink);
+  white-space: nowrap;
+}
+
+.studio-shell .opal-schedule-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-text) 6.5%, transparent);
+}
+
+html[data-theme] .app-shell.studio-shell .opal-schedule-seg button {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 24px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--opal-ink-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--opal-motion-fast),
+    color var(--opal-motion-fast),
+    box-shadow var(--opal-motion-fast);
+}
+
+html[data-theme] .studio-shell .opal-schedule-seg button.is-active {
+  background: #ffffff;
+  color: #1d4ec0;
+  box-shadow: 0 2px 6px rgba(38, 62, 112, 0.1);
+}
+
+html[data-theme='dark'] .studio-shell .opal-schedule-seg button.is-active {
+  background: rgba(44, 58, 90, 0.96);
+  color: #dbe8ff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.studio-shell .opal-schedule-seg button:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+/* 6.2 7 日节拍条。 */
+.studio-shell .opal-week-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  margin-bottom: 12px;
+  border-radius: 15px;
+  border: 1px solid var(--opal-hairline);
+  background: color-mix(in srgb, #ffffff 62%, transparent);
+}
+
+html[data-theme='dark'] .app-shell.studio-shell .opal-week-strip {
+  border-color: rgba(190, 214, 255, 0.1);
+  background: rgba(22, 30, 50, 0.6);
+}
+
+html[data-theme] .app-shell.studio-shell .opal-week-day {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--opal-ink-muted);
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  transition:
+    background-color var(--opal-motion-fast),
+    color var(--opal-motion-fast),
+    box-shadow var(--opal-motion-fast);
+}
+
+.studio-shell .opal-week-day:hover:not(.is-selected) {
+  background: color-mix(in srgb, var(--ds-accent) 8%, transparent);
+}
+
+html[data-theme] .studio-shell .opal-week-day.is-selected {
+  background: linear-gradient(180deg, #4278f2, #2557c9);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 4px 12px rgba(40, 91, 205, 0.25);
+}
+
+.studio-shell .opal-week-day:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.studio-shell .opal-week-day-top {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.studio-shell .opal-week-day-num {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.studio-shell .opal-week-day-dots {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 5px;
+}
+
+.studio-shell .opal-week-day-dots i {
+  display: block;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 999px;
+}
+
+.studio-shell .opal-week-day.is-selected .opal-week-day-dots i {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.62);
+}
+
+/* 6.3 纵向时间轴（今日模式）。 */
+.studio-shell .studio-today .today-classes-ribbon.opal-timeline-ribbon {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.studio-shell .opal-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+html[data-theme] .studio-shell .opal-timeline-axis {
+  position: absolute;
+  left: 69px;
+  top: 18px;
+  bottom: 18px;
+  width: 1.5px;
+  background: linear-gradient(
+    180deg,
+    rgba(160, 184, 226, 0.12) 0%,
+    #b4c7ec 18%,
+    #b4c7ec 82%,
+    rgba(160, 184, 226, 0.12) 100%
+  );
+}
+
+html[data-theme='dark'] .studio-shell .opal-timeline-axis {
+  background: linear-gradient(
+    180deg,
+    rgba(140, 168, 224, 0.1) 0%,
+    rgba(140, 168, 224, 0.36) 18%,
+    rgba(140, 168, 224, 0.36) 82%,
+    rgba(140, 168, 224, 0.1) 100%
+  );
+}
+
+html[data-theme] .app-shell.studio-shell .opal-timeline-row {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 54px 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.studio-shell .opal-timeline-time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  line-height: 1.18;
+}
+
+.studio-shell .opal-timeline-time strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--opal-ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-shell .opal-timeline-time span {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--opal-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-shell .opal-timeline-node {
+  justify-self: center;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  box-sizing: border-box;
+}
+
+html[data-theme='dark'] .studio-shell .opal-timeline-node {
+  border-color: #0f1626;
+}
+
+.studio-shell .opal-timeline-row.is-live .opal-timeline-node {
+  width: 11px;
+  height: 11px;
+  box-shadow: 0 0 0 5px rgba(40, 91, 205, 0.16);
+}
+
+.studio-shell .opal-timeline-row.is-ddl .opal-timeline-node {
+  background: #e07b56;
+  box-shadow: 0 0 0 4px rgba(224, 123, 86, 0.16);
+}
+
+.studio-shell .opal-timeline-row.is-ddl .opal-timeline-time strong {
+  color: #b44423;
+}
+
+html[data-theme='dark'] .studio-shell .opal-timeline-row.is-ddl .opal-timeline-time strong {
+  color: #ffb89c;
+}
+
+.studio-shell .studio-today .opal-timeline .today-ribbon-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  flex: initial;
+  padding: 10px 14px;
+  border-radius: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+
+html[data-theme] .studio-shell .opal-timeline-gap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-left: 78px;
+  padding: 6px 13px;
+  border-radius: 11px;
+  border: 1px dashed rgba(40, 91, 205, 0.24);
+  background: rgba(236, 244, 255, 0.45);
+  color: #3662c4;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+html[data-theme='dark'] .studio-shell .opal-timeline-gap {
+  border-color: rgba(140, 176, 255, 0.26);
+  background: rgba(40, 60, 104, 0.34);
+  color: #a9c6ff;
+}
+
+.studio-shell .opal-timeline-gap-range {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+html[data-theme] .app-shell.studio-shell .opal-timeline-empty,
+html[data-theme] .app-shell.studio-shell .opal-compact-empty {
+  margin-left: 78px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--opal-hairline-strong);
+  background: color-mix(in srgb, #ffffff 58%, transparent);
+  color: var(--opal-ink-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+html[data-theme='dark'] .app-shell.studio-shell .opal-timeline-empty,
+html[data-theme='dark'] .app-shell.studio-shell .opal-compact-empty {
+  border-color: rgba(190, 214, 255, 0.12);
+  background: rgba(22, 30, 50, 0.6);
+}
+
+html[data-theme] .studio-shell .opal-compact-empty {
+  margin-left: 0;
+}
+
+.studio-shell .opal-timeline-ddl {
+  -webkit-appearance: none;
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 15px;
+  border: 1px solid rgba(224, 123, 86, 0.26);
+  background: linear-gradient(146deg, #fff8f3 0%, #fff0e8 100%);
+  box-shadow: var(--opal-card-shadow);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+html[data-theme='dark'] .studio-shell .opal-timeline-ddl {
+  border-color: rgba(255, 160, 128, 0.26);
+  background: linear-gradient(146deg, rgba(64, 36, 32, 0.72) 0%, rgba(44, 28, 30, 0.62) 100%);
+}
+
+.studio-shell .opal-timeline-ddl-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #9e4022;
+  overflow-wrap: anywhere;
+}
+
+html[data-theme='dark'] .studio-shell .opal-timeline-ddl-title {
+  color: #ffc2a8;
+}
+
+.studio-shell .opal-timeline-ddl-sub {
+  font-size: 12px;
+  color: #a1604a;
+}
+
+html[data-theme='dark'] .studio-shell .opal-timeline-ddl-sub {
+  color: #d7a898;
+}
+
+.studio-shell .opal-timeline-ddl-badge {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 1.5px 8px;
+  border-radius: 999px;
+  background: #fff0e8;
+  color: #b44423;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+html[data-theme='dark'] .studio-shell .opal-timeline-ddl-badge {
+  background: rgba(255, 160, 128, 0.2);
+  color: #ffc2a8;
+}
+
+/* 待交作业：瓷白浮动卡片 + 课程色圆角井 + 语义截止胶囊。 */
+.studio-shell .studio-today .today-task-well {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--task-course-color, #285bcd) 13%, #ffffff) 0%,
+    color-mix(in srgb, var(--task-course-color, #285bcd) 25%, #f4f8ff) 100%
+  );
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85);
+}
+
+html[data-theme='dark'] .studio-shell .studio-today .today-task-well {
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--task-course-color, #74a4ff) 32%, #151e34) 0%,
+    color-mix(in srgb, var(--task-course-color, #74a4ff) 18%, #101728) 100%
+  );
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12);
+}
+
+.studio-shell .studio-today .today-task-well .task-check {
+  position: relative;
+}
+
+.studio-shell .studio-today .today-task-title {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.studio-shell .studio-today .today-task-meta {
+  font-size: 12px;
+  color: var(--opal-ink-muted);
+}
+
+html[data-theme='light']
+  .app-shell.studio-shell
+  .studio-today
+  .today-task-tail
+  .studio-due-pill:is(.today, .overdue, .urgent) {
+  border-color: rgba(224, 123, 86, 0.28);
+  background: #fff0e8;
+  color: #b44423;
+}
+
+html[data-theme='light']
+  .studio-shell
+  .studio-today
+  .today-task-tail
+  .studio-due-pill:not(.today):not(.overdue):not(.urgent) {
+  border-color: rgba(70, 90, 128, 0.14);
+  background: #eef2fa;
+  color: #465a80;
+}
+
+html[data-theme='dark']
+  .app-shell.studio-shell
+  .studio-today
+  .today-task-tail
+  .studio-due-pill:is(.today, .overdue, .urgent) {
+  border-color: rgba(255, 160, 128, 0.3);
+  background: rgba(255, 160, 128, 0.16);
+  color: #ffc2a8;
+}
+
+html[data-theme='dark']
+  .studio-shell
+  .studio-today
+  .today-task-tail
+  .studio-due-pill:not(.today):not(.overdue):not(.urgent) {
+  border-color: rgba(190, 214, 255, 0.14);
+  background: rgba(36, 48, 76, 0.72);
+  color: #c3cfe8;
+}
+
+/* 6.5 底部视觉架：4 张插画级玻璃课程封面 + 近 7 天节拍。 */
+html[data-theme] .app-shell.studio-shell .opal-bottom-shelf {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 316px;
+  gap: 24px;
+  align-items: stretch;
+  margin-top: 22px;
+}
+
+html[data-theme] .studio-shell .opal-bottom-shelf.is-solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.studio-shell .opal-course-shelf,
+.studio-shell .opal-rhythm-shelf {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.studio-shell .opal-shelf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.studio-shell .opal-shelf-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--opal-ink);
+}
+
+.studio-shell .opal-shelf-link {
+  -webkit-appearance: none;
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #285bcd;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+html[data-theme='dark'] .studio-shell .opal-shelf-link {
+  color: #9cc2ff;
+}
+
+.studio-shell .opal-shelf-link:hover {
+  text-decoration: underline;
+}
+
+.studio-shell .opal-shelf-link:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+html[data-theme] .app-shell.studio-shell .opal-course-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-theme] .studio-shell .opal-course-cover {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+  min-height: 116px;
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--course-color, #285bcd) 10%, #ffffff) 0%,
+    color-mix(in srgb, var(--course-color, #285bcd) 25%, #eef4ff) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 18px rgba(48, 72, 122, 0.065);
+  text-align: left;
+  font-family: inherit;
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    transform var(--opal-motion-fast),
+    box-shadow var(--opal-motion-fast);
+}
+
+html[data-theme='dark'] .studio-shell .opal-course-cover {
+  border-color: color-mix(in srgb, var(--course-color, #74a4ff) 34%, rgba(255, 255, 255, 0.14));
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--course-color, #74a4ff) 30%, #17203a) 0%,
+    color-mix(in srgb, var(--course-color, #74a4ff) 14%, #101728) 100%
+  );
+  box-shadow: var(--opal-card-shadow);
+}
+
+html[data-theme] .app-shell.studio-shell .opal-course-cover:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--opal-card-shadow-hover);
+}
+
+html[data-theme] .studio-shell .opal-course-cover:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.studio-shell .opal-course-cover-badge {
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  z-index: 2;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  color: #2a3b60;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+html[data-theme='dark'] .studio-shell .opal-course-cover-badge {
+  background: rgba(16, 23, 40, 0.66);
+  color: #dbe8ff;
+}
+
+.studio-shell .opal-course-cover-art {
+  position: absolute;
+  right: -4px;
+  top: -6px;
+  width: 112px;
+  height: 112px;
+  pointer-events: none;
+}
+
+.studio-shell .opal-course-cover-art .cc-line {
+  stroke: color-mix(in srgb, var(--course-color, #285bcd) 72%, transparent);
+}
+
+.studio-shell .opal-course-cover-art .cc-node-a {
+  fill: color-mix(in srgb, var(--course-color, #285bcd) 30%, transparent);
+  stroke: rgba(255, 255, 255, 0.92);
+}
+
+.studio-shell .opal-course-cover-art .cc-node-b {
+  fill: color-mix(in srgb, var(--course-color, #285bcd) 42%, transparent);
+  stroke: rgba(255, 255, 255, 0.92);
+}
+
+.studio-shell .opal-course-cover-art .cc-node-c {
+  fill: rgba(255, 255, 255, 0.88);
+  stroke: var(--course-color, #285bcd);
+}
+
+.studio-shell .opal-course-cover-art .cc-node-solid {
+  fill: #ffffff;
+}
+
+.studio-shell .opal-course-cover-art .cc-area {
+  fill: color-mix(in srgb, var(--course-color, #285bcd) 28%, transparent);
+}
+
+html[data-theme='dark'] .studio-shell .opal-course-cover-art .cc-node-a,
+html[data-theme='dark'] .studio-shell .opal-course-cover-art .cc-node-b {
+  stroke: rgba(214, 230, 255, 0.5);
+}
+
+html[data-theme='dark'] .studio-shell .opal-course-cover-art .cc-node-c {
+  fill: rgba(16, 23, 40, 0.7);
+  stroke: color-mix(in srgb, var(--course-color, #74a4ff) 70%, #ffffff);
+}
+
+html[data-theme='dark'] .studio-shell .opal-course-cover-art .cc-node-solid {
+  fill: #dbe8ff;
+}
+
+.studio-shell .opal-course-cover-title {
+  position: relative;
+  z-index: 2;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--opal-ink);
+  overflow-wrap: anywhere;
+}
+
+.studio-shell .opal-course-cover-meta {
+  position: relative;
+  z-index: 2;
+  font-size: 11.5px;
+  color: var(--opal-ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.studio-shell .opal-rhythm-shelf .today-rhythm-card {
+  flex: 1;
+}
+
+/* --------------------------------------------------------------------------
+   6.5.1 近 7 天节拍 —— 头部与主指标的换行收敛
+   `craft-delight.css` 的 `.today-rhythm-hero` 没有 `flex-wrap`，且
+   `.today-rhythm-unit` 是 `white-space: nowrap`；完成数一旦两位数（18 / 120）
+   再加上 `+15` 的 delta，`.today-rhythm-metric` 会被压到小于自身 nowrap 文本
+   的宽度，于是「已完成任务 18 项 · 更新笔记 0 篇」直接溢到 delta 上。
+   这里用高特异前缀在任意视口宽度与 75%–135% 缩放下都强制换行收敛。
+   -------------------------------------------------------------------------- */
+
+.studio-shell .studio-today .today-rhythm-card .today-rhythm-head {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.studio-shell .studio-today .today-rhythm-card .today-rhythm-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  row-gap: 6px;
+  column-gap: 8px;
+}
+
+.studio-shell .studio-today .today-rhythm-card .today-rhythm-metric {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+  row-gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.studio-shell .studio-today .today-rhythm-card .today-rhythm-unit {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.studio-shell .studio-today .today-rhythm-card .today-rhythm-delta {
+  margin-left: 0;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-success) 11%, transparent);
+  color: var(--ds-success);
+  font-size: 11.5px;
+  font-weight: 620;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+html[data-theme='dark'] .studio-shell .studio-today .today-rhythm-card .today-rhythm-delta {
+  background: color-mix(in srgb, var(--ds-success) 16%, transparent);
+  color: var(--ds-success);
+}
+
+/* 6.6 首屏以下的次级书桌架：考试 / 等待批阅 / 笔记 / 通知。 */
+html[data-theme] .app-shell.studio-shell .studio-today .today-side-col.opal-desk-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 18px;
+  align-items: start;
+  margin-top: 22px;
+}
+
+.studio-shell .studio-today .today-side-col.opal-desk-shelf .today-desk-surface {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 18px;
+  border: 1px solid var(--opal-hairline-strong);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.92) 0%, rgba(249, 252, 255, 0.8) 100%);
+  box-shadow: var(--opal-card-shadow);
+}
+
+html[data-theme='dark']
+  .studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  .today-desk-surface {
+  border-color: rgba(190, 214, 255, 0.12);
+  background: linear-gradient(150deg, rgba(26, 34, 54, 0.92) 0%, rgba(19, 26, 42, 0.8) 100%);
+}
+
+.studio-shell .studio-today .today-review-all-link {
+  -webkit-appearance: none;
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ds-accent);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.studio-shell .studio-today .today-review-all-link:hover {
+  text-decoration: underline;
+}
+
+.studio-shell .studio-today .today-review-all-link:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
 }
 
 /* --------------------------------------------------------------------------
    7. Embedded Weekly Timetable —— 插画级磨砂玻璃
    -------------------------------------------------------------------------- */
 
-html[data-theme] .app-shell.studio-shell .today-timetable-section {
+.studio-shell .today-timetable-section {
   margin-top: 26px;
   padding-top: 22px;
   border-top: 1px solid rgba(48, 75, 120, 0.08);
   scroll-margin-top: 14px;
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .today-timetable-section {
+html[data-theme='dark'] .studio-shell .today-timetable-section {
   border-top-color: rgba(190, 214, 255, 0.09);
 }
 
 /* Liquid Glass 分段控件（周课表 / 日视图 / 月视图） */
-html[data-theme] .app-shell.studio-shell .today-timetable-head .segmented,
-html[data-theme] .app-shell.studio-shell .studio-timetable-stepper {
+.studio-shell .today-timetable-head .segmented,
+.studio-shell .studio-timetable-stepper {
   border-radius: 999px;
   border: 1px solid var(--opal-hairline-strong);
   background: color-mix(in srgb, #ffffff 62%, transparent);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .today-timetable-head .segmented,
-html[data-theme='dark'] .app-shell.studio-shell .studio-timetable-stepper {
+html[data-theme='dark'] .studio-shell .today-timetable-head .segmented,
+html[data-theme='dark'] .studio-shell .studio-timetable-stepper {
   border-color: rgba(190, 214, 255, 0.14);
   background: rgba(24, 32, 52, 0.72);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-html[data-theme] .app-shell.studio-shell .today-timetable-head .segmented button {
+.studio-shell .today-timetable-head .segmented button {
   height: 28px;
   border-radius: 999px;
   font-size: 12px;
 }
 
-html[data-theme] .app-shell.studio-shell .today-timetable-head .calendar-view-slider {
+.studio-shell .today-timetable-head .calendar-view-slider {
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.92);
   background: linear-gradient(180deg, #ffffff 0%, #f3f7ff 100%);
@@ -991,7 +1922,7 @@ html[data-theme] .app-shell.studio-shell .today-timetable-head .calendar-view-sl
     0 2px 8px rgba(42, 66, 120, 0.14);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .today-timetable-head .calendar-view-slider {
+html[data-theme='dark'] .studio-shell .today-timetable-head .calendar-view-slider {
   border-color: rgba(196, 218, 255, 0.24);
   background: linear-gradient(180deg, rgba(44, 58, 90, 0.96) 0%, rgba(30, 41, 66, 0.96) 100%);
   box-shadow:
@@ -999,16 +1930,16 @@ html[data-theme='dark'] .app-shell.studio-shell .today-timetable-head .calendar-
     0 2px 10px rgba(0, 0, 0, 0.4);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-timetable-stepper .btn {
+.studio-shell .studio-timetable-stepper .btn {
   height: 26px;
   border-radius: 999px;
 }
 
-html[data-theme] .app-shell.studio-shell .studio-timetable-stepper .btn.icon-only {
+.studio-shell .studio-timetable-stepper .btn.icon-only {
   width: 28px;
 }
 
-html[data-theme] .app-shell.studio-shell .semester-select {
+.studio-shell .semester-select {
   height: 30px;
   border-radius: 999px;
 }
@@ -1058,27 +1989,17 @@ html[data-theme]
   background: var(--opal-today-wash);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-table-day.today,
-html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-table-day.today:hover {
+.studio-shell .studio-full-week-table .week-table-day.today,
+.studio-shell .studio-full-week-table .week-table-day.today:hover {
   background: var(--opal-today-wash);
   box-shadow: none;
 }
 
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-full-week-table
-  .week-table-day.today
-  .week-table-day-top
-  > strong {
+.studio-shell .studio-full-week-table .week-table-day.today .week-table-day-top > strong {
   color: var(--ds-accent);
 }
 
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-full-week-table
-  .week-table-day.today
-  .week-table-day-top
-  > span {
+.studio-shell .studio-full-week-table .week-table-day.today .week-table-day-top > span {
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--opal-glass-fill);
@@ -1089,7 +2010,7 @@ html[data-theme]
 }
 
 /* 截止与考试条：柔和底色 + 清晰胶囊 */
-html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-table-agenda-cell {
+.studio-shell .studio-full-week-table .week-table-agenda-cell {
   background: color-mix(in srgb, var(--ds-accent) 2.5%, transparent);
 }
 
@@ -1097,17 +2018,13 @@ html[data-theme='dark'] .app-shell.studio-shell .studio-full-week-table .week-ta
   background: color-mix(in srgb, var(--ds-accent) 5%, transparent);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-agenda-chip {
+.studio-shell .studio-full-week-table .week-agenda-chip {
   border-radius: 999px;
   padding: 3px 9px;
 }
 
 /* 时段标签与「当前时间」胶囊 */
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-full-week-table
-  .week-table-time
-  .week-period-now-pill {
+.studio-shell .studio-full-week-table .week-table-time .week-period-now-pill {
   border-radius: 999px;
   border-color: transparent;
   background: var(--opal-glass-fill);
@@ -1115,17 +2032,12 @@ html[data-theme]
   box-shadow: 0 2px 8px -2px rgba(36, 86, 200, 0.5);
 }
 
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-full-week-table
-  .week-table-time
-  .week-period-now-pill
-  .week-period-now-dot {
+.studio-shell .studio-full-week-table .week-table-time .week-period-now-pill .week-period-now-dot {
   background: #ffffff;
 }
 
 /* 课程磁贴：插画级磨砂玻璃 —— 由 --course-color 染色 */
-html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-session {
+.studio-shell .studio-full-week-table .week-session {
   position: relative;
   overflow: hidden;
   border-radius: 14px;
@@ -1139,7 +2051,7 @@ html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-session {
   box-shadow: var(--opal-card-shadow);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-full-week-table .week-session {
+html[data-theme='dark'] .studio-shell .studio-full-week-table .week-session {
   background: linear-gradient(
     146deg,
     color-mix(in srgb, var(--course-color, #74a4ff) 24%, #151e34) 0%,
@@ -1169,7 +2081,7 @@ html[data-theme]
   z-index: 1;
 }
 
-html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-session.is-ongoing {
+.studio-shell .studio-full-week-table .week-session.is-ongoing {
   border-color: color-mix(in srgb, var(--ds-accent) 46%, rgba(255, 255, 255, 0.9));
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
@@ -1177,7 +2089,7 @@ html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-session.i
     0 10px 24px -12px color-mix(in srgb, var(--ds-accent) 46%, transparent);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-full-week-table .week-session.is-ongoing {
+html[data-theme='dark'] .studio-shell .studio-full-week-table .week-session.is-ongoing {
   border-color: color-mix(in srgb, var(--ds-accent) 52%, rgba(255, 255, 255, 0.18));
 }
 
@@ -1194,14 +2106,206 @@ html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-session-m
   pointer-events: none;
 }
 
-html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-session-motif svg {
+.studio-shell .studio-full-week-table .week-session-motif svg {
   display: block;
   width: 100%;
   height: 100%;
 }
 
-html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-session.is-spotlight-match {
+.studio-shell .studio-full-week-table .week-session.is-spotlight-match {
   border-color: var(--ds-accent-border);
+}
+
+/* 7.1 简略版周课表（本周模式）。 */
+.studio-shell .opal-compact-week,
+.studio-shell .opal-compact-month {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.studio-shell .opal-compact-week-grid {
+  display: grid;
+  grid-template-columns: 58px repeat(var(--opal-week-cols, 5), minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+}
+
+.studio-shell .opal-cw-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 5px 2px;
+  border-radius: 10px;
+  border: 1px solid var(--opal-hairline);
+  background: color-mix(in srgb, #ffffff 58%, transparent);
+  color: var(--opal-ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+html[data-theme='dark'] .app-shell.studio-shell .opal-cw-day {
+  border-color: rgba(190, 214, 255, 0.1);
+  background: rgba(22, 30, 50, 0.6);
+}
+
+.studio-shell .opal-cw-day strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--opal-ink);
+}
+
+.studio-shell .opal-cw-day.is-today {
+  border-color: transparent;
+  background: var(--opal-glass-fill);
+  color: #ffffff;
+  box-shadow: 0 3px 10px -3px rgba(36, 86, 200, 0.45);
+}
+
+.studio-shell .opal-cw-day.is-today strong {
+  color: #ffffff;
+}
+
+.studio-shell .opal-cw-period {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 1px;
+  padding: 4px 6px;
+  text-align: right;
+  color: var(--opal-ink-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-shell .opal-cw-period strong {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--opal-ink-soft);
+}
+
+.studio-shell .opal-cw-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  min-height: 46px;
+  padding: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--opal-hairline);
+  background: color-mix(in srgb, #ffffff 40%, transparent);
+}
+
+html[data-theme='dark'] .app-shell.studio-shell .opal-cw-cell {
+  border-color: rgba(190, 214, 255, 0.08);
+  background: rgba(18, 25, 42, 0.5);
+}
+
+.studio-shell .opal-cw-cell.is-today {
+  background: var(--opal-today-wash);
+}
+
+html[data-theme] .studio-shell .opal-cw-block {
+  -webkit-appearance: none;
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 5px 6px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--course-color, #285bcd) 20%, rgba(255, 255, 255, 0.9));
+  background: linear-gradient(
+    146deg,
+    color-mix(in srgb, var(--course-color, #285bcd) 12%, #ffffff) 0%,
+    color-mix(in srgb, var(--course-color, #285bcd) 22%, #f4f8ff) 100%
+  );
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    transform var(--opal-motion-fast),
+    box-shadow var(--opal-motion-fast);
+}
+
+html[data-theme='dark'] .studio-shell .opal-cw-block {
+  border-color: color-mix(in srgb, var(--course-color, #74a4ff) 34%, rgba(255, 255, 255, 0.14));
+  background: linear-gradient(
+    146deg,
+    color-mix(in srgb, var(--course-color, #74a4ff) 26%, #151e34) 0%,
+    color-mix(in srgb, var(--course-color, #74a4ff) 14%, #101728) 100%
+  );
+}
+
+html[data-theme] .app-shell.studio-shell .opal-cw-block:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--opal-card-shadow-hover);
+}
+
+.studio-shell .opal-cw-block-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--opal-ink);
+  overflow-wrap: anywhere;
+}
+
+.studio-shell .opal-cw-block-meta {
+  font-size: 10.5px;
+  color: var(--opal-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.studio-shell .opal-compact-week-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding-top: 2px;
+  font-size: 12px;
+  color: var(--opal-ink-muted);
+}
+
+.studio-shell .opal-compact-foot-link {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #285bcd;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+html[data-theme='dark'] .studio-shell .opal-compact-foot-link {
+  color: #9cc2ff;
+}
+
+.studio-shell .opal-compact-foot-link:hover {
+  text-decoration: underline;
+}
+
+.studio-shell .opal-compact-foot-link:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
 }
 
 /* --------------------------------------------------------------------------
@@ -1225,7 +2329,7 @@ html[data-theme='dark'] .app-shell.studio-shell .agenda-panel {
   box-shadow: var(--opal-card-shadow);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-day-session {
+.studio-shell .studio-day-session {
   border-radius: 14px;
   background: linear-gradient(
     146deg,
@@ -1236,7 +2340,7 @@ html[data-theme] .app-shell.studio-shell .studio-day-session {
   box-shadow: var(--opal-card-shadow);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .studio-day-session {
+html[data-theme='dark'] .studio-shell .studio-day-session {
   background: linear-gradient(
     146deg,
     color-mix(in srgb, var(--course-color, #74a4ff) 24%, #151e34) 0%,
@@ -1251,31 +2355,254 @@ html[data-theme] .app-shell.studio-shell .studio-day-session:hover {
   box-shadow: var(--opal-card-shadow-hover);
 }
 
-html[data-theme] .app-shell.studio-shell .studio-day-wrap .studio-day-task-row {
+.studio-shell .studio-day-wrap .studio-day-task-row {
   border-radius: 12px;
 }
 
-html[data-theme] .app-shell.studio-shell .calendar-month-grid .calendar-day {
+.studio-shell .calendar-month-grid .calendar-day {
   border-right-color: var(--opal-hairline);
   border-bottom-color: var(--opal-hairline);
   background: transparent;
 }
 
-html[data-theme] .app-shell.studio-shell .calendar-month-grid .calendar-day.other-month {
+.studio-shell .calendar-month-grid .calendar-day.other-month {
   background: color-mix(in srgb, var(--ds-text) 2.5%, transparent);
 }
 
-html[data-theme] .app-shell.studio-shell .calendar-month-grid .calendar-day.today {
+.studio-shell .calendar-month-grid .calendar-day.today {
   background: var(--opal-today-wash);
 }
 
-html[data-theme] .app-shell.studio-shell .calendar-month-grid .calendar-day .calendar-event,
-html[data-theme] .app-shell.studio-shell .calendar-month-grid .calendar-day .calendar-exam-event {
+.studio-shell .calendar-month-grid .calendar-day .calendar-event,
+.studio-shell .calendar-month-grid .calendar-day .calendar-exam-event {
   border-radius: 999px;
 }
 
-html[data-theme] .app-shell.studio-shell .calendar-month-grid .calendar-more {
+.studio-shell .calendar-month-grid .calendar-more {
   border-radius: 999px;
+}
+
+/* 8.1 简略版月历（月视图模式）。 */
+.studio-shell .opal-mini-month-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.studio-shell .opal-mini-month-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--opal-ink);
+}
+
+.studio-shell .opal-mini-month-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--opal-hairline-strong);
+  background: color-mix(in srgb, #ffffff 58%, transparent);
+}
+
+html[data-theme='dark'] .app-shell.studio-shell .opal-mini-month-nav {
+  border-color: rgba(190, 214, 255, 0.12);
+  background: rgba(22, 30, 50, 0.6);
+}
+
+.studio-shell .opal-mini-month-nav button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--opal-ink-soft);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.studio-shell .opal-mini-month-nav button:hover {
+  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
+}
+
+.studio-shell .opal-mini-month-nav button:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.studio-shell .opal-mini-month-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+}
+
+.studio-shell .opal-mini-weekday {
+  padding: 2px 0;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--opal-ink-muted);
+}
+
+html[data-theme] .app-shell.studio-shell .opal-mini-day {
+  -webkit-appearance: none;
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 40px;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: color-mix(in srgb, #ffffff 46%, transparent);
+  color: var(--opal-ink-soft);
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    background-color var(--opal-motion-fast),
+    border-color var(--opal-motion-fast),
+    box-shadow var(--opal-motion-fast);
+}
+
+html[data-theme='dark'] .app-shell.studio-shell .opal-mini-day {
+  background: rgba(18, 25, 42, 0.5);
+}
+
+.studio-shell .opal-mini-day:hover:not(.is-today) {
+  background: color-mix(in srgb, var(--ds-accent) 8%, transparent);
+}
+
+.studio-shell .opal-mini-day.is-other {
+  opacity: 0.42;
+}
+
+.studio-shell .opal-mini-day-num {
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.1;
+}
+
+html[data-theme] .studio-shell .opal-mini-day.is-today {
+  background: var(--opal-glass-fill);
+  color: #ffffff;
+  box-shadow: 0 3px 10px -3px rgba(36, 86, 200, 0.45);
+}
+
+.studio-shell .opal-mini-day.is-selected {
+  border-color: var(--ds-accent);
+  box-shadow: 0 0 0 1px var(--ds-accent);
+}
+
+html[data-theme] .studio-shell .opal-mini-day.is-today.is-selected {
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, 0.92),
+    0 0 0 3px var(--ds-accent);
+}
+
+.studio-shell .opal-mini-day:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.studio-shell .opal-mini-day-dots {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 4.5px;
+}
+
+.studio-shell .opal-mini-day-dots i {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+}
+
+.studio-shell .opal-mini-day.is-today .opal-mini-day-dots i {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.62);
+}
+
+.studio-shell .opal-mini-month-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--opal-hairline-strong);
+  background: color-mix(in srgb, #ffffff 58%, transparent);
+}
+
+html[data-theme='dark'] .app-shell.studio-shell .opal-mini-month-summary {
+  border-color: rgba(190, 214, 255, 0.12);
+  background: rgba(22, 30, 50, 0.6);
+}
+
+.studio-shell .opal-mini-summary-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--opal-ink);
+}
+
+.studio-shell .opal-mini-summary-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.studio-shell .opal-mini-chip {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--opal-hairline-strong);
+  background: color-mix(in srgb, #ffffff 78%, transparent);
+  color: var(--opal-ink-soft);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+html[data-theme='dark'] .studio-shell .opal-mini-chip {
+  border-color: rgba(190, 214, 255, 0.14);
+  background: rgba(26, 35, 56, 0.72);
+}
+
+.studio-shell .opal-mini-chip > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-shell .opal-mini-chip.is-task .today-course-dot {
+  background: #e07046;
+}
+
+.studio-shell .opal-mini-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 10px;
 }
 
 /* --------------------------------------------------------------------------
@@ -1288,14 +2615,14 @@ html[data-theme] .app-shell.studio-shell .studio-account-popover {
   backdrop-filter: blur(22px) saturate(160%);
 }
 
-html[data-theme='light'] .app-shell.studio-shell .titlebar-zoom-popover,
-html[data-theme='light'] .app-shell.studio-shell .studio-account-popover {
+html[data-theme='light'] .studio-shell .titlebar-zoom-popover,
+html[data-theme='light'] .studio-shell .studio-account-popover {
   border: 1px solid rgba(255, 255, 255, 0.92);
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.9) 0%, rgba(246, 250, 255, 0.8) 100%);
 }
 
-html[data-theme='dark'] .app-shell.studio-shell .titlebar-zoom-popover,
-html[data-theme='dark'] .app-shell.studio-shell .studio-account-popover {
+html[data-theme='dark'] .studio-shell .titlebar-zoom-popover,
+html[data-theme='dark'] .studio-shell .studio-account-popover {
   border: 1px solid rgba(196, 218, 255, 0.16);
   background: linear-gradient(160deg, rgba(26, 35, 56, 0.9) 0%, rgba(18, 24, 40, 0.82) 100%);
 }
@@ -1305,14 +2632,14 @@ html[data-theme='dark'] .app-shell.studio-shell .studio-account-popover {
    -------------------------------------------------------------------------- */
 
 @media (max-width: 1220px) {
-  html[data-theme] .app-shell.studio-shell .studio-topbar {
+  html[data-theme] .studio-shell .studio-topbar {
     padding: 4px 6px 0 12px;
   }
 }
 
 @media (max-width: 1120px) {
-  html[data-theme] .app-shell.studio-shell .studio-page,
-  html[data-theme] .app-shell.studio-shell .page {
+  html[data-theme] .studio-shell .studio-page,
+  html[data-theme] .studio-shell .page {
     width: calc(100% - 16px);
     border-radius: 18px;
   }
@@ -1323,17 +2650,17 @@ html[data-theme='dark'] .app-shell.studio-shell .studio-account-popover {
 }
 
 @media (max-width: 1024px) {
-  html[data-theme] .app-shell.studio-shell .studio-full-week-table {
+  html[data-theme] .studio-shell .studio-full-week-table {
     border-radius: 16px;
   }
 
-  html[data-theme] .app-shell.studio-shell .studio-day-wrap,
-  html[data-theme] .app-shell.studio-shell .calendar-shell,
-  html[data-theme] .app-shell.studio-shell .agenda-panel {
+  html[data-theme] .studio-shell .studio-day-wrap,
+  html[data-theme] .studio-shell .calendar-shell,
+  html[data-theme] .studio-shell .agenda-panel {
     border-radius: 16px;
   }
 
-  html[data-theme] .app-shell.studio-shell .studio-full-week-table .week-session-motif {
+  html[data-theme] .studio-shell .studio-full-week-table .week-session-motif {
     width: 34px;
     height: 34px;
     opacity: 0.14;
@@ -1341,8 +2668,71 @@ html[data-theme='dark'] .app-shell.studio-shell .studio-account-popover {
 }
 
 @media (max-width: 901px) {
-  html[data-theme] .app-shell.studio-shell .studio-page {
+  html[data-theme] .studio-shell .studio-page {
     padding: 16px 16px 20px;
+  }
+}
+
+/* 10.1 响应式收敛：零横向溢出。 */
+@media (max-width: 1060px) {
+  html[data-theme] .app-shell.studio-shell .opal-course-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1040px) {
+  html[data-theme] .studio-shell .opal-bottom-shelf {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 980px) {
+  html[data-theme] .studio-shell .opal-mid-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+  }
+
+  html[data-theme] .studio-shell .opal-schedule-col {
+    padding-right: 0;
+    border-right: 0;
+  }
+
+  html[data-theme] .studio-shell .opal-focus-hero {
+    padding: 20px 22px;
+    min-height: 0;
+  }
+
+  html[data-theme] .studio-shell .opal-focus-hero-title {
+    font-size: 23px;
+  }
+
+  html[data-theme] .studio-shell .opal-hero-art {
+    width: 46%;
+    opacity: 0.55;
+  }
+
+  html[data-theme] .studio-shell .studio-today .today-side-col.opal-desk-shelf {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  html[data-theme] .studio-shell .opal-course-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html[data-theme] .studio-shell .opal-timeline-row {
+    grid-template-columns: 48px 14px minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  html[data-theme] .studio-shell .opal-timeline-axis {
+    left: 60px;
+  }
+
+  html[data-theme] .studio-shell .opal-timeline-gap,
+  html[data-theme] .studio-shell .opal-timeline-empty {
+    margin-left: 68px;
   }
 }
 
@@ -1423,1563 +2813,7 @@ html[data-theme='dark'] .app-shell.studio-shell .studio-account-popover {
   }
 }
 
-/* ==========================================================================
-   12. Wave 1 Refinement —— 今天首屏（对齐 Morning Opal v2 批准稿）
-   ========================================================================== */
-
-/* 12.0 琉璃书页插画色彩令牌：浅色为晨光四色，深色为月光紫 / 蓝宝石 / 青色。 */
-:root {
-  --opal-page-1-a: #c8bcff;
-  --opal-page-1-b: #9b90f6;
-  --opal-page-1-c: #7d7cf0;
-  --opal-page-2-a: #9bc5ff;
-  --opal-page-2-b: #6ea6ff;
-  --opal-page-2-c: #5b86e8;
-  --opal-page-3-a: #fff6df;
-  --opal-page-3-b: #b9e5ff;
-  --opal-page-3-c: #7ac4ff;
-  --opal-page-4-a: #ffffff;
-  --opal-page-4-b: #ddf2ff;
-  --opal-page-4-c: #a8cfff;
-  --opal-hero-halo-a: #fffdf5;
-  --opal-hero-halo-b: #fff0d6;
-  --opal-hero-shadow: #4e66b8;
-  --opal-hero-rim: #ffffff;
-  --opal-hero-edge-a: #fff3d1;
-  --opal-hero-edge-b: #ffffff;
-  --opal-hero-edge-c: #627bcb;
-  --opal-hero-node-a: #366ae0;
-  --opal-hero-node-b: #6f67f0;
-  --opal-hero-node-fill: #ffffff;
-  --opal-hero-node-gold: #fff3d1;
-}
-
-html[data-theme='dark'] {
-  --opal-page-1-a: #9a86ff;
-  --opal-page-1-b: #6f63e6;
-  --opal-page-1-c: #4b45bd;
-  --opal-page-2-a: #6b9dfa;
-  --opal-page-2-b: #3f76e4;
-  --opal-page-2-c: #2a56bb;
-  --opal-page-3-a: #a6d8ff;
-  --opal-page-3-b: #5fa9f2;
-  --opal-page-3-c: #3a79d2;
-  --opal-page-4-a: #d6e8ff;
-  --opal-page-4-b: #86b4f8;
-  --opal-page-4-c: #4c7ada;
-  --opal-hero-halo-a: #93abff;
-  --opal-hero-halo-b: #7161e4;
-  --opal-hero-shadow: #040813;
-  --opal-hero-rim: #e2ebff;
-  --opal-hero-edge-a: #fff0c8;
-  --opal-hero-edge-b: #cfe0ff;
-  --opal-hero-edge-c: #809cf2;
-  --opal-hero-node-a: #a6c8ff;
-  --opal-hero-node-b: #c0b0ff;
-  --opal-hero-node-fill: #111b32;
-  --opal-hero-node-gold: #ffe9b8;
-}
-
-/* 12.1 顶栏微调：品牌标提亮 + 右侧工具簇收紧，保证胶囊导航永远居中。 */
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-brand-mark {
-  width: 24px;
-  height: 24px;
-}
-
-html[data-theme='light'] .app-shell.studio-shell .studio-topbar .studio-brand-mark {
-  filter: drop-shadow(0 2px 5px rgba(32, 62, 130, 0.24))
-    drop-shadow(0 0.5px 1px rgba(32, 62, 130, 0.14));
-}
-
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-topbar-right {
-  gap: 5px;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-topbar .sidebar-search-trigger,
-html[data-theme] .app-shell.studio-shell .studio-topbar .titlebar-display-group,
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-account-btn {
-  height: 30px;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-icon-btn {
-  width: 30px;
-  height: 30px;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-topbar .studio-icon-btn.titlebar-status {
-  width: 30px;
-  height: 30px;
-}
-
-/* 12.2 今天页眉：单行、通透、无线条。 */
-html[data-theme] .app-shell.studio-shell .studio-today .today-hero {
-  align-items: center;
-  gap: 16px;
-  padding-bottom: 0;
-  margin-bottom: 16px;
-  border-bottom: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-hero-copy {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-date-line {
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  min-width: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .page-title.today-title {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 10px;
-  margin: 0;
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.2;
-  color: var(--opal-ink);
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-h1-word {
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  color: var(--opal-ink);
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-h1-date {
-  font-size: 14.5px;
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--opal-ink-muted);
-  white-space: nowrap;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-summary {
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  font-size: 12.5px;
-  line-height: 1.4;
-  color: var(--opal-ink-muted);
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-summary-sync {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-summary-dot.is-live {
-  display: inline-block;
-  width: 6.5px;
-  height: 6.5px;
-  border-radius: 999px;
-  background: #1fa971;
-  box-shadow: 0 0 0 3px rgba(31, 169, 113, 0.16);
-  opacity: 1;
-}
-
-/* 问候低语与新的单行摘要重复：干净隐藏，不占首屏。 */
-html[data-theme] .app-shell.studio-shell .studio-today .today-chill-whisper {
-  display: none;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-sync-strip {
-  padding: 7px 14px;
-  margin-bottom: 14px;
-  border-radius: 14px;
-  border: 1px solid var(--opal-hairline-strong);
-  background: color-mix(in srgb, #ffffff 58%, transparent);
-  box-shadow: none;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-sync-strip {
-  border-color: rgba(190, 214, 255, 0.12);
-  background: rgba(24, 32, 52, 0.6);
-}
-
-/* 12.3 焦点卡：更通透的磨砂胶囊 kicker + 更醒目的课程标题。 */
-html[data-theme] .app-shell.studio-shell .opal-focus-hero {
-  min-height: 192px;
-  padding: 24px 36px;
-  margin-bottom: 22px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-copy {
-  gap: 9px;
-  max-width: 600px;
-}
-
-html[data-theme='light'] .app-shell.studio-shell .opal-focus-hero-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4.5px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.95);
-  background: rgba(255, 255, 255, 0.74);
-  box-shadow: 0 3px 10px rgba(40, 72, 140, 0.06);
-  color: #2455be;
-  font-size: 12.5px;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-focus-hero-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4.5px 12px;
-  border: 1px solid rgba(196, 218, 255, 0.2);
-  background: rgba(28, 38, 62, 0.72);
-  color: var(--opal-chip-ink);
-  font-size: 12.5px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-title {
-  font-size: 27.5px;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-meta {
-  gap: 6px 16px;
-  font-size: 14px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-meta-item {
-  gap: 6px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-focus-hero-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 38px;
-  padding: 0 18px;
-  font-size: 13.5px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-hero-art {
-  width: min(660px, 62%);
-}
-
-/* 12.4 中部双栏工作区：左「今日课表」多模式面板 + 右「待交作业」瓷白流。 */
-html[data-theme] .app-shell.studio-shell .opal-mid-grid {
-  display: grid;
-  grid-template-columns: minmax(360px, 44%) minmax(0, 1fr);
-  gap: 26px;
-  align-items: start;
-  margin-bottom: 22px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-schedule-col {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  padding-right: 22px;
-  border-right: 1px solid var(--opal-hairline-strong);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-schedule-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-schedule-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-schedule-title h2 {
-  margin: 0;
-  font-size: 18.5px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--opal-ink);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-count-pill {
-  font-size: 12px;
-  font-weight: 600;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
-  color: var(--opal-chip-ink);
-  white-space: nowrap;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-schedule-seg {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ds-text) 6.5%, transparent);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-schedule-seg button {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 24px;
-  padding: 0 11px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--opal-ink-muted);
-  font-family: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--opal-motion-fast),
-    color var(--opal-motion-fast),
-    box-shadow var(--opal-motion-fast);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-schedule-seg button.is-active {
-  background: #ffffff;
-  color: #1d4ec0;
-  box-shadow: 0 2px 6px rgba(38, 62, 112, 0.1);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-schedule-seg button.is-active {
-  background: rgba(44, 58, 90, 0.96);
-  color: #dbe8ff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-schedule-seg button:focus-visible {
-  outline: 0;
-  box-shadow: var(--ds-focus-ring);
-}
-
-/* 12.5 7 日节拍条。 */
-html[data-theme] .app-shell.studio-shell .opal-week-strip {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 6px;
-  padding: 5px;
-  margin-bottom: 12px;
-  border-radius: 15px;
-  border: 1px solid var(--opal-hairline);
-  background: color-mix(in srgb, #ffffff 62%, transparent);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-week-strip {
-  border-color: rgba(190, 214, 255, 0.1);
-  background: rgba(22, 30, 50, 0.6);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-week-day {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 11px;
-  background: transparent;
-  color: var(--opal-ink-muted);
-  font-family: inherit;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  cursor: pointer;
-  transition:
-    background-color var(--opal-motion-fast),
-    color var(--opal-motion-fast),
-    box-shadow var(--opal-motion-fast);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-week-day:hover:not(.is-selected) {
-  background: color-mix(in srgb, var(--ds-accent) 8%, transparent);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-week-day.is-selected {
-  background: linear-gradient(180deg, #4278f2, #2557c9);
-  color: #ffffff;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.4),
-    0 4px 12px rgba(40, 91, 205, 0.25);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-week-day:focus-visible {
-  outline: 0;
-  box-shadow: var(--ds-focus-ring);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-week-day-top {
-  display: flex;
-  align-items: baseline;
-  gap: 3px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-week-day-num {
-  font-size: 12px;
-  font-weight: 700;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-week-day-dots {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  height: 5px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-week-day-dots i {
-  display: block;
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 999px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-week-day.is-selected .opal-week-day-dots i {
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.62);
-}
-
-/* 12.6 纵向时间轴（今日模式）。 */
-html[data-theme] .app-shell.studio-shell .studio-today .today-classes-ribbon.opal-timeline-ribbon {
-  display: block;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-axis {
-  position: absolute;
-  left: 69px;
-  top: 18px;
-  bottom: 18px;
-  width: 1.5px;
-  background: linear-gradient(
-    180deg,
-    rgba(160, 184, 226, 0.12) 0%,
-    #b4c7ec 18%,
-    #b4c7ec 82%,
-    rgba(160, 184, 226, 0.12) 100%
-  );
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-timeline-axis {
-  background: linear-gradient(
-    180deg,
-    rgba(140, 168, 224, 0.1) 0%,
-    rgba(140, 168, 224, 0.36) 18%,
-    rgba(140, 168, 224, 0.36) 82%,
-    rgba(140, 168, 224, 0.1) 100%
-  );
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-row {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  grid-template-columns: 54px 16px minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-time {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  text-align: right;
-  line-height: 1.18;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-time strong {
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--opal-ink-soft);
-  font-variant-numeric: tabular-nums;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-time span {
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--opal-ink-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-node {
-  justify-self: center;
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  border: 2px solid #ffffff;
-  box-sizing: border-box;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-timeline-node {
-  border-color: #0f1626;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-row.is-live .opal-timeline-node {
-  width: 11px;
-  height: 11px;
-  box-shadow: 0 0 0 5px rgba(40, 91, 205, 0.16);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-row.is-ddl .opal-timeline-node {
-  background: #e07b56;
-  box-shadow: 0 0 0 4px rgba(224, 123, 86, 0.16);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-row.is-ddl .opal-timeline-time strong {
-  color: #b44423;
-}
-
-html[data-theme='dark']
-  .app-shell.studio-shell
-  .opal-timeline-row.is-ddl
-  .opal-timeline-time
-  strong {
-  color: #ffb89c;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .opal-timeline .today-ribbon-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: auto;
-  min-width: 0;
-  max-width: none;
-  flex: initial;
-  padding: 10px 14px;
-  border-radius: 15px;
-  text-align: left;
-  cursor: pointer;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-gap {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-left: 78px;
-  padding: 6px 13px;
-  border-radius: 11px;
-  border: 1px dashed rgba(40, 91, 205, 0.24);
-  background: rgba(236, 244, 255, 0.45);
-  color: #3662c4;
-  font-size: 11.5px;
-  font-weight: 500;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-timeline-gap {
-  border-color: rgba(140, 176, 255, 0.26);
-  background: rgba(40, 60, 104, 0.34);
-  color: #a9c6ff;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-gap-range {
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-empty,
-html[data-theme] .app-shell.studio-shell .opal-compact-empty {
-  margin-left: 78px;
-  padding: 16px;
-  border-radius: 14px;
-  border: 1px solid var(--opal-hairline-strong);
-  background: color-mix(in srgb, #ffffff 58%, transparent);
-  color: var(--opal-ink-muted);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-timeline-empty,
-html[data-theme='dark'] .app-shell.studio-shell .opal-compact-empty {
-  border-color: rgba(190, 214, 255, 0.12);
-  background: rgba(22, 30, 50, 0.6);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-compact-empty {
-  margin-left: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-ddl {
-  -webkit-appearance: none;
-  appearance: none;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: 10px 14px;
-  border-radius: 15px;
-  border: 1px solid rgba(224, 123, 86, 0.26);
-  background: linear-gradient(146deg, #fff8f3 0%, #fff0e8 100%);
-  box-shadow: var(--opal-card-shadow);
-  text-align: left;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-timeline-ddl {
-  border-color: rgba(255, 160, 128, 0.26);
-  background: linear-gradient(146deg, rgba(64, 36, 32, 0.72) 0%, rgba(44, 28, 30, 0.62) 100%);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-ddl-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #9e4022;
-  overflow-wrap: anywhere;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-timeline-ddl-title {
-  color: #ffc2a8;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-ddl-sub {
-  font-size: 12px;
-  color: #a1604a;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-timeline-ddl-sub {
-  color: #d7a898;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-timeline-ddl-badge {
-  align-self: flex-start;
-  margin-top: 4px;
-  padding: 1.5px 8px;
-  border-radius: 999px;
-  background: #fff0e8;
-  color: #b44423;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-timeline-ddl-badge {
-  background: rgba(255, 160, 128, 0.2);
-  color: #ffc2a8;
-}
-
-/* 12.7 简略版周课表（本周模式）。 */
-html[data-theme] .app-shell.studio-shell .opal-compact-week,
-html[data-theme] .app-shell.studio-shell .opal-compact-month {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-compact-week-grid {
-  display: grid;
-  grid-template-columns: 58px repeat(var(--opal-week-cols, 5), minmax(0, 1fr));
-  gap: 4px;
-  min-width: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-day {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  padding: 5px 2px;
-  border-radius: 10px;
-  border: 1px solid var(--opal-hairline);
-  background: color-mix(in srgb, #ffffff 58%, transparent);
-  color: var(--opal-ink-muted);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-cw-day {
-  border-color: rgba(190, 214, 255, 0.1);
-  background: rgba(22, 30, 50, 0.6);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-day strong {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--opal-ink);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-day.is-today {
-  border-color: transparent;
-  background: var(--opal-glass-fill);
-  color: #ffffff;
-  box-shadow: 0 3px 10px -3px rgba(36, 86, 200, 0.45);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-day.is-today strong {
-  color: #ffffff;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-period {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 1px;
-  padding: 4px 6px;
-  text-align: right;
-  color: var(--opal-ink-muted);
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-period strong {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--opal-ink-soft);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  min-height: 46px;
-  padding: 2px;
-  border-radius: 10px;
-  border: 1px solid var(--opal-hairline);
-  background: color-mix(in srgb, #ffffff 40%, transparent);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-cw-cell {
-  border-color: rgba(190, 214, 255, 0.08);
-  background: rgba(18, 25, 42, 0.5);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-cell.is-today {
-  background: var(--opal-today-wash);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-block {
-  -webkit-appearance: none;
-  appearance: none;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  padding: 5px 6px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--course-color, #285bcd) 20%, rgba(255, 255, 255, 0.9));
-  background: linear-gradient(
-    146deg,
-    color-mix(in srgb, var(--course-color, #285bcd) 12%, #ffffff) 0%,
-    color-mix(in srgb, var(--course-color, #285bcd) 22%, #f4f8ff) 100%
-  );
-  text-align: left;
-  font-family: inherit;
-  cursor: pointer;
-  transition:
-    transform var(--opal-motion-fast),
-    box-shadow var(--opal-motion-fast);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-cw-block {
-  border-color: color-mix(in srgb, var(--course-color, #74a4ff) 34%, rgba(255, 255, 255, 0.14));
-  background: linear-gradient(
-    146deg,
-    color-mix(in srgb, var(--course-color, #74a4ff) 26%, #151e34) 0%,
-    color-mix(in srgb, var(--course-color, #74a4ff) 14%, #101728) 100%
-  );
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-block:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--opal-card-shadow-hover);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-block-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  font-size: 11.5px;
-  font-weight: 650;
-  line-height: 1.25;
-  color: var(--opal-ink);
-  overflow-wrap: anywhere;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-cw-block-meta {
-  font-size: 10.5px;
-  color: var(--opal-ink-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-compact-week-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  padding-top: 2px;
-  font-size: 12px;
-  color: var(--opal-ink-muted);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-compact-foot-link {
-  -webkit-appearance: none;
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 4px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #285bcd;
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-compact-foot-link {
-  color: #9cc2ff;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-compact-foot-link:hover {
-  text-decoration: underline;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-compact-foot-link:focus-visible {
-  outline: 0;
-  box-shadow: var(--ds-focus-ring);
-}
-
-/* 12.8 简略版月历（月视图模式）。 */
-html[data-theme] .app-shell.studio-shell .opal-mini-month-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-month-title {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--opal-ink);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-month-nav {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 999px;
-  border: 1px solid var(--opal-hairline-strong);
-  background: color-mix(in srgb, #ffffff 58%, transparent);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-mini-month-nav {
-  border-color: rgba(190, 214, 255, 0.12);
-  background: rgba(22, 30, 50, 0.6);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-month-nav button {
-  -webkit-appearance: none;
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--opal-ink-soft);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-month-nav button:hover {
-  background: color-mix(in srgb, var(--ds-accent) 10%, transparent);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-month-nav button:focus-visible {
-  outline: 0;
-  box-shadow: var(--ds-focus-ring);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-month-grid {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
-  min-width: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-weekday {
-  padding: 2px 0;
-  text-align: center;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--opal-ink-muted);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-day {
-  -webkit-appearance: none;
-  appearance: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  height: 40px;
-  min-width: 0;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: color-mix(in srgb, #ffffff 46%, transparent);
-  color: var(--opal-ink-soft);
-  font-family: inherit;
-  cursor: pointer;
-  transition:
-    background-color var(--opal-motion-fast),
-    border-color var(--opal-motion-fast),
-    box-shadow var(--opal-motion-fast);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-mini-day {
-  background: rgba(18, 25, 42, 0.5);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-day:hover:not(.is-today) {
-  background: color-mix(in srgb, var(--ds-accent) 8%, transparent);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-day.is-other {
-  opacity: 0.42;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-day-num {
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1.1;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-day.is-today {
-  background: var(--opal-glass-fill);
-  color: #ffffff;
-  box-shadow: 0 3px 10px -3px rgba(36, 86, 200, 0.45);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-day.is-selected {
-  border-color: var(--ds-accent);
-  box-shadow: 0 0 0 1px var(--ds-accent);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-day.is-today.is-selected {
-  box-shadow:
-    0 0 0 2px rgba(255, 255, 255, 0.92),
-    0 0 0 3px var(--ds-accent);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-day:focus-visible {
-  outline: 0;
-  box-shadow: var(--ds-focus-ring);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-day-dots {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 4.5px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-day-dots i {
-  display: block;
-  width: 4px;
-  height: 4px;
-  border-radius: 999px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-day.is-today .opal-mini-day-dots i {
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.62);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-month-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  border: 1px solid var(--opal-hairline-strong);
-  background: color-mix(in srgb, #ffffff 58%, transparent);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-mini-month-summary {
-  border-color: rgba(190, 214, 255, 0.12);
-  background: rgba(22, 30, 50, 0.6);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-summary-text {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--opal-ink);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-summary-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-chip {
-  -webkit-appearance: none;
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  min-width: 0;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--opal-hairline-strong);
-  background: color-mix(in srgb, #ffffff 78%, transparent);
-  color: var(--opal-ink-soft);
-  font-family: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-mini-chip {
-  border-color: rgba(190, 214, 255, 0.14);
-  background: rgba(26, 35, 56, 0.72);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-chip > span:last-child {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-chip.is-task .today-course-dot {
-  background: #e07046;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-mini-summary-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px 10px;
-}
-
-/* 12.9 待交作业：瓷白浮动卡片 + 课程色圆角井 + 语义截止胶囊。 */
-html[data-theme] .app-shell.studio-shell .studio-today .today-work-list {
-  gap: 10px;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-work-list .today-task-row {
-  min-height: 62px;
-  padding: 11px 15px;
-  gap: 12px;
-  border-radius: 17px;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-task-well {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--task-course-color, #285bcd) 13%, #ffffff) 0%,
-    color-mix(in srgb, var(--task-course-color, #285bcd) 25%, #f4f8ff) 100%
-  );
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .studio-today .today-task-well {
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--task-course-color, #74a4ff) 32%, #151e34) 0%,
-    color-mix(in srgb, var(--task-course-color, #74a4ff) 18%, #101728) 100%
-  );
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12);
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-task-well .task-check {
-  position: relative;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-task-title {
-  font-size: 14.5px;
-  font-weight: 700;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-task-meta {
-  font-size: 12px;
-  color: var(--opal-ink-muted);
-}
-
-html[data-theme='light']
-  .app-shell.studio-shell
-  .studio-today
-  .today-task-tail
-  .studio-due-pill:is(.today, .overdue, .urgent) {
-  border-color: rgba(224, 123, 86, 0.28);
-  background: #fff0e8;
-  color: #b44423;
-}
-
-html[data-theme='light']
-  .app-shell.studio-shell
-  .studio-today
-  .today-task-tail
-  .studio-due-pill:not(.today):not(.overdue):not(.urgent) {
-  border-color: rgba(70, 90, 128, 0.14);
-  background: #eef2fa;
-  color: #465a80;
-}
-
-html[data-theme='dark']
-  .app-shell.studio-shell
-  .studio-today
-  .today-task-tail
-  .studio-due-pill:is(.today, .overdue, .urgent) {
-  border-color: rgba(255, 160, 128, 0.3);
-  background: rgba(255, 160, 128, 0.16);
-  color: #ffc2a8;
-}
-
-html[data-theme='dark']
-  .app-shell.studio-shell
-  .studio-today
-  .today-task-tail
-  .studio-due-pill:not(.today):not(.overdue):not(.urgent) {
-  border-color: rgba(190, 214, 255, 0.14);
-  background: rgba(36, 48, 76, 0.72);
-  color: #c3cfe8;
-}
-
-/* 12.10 底部视觉架：4 张插画级玻璃课程封面 + 近 7 天节拍。 */
-html[data-theme] .app-shell.studio-shell .opal-bottom-shelf {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 316px;
-  gap: 24px;
-  align-items: stretch;
-  margin-top: 22px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-bottom-shelf.is-solo {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-shelf,
-html[data-theme] .app-shell.studio-shell .opal-rhythm-shelf {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-shelf-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-shelf-head h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--opal-ink);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-shelf-link {
-  -webkit-appearance: none;
-  appearance: none;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #285bcd;
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-shelf-link {
-  color: #9cc2ff;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-shelf-link:hover {
-  text-decoration: underline;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-shelf-link:focus-visible {
-  outline: 0;
-  box-shadow: var(--ds-focus-ring);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cards {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-  flex: 1;
-  min-width: 0;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover {
-  -webkit-appearance: none;
-  appearance: none;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 2px;
-  min-height: 116px;
-  min-width: 0;
-  padding: 14px 16px;
-  border-radius: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.86);
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--course-color, #285bcd) 10%, #ffffff) 0%,
-    color-mix(in srgb, var(--course-color, #285bcd) 25%, #eef4ff) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 6px 18px rgba(48, 72, 122, 0.065);
-  text-align: left;
-  font-family: inherit;
-  overflow: hidden;
-  cursor: pointer;
-  transition:
-    transform var(--opal-motion-fast),
-    box-shadow var(--opal-motion-fast);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-course-cover {
-  border-color: color-mix(in srgb, var(--course-color, #74a4ff) 34%, rgba(255, 255, 255, 0.14));
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--course-color, #74a4ff) 30%, #17203a) 0%,
-    color-mix(in srgb, var(--course-color, #74a4ff) 14%, #101728) 100%
-  );
-  box-shadow: var(--opal-card-shadow);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--opal-card-shadow-hover);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover:focus-visible {
-  outline: 0;
-  box-shadow: var(--ds-focus-ring);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover-badge {
-  position: absolute;
-  left: 14px;
-  top: 12px;
-  z-index: 2;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.82);
-  color: #2a3b60;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-course-cover-badge {
-  background: rgba(16, 23, 40, 0.66);
-  color: #dbe8ff;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover-art {
-  position: absolute;
-  right: -4px;
-  top: -6px;
-  width: 112px;
-  height: 112px;
-  pointer-events: none;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover-art .cc-line {
-  stroke: color-mix(in srgb, var(--course-color, #285bcd) 72%, transparent);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover-art .cc-node-a {
-  fill: color-mix(in srgb, var(--course-color, #285bcd) 30%, transparent);
-  stroke: rgba(255, 255, 255, 0.92);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover-art .cc-node-b {
-  fill: color-mix(in srgb, var(--course-color, #285bcd) 42%, transparent);
-  stroke: rgba(255, 255, 255, 0.92);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover-art .cc-node-c {
-  fill: rgba(255, 255, 255, 0.88);
-  stroke: var(--course-color, #285bcd);
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover-art .cc-node-solid {
-  fill: #ffffff;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover-art .cc-area {
-  fill: color-mix(in srgb, var(--course-color, #285bcd) 28%, transparent);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-course-cover-art .cc-node-a,
-html[data-theme='dark'] .app-shell.studio-shell .opal-course-cover-art .cc-node-b {
-  stroke: rgba(214, 230, 255, 0.5);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-course-cover-art .cc-node-c {
-  fill: rgba(16, 23, 40, 0.7);
-  stroke: color-mix(in srgb, var(--course-color, #74a4ff) 70%, #ffffff);
-}
-
-html[data-theme='dark'] .app-shell.studio-shell .opal-course-cover-art .cc-node-solid {
-  fill: #dbe8ff;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover-title {
-  position: relative;
-  z-index: 2;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.25;
-  color: var(--opal-ink);
-  overflow-wrap: anywhere;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-course-cover-meta {
-  position: relative;
-  z-index: 2;
-  font-size: 11.5px;
-  color: var(--opal-ink-muted);
-  overflow-wrap: anywhere;
-}
-
-html[data-theme] .app-shell.studio-shell .opal-rhythm-shelf .today-rhythm-card {
-  flex: 1;
-}
-
-/* --------------------------------------------------------------------------
-   12.10.1 近 7 天节拍 —— 头部与主指标的换行收敛
-   `craft-delight.css` 的 `.today-rhythm-hero` 没有 `flex-wrap`，且
-   `.today-rhythm-unit` 是 `white-space: nowrap`；完成数一旦两位数（18 / 120）
-   再加上 `+15` 的 delta，`.today-rhythm-metric` 会被压到小于自身 nowrap 文本
-   的宽度，于是「已完成任务 18 项 · 更新笔记 0 篇」直接溢到 delta 上。
-   这里用高特异前缀在任意视口宽度与 75%–135% 缩放下都强制换行收敛。
-   -------------------------------------------------------------------------- */
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-rhythm-card .today-rhythm-head {
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-rhythm-card .today-rhythm-hero {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  row-gap: 6px;
-  column-gap: 8px;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-rhythm-card .today-rhythm-metric {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 6px;
-  row-gap: 2px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-rhythm-card .today-rhythm-unit {
-  white-space: normal;
-  overflow-wrap: break-word;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-rhythm-card .today-rhythm-delta {
-  margin-left: 0;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ds-success) 11%, transparent);
-  color: var(--ds-success);
-  font-size: 11.5px;
-  font-weight: 620;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
-html[data-theme='dark']
-  .app-shell.studio-shell
-  .studio-today
-  .today-rhythm-card
-  .today-rhythm-delta {
-  background: color-mix(in srgb, var(--ds-success) 16%, transparent);
-  color: var(--ds-success);
-}
-
-/* 12.11 首屏以下的次级书桌架：考试 / 等待批阅 / 笔记 / 通知。 */
-html[data-theme] .app-shell.studio-shell .studio-today .today-side-col.opal-desk-shelf {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 18px;
-  align-items: start;
-  margin-top: 22px;
-}
-
-html[data-theme]
-  .app-shell.studio-shell
-  .studio-today
-  .today-side-col.opal-desk-shelf
-  .today-desk-surface {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border-radius: 18px;
-  border: 1px solid var(--opal-hairline-strong);
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.92) 0%, rgba(249, 252, 255, 0.8) 100%);
-  box-shadow: var(--opal-card-shadow);
-}
-
-html[data-theme='dark']
-  .app-shell.studio-shell
-  .studio-today
-  .today-side-col.opal-desk-shelf
-  .today-desk-surface {
-  border-color: rgba(190, 214, 255, 0.12);
-  background: linear-gradient(150deg, rgba(26, 34, 54, 0.92) 0%, rgba(19, 26, 42, 0.8) 100%);
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-review-all-link {
-  -webkit-appearance: none;
-  appearance: none;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ds-accent);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-review-all-link:hover {
-  text-decoration: underline;
-}
-
-html[data-theme] .app-shell.studio-shell .studio-today .today-review-all-link:focus-visible {
-  outline: 0;
-  box-shadow: var(--ds-focus-ring);
-}
-
-/* 12.12 响应式收敛：零横向溢出。 */
-@media (max-width: 1060px) {
-  html[data-theme] .app-shell.studio-shell .opal-course-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 1040px) {
-  html[data-theme] .app-shell.studio-shell .opal-bottom-shelf {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 980px) {
-  html[data-theme] .app-shell.studio-shell .opal-mid-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 22px;
-  }
-
-  html[data-theme] .app-shell.studio-shell .opal-schedule-col {
-    padding-right: 0;
-    border-right: 0;
-  }
-
-  html[data-theme] .app-shell.studio-shell .opal-focus-hero {
-    padding: 20px 22px;
-    min-height: 0;
-  }
-
-  html[data-theme] .app-shell.studio-shell .opal-focus-hero-title {
-    font-size: 23px;
-  }
-
-  html[data-theme] .app-shell.studio-shell .opal-hero-art {
-    width: 46%;
-    opacity: 0.55;
-  }
-
-  html[data-theme] .app-shell.studio-shell .studio-today .today-side-col.opal-desk-shelf {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 640px) {
-  html[data-theme] .app-shell.studio-shell .opal-course-cards {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  html[data-theme] .app-shell.studio-shell .opal-timeline-row {
-    grid-template-columns: 48px 14px minmax(0, 1fr);
-    gap: 6px;
-  }
-
-  html[data-theme] .app-shell.studio-shell .opal-timeline-axis {
-    left: 60px;
-  }
-
-  html[data-theme] .app-shell.studio-shell .opal-timeline-gap,
-  html[data-theme] .app-shell.studio-shell .opal-timeline-empty {
-    margin-left: 68px;
-  }
-}
-
-/* 12.13 无障碍收敛。 */
+/* 11.1 无障碍收敛。 */
 @media (prefers-reduced-motion: reduce) {
   html[data-theme] .app-shell.studio-shell .opal-week-day,
   html[data-theme] .app-shell.studio-shell .opal-schedule-seg button,

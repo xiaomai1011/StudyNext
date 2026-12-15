@@ -183,3 +183,162 @@ html[data-theme='dark'] {
   --ds-focus-ring: 0 0 0 2px var(--ds-canvas), 0 0 0 4px rgba(112, 161, 255, 0.5);
   --ds-backdrop: rgba(4, 6, 10, 0.66);
 }
+
+/* ==========================================================================
+   Legacy alias bridge + Craft palette — single token source of truth.
+   Moved here from `settings.css` (redesign alias map) and `craft-delight.css`
+   (`--craft-*` palette) so every stylesheet reads the same token layer.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+  --bg: var(--ds-bg);
+  --bg-soft: var(--ds-bg-subtle);
+  --surface: var(--ds-surface);
+  --surface-muted: var(--ds-surface-muted);
+  --surface-hover: var(--ds-surface-hover);
+  --border: var(--ds-border);
+  --border-strong: var(--ds-border-strong);
+  --text: var(--ds-text);
+  --text-soft: var(--ds-text-secondary);
+  --text-faint: var(--ds-text-faint);
+  --accent: var(--ds-accent);
+  --accent-strong: var(--ds-accent-hover);
+  --accent-soft: var(--ds-accent-soft);
+  --teal: var(--ds-success);
+  --teal-soft: var(--ds-success-soft);
+  --warning: var(--ds-warning);
+  --warning-soft: var(--ds-warning-soft);
+  --danger: var(--ds-danger);
+  --danger-soft: var(--ds-danger-soft);
+  --success: var(--ds-success);
+  --success-soft: var(--ds-success-soft);
+  --shadow-sm: var(--ds-shadow-card);
+  --shadow-md: var(--ds-shadow-popover);
+  --radius-lg: var(--ds-radius-lg);
+  --radius-md: var(--ds-radius-md);
+  --radius-sm: var(--ds-radius-sm);
+  --titlebar-height: 38px;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+:root {
+  --craft-motion: 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  --craft-motion-fast: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --craft-canvas: #f2f3f7;
+  --craft-rail-bg: #ebedf2;
+  --craft-surface: #ffffff;
+  --craft-surface-soft: #f7f8fb;
+  --craft-surface-hover: #f4f6fa;
+  --craft-border: rgba(15, 23, 42, 0.068);
+  --craft-border-strong: rgba(15, 23, 42, 0.12);
+  --craft-divider: rgba(15, 23, 42, 0.058);
+  --craft-rim: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --craft-card-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -10px rgba(15, 23, 42, 0.075), var(--craft-rim);
+  --craft-card-shadow-hover:
+    0 2px 5px rgba(15, 23, 42, 0.055), 0 12px 28px -10px rgba(15, 23, 42, 0.11), var(--craft-rim);
+  --craft-topbar-bg: rgba(242, 243, 247, 0.86);
+  --craft-pill-track: rgba(15, 23, 42, 0.055);
+  --craft-pill-thumb: #ffffff;
+  --craft-pill-thumb-shadow: 0 1px 3px rgba(15, 23, 42, 0.11), 0 1px 1px rgba(15, 23, 42, 0.05);
+  --craft-hero-wash-pct: 12%;
+  --craft-focus-wash-pct: 8%;
+  --craft-exam-wash-pct: 10%;
+  --craft-detail-wash-pct: 12%;
+  --craft-amber-ink: #924c08;
+  --craft-green-ink: #13684b;
+  --craft-danger-wash: rgba(220, 38, 38, 0.036);
+}
+
+html[data-theme='dark'] {
+  --craft-canvas: #0a0d14;
+  --craft-rail-bg: #0e1119;
+  --craft-surface: #131823;
+  --craft-surface-soft: #171d2a;
+  --craft-surface-hover: #1a2130;
+  --craft-border: rgba(235, 242, 255, 0.075);
+  --craft-border-strong: rgba(235, 242, 255, 0.14);
+  --craft-divider: rgba(235, 242, 255, 0.052);
+  --craft-rim: inset 0 1px 0 rgba(255, 255, 255, 0.068);
+  --craft-card-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.42), 0 12px 28px -14px rgba(0, 0, 0, 0.65), var(--craft-rim);
+  --craft-card-shadow-hover:
+    0 2px 6px rgba(0, 0, 0, 0.48), 0 16px 34px -14px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --craft-topbar-bg: rgba(10, 13, 20, 0.84);
+  --craft-pill-track: rgba(255, 255, 255, 0.05);
+  --craft-pill-thumb: #212839;
+  --craft-pill-thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 2px 8px rgba(0, 0, 0, 0.36);
+  --craft-hero-wash-pct: 16%;
+  --craft-focus-wash-pct: 13%;
+  --craft-exam-wash-pct: 14%;
+  --craft-detail-wash-pct: 16%;
+  --craft-amber-ink: var(--ds-warning);
+  --craft-green-ink: var(--ds-success);
+  --craft-danger-wash: rgba(244, 63, 94, 0.065);
+}
+
+:root {
+  /* Concentric corner ladder: 16px outer chrome → 10px inner cards → 8px controls */
+  --craft-radius-outer: 16px;
+  --craft-radius-inner: 10px;
+  --craft-radius-control: 8px;
+  --craft-radius-track: 10px;
+  --craft-radius-thumb: 7px;
+
+  /* Tactile micro-press (transform only — zero layout shift) */
+  --craft-press-scale: 0.986;
+  --craft-press-duration: 100ms;
+
+  /* macOS Vibrancy glass */
+  --craft-glass: rgba(255, 255, 255, 0.86);
+  --craft-glass-filter: blur(22px) saturate(180%);
+  --craft-glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+
+  /* Precision ambient glow anchors — reserved for the 4 semantic anchors only */
+  --craft-glow-ribbon: 10%;
+  --craft-glow-amber: 6%;
+  --craft-glow-cobalt: 8%;
+  --craft-glow-emerald: 8%;
+  --craft-glow-brand: 9%;
+}
+
+html[data-theme='dark'] {
+  --craft-glass: rgba(20, 25, 38, 0.84);
+  --craft-glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --craft-specular-hover: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --craft-glow-ribbon: 15%;
+  --craft-glow-amber: 10%;
+  --craft-glow-cobalt: 12%;
+  --craft-glow-emerald: 13%;
+  --craft-glow-brand: 14%;
+}
+
+:root {
+  /* Shared hairline / soft-surface dialect for the calendar siblings */
+  --ds-hairline: var(--craft-divider);
+  --ds-surface-soft: var(--craft-surface-soft);
+
+  /* File-type badge hues (Finder list) */
+  --craft-ink-violet: #6d3fd6;
+  --craft-ink-rose: #c42b37;
+  --craft-ink-amber: #a85d00;
+  --craft-ink-cobalt: #2558d9;
+
+  /* Homework workbench top wash — 8% Light, never loud */
+  --craft-glow-hw: 8%;
+}
+
+html[data-theme='dark'] {
+  --craft-ink-violet: #b79bff;
+  --craft-ink-rose: #ff949b;
+  --craft-ink-amber: #f7c259;
+  --craft-ink-cobalt: #74a4ff;
+
+  --craft-glow-hw: 13%;
+}

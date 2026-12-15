@@ -1,5 +1,4 @@
 import { useRef, useState, type ComponentProps, type JSX } from 'react'
-import '../ui/global-atelier.css'
 import { getCourseOfficialUrl } from '@shared/course-context'
 import { resolveUnipusPortalTargetUrl } from '@shared/portal-url'
 import type {

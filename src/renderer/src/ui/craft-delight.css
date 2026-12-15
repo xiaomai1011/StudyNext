@@ -8,63 +8,6 @@
    - Lush course-tinted radial ambient binders in both themes
    - Strict prefers-reduced-motion & WCAG AA contrast floor */
 
-:root {
-  --craft-motion: 260ms cubic-bezier(0.22, 1, 0.36, 1);
-  --craft-motion-fast: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  --craft-canvas: #f2f3f7;
-  --craft-rail-bg: #ebedf2;
-  --craft-surface: #ffffff;
-  --craft-surface-soft: #f7f8fb;
-  --craft-surface-hover: #f4f6fa;
-  --craft-border: rgba(15, 23, 42, 0.068);
-  --craft-border-strong: rgba(15, 23, 42, 0.12);
-  --craft-divider: rgba(15, 23, 42, 0.058);
-  --craft-rim: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --craft-card-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -10px rgba(15, 23, 42, 0.075), var(--craft-rim);
-  --craft-card-shadow-hover:
-    0 2px 5px rgba(15, 23, 42, 0.055), 0 12px 28px -10px rgba(15, 23, 42, 0.11), var(--craft-rim);
-  --craft-topbar-bg: rgba(242, 243, 247, 0.86);
-  --craft-pill-track: rgba(15, 23, 42, 0.055);
-  --craft-pill-thumb: #ffffff;
-  --craft-pill-thumb-shadow: 0 1px 3px rgba(15, 23, 42, 0.11), 0 1px 1px rgba(15, 23, 42, 0.05);
-  --craft-hero-wash-pct: 12%;
-  --craft-focus-wash-pct: 8%;
-  --craft-exam-wash-pct: 10%;
-  --craft-detail-wash-pct: 12%;
-  --craft-amber-ink: #924c08;
-  --craft-green-ink: #13684b;
-  --craft-danger-wash: rgba(220, 38, 38, 0.036);
-}
-
-html[data-theme='dark'] {
-  --craft-canvas: #0a0d14;
-  --craft-rail-bg: #0e1119;
-  --craft-surface: #131823;
-  --craft-surface-soft: #171d2a;
-  --craft-surface-hover: #1a2130;
-  --craft-border: rgba(235, 242, 255, 0.075);
-  --craft-border-strong: rgba(235, 242, 255, 0.14);
-  --craft-divider: rgba(235, 242, 255, 0.052);
-  --craft-rim: inset 0 1px 0 rgba(255, 255, 255, 0.068);
-  --craft-card-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.42), 0 12px 28px -14px rgba(0, 0, 0, 0.65), var(--craft-rim);
-  --craft-card-shadow-hover:
-    0 2px 6px rgba(0, 0, 0, 0.48), 0 16px 34px -14px rgba(0, 0, 0, 0.72),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  --craft-topbar-bg: rgba(10, 13, 20, 0.84);
-  --craft-pill-track: rgba(255, 255, 255, 0.05);
-  --craft-pill-thumb: #212839;
-  --craft-pill-thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 2px 8px rgba(0, 0, 0, 0.36);
-  --craft-hero-wash-pct: 16%;
-  --craft-focus-wash-pct: 13%;
-  --craft-exam-wash-pct: 14%;
-  --craft-detail-wash-pct: 16%;
-  --craft-amber-ink: var(--ds-warning);
-  --craft-green-ink: var(--ds-success);
-  --craft-danger-wash: rgba(244, 63, 94, 0.065);
-}
-
 /* ==========================================================================
    1. Global Canvas, Selection, Focus & Typography Polish
    ========================================================================== */
@@ -85,10 +28,6 @@ html[data-theme='dark'] {
 }
 
 /* 统一画布底色：所有路由（含 dashboard 的高特异规则）都走 --craft-canvas，切换页签不闪色。 */
-.studio-shell .main-scroll,
-.studio-shell .studio-main {
-  background: var(--craft-canvas);
-}
 
 /* 中文标题不拉负字距：CJK 字形在负 letter-spacing 下会显得拥挤并出现不均匀间隙。 */
 .studio-shell .page-title {
@@ -105,25 +44,18 @@ html[data-theme='dark'] {
 
 .studio-topbar {
   position: relative;
-  background: var(--craft-topbar-bg);
-  border-bottom: 1px solid var(--craft-border);
 }
 
 .studio-pill-nav {
   position: relative;
-  padding: 3px;
-  border-radius: 10px;
   border: 1px solid var(--craft-border);
   background: var(--craft-pill-track);
-  gap: 2px;
 }
 
 .studio-pill-slider {
   position: absolute;
-  inset-block: 3px;
   inset-inline-start: 0;
   border: 1px solid var(--craft-border);
-  border-radius: 7.5px;
   background: var(--craft-pill-thumb);
   box-shadow: var(--craft-pill-thumb-shadow);
   opacity: 0;
@@ -141,24 +73,14 @@ html[data-theme='dark'] {
 .studio-pill-nav .studio-pill-item {
   position: relative;
   z-index: 1;
-  border-radius: 7.5px;
   transition: color var(--craft-motion-fast);
 }
 
 html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-item.active {
-  border-color: transparent;
-  background: transparent;
-  color: var(--ds-text);
   font-weight: 620;
-  box-shadow: none;
 }
 
 .studio-shell .studio-pill-nav .studio-pill-item.active svg {
-  color: var(--ds-accent);
-}
-
-.studio-shell .studio-pill-nav .studio-pill-item.active .studio-pill-badge {
-  background: var(--ds-accent-soft);
   color: var(--ds-accent);
 }
 
@@ -166,32 +88,12 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   background: var(--craft-surface);
   border: 1px solid var(--craft-border);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  transition:
-    border-color var(--craft-motion-fast),
-    box-shadow var(--craft-motion-fast),
-    background-color var(--craft-motion-fast);
 }
 
 .studio-topbar .sidebar-search-trigger:hover {
   border-color: var(--craft-border-strong);
   background: var(--craft-surface);
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
-}
-
-.studio-topbar-aurora-line {
-  position: absolute;
-  inset: auto 0 -1px;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, var(--ds-accent), #6ea8ff, transparent) 0 / 200%
-    100%;
-  pointer-events: none;
-  animation: craft-sync-aurora 2200ms ease-in-out infinite alternate;
-}
-
-@keyframes craft-sync-aurora {
-  to {
-    background-position: 100% 50%;
-  }
 }
 
 .studio-topbar .studio-sync-progress-bar {
@@ -201,9 +103,6 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   width: min(440px, calc(100% - 28px));
   padding: 9px 12px;
   border: 1px solid var(--craft-border-strong);
-  border-radius: 11px;
-  background: var(--craft-surface);
-  box-shadow: var(--ds-shadow-popover);
   overflow-wrap: anywhere;
   -webkit-app-region: no-drag;
 }
@@ -211,13 +110,6 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
 /* ==========================================================================
    3. Today Page — Refined Hero, Semester Capsule & Unified Elevated Cards
    ========================================================================== */
-
-.studio-today .today-week-pill {
-  background: var(--craft-surface);
-  border: 1px solid var(--craft-border);
-  color: var(--ds-accent);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-}
 
 /* Sleek Swiss horizontal semester progress capsule */
 .semester-pulse {
@@ -281,9 +173,7 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   max-width: min(260px, 56vw);
   padding: 7px 10px;
   border: 1px solid var(--craft-border-strong);
-  background: var(--craft-surface);
   color: var(--ds-text);
-  box-shadow: var(--ds-shadow-popover);
   font-size: 11.5px;
   opacity: 0;
   transform: translateY(-2px);
@@ -300,13 +190,6 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
 }
 
 /* Whisper-quiet sync status strip so Hero + Tasks own visual priority */
-.studio-today .today-sync-strip {
-  padding: 8px 13px;
-  border-radius: 10px;
-  border: 1px solid var(--craft-border);
-  background: color-mix(in srgb, var(--craft-surface) 72%, var(--craft-canvas));
-  box-shadow: none;
-}
 
 /* Today Classes Ribbon — crisp elevated cards + live session hairline */
 .studio-today .today-classes-ribbon {
@@ -364,48 +247,14 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
 .studio-today .today-work-list {
   display: flex;
   flex-direction: column;
-  gap: 0;
-  border-radius: 14px;
-  border: 1px solid var(--craft-border);
-  background: var(--craft-surface);
-  box-shadow: var(--craft-card-shadow);
-  overflow: hidden;
 }
 
 .studio-today .today-work-list .today-task-row {
   position: relative;
   margin: 0;
-  padding: 12px 15px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  transition: background-color var(--craft-motion-fast);
-}
-
-.studio-today .today-work-list .today-task-row + .today-task-row,
-.studio-today .today-work-list .today-clear-state + .today-task-row {
-  border-top: 1px solid var(--craft-divider);
-}
-
-.studio-today .today-work-list .today-task-row:hover {
-  background: var(--craft-surface-hover);
-}
-
-.studio-today .today-work-list .today-task-row:is(.is-urgent, .is-overdue) {
-  background: var(--craft-danger-wash);
-}
-
-.studio-today .today-work-list .today-task-row:is(.is-urgent, .is-overdue):hover {
-  background: color-mix(in srgb, var(--ds-danger) 7%, var(--craft-surface));
 }
 
 /* Unified Elevated Notices, Review Block & Notes on Today Page */
-.studio-today .today-review-block {
-  border-radius: 14px;
-  border: 1px solid var(--craft-border);
-  box-shadow: var(--craft-card-shadow);
-}
 
 .studio-today .today-notice-list,
 .studio-today .today-notes-list {
@@ -448,40 +297,6 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
 }
 
 /* Serene Inbox Zero Card */
-.today-clear-serene {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  padding: 16px 18px;
-  border: 0;
-  border-radius: 0;
-  background:
-    radial-gradient(ellipse 55% 130% at 4% 0%, var(--ds-success-soft), transparent 72%),
-    var(--craft-surface);
-}
-
-.today-clear-crest {
-  flex: 0 0 36px;
-  width: 36px;
-  color: var(--craft-green-ink);
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.today-clear-title {
-  font-size: 14px;
-  font-weight: 640;
-  letter-spacing: -0.01em;
-}
-
-.today-clear-hint {
-  margin-top: 3px;
-  color: var(--ds-text-secondary);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
 
 /* ==========================================================================
    4. Swiss-Watch 13px Radial Countdown Ring (Inline in Due Pills)
@@ -607,11 +422,6 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   transform: translate(-50%, -50%);
 }
 
-.today-task-check,
-.b2-check {
-  position: relative;
-}
-
 .task-check:not(.is-static):hover {
   border-color: var(--ds-accent);
 }
@@ -690,16 +500,11 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   align-items: center;
   gap: 1px;
   padding: 2px;
-  border-radius: 8px;
-  border: 1px solid var(--craft-border);
-  background: var(--craft-pill-track);
 }
 
 .studio-timetable-stepper .btn {
-  height: 24px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
   background: transparent;
   box-shadow: none;
   color: var(--ds-text-secondary);
@@ -713,7 +518,6 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
 }
 
 .studio-timetable-stepper .btn.icon-only {
-  width: 26px;
   padding: 0;
 }
 
@@ -727,12 +531,6 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
 /* The grid sits edge-to-edge inside the sheet — no second border, radius or shadow.
    Layout geometry (grid tracks, min-width, overflow clipping) lives in studio.css;
    this file only owns surface/ink so the two never fight over the same property. */
-.studio-full-week-table {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
 
 /* Clean pure header / time-rail surfaces — no muddy gray bars. */
 .studio-full-week-table
@@ -740,40 +538,9 @@ html[data-theme] .studio-pill-nav .studio-pill-slider.is-ready ~ .studio-pill-it
   background: color-mix(in srgb, var(--craft-surface-soft) 50%, var(--craft-surface));
 }
 
-.studio-full-week-table .week-table-agenda-cell {
-  background: var(--craft-surface);
-}
-
 /* Today column — an ultra-quiet whisper, never a stark blue fill. */
-.studio-full-week-table :is(.week-table-cell, .week-table-agenda-cell).today {
-  background: color-mix(in srgb, var(--ds-accent) 2.5%, transparent);
-}
-
-html[data-theme='dark']
-  .studio-full-week-table
-  :is(.week-table-cell, .week-table-agenda-cell).today {
-  background: color-mix(in srgb, var(--ds-accent) 4.5%, transparent);
-}
 
 /* Today header — Apple Calendar cobalt date pill, no inset top bar. */
-.studio-full-week-table .week-table-day.today,
-.studio-full-week-table .week-table-day.today:hover {
-  background: var(--craft-surface);
-  box-shadow: none;
-}
-
-.studio-full-week-table .week-table-day.today .week-table-day-top > strong {
-  color: var(--ds-accent);
-}
-
-.studio-full-week-table .week-table-day.today .week-table-day-top > span {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--ds-accent-solid);
-  color: #ffffff;
-  font-weight: 620;
-  line-height: 1.35;
-}
 
 /* Day badges keep their semantic ink inside the header (outranks the generic header span rule). */
 .studio-full-week-table .week-table-day .week-table-day-badge.task {
@@ -804,8 +571,6 @@ html[data-theme='dark']
 /* Active / upcoming deadlines — refined satin micro-pills. */
 .studio-full-week-table .week-agenda-chip {
   --craft-chip-tone: var(--chip-color, var(--ds-accent));
-  padding: 3px 7px;
-  border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--craft-chip-tone) 20%, var(--craft-border));
   background: color-mix(in srgb, var(--craft-chip-tone) 7%, var(--craft-surface));
   color: color-mix(in oklab, var(--craft-chip-tone) 26%, var(--ds-text));
@@ -859,10 +624,6 @@ html[data-theme='dark']
 .course-rail-item {
   border-radius: 10px;
   border: 1px solid transparent;
-  transition:
-    background-color var(--craft-motion-fast),
-    border-color var(--craft-motion-fast),
-    box-shadow var(--craft-motion-fast);
 }
 
 .course-rail-item:hover:not(.active) {
@@ -906,13 +667,11 @@ html[data-theme='dark']
   );
   flex-wrap: wrap;
   overflow-wrap: anywhere;
-  border-radius: 14px;
   border: 1px solid var(--craft-border);
   background:
     radial-gradient(ellipse 72% 145% at 4% 0%, var(--craft-hero-wash), transparent 72%),
     var(--craft-surface);
   box-shadow: var(--craft-card-shadow);
-  transition: --craft-hero-wash var(--craft-motion);
 }
 
 .studio-course-shell .course-continue-banner,
@@ -1211,15 +970,11 @@ html[data-theme='dark']
   --surface-muted: var(--craft-surface-soft);
   --text-faint: var(--ds-text-muted);
   width: min(780px, calc(100vw - 32px));
-  border-radius: 16px;
   border: 1px solid var(--craft-border-strong);
-  background: var(--craft-surface);
-  box-shadow: var(--ds-shadow-dialog);
   overflow: hidden;
 }
 
 .command-item {
-  border-radius: 9px;
   transition: background-color 110ms ease;
 }
 
@@ -1495,7 +1250,6 @@ html[data-theme='dark']
   background:
     radial-gradient(ellipse 70% 125% at 0% 0%, var(--exam-wash), transparent 72%),
     var(--craft-surface);
-  box-shadow: var(--craft-card-shadow);
   transition:
     border-color var(--craft-motion-fast),
     box-shadow var(--craft-motion-fast),
@@ -1646,7 +1400,6 @@ html[data-theme='dark']
 
 .b2-detail-body > .b2-detail-hero {
   padding: 14px 16px;
-  border-radius: 14px;
   border: 1px solid var(--craft-border);
   background:
     radial-gradient(ellipse 74% 150% at 0% 0%, var(--detail-wash), transparent 72%),
@@ -1658,7 +1411,6 @@ html[data-theme='dark']
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-radius: 12px;
   border: 1px solid var(--craft-border);
   background: var(--craft-surface);
   box-shadow: var(--craft-card-shadow);
@@ -1774,10 +1526,6 @@ html[data-theme='dark']
 .modal .modal-footer {
   border-top: 1px solid var(--craft-divider);
   background: transparent;
-}
-
-.modal .modal-close {
-  border-radius: 8px;
 }
 
 /* ==========================================================================
@@ -2257,43 +2005,6 @@ html[data-theme] .studio-shell .ds-settings-page .settings-section:last-child {
        Core rule: minimal, tactile, optically luminous — never boxy, never noisy.
    ========================================================================== */
 
-:root {
-  /* Concentric corner ladder: 16px outer chrome → 10px inner cards → 8px controls */
-  --craft-radius-outer: 16px;
-  --craft-radius-inner: 10px;
-  --craft-radius-control: 8px;
-  --craft-radius-track: 10px;
-  --craft-radius-thumb: 7px;
-
-  /* Tactile micro-press (transform only — zero layout shift) */
-  --craft-press-scale: 0.986;
-  --craft-press-duration: 100ms;
-
-  /* macOS Vibrancy glass */
-  --craft-glass: rgba(255, 255, 255, 0.86);
-  --craft-glass-filter: blur(22px) saturate(180%);
-  --craft-glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.95);
-
-  /* Precision ambient glow anchors — reserved for the 4 semantic anchors only */
-  --craft-glow-ribbon: 10%;
-  --craft-glow-amber: 6%;
-  --craft-glow-cobalt: 8%;
-  --craft-glow-emerald: 8%;
-  --craft-glow-brand: 9%;
-}
-
-html[data-theme='dark'] {
-  --craft-glass: rgba(20, 25, 38, 0.84);
-  --craft-glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  --craft-specular-hover: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-
-  --craft-glow-ribbon: 15%;
-  --craft-glow-amber: 10%;
-  --craft-glow-cobalt: 12%;
-  --craft-glow-emerald: 13%;
-  --craft-glow-brand: 14%;
-}
-
 /* --------------------------------------------------------------------------
    18.1 Concentric corners — 16px outer → 10px inner → 8px controls
    -------------------------------------------------------------------------- */
@@ -2546,46 +2257,9 @@ html[data-theme='dark'] {
    18.5 Apple Calendar-grade satin event tiles & whisper-clean agenda row
    -------------------------------------------------------------------------- */
 
-.studio-full-week-table
-  :is(
-    .week-table-corner,
-    .week-table-day,
-    .week-table-time,
-    .week-table-cell,
-    .week-table-agenda-label,
-    .week-table-agenda-cell
-  ) {
-  border-right-color: color-mix(in srgb, var(--craft-divider) 42%, transparent);
-}
-
-.studio-full-week-table
-  :is(.week-table-time, .week-table-cell, .week-table-agenda-label, .week-table-agenda-cell) {
-  border-bottom-color: var(--craft-divider);
-}
-
 /* Satin ceramic course tile (light) — translucent tint + tactile ceramic elevation. */
 .studio-full-week-table .week-session {
   --craft-session-tone: var(--course-color, var(--ds-accent));
-  padding: 10px 11px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--craft-session-tone) 15%, rgba(15, 23, 42, 0.065));
-  background: linear-gradient(
-    160deg,
-    color-mix(in srgb, var(--craft-session-tone) 8%, #ffffff),
-    color-mix(in srgb, var(--craft-session-tone) 3%, #ffffff)
-  );
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.035),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
-}
-
-.studio-full-week-table .week-session:hover {
-  transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--craft-session-tone) 32%, rgba(15, 23, 42, 0.1));
-  box-shadow:
-    0 2px 6px rgba(15, 23, 42, 0.055),
-    0 10px 20px -10px rgba(15, 23, 42, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 /* Satin-tinted obsidian course tile (dark) — top specular rim. */
@@ -2599,14 +2273,6 @@ html[data-theme='dark'] .studio-full-week-table .week-session {
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.32),
     inset 0 1px 0 rgba(255, 255, 255, 0.085);
-}
-
-html[data-theme='dark'] .studio-full-week-table .week-session:hover {
-  border-color: color-mix(in srgb, var(--craft-session-tone) 42%, rgba(255, 255, 255, 0.12));
-  box-shadow:
-    0 2px 6px rgba(0, 0, 0, 0.42),
-    0 12px 24px -12px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 /* 6px course-color jewel dot inline before the course name. */
@@ -2753,15 +2419,6 @@ html[data-theme='dark'] .studio-full-week-table .week-session-place {
 }
 
 /* Anchor 2 — Today waiting-for-review & upcoming exams blocks */
-.studio-today .today-review-block {
-  background:
-    radial-gradient(
-      ellipse 72% 135% at 0% 0%,
-      color-mix(in srgb, var(--ds-warning) var(--craft-glow-amber), transparent),
-      transparent 72%
-    ),
-    var(--craft-surface);
-}
 
 .today-exam-block {
   --craft-exam-glow-tone: var(--ds-accent);
@@ -2914,40 +2571,12 @@ html[data-theme='dark'] :is(.n7-ddl-next, .exam-card, .studio-course-shell .cour
        Geometry is never touched — only surface, ink and hairline dialect.
    ========================================================================== */
 
-:root {
-  /* Shared hairline / soft-surface dialect for the calendar siblings */
-  --ds-hairline: var(--craft-divider);
-  --ds-surface-soft: var(--craft-surface-soft);
-
-  /* File-type badge hues (Finder list) */
-  --craft-ink-violet: #6d3fd6;
-  --craft-ink-rose: #c42b37;
-  --craft-ink-amber: #a85d00;
-  --craft-ink-cobalt: #2558d9;
-
-  /* Homework workbench top wash — 8% Light, never loud */
-  --craft-glow-hw: 8%;
-}
-
-html[data-theme='dark'] {
-  --craft-ink-violet: #b79bff;
-  --craft-ink-rose: #ff949b;
-  --craft-ink-amber: #f7c259;
-  --craft-ink-cobalt: #74a4ff;
-
-  --craft-glow-hw: 13%;
-}
-
 /* --------------------------------------------------------------------------
    19.1 Day View — one seamless sheet, recessed stepper, satin course tiles
    -------------------------------------------------------------------------- */
 
 /* ONE unified elevated ceramic / obsidian sheet — zero nested card-in-card. */
 .studio-day-wrap {
-  border-radius: var(--craft-radius-outer);
-  border: 1px solid var(--craft-border);
-  background: var(--craft-surface);
-  box-shadow: var(--craft-card-shadow);
   overflow: hidden;
 }
 
@@ -2958,9 +2587,6 @@ html[data-theme='dark'] {
 }
 
 /* The recessed stepper is shared verbatim with the Week Timetable. */
-.studio-day-wrap .studio-timetable-stepper .btn {
-  height: 24px;
-}
 
 /* Hairline column split + quietly tinted right column surface. */
 .studio-day-grid {
@@ -2983,16 +2609,6 @@ html[data-theme='dark'] {
 .studio-day-session {
   --craft-session-tone: var(--course-color, var(--ds-accent));
   padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--craft-session-tone) 15%, rgba(15, 23, 42, 0.065));
-  background: linear-gradient(
-    160deg,
-    color-mix(in srgb, var(--craft-session-tone) 8%, #ffffff),
-    color-mix(in srgb, var(--craft-session-tone) 3%, #ffffff)
-  );
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.035),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
   transition:
     opacity 170ms ease,
     transform 170ms ease,
@@ -3001,12 +2617,7 @@ html[data-theme='dark'] {
 }
 
 .studio-day-session:hover {
-  transform: translateY(-1px);
   border-color: color-mix(in srgb, var(--craft-session-tone) 32%, rgba(15, 23, 42, 0.1));
-  box-shadow:
-    0 2px 6px rgba(15, 23, 42, 0.055),
-    0 10px 20px -10px rgba(15, 23, 42, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 /* Satin-tinted obsidian course tile (dark) — top specular rim. */
@@ -3024,25 +2635,16 @@ html[data-theme='dark'] .studio-day-session {
 
 html[data-theme='dark'] .studio-day-session:hover {
   border-color: color-mix(in srgb, var(--craft-session-tone) 42%, rgba(255, 255, 255, 0.12));
-  box-shadow:
-    0 2px 6px rgba(0, 0, 0, 0.42),
-    0 12px 24px -12px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 /* Ended sessions gently recede — matte, no glare. */
 .studio-day-session.is-done {
   opacity: 0.62;
-  box-shadow: none;
 }
 
 /* Ongoing session — subtle emerald live glow, never a loud fill. */
 .studio-day-session.is-live {
   border-color: color-mix(in srgb, var(--ds-success) 42%, var(--craft-border));
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.035),
-    0 8px 18px -10px color-mix(in srgb, var(--ds-success) 42%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
 html[data-theme='dark'] .studio-day-session.is-live {
@@ -3102,7 +2704,6 @@ html[data-theme='dark'] .studio-day-session .studio-day-session-title {
 .studio-day-wrap .studio-day-task-row {
   padding: 10px 6px;
   border: 0;
-  border-radius: 0;
   background: transparent;
   transition: background-color var(--craft-motion-fast);
 }
@@ -3144,10 +2745,6 @@ html[data-theme='dark'] .studio-day-session .studio-day-session-title {
    -------------------------------------------------------------------------- */
 
 .calendar-shell {
-  border-radius: var(--craft-radius-outer);
-  border: 1px solid var(--craft-border);
-  background: var(--craft-surface);
-  box-shadow: var(--craft-card-shadow);
   overflow: hidden;
 }
 
@@ -3654,16 +3251,6 @@ html[data-theme='dark'] .calendar-day.today {
 
 .studio-today .today-ribbon-card {
   --craft-session-tone: var(--course-color, var(--ds-accent));
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--craft-session-tone) 15%, rgba(15, 23, 42, 0.065));
-  background: linear-gradient(
-    160deg,
-    color-mix(in srgb, var(--craft-session-tone) 8%, #ffffff),
-    color-mix(in srgb, var(--craft-session-tone) 3%, #ffffff)
-  );
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.035),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
   transition:
     opacity 170ms ease,
     transform 170ms ease,
@@ -3672,12 +3259,7 @@ html[data-theme='dark'] .calendar-day.today {
 }
 
 .studio-today .today-ribbon-card:hover {
-  transform: translateY(-1px);
   border-color: color-mix(in srgb, var(--craft-session-tone) 32%, rgba(15, 23, 42, 0.1));
-  box-shadow:
-    0 2px 6px rgba(15, 23, 42, 0.055),
-    0 10px 20px -10px rgba(15, 23, 42, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 html[data-theme='dark'] .studio-today .today-ribbon-card {
@@ -3694,40 +3276,11 @@ html[data-theme='dark'] .studio-today .today-ribbon-card {
 
 html[data-theme='dark'] .studio-today .today-ribbon-card:hover {
   border-color: color-mix(in srgb, var(--craft-session-tone) 42%, rgba(255, 255, 255, 0.12));
-  box-shadow:
-    0 2px 6px rgba(0, 0, 0, 0.42),
-    0 12px 24px -12px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 /* Ongoing / upcoming — soft course-colour satin wash + glow. */
-.studio-today .today-ribbon-card:is(.is-ongoing, .is-upcoming) {
-  border-color: color-mix(in srgb, var(--craft-session-tone) 30%, var(--craft-border));
-  box-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.035),
-    0 8px 18px -10px color-mix(in srgb, var(--craft-session-tone) 30%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
-}
-
-html[data-theme='dark'] .studio-today .today-ribbon-card:is(.is-ongoing, .is-upcoming) {
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.32),
-    0 10px 20px -10px color-mix(in srgb, var(--craft-session-tone) 34%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-}
 
 /* Ended — softly recede, neutral surface, no glare. */
-.studio-today .today-ribbon-card.is-ended {
-  opacity: 0.62;
-  border-color: var(--craft-border);
-  background: var(--craft-surface-soft);
-  box-shadow: none;
-}
-
-.studio-today .today-ribbon-card.is-ended:hover {
-  border-color: var(--craft-border-strong);
-  box-shadow: var(--craft-card-shadow);
-}
 
 /* Apple Calendar deep hue-matched ink — always well above the 7:1 floor. */
 .studio-today .today-ribbon-name {
@@ -3766,11 +3319,6 @@ html[data-theme='dark'] .studio-today .today-ribbon-name {
   .materials-item .studio-mat-icon,
   .materials-item .studio-work-tail .studio-action-pill {
     transition: none;
-  }
-
-  .studio-day-session:hover,
-  .studio-today .today-ribbon-card:hover {
-    transform: none;
   }
 }
 
@@ -3890,16 +3438,6 @@ html[data-theme='dark'] .studio-today {
   );
 }
 
-.studio-today .today-hero {
-  padding-bottom: 22px;
-  margin-bottom: 26px;
-}
-
-.studio-today .today-grid.today-grid-compact {
-  gap: 28px;
-  margin-bottom: 28px;
-}
-
 .studio-today .today-side-col {
   gap: 22px;
 }
@@ -3915,7 +3453,6 @@ html[data-theme='dark'] .studio-today {
 /* ---------- 20.2 Floating hairline task list ---------- */
 
 .studio-today .today-work-list {
-  gap: 0;
   margin-top: 2px;
   border: 0;
   border-radius: 0;
@@ -3924,44 +3461,11 @@ html[data-theme='dark'] .studio-today {
   overflow: visible;
 }
 
-.studio-today .today-work-list .today-task-row {
-  min-height: 54px;
-  padding: 11px 12px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  transition: background-color var(--craft-motion-fast);
-}
-
-.studio-today .today-work-list > .today-task-row:first-child {
-  border-top: 1px solid color-mix(in srgb, var(--ds-border) 62%, transparent);
-}
-
-.studio-today .today-work-list .today-task-row + .today-task-row,
-.studio-today .today-work-list .today-clear-state + .today-task-row {
-  border-top: 1px solid color-mix(in srgb, var(--ds-border) 62%, transparent);
-}
-
-.studio-today .today-work-list .today-task-row:hover {
-  background: color-mix(in srgb, var(--ds-text) 2.5%, transparent);
-}
-
-.studio-today .today-work-list .today-task-row:is(.is-urgent, .is-overdue) {
-  padding-left: 10px;
-  border-left: 2px solid color-mix(in srgb, var(--ds-danger) 52%, transparent);
-  background: color-mix(in srgb, var(--ds-danger) 3.5%, transparent);
-}
-
 .studio-today .today-work-list .today-task-row:is(.is-urgent, .is-overdue):hover {
   background: color-mix(in srgb, var(--ds-danger) 6%, transparent);
 }
 
 /* Focus ring must stay last so it wins over the overdue accent. */
-.studio-today .today-work-list .today-task-row:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--ds-accent);
-}
 
 /* ---------- 20.3 Progressive-disclosure triggers ---------- */
 

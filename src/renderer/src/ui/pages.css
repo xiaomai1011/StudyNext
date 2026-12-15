@@ -32,11 +32,6 @@
 
 .ds-settings-page .settings-section {
   margin-bottom: var(--ds-space-4);
-  box-shadow: var(--ds-shadow-card);
-}
-
-.ds-settings-page .settings-section-head {
-  padding: 16px 18px 0;
 }
 
 .ds-settings-page .settings-section-head h3 {
@@ -63,14 +58,6 @@
 
 .ds-settings-page .theme-option {
   min-height: 28px;
-  font-weight: var(--ds-weight-medium);
-  transition:
-    background-color var(--ds-duration-fast) var(--ds-ease-standard),
-    color var(--ds-duration-fast) var(--ds-ease-standard);
-}
-
-.ds-settings-page .theme-option:hover {
-  color: var(--ds-text);
 }
 
 .ds-settings-page .setting-row input[type='text'],
@@ -146,8 +133,6 @@
 .b2-task-toolbar {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px;
 }
 
 .b2-status-tabs {
@@ -158,8 +143,6 @@
   padding: 3px;
   overflow-x: auto;
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-md);
-  background: var(--ds-surface-muted);
   scrollbar-width: thin;
 }
 
@@ -173,9 +156,7 @@
   border: 1px solid transparent;
   border-radius: var(--ds-radius-sm);
   background: transparent;
-  color: var(--ds-text-soft);
   font: inherit;
-  font-size: var(--ds-text-xs);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -186,12 +167,10 @@
 }
 
 .b2-status-tabs button:hover {
-  color: var(--ds-text);
   background: var(--ds-surface);
 }
 
 .b2-status-tabs button.active {
-  color: var(--ds-text);
   border-color: var(--ds-border);
   background: var(--ds-surface);
   box-shadow: 0 1px 1px rgb(0 0 0 / 5%);
@@ -202,8 +181,6 @@
   padding: 1px 5px;
   border-radius: 999px;
   background: var(--ds-surface-muted);
-  color: var(--ds-text-faint);
-  font-size: 10px;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   text-align: center;
@@ -240,17 +217,11 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 34px;
   padding: 0 16px;
   border-bottom: 1px solid var(--ds-border);
-  background: var(--ds-surface-muted);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .b2-group-count {
-  color: var(--ds-text-faint);
-  font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -266,14 +237,6 @@
 
 .b2-task-row:last-child {
   border-bottom: 0;
-}
-
-.b2-task-row.is-pending-review {
-  background: color-mix(in srgb, var(--ds-warning) 4%, var(--ds-surface));
-}
-
-.b2-task-row.is-overdue {
-  background: color-mix(in srgb, var(--ds-danger) 3%, var(--ds-surface));
 }
 
 .b2-task-row .task-check,
@@ -317,7 +280,6 @@
   min-width: 0;
   overflow: hidden;
   color: var(--ds-text-faint);
-  font-size: 10.5px;
   line-height: 1.45;
   white-space: nowrap;
 }
@@ -343,19 +305,12 @@
   white-space: nowrap;
 }
 
-.b2-due-value.overdue {
-  color: var(--ds-danger);
-  font-weight: 500;
-}
-
 .b2-due-caption {
   color: var(--ds-text-faint);
-  font-size: 10px;
 }
 
 .b2-task-status {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 5px;
@@ -375,14 +330,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
-  opacity: 0.55;
   transition: opacity var(--ds-duration-fast) var(--ds-ease);
-}
-
-.b2-task-row:hover .task-row-actions,
-.b2-task-row:focus-within .task-row-actions {
-  opacity: 1;
 }
 
 .b2-task-row .task-row-action {
@@ -569,23 +517,11 @@
 .b2-records-scroll {
   max-width: 100%;
   overflow-y: visible;
-  scrollbar-width: thin;
-  scrollbar-color: var(--ds-border) transparent;
   outline: none;
 }
 
 .b2-records-scroll:focus-visible {
   box-shadow: inset 0 0 0 2px var(--ds-focus-ring);
-}
-
-.b2-records-scroll::-webkit-scrollbar {
-  height: 10px;
-}
-
-.b2-records-scroll::-webkit-scrollbar-thumb {
-  border: 3px solid var(--ds-surface);
-  border-radius: 999px;
-  background: var(--ds-border);
 }
 
 .b2-records-table {
@@ -1135,7 +1071,6 @@
   padding: 0;
   list-style: none;
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-md);
   background: var(--ds-surface);
   overflow: hidden;
 }
@@ -1731,6 +1666,1310 @@ html[data-theme='dark'] .task-copy-share-btn.is-copied {
 
 @media (prefers-reduced-motion: reduce) {
   .task-copy-share-btn {
+    transition: none;
+  }
+}
+
+/* ==========================================================================
+   Global Atelier Layer (Track C) —— 由 `global-atelier.css` 归并而来
+   Swiss-Japanese Study Desk · 浅色雪花石膏 + 陶瓷白 / 深色黑曜石 + 阳极微光
+
+   本层在 `main.tsx` 的确定性顺序里紧随 `styles.css` / `tokens.css` /
+   `primitives.css` 之后、在 `studio.css` / `craft-delight.css` 之前加载。
+   为了让覆盖稳定生效，全部规则统一以 `html[data-theme] .studio-shell …`
+   开头抬高特异度，并按 `html[data-theme='light']` / `html[data-theme='dark']`
+   分列明暗材质。
+
+   纪律：
+   - 无五彩霓虹、无渐变字、无圆角卡片单侧粗色条、无 Emoji 图标、无装饰性英文 eyebrow。
+   - 所有装饰层一律 `aria-hidden` / `pointer-events: none`。
+   - 正文对比度 ≥ 4.5:1，中文最小 12px。
+   - `@media (prefers-reduced-motion: reduce)` 收敛位移与动画，仅保留即时清晰的状态反馈。 */
+
+:root {
+  --atelier-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --atelier-route: 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  --atelier-fast: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  --atelier-theme-pop: 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  --atelier-ring: 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-theme='light'] {
+  --atelier-hairline: rgba(15, 23, 42, 0.055);
+  --atelier-specular: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --atelier-lift: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 18px -10px rgba(15, 23, 42, 0.12);
+  --atelier-perforation: rgba(15, 23, 42, 0.13);
+}
+
+html[data-theme='dark'] {
+  --atelier-hairline: rgba(235, 242, 255, 0.06);
+  --atelier-specular: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  --atelier-lift: 0 1px 2px rgba(0, 0, 0, 0.42), 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+  --atelier-perforation: rgba(235, 242, 255, 0.16);
+}
+
+/* --------------------------------------------------------------------------
+   1. 顶层路由方向衔接（.studio-route-stage）
+   -------------------------------------------------------------------------- */
+
+html[data-theme] .studio-shell .studio-route-stage {
+  display: flow-root;
+  min-height: 100%;
+  height: 100%;
+  animation: atelier-route-fade var(--atelier-route) both;
+}
+
+html[data-theme] .studio-shell .studio-route-stage[data-route-dir='forward'] {
+  animation-name: atelier-route-forward;
+}
+
+html[data-theme] .studio-shell .studio-route-stage[data-route-dir='backward'] {
+  animation-name: atelier-route-backward;
+}
+
+@keyframes atelier-route-forward {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes atelier-route-backward {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes atelier-route-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   2. 顶栏 —— 同步极光带、主题翻转回弹与图标按压微触感
+   （顶栏的几何 / 玻璃材质统一由 `morning-opal.css` 负责，这里只保留微动效）
+   -------------------------------------------------------------------------- */
+
+html[data-theme] .studio-shell .studio-topbar .topbar-sync-aurora {
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--ds-accent), #8fb8ff, transparent) 0 0 / 200%
+    100%;
+  transition: opacity 420ms var(--atelier-ease);
+}
+
+html[data-theme] .studio-shell .studio-topbar .topbar-sync-aurora.is-active {
+  opacity: 1;
+  animation: atelier-aurora-flow 2200ms ease-in-out infinite alternate;
+}
+
+@keyframes atelier-aurora-flow {
+  to {
+    background-position: 100% 50%;
+  }
+}
+
+html[data-theme] .studio-shell .studio-topbar .titlebar-theme-trigger.is-popping {
+  animation: atelier-theme-pop var(--atelier-theme-pop) both;
+}
+
+@keyframes atelier-theme-pop {
+  0% {
+    transform: rotate(-72deg) scale(0.82);
+  }
+
+  55% {
+    transform: rotate(10deg) scale(1.08);
+  }
+
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+html[data-theme] .studio-shell .studio-topbar .sidebar-search-trigger:active {
+  transform: translateY(0) scale(0.985);
+}
+
+html[data-theme] .studio-shell .studio-topbar .studio-icon-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.96);
+}
+
+html[data-theme]
+  .studio-shell
+  .studio-topbar
+  .studio-icon-btn.titlebar-status:hover:not(:disabled) {
+  transform: none;
+}
+
+/* --------------------------------------------------------------------------
+   3. Spotlight / Raycast 级命令面板
+   -------------------------------------------------------------------------- */
+
+html[data-theme] .studio-shell .command-results {
+  position: relative;
+}
+
+/* 键盘 / 鼠标跟手的陶瓷高亮滑块：只做装饰，绝不参与命中测试。 */
+html[data-theme] .studio-shell .command-results .command-highlight {
+  position: absolute;
+  top: 0;
+  left: 6px;
+  right: 6px;
+  z-index: 0;
+  height: 0;
+  border-radius: 9px;
+  pointer-events: none;
+  opacity: 0;
+  background: color-mix(in srgb, var(--ds-accent) 10%, var(--craft-surface));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ds-accent) 17%, transparent),
+    0 1px 2px rgba(15, 23, 42, 0.05);
+  transition:
+    transform 190ms var(--atelier-ease),
+    height 190ms var(--atelier-ease),
+    opacity 120ms ease;
+}
+
+html[data-theme] .studio-shell .command-results .command-highlight.is-ready {
+  opacity: 1;
+}
+
+html[data-theme] .studio-shell .command-results.has-highlight .command-item.active {
+  background: transparent;
+}
+
+html[data-theme] .studio-shell .command-results .command-item {
+  position: relative;
+  z-index: 1;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
+}
+
+html[data-theme] .studio-shell .command-results .command-group {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-theme] .studio-shell .command-results.has-highlight .command-item:hover:not(.active) {
+  background: color-mix(in srgb, var(--craft-surface-hover) 70%, transparent);
+}
+
+/* 玻璃质感：浅色陶瓷浮雕 / 深色阳极金属细边 */
+html[data-theme='light'] .studio-shell .command-palette {
+  border: 1px solid rgba(15, 23, 42, 0.11);
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.04),
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    0 30px 72px -18px rgba(15, 23, 42, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+html[data-theme='dark'] .studio-shell .command-palette {
+  border: 1px solid rgba(235, 242, 255, 0.14);
+  background: rgba(18, 22, 33, 0.88);
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.5),
+    0 2px 8px rgba(0, 0, 0, 0.5),
+    0 34px 84px -20px rgba(0, 0, 0, 0.82),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* 预览区：条目切换时的轻微交叉淡入 */
+html[data-theme] .studio-shell .command-peek-body {
+  animation: atelier-peek-in var(--atelier-fast) both;
+}
+
+@keyframes atelier-peek-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+html[data-theme] .studio-shell .command-peek-heading {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid
+    color-mix(in srgb, var(--peek-accent, var(--ds-accent)) 20%, var(--craft-border));
+  background:
+    radial-gradient(
+      ellipse 96% 150% at 0% 0%,
+      color-mix(in srgb, var(--peek-accent, var(--ds-accent)) 16%, transparent),
+      transparent 72%
+    ),
+    var(--craft-surface);
+}
+
+html[data-theme] .studio-shell .command-peek-heading h2 {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+html[data-theme] .studio-shell .command-peek-row {
+  padding-block: 7px;
+}
+
+html[data-theme] .studio-shell .command-peek-row dd {
+  font-size: 12.5px;
+}
+
+/* --------------------------------------------------------------------------
+   4. 任务详情 —— 课程色顶眉 / 成绩环入场 / 批语引用卡 / 附件卡片
+   -------------------------------------------------------------------------- */
+
+html[data-theme] .studio-shell .b2-detail-body > .b2-detail-hero {
+  border-color: color-mix(in srgb, var(--detail-accent) 24%, var(--craft-border));
+  background:
+    radial-gradient(
+      ellipse 88% 170% at 0% 0%,
+      color-mix(in srgb, var(--detail-accent) 19%, transparent),
+      transparent 72%
+    ),
+    var(--craft-surface-soft);
+  box-shadow: var(--craft-card-shadow);
+}
+
+html[data-theme] .studio-shell .b2-detail-hero .b2-detail-due {
+  border-color: color-mix(in srgb, var(--detail-accent) 30%, var(--craft-border));
+}
+
+html[data-theme] .studio-shell .b2-detail-hero .b2-detail-countdown {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--craft-border-subtle);
+  background: var(--craft-surface);
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+html[data-theme] .studio-shell .b2-hero-score {
+  border-color: color-mix(in srgb, var(--detail-accent) 26%, var(--craft-border));
+}
+
+html[data-theme] .studio-shell .b2-score-ring-arc {
+  animation: atelier-ring-draw var(--atelier-ring) both;
+}
+
+@keyframes atelier-ring-draw {
+  from {
+    stroke-dasharray: 0 100;
+  }
+
+  to {
+    stroke-dasharray: var(--ring-fill, 0) 100;
+  }
+}
+
+/* 温暖排版的教师批语引用卡 */
+html[data-theme] .studio-shell .b2-detail-body .b2-feedback-section {
+  padding: 13px 15px 15px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--ds-warning) 24%, var(--craft-border));
+  background:
+    radial-gradient(
+      ellipse 82% 150% at 0% 0%,
+      color-mix(in srgb, var(--ds-warning) 10%, transparent),
+      transparent 72%
+    ),
+    var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+html[data-theme] .studio-shell .b2-detail-body .b2-feedback-section .n7-detail-review-head h3 {
+  color: var(--craft-amber-ink);
+}
+
+html[data-theme] .studio-shell .b2-detail-body .b2-detail-feedback {
+  border: 0;
+  background: transparent;
+  padding: 4px 2px 0 40px;
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+
+html[data-theme] .studio-shell .b2-detail-body .b2-detail-feedback::before {
+  color: color-mix(in srgb, var(--ds-warning) 46%, transparent);
+}
+
+/* 附件列表：文件类型辨识度 + 下载按钮微触感 */
+html[data-theme] .studio-shell .b2-detail-attachments {
+  border-radius: 12px;
+  border-color: var(--craft-border);
+  box-shadow: var(--craft-card-shadow);
+}
+
+html[data-theme] .studio-shell .b2-detail-attachments .b2-attachment-row {
+  padding: 10px 12px;
+  transition: background-color var(--atelier-fast);
+}
+
+html[data-theme] .studio-shell .b2-detail-attachments .b2-attachment-row:hover {
+  background: var(--craft-surface-hover);
+}
+
+html[data-theme] .studio-shell .b2-attachment-type {
+  flex: 0 0 auto;
+  min-width: 34px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface-soft);
+  color: var(--ds-text-muted);
+  font-family: var(--ds-font-mono);
+  font-size: 10.5px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+html[data-theme] .studio-shell .b2-attachment-download {
+  transition:
+    border-color var(--atelier-fast),
+    background-color var(--atelier-fast),
+    box-shadow var(--atelier-fast),
+    transform var(--atelier-fast);
+}
+
+html[data-theme] .studio-shell .b2-attachment-download:hover:not(:disabled) {
+  transform: translateY(-0.5px);
+  box-shadow: var(--atelier-lift);
+}
+
+html[data-theme] .studio-shell .b2-attachment-download:active:not(:disabled) {
+  transform: translateY(0) scale(0.97);
+}
+
+/* 折叠抽屉平滑展开 */
+html[data-theme] .studio-shell .b2-more-summary {
+  transition: color var(--atelier-fast);
+}
+
+html[data-theme] .studio-shell .b2-more-drawer[open] > .b2-more-body {
+  animation: atelier-drawer-in 200ms var(--atelier-ease) both;
+}
+
+@keyframes atelier-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. 成绩与批语工坊 —— Grade Atelier Banner
+   -------------------------------------------------------------------------- */
+
+html[data-theme] .studio-shell .grade-atelier {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 18px 24px;
+  padding: 16px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--craft-border);
+  background:
+    radial-gradient(
+      ellipse 76% 150% at 0% 0%,
+      color-mix(in srgb, var(--ds-accent) 10%, transparent),
+      transparent 72%
+    ),
+    var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+  overflow: hidden;
+}
+
+html[data-theme] .studio-shell .grade-atelier-lead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+html[data-theme] .studio-shell .grade-atelier-label {
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  font-weight: 560;
+}
+
+html[data-theme] .studio-shell .grade-atelier-average {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--ds-text);
+  font-family: var(--ds-font-mono);
+  font-size: 28px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+html[data-theme] .studio-shell .grade-atelier-average small {
+  color: var(--ds-text-muted);
+  font-family: var(--ds-font-ui);
+  font-size: 12px;
+  font-weight: 540;
+}
+
+html[data-theme] .studio-shell .grade-atelier-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 16px;
+  min-width: 0;
+}
+
+html[data-theme] .studio-shell .grade-atelier-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+html[data-theme] .studio-shell .grade-atelier-stat-label {
+  color: var(--ds-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+html[data-theme] .studio-shell .grade-atelier-stat-value {
+  color: var(--ds-text);
+  font-family: var(--ds-font-mono);
+  font-size: 15px;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+html[data-theme] .studio-shell .grade-atelier-bands {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+html[data-theme] .studio-shell .grade-atelier-band-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--craft-pill-track);
+  overflow: hidden;
+}
+
+html[data-theme] .studio-shell .grade-atelier-band {
+  height: 100%;
+  transition: flex-grow var(--craft-motion);
+}
+
+html[data-theme] .studio-shell .grade-atelier-band.is-high {
+  background: var(--ds-success);
+}
+
+html[data-theme] .studio-shell .grade-atelier-band.is-good {
+  background: var(--ds-accent);
+}
+
+html[data-theme] .studio-shell .grade-atelier-band.is-lift {
+  background: var(--ds-warning);
+}
+
+html[data-theme] .studio-shell .grade-atelier-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+}
+
+html[data-theme] .studio-shell .grade-atelier-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+html[data-theme] .studio-shell .grade-atelier-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+html[data-theme] .studio-shell .grade-atelier-dot.is-high {
+  background: var(--ds-success);
+}
+
+html[data-theme] .studio-shell .grade-atelier-dot.is-good {
+  background: var(--ds-accent);
+}
+
+html[data-theme] .studio-shell .grade-atelier-dot.is-lift {
+  background: var(--ds-warning);
+}
+
+html[data-theme] .studio-shell .grade-atelier-legend-count {
+  color: var(--ds-text);
+  font-family: var(--ds-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 表格本体：表头 / 分数徽章 / 行悬停质感 */
+html[data-theme] .studio-shell .b2-records-table thead th {
+  height: 36px;
+  color: var(--ds-text-secondary);
+  letter-spacing: 0.02em;
+}
+
+html[data-theme] .studio-shell .b2-records-table tbody tr td {
+  transition: background-color var(--atelier-fast);
+}
+
+html[data-theme] .studio-shell .b2-records-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--ds-accent) 4%, var(--craft-surface-hover));
+}
+
+/* 成绩列：加宽列宽并禁止胶囊截断，保证「94.03 / 100」「未出分 / 100」完整显示。
+   表格本身仍是 table-layout: fixed + min-width，窄容器下继续由 .b2-records-scroll 横向滚动。 */
+html[data-theme] .studio-shell .b2-records-table th.b2-col-score {
+  width: 132px;
+  min-width: 132px;
+}
+
+html[data-theme] .studio-shell .b2-records-table td.b2-col-score {
+  min-width: 132px;
+}
+
+html[data-theme] .studio-shell .b2-records-table .b2-record-score {
+  display: inline-block;
+  max-width: none;
+  padding: 1px 10px;
+  overflow: visible;
+  white-space: nowrap;
+  text-overflow: clip;
+}
+
+html[data-theme] .studio-shell .b2-record-score {
+  border-color: color-mix(in srgb, var(--ds-accent) 22%, var(--craft-border));
+  background: color-mix(in srgb, var(--ds-accent) 7%, var(--craft-surface));
+}
+
+html[data-theme] .studio-shell .b2-record-score[data-score-state='missing'] {
+  border-color: transparent;
+  background: transparent;
+}
+
+/* --------------------------------------------------------------------------
+   6. 考试安排 —— 准考证式材质 / 票根切分 / 等宽倒计时 / 从容空态
+   -------------------------------------------------------------------------- */
+
+html[data-theme] .studio-shell .exam-card {
+  border-color: color-mix(in srgb, var(--exam-accent) 22%, var(--craft-border));
+  box-shadow:
+    var(--craft-card-shadow),
+    0 0 0 1px var(--atelier-hairline);
+}
+
+html[data-theme] .studio-shell .exam-card .exam-card-head {
+  position: relative;
+  padding-bottom: 11px;
+}
+
+/* 票根锯齿 / 虚线切分：纯装饰，不参与命中测试 */
+html[data-theme] .studio-shell .exam-card .exam-card-head::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--atelier-perforation) 0 5px,
+    transparent 5px 10px
+  );
+}
+
+html[data-theme] .studio-shell .exam-card .exam-ticket-badge {
+  border-color: color-mix(in srgb, var(--exam-accent) 34%, var(--craft-border));
+  background: color-mix(in srgb, var(--exam-accent) 8%, var(--craft-surface));
+  color: var(--ds-text);
+  font-family: var(--ds-font-mono);
+  font-size: 12.5px;
+  font-weight: 660;
+  letter-spacing: 0.01em;
+}
+
+html[data-theme] .studio-shell .exam-card .exam-ticket-badge.is-live {
+  border-color: var(--ds-success-border);
+  background: var(--ds-success-soft);
+  color: var(--ds-success);
+}
+
+html[data-theme] .studio-shell .exam-card .exam-ticket-badge.is-soon {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+html[data-theme] .studio-shell .exam-card .exam-card-foot {
+  border-top-color: transparent;
+}
+
+html[data-theme] .studio-shell .exam-card .exam-updated {
+  color: var(--ds-text-muted);
+}
+
+html[data-theme] .studio-shell .exam-empty {
+  padding: 56px 28px;
+  border-radius: 16px;
+  border: 1px solid var(--craft-border);
+  background:
+    radial-gradient(
+      ellipse 70% 120% at 50% 0%,
+      color-mix(in srgb, var(--ds-accent) 7%, transparent),
+      transparent 72%
+    ),
+    var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+html[data-theme] .studio-shell .exam-empty-illustration {
+  width: 72px;
+  height: 72px;
+  color: color-mix(in srgb, var(--ds-accent) 62%, var(--ds-text-faint));
+}
+
+html[data-theme] .studio-shell .exam-empty h2 {
+  font-size: 16px;
+  font-weight: 640;
+}
+
+html[data-theme] .studio-shell .exam-empty p {
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+}
+
+/* --------------------------------------------------------------------------
+   7. 通知中心 —— 滑动分段底板 / 陶瓷卡片流 / 课程色圆点 / 操作胶囊
+   -------------------------------------------------------------------------- */
+
+html[data-theme] .studio-shell .notices-toolbar .notice-filter-switch {
+  position: relative;
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-pill-track);
+  gap: 2px;
+}
+
+html[data-theme] .studio-shell .notice-filter-switch .notice-filter-slider {
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-start: 0;
+  width: 0;
+  border-radius: 7.5px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-pill-thumb);
+  box-shadow: var(--craft-pill-thumb-shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform var(--craft-motion),
+    width var(--craft-motion),
+    opacity 140ms ease;
+}
+
+html[data-theme] .studio-shell .notice-filter-switch .notice-filter-slider.is-ready {
+  opacity: 1;
+}
+
+html[data-theme] .studio-shell .notice-filter-switch button {
+  position: relative;
+  z-index: 1;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7.5px;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+  font-weight: 520;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--craft-motion-fast);
+}
+
+html[data-theme] .studio-shell .notice-filter-switch.has-slider button.active {
+  background: transparent;
+  color: var(--ds-text);
+  font-weight: 620;
+  box-shadow: none;
+}
+
+html[data-theme] .studio-shell .notices-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-rail-bg);
+  box-shadow: none;
+  overflow: visible;
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row {
+  position: relative;
+  padding: 14px 16px;
+  border: 1px solid var(--craft-border);
+  border-radius: 12px;
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+  transition:
+    background-color var(--atelier-fast),
+    border-color var(--atelier-fast),
+    box-shadow var(--atelier-fast),
+    transform var(--atelier-fast);
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row:last-child {
+  border-bottom: 1px solid var(--craft-border);
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row:hover,
+html[data-theme] .studio-shell .notices-list .notice-row:focus-within {
+  border-color: var(--craft-border-strong);
+  box-shadow: var(--craft-card-shadow-hover);
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row.is-read {
+  background: color-mix(in srgb, var(--craft-surface) 72%, var(--craft-surface-soft));
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row .notice-marker {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  background: var(--notice-accent, var(--ds-text-faint));
+  opacity: 0.42;
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row.unread .notice-marker {
+  background: var(--notice-accent, var(--ds-accent));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--notice-accent, var(--ds-accent)) 18%, transparent);
+  opacity: 1;
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row .notice-title strong {
+  font-size: 13.5px;
+  font-weight: 620;
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row.is-read .notice-title strong {
+  color: var(--ds-text-secondary);
+  font-weight: 560;
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row .notice-body {
+  color: var(--ds-text-secondary);
+  font-size: 12.5px;
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row .notice-meta {
+  color: var(--ds-text-muted);
+  font-size: 12px;
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row .notice-actions {
+  gap: 6px;
+  opacity: 0;
+  transform: translateX(4px);
+  transition:
+    opacity var(--atelier-fast),
+    transform var(--atelier-fast);
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row:hover .notice-actions,
+html[data-theme] .studio-shell .notices-list .notice-row:focus-within .notice-actions {
+  opacity: 1;
+  transform: none;
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row .notice-actions .btn {
+  border-radius: 999px;
+  border-color: var(--craft-border);
+  background: var(--craft-surface-soft);
+}
+
+html[data-theme] .studio-shell .notices-list .notice-row .notice-actions .btn:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: 2px;
+}
+
+/* 窄屏 / 触屏 / 键盘可达：操作胶囊常驻，不依赖悬停 */
+@media (max-width: 1100px), (hover: none) {
+  html[data-theme] .studio-shell .notices-list .notice-row .notice-actions {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (max-width: 900px) {
+  html[data-theme] .studio-shell .grade-atelier {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html[data-theme] .studio-shell .grade-atelier-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  html[data-theme] .studio-shell .notices-list .notice-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   8. 收敛动效：减少动态效果时只保留即时、清晰的状态反馈
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme] .studio-shell .studio-route-stage,
+  html[data-theme] .studio-shell .studio-topbar .titlebar-theme-trigger.is-popping,
+  html[data-theme] .studio-shell .studio-topbar .topbar-sync-aurora.is-active,
+  html[data-theme] .studio-shell .command-peek-body,
+  html[data-theme] .studio-shell .b2-score-ring-arc,
+  html[data-theme] .studio-shell .b2-more-drawer[open] > .b2-more-body {
+    animation: none;
+  }
+
+  html[data-theme] .studio-shell .command-results .command-highlight,
+  html[data-theme] .studio-shell .notice-filter-switch .notice-filter-slider,
+  html[data-theme] .studio-shell .notices-list .notice-row,
+  html[data-theme] .studio-shell .notices-list .notice-row .notice-actions,
+  html[data-theme] .studio-shell .b2-attachment-download,
+  html[data-theme] .studio-shell .grade-atelier-band {
+    transition: none;
+  }
+
+  html[data-theme] .studio-shell .b2-attachment-download:hover:not(:disabled) {
+    transform: none;
+  }
+
+  html[data-theme] .studio-shell .notices-list .notice-row .notice-actions {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   「今天」工作台 & 作业枢纽 旗舰打磨层 —— 由 `today-tasks-polish.css` 归并而来
+   仅做视觉与动效的增量覆盖：不改动任何结构语义、按钮文案与可访问性契约。
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. 近 7 天节拍 — 首绘平滑入场 + 光晕跟手插值
+   -------------------------------------------------------------------------- */
+
+.today-rhythm-card .today-rhythm-line {
+  animation: today-rhythm-line-in 560ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
+}
+
+.today-rhythm-card .today-rhythm-area {
+  animation: today-rhythm-area-in 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes today-rhythm-line-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes today-rhythm-area-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* Apple Health 式跟手：光晕在 7 天之间平滑插值，而不是瞬移。 */
+.today-rhythm-card .today-rhythm-halo {
+  transition:
+    left 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* --------------------------------------------------------------------------
+   2. 今日 DDL 清空 — 呼吸间距与极简晨光
+   -------------------------------------------------------------------------- */
+
+.studio-shell .studio-today .today-clear-serene {
+  gap: 18px;
+  padding: 36px 28px;
+  border-color: var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+.studio-shell .studio-today .today-clear-serene::before {
+  width: 360px;
+  height: 220px;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--ds-accent) 11%, transparent),
+    transparent
+  );
+}
+
+.studio-shell .studio-today .today-clear-serene.is-inline {
+  gap: 14px;
+  padding: 15px 18px;
+}
+
+/* --------------------------------------------------------------------------
+   3. 作业枢纽任务行微触感 — 悬停只提对比与微光，绝不移动行位置
+   （「今天」页签的 `.today-task-row` 微触感已由 `morning-opal.css` 接管）
+   -------------------------------------------------------------------------- */
+
+.studio-shell .studio-page .task-row.b2-task-row:hover {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ds-accent) 5%, transparent),
+    transparent 46%
+  );
+}
+
+.studio-shell .studio-page .task-row.b2-task-row.is-overdue:hover {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ds-danger) 7%, transparent),
+    transparent 46%
+  );
+}
+
+/* --------------------------------------------------------------------------
+   4. 手动完成微庆祝 — 强调色涟漪环 + 6 颗微型光点
+   -------------------------------------------------------------------------- */
+
+.task-check.is-celebrating {
+  z-index: 1;
+}
+
+.task-check-burst {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.task-check-burst::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--ds-accent);
+  opacity: 0;
+  animation: task-burst-ring 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.task-check-burst::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 999px;
+  background: var(--ds-accent);
+  opacity: 0;
+  box-shadow:
+    11px 0 0 0 var(--ds-accent),
+    5.5px 9.53px 0 0 var(--ds-accent),
+    -5.5px 9.53px 0 0 var(--ds-accent),
+    -11px 0 0 0 var(--ds-accent),
+    -5.5px -9.53px 0 0 var(--ds-accent),
+    5.5px -9.53px 0 0 var(--ds-accent);
+  animation: task-burst-dots 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes task-burst-ring {
+  from {
+    opacity: 0.72;
+    transform: scale(0.85);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+}
+
+@keyframes task-burst-dots {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+
+  24% {
+    opacity: 0.92;
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. 作业枢纽 — 视图分段器共享滑动指示器 + 方向感入场
+   -------------------------------------------------------------------------- */
+
+.studio-shell .segmented.tasks-hub-tabs {
+  position: relative;
+}
+
+.studio-shell .segmented.tasks-hub-tabs button {
+  position: relative;
+  z-index: 1;
+}
+
+/* 指示器就绪后，激活态由共享滑块统一承担，避免出现「双拇指」。 */
+.studio-shell .segmented.tasks-hub-tabs.is-slider-ready button.active {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tasks-hub-slider,
+.tasks-status-slider {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border: 1px solid var(--craft-border);
+  border-radius: var(--craft-radius-thumb, 7px);
+  background: var(--craft-pill-thumb);
+  box-shadow: var(--craft-pill-thumb-shadow);
+  pointer-events: none;
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tasks-status-slider {
+  border-radius: 7.5px;
+}
+
+.studio-shell .tasks-hub-panel[data-hub-dir='next'] {
+  animation: tasks-hub-enter-next 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.studio-shell .tasks-hub-panel[data-hub-dir='prev'] {
+  animation: tasks-hub-enter-prev 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes tasks-hub-enter-next {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes tasks-hub-enter-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   6. 作业枢纽 — 状态筛选分段条共享滑动指示器
+   -------------------------------------------------------------------------- */
+
+.studio-shell .tasks-control-dock .b2-status-tabs {
+  position: relative;
+}
+
+.studio-shell .tasks-control-dock .b2-status-tabs button {
+  position: relative;
+  z-index: 1;
+}
+
+.studio-shell .tasks-control-dock .b2-status-tabs.is-slider-ready button.active {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* --------------------------------------------------------------------------
+   7. 作业枢纽 — 连续陶瓷控制坞（统计条 + 筛选工具栏）
+   -------------------------------------------------------------------------- */
+
+.studio-shell .task-filter-dock.tasks-control-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 2px 16px;
+  border: 1px solid var(--craft-border);
+  border-radius: 14px;
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+  overflow: hidden;
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-strip {
+  margin: 0;
+  padding: 13px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.studio-shell .tasks-control-dock .b2-task-toolbar {
+  margin: 0;
+  padding: 13px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  gap: 12px;
+}
+
+/* 上下两层之间只用一道柔和的 1px 细分隔线。 */
+.studio-shell .tasks-control-dock .n7-ddl-strip + .b2-task-toolbar {
+  border-top: 1px solid var(--craft-divider);
+}
+
+/* 统计胶囊：取消杂乱独立阴影，数字等宽。 */
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill,
+.studio-shell .tasks-control-dock .n7-ddl-shortcut {
+  box-shadow: none;
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 选中态：精致强调底色 + 清晰边界，保留语义色。 */
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.active {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  box-shadow: none;
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.tone-danger.active {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.tone-warning.active {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+/* 「下一步优先」保持唯一强视觉焦点：微调课程色微洗与光感层次。 */
+.studio-shell .tasks-hub-panel .n7-ddl-next {
+  --craft-focus-wash-pct: 11%;
+  border-color: color-mix(in srgb, var(--craft-focus-tone) 18%, var(--craft-border));
+}
+
+.studio-shell .tasks-hub-panel .n7-ddl-next:hover {
+  border-color: var(--craft-border-strong);
+  box-shadow: var(--craft-card-shadow-hover);
+}
+
+html[data-theme='dark'] .studio-shell .tasks-hub-panel .n7-ddl-next {
+  --craft-focus-wash-pct: 17%;
+}
+
+/* --------------------------------------------------------------------------
+   8. prefers-reduced-motion — 收敛位移与粒子，保留即时状态反馈
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .today-rhythm-card .today-rhythm-line,
+  .today-rhythm-card .today-rhythm-area,
+  .task-check-burst::before,
+  .task-check-burst::after,
+  .studio-shell .tasks-hub-panel[data-hub-dir='next'],
+  .studio-shell .tasks-hub-panel[data-hub-dir='prev'] {
+    animation: none;
+  }
+
+  .today-rhythm-card .today-rhythm-halo,
+  .tasks-hub-slider,
+  .tasks-status-slider {
     transition: none;
   }
 }

@@ -8,7 +8,6 @@ import {
   type CSSProperties,
   type JSX
 } from 'react'
-import '../ui/today-tasks-polish.css'
 import {
   addMonths,
   differenceInCalendarDays,

@@ -381,5 +381,5 @@ Windows 本地开发副本通过 `npm run sync:desktop` 镜像 `win-unpacked` �
 - 当前跨页状态集中在 `src/renderer/src/App.tsx`，页面通过 props 传递；返回栈保留课程、子标签与内容滚动位置。
 - 渲染器由 `WorkspaceCapabilities` 统一下传写权限；主进程 IPC 仍是授权边界。Portal 打开与资料异步完成以当前请求归属为准，过期结果不得改变可见页面。
 - 组件：`CommandPalette`（Ctrl+K）、`TaskDetail`、`TaskEditor`、`DownloadQueue`、`LoginDialog`、`Modal`、`ToastStack`、`PdfPreviewModal`、`QuickStartGuide`（5 步动画引导）、`TodayRhythmCard`（近 7 天学习节拍）、`CourseGallery`（课程画廊）和 `CourseOverviewBento`（课程总览）。
-- 设计 token 与 Studio 基础样式位于 `src/renderer/src/ui/tokens.css` 和 `src/renderer/src/ui/studio.css`；页面样式按模块拆分，如 `src/renderer/src/ui/course-studio.css`、`src/renderer/src/ui/global-atelier.css` 和 `src/renderer/src/ui/today-tasks-polish.css`。支持浅色/深色、75%–135% 界面缩放与 `prefers-reduced-motion`。
+- 设计 token 与 Studio 基础样式位于 `src/renderer/src/ui/tokens.css`（含 `--ds-*`、legacy 别名桥与 `--craft-*` 调色板）和 `src/renderer/src/ui/studio.css`；页面样式按模块拆分，如 `src/renderer/src/ui/course-studio.css`、`src/renderer/src/ui/pages.css` 和 `src/renderer/src/ui/morning-opal.css`。支持浅色/深色、75%–135% 界面缩放与 `prefers-reduced-motion`。
 - 课表提供周课表、日视图与月视图；设置每周起始日不改变教学周次；按课程关联排课与截止事项。作业筛选在本次运行中按工作区保留；到期时间线只显示未来 24 小时的待交任务。宽窗口的命令面板从已加载数据预览作业、成绩、批语、排课和笔记。
