@@ -15,6 +15,7 @@ import './ui/homework-submission.css'
 import './ui/quick-start.css'
 import './ui/craft-delight.css'
 import './ui/course-studio.css'
+import './ui/morning-opal.css'
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>

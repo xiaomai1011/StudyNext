@@ -36,6 +36,7 @@ import {
   MapPin
 } from 'lucide-react'
 import type { Course, Exam, Task } from '@shared/types'
+import { resolveCourseMotif } from '@shared/course-motif'
 import { coursesForSemester, getSemesterWindow, listSemesterOptions } from '@shared/semesters'
 import {
   getTaskPortalAction,
@@ -70,6 +71,7 @@ import { useMinuteClock } from '../hooks/useMinuteClock'
 import { formatTime, sessionClockState } from '../lib/format'
 import { Badge, SessionStatePill } from '../ui/primitives'
 import { platformStatusTone } from '../ui/status'
+import { CourseMotifArt } from '../components/CourseMotifArt'
 import '../ui/calendar.css'
 
 interface CalendarProps {
@@ -81,6 +83,11 @@ interface CalendarProps {
   scheduleAdjustments?: readonly ScheduleAdjustment[] | undefined
   embedded?: boolean
   headerBadge?: JSX.Element | null
+  /**
+   * 非破坏性外部视图请求：首页的简略版课表面板点击「展开完整周课表 / 月视图」时
+   * 传入一个带 nonce 的请求，内嵌日历在 effect 中跟随切换到对应视图。
+   */
+  externalViewRequest?: { view: CalendarView; nonce: number } | undefined
   onOpenTask: (task: Task) => void
   onOpenTaskInPortal?: (task: Task) => void
   onOpenCourse: (course: Course) => void
@@ -95,6 +102,19 @@ const CALENDAR_VIEW_ORDER: readonly CalendarView[] = ['timetable', 'day', 'month
 type CalendarViewDir = 'next' | 'prev' | 'none'
 
 const WEEKDAY_NAMES = ['日', '一', '二', '三', '四', '五', '六']
+
+/**
+ * 装饰层永远 `aria-hidden`，且是 `.week-session-name` 的兄弟节点，
+ * 因此 `.week-session-name` 的文本契约保持 100% 不变。
+ * 母题与「我的课程」封面同源（`resolveCourseMotif`），同一门课两处图形一致。
+ */
+function WeekSessionMotif({ course }: { course: Course }): JSX.Element {
+  return (
+    <span className="week-session-motif" aria-hidden="true">
+      <CourseMotifArt kind={resolveCourseMotif(course)} variant="tile" />
+    </span>
+  )
+}
 
 interface SliderRect {
   left: number
@@ -151,6 +171,7 @@ export function Calendar({
   scheduleAdjustments,
   embedded = false,
   headerBadge = null,
+  externalViewRequest,
   onOpenTask,
   onOpenTaskInPortal,
   onOpenCourse,
@@ -224,6 +245,18 @@ export function Calendar({
     setViewDir(resolveViewDir(nextView))
     setView(nextView)
   }
+
+  // 跟随首页简略版面板的展开请求；nonce 幂等保护保证同一次点击只生效一次。
+  const externalNonceRef = useRef<number | null>(null)
+  useEffect(() => {
+    const request = externalViewRequest
+    if (!request || externalNonceRef.current === request.nonce) return
+    externalNonceRef.current = request.nonce
+    const from = CALENDAR_VIEW_ORDER.indexOf(view)
+    const to = CALENDAR_VIEW_ORDER.indexOf(request.view)
+    setViewDir(from === to ? 'none' : to > from ? 'next' : 'prev')
+    setView(request.view)
+  }, [externalViewRequest, view])
 
   // 三视图分段器共享滑动指示器：useLayoutEffect + ResizeObserver 保证首帧与缩放都不越界。
   useLayoutEffect(() => {
@@ -664,6 +697,7 @@ export function Calendar({
                           title={`${identity.fullLabel} · ${entry.session.startTime}-${entry.session.endTime}${entry.session.location ? ` · ${entry.session.location}` : ''}${pendingCount > 0 ? ` · ${pendingCount} 项待交作业` : ''}`}
                           {...spotlightHandlers(entry.course.id)}
                         >
+                          <WeekSessionMotif course={entry.course} />
                           <span className="week-session-head">
                             <span className="week-session-title-wrap">
                               <span className="week-session-dot" aria-hidden="true" />
@@ -1464,7 +1498,7 @@ export function Calendar({
 
   if (embedded) {
     return (
-      <section className="today-timetable-section" aria-label="本周课表">
+      <section className="today-timetable-section" id="today-week-timetable" aria-label="本周课表">
         <div className="today-timetable-head">
           <div className="today-timetable-title-group">
             <h2>{view === 'timetable' ? '本周课表' : view === 'day' ? '日视图' : '月视图'}</h2>
