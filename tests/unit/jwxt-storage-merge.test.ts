@@ -124,6 +124,24 @@ const notice: JwxtNotice = {
   url: null,
   updatedAt: now
 }
+const adjustment = {
+  id: 'swap',
+  date: '2026-10-01',
+  kind: 'swap',
+  label: '补周一',
+  sourceWeekday: 1,
+  updatedAt: now
+} as const
+const progress = {
+  id: 'core',
+  category: '必修',
+  requiredCredits: 30,
+  earnedCredits: 15,
+  inProgressCredits: 10,
+  remainingCredits: 5,
+  sortOrder: 1,
+  updatedAt: now
+}
 const stores: StudyNextStore[] = []
 const directories: string[] = []
 function storeAt(path = ':memory:'): StudyNextStore {
@@ -424,24 +442,6 @@ describe('JWXT v4 storage and merge', () => {
       jwxtTrustedDomains: ['cas.example.edu'],
       jwxtHideGrades: true
     })
-    const adjustment = {
-      id: 'swap',
-      date: '2026-10-01',
-      kind: 'swap',
-      label: '补周一',
-      sourceWeekday: 1,
-      updatedAt: now
-    } as const
-    const progress = {
-      id: 'core',
-      category: '必修',
-      requiredCredits: 30,
-      earnedCredits: 15,
-      inProgressCredits: 10,
-      remainingCredits: 5,
-      sortOrder: 1,
-      updatedAt: now
-    }
     const initial = store.getJwxtSnapshot().status
     const result = store.persistJwxtSyncAndMerge(
       {
@@ -506,6 +506,41 @@ describe('JWXT v4 storage and merge', () => {
     expect(store.getJwxtSnapshot().grades[0]?.score).toBe('95')
     store.setMeta(JWXT_SESSION_STATUS_KEY, 'invalid JSON')
     expect(store.getJwxtSnapshot().status.authState).toBe('unknown')
+  })
+
+  it('uses memory temp storage and clears all eight JWXT tables in a file-backed workspace', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studynext-jwxt-clear-'))
+    directories.push(dir)
+    const store = storeAt(join(dir, 'workspace.sqlite'))
+    expect(store.db.prepare('PRAGMA temp_store').get()?.temp_store).toBe(2)
+
+    store.persistJwxtSyncAndMerge({
+      profile: { state: 'valid', data: profile },
+      schedule: { state: 'valid', data: { courses: [course], adjustments: [adjustment] } },
+      grades: { state: 'valid', data: [grade] },
+      academicProgress: { state: 'valid', data: [progress] },
+      exams: { state: 'valid', data: [exam] },
+      notices: { state: 'valid', data: [notice] }
+    })
+    store.setJwxtCourseLink(course.courseKey, null, 'unlinked')
+
+    const tables = [
+      'jwxt_profile',
+      'jwxt_courses',
+      'jwxt_course_links',
+      'jwxt_grades',
+      'jwxt_academic_progress',
+      'jwxt_exams',
+      'jwxt_notices',
+      'jwxt_schedule_adjustments'
+    ]
+    const rowCounts = () =>
+      tables.map((table) => store.db.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count)
+    expect(rowCounts()).toEqual(tables.map(() => 1))
+
+    store.clearJwxtData()
+    expect(rowCounts()).toEqual(tables.map(() => 0))
+    expect(store.getMeta(JWXT_SESSION_STATUS_KEY)).toBeNull()
   })
 
   it('auto-matches by semester/name and breaks ties by teacher without replacing provider entities', () => {

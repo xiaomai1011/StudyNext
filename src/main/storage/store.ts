@@ -64,6 +64,9 @@ export interface StudyNextStoreOptions {
   accountId?: string
 }
 
+// Use only inside this.tx(), which already rolls back the entire JWXT write.
+const useExistingJwxtTransaction: TransactionRunner = (work) => work()
+
 /**
  * Public storage facade. Schema, migrations, mappers, demo seeding and the
  * domain DAOs live in sibling modules; this class only wires them together so
@@ -185,7 +188,9 @@ export class StudyNextStore {
   }
 
   private configureConnection(): void {
-    this.db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;')
+    this.db.exec(
+      'PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA temp_store = MEMORY;'
+    )
     if (this.readOnly) this.db.exec('PRAGMA query_only = ON;')
   }
 
@@ -683,14 +688,24 @@ export class StudyNextStore {
     return this.tx(() => {
       const settings = this.getSettings()
       const previous = status ?? jwxtDomain.readJwxtStatus(this.db, settings)
-      const modules = jwxtDomain.persistJwxtModulePayload(this.db, payload, nowIso)
+      const modules = jwxtDomain.persistJwxtModulePayload(
+        this.db,
+        payload,
+        nowIso,
+        useExistingJwxtTransaction
+      )
       const authoritative = (module: keyof typeof modules): boolean =>
         modules[module]?.state === 'valid' || modules[module]?.state === 'empty'
-      applyJwxtMerge(this.db, nowIso, {
-        schedule: authoritative('schedule'),
-        exams: authoritative('exams'),
-        notices: authoritative('notices')
-      })
+      applyJwxtMerge(
+        this.db,
+        nowIso,
+        {
+          schedule: authoritative('schedule'),
+          exams: authoritative('exams'),
+          notices: authoritative('notices')
+        },
+        useExistingJwxtTransaction
+      )
       this.saveJwxtStatus({ ...previous, modules: { ...previous.modules, ...modules } })
       return this.getJwxtSnapshot(settings)
     })
@@ -703,13 +718,20 @@ export class StudyNextStore {
   ): void {
     this.tx(() => {
       const now = new Date().toISOString()
-      jwxtDomain.setJwxtCourseLink(this.db, jwxtCourseKey, targetCourseId, matchMode, now)
-      applyJwxtMerge(this.db, now, { schedule: true })
+      jwxtDomain.setJwxtCourseLink(
+        this.db,
+        jwxtCourseKey,
+        targetCourseId,
+        matchMode,
+        now,
+        useExistingJwxtTransaction
+      )
+      applyJwxtMerge(this.db, now, { schedule: true }, useExistingJwxtTransaction)
     })
   }
 
   clearJwxtData(): void {
-    this.tx(() => jwxtDomain.clearJwxtData(this.db))
+    this.tx(() => jwxtDomain.clearJwxtData(this.db, useExistingJwxtTransaction))
   }
 
   assertUnipusAccount(openId: string): void {

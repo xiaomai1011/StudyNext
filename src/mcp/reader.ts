@@ -352,7 +352,7 @@ function readDatabase<T>(workspace: ResolvedWorkspace, read: (db: DatabaseSync) 
   const db = new DatabaseSync(location, { readOnly: true })
   try {
     db.exec(
-      'PRAGMA busy_timeout = 5000; PRAGMA query_only = ON; PRAGMA trusted_schema = OFF; BEGIN;'
+      'PRAGMA busy_timeout = 5000; PRAGMA query_only = ON; PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY; BEGIN;'
     )
     return read(db)
   } finally {

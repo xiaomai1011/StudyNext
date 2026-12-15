@@ -1,7 +1,7 @@
 import type { DataSource } from '@shared/types'
 
 /** 行内来源筛选：默认始终展示全部数据。 */
-export type SourceFilter = 'all' | 'chaoxing' | 'unipus' | 'local'
+export type SourceFilter = 'all' | 'chaoxing' | 'unipus' | 'jwxt' | 'local'
 
 /** 行内筛选的默认值。 */
 export const DEFAULT_SOURCE_FILTER: SourceFilter = 'all'
@@ -10,6 +10,7 @@ export const SOURCE_FILTER_OPTIONS: ReadonlyArray<{ value: SourceFilter; label: 
   { value: 'all', label: '全部' },
   { value: 'chaoxing', label: '学习通' },
   { value: 'unipus', label: 'U校园' },
+  { value: 'jwxt', label: '教务' },
   { value: 'local', label: '本地与导入' }
 ]
 
@@ -22,18 +23,23 @@ export function isUnipusSource(source: DataSource | null | undefined): boolean {
   return source === 'unipus'
 }
 
+/** 数据是否来自学校教务系统。 */
+export function isJwxtSource(source: DataSource | null | undefined): boolean {
+  return source === 'jwxt'
+}
+
 /** 列表中是否存在 U校园 数据。 */
 export function hasUnipusItems(items: readonly SourceLike[]): boolean {
   return items.some((item) => isUnipusSource(item.source))
 }
 
-/** 列表中是否存在非 U校园 数据（学习通 / 本地 / 导入 / 演示）。 */
+/** 列表中是否存在非 U校园 数据（学习通 / 教务 / 本地 / 导入 / 演示）。 */
 export function hasNonUnipusItems(items: readonly SourceLike[]): boolean {
   return items.some((item) => !isUnipusSource(item.source))
 }
 
 export function sourceGroup(source: SourceLike['source']): Exclude<SourceFilter, 'all'> {
-  return source === 'chaoxing' || source === 'unipus' ? source : 'local'
+  return source === 'chaoxing' || source === 'unipus' || source === 'jwxt' ? source : 'local'
 }
 
 export function sourceGroupLabel(source: SourceLike['source']): string {
@@ -46,7 +52,7 @@ export function sourceGroupLabel(source: SourceLike['source']): string {
 export function sourceFilterOptions(items: readonly SourceLike[], active: SourceFilter) {
   const available = new Set(items.map((item) => sourceGroup(item.source)))
   return SOURCE_FILTER_OPTIONS.filter(
-    ({ value }) => value === 'all' || value === active || available.has(value)
+    ({ value }) => value === 'all' || available.has(value) || (value === active && value !== 'jwxt')
   )
 }
 

@@ -20,7 +20,7 @@ import type {
   JwxtStatus
 } from '@shared/types'
 import { UserFacingError } from '../../lib/errors'
-import { hasTable } from './common'
+import { hasTable, type TransactionRunner } from './common'
 import { getMeta, setMeta } from './meta'
 
 export const JWXT_SESSION_STATUS_KEY = 'jwxt_session_status'
@@ -126,7 +126,7 @@ export function saveJwxtStatus(db: DatabaseSync, status: JwxtStatus): void {
   if (parsed.success) setMeta(db, JWXT_SESSION_STATUS_KEY, JSON.stringify(parsed.data))
 }
 
-/** SAVEPOINTs also protect standalone repository calls and compose with store transactions. */
+/** Protect standalone JWXT writes when the caller does not provide a transaction. */
 export function withJwxtSavepoint<T>(db: DatabaseSync, work: () => T): T {
   db.exec('SAVEPOINT studynext_jwxt')
   try {
@@ -192,9 +192,10 @@ function persistModule<T>(
 export function persistJwxtModulePayload(
   db: DatabaseSync,
   payload: JwxtModulePayload,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
+  runWithTx: TransactionRunner = (work) => withJwxtSavepoint(db, work)
 ): Partial<JwxtStatus['modules']> {
-  return withJwxtSavepoint(db, () => {
+  return runWithTx(() => {
     const results = {
       schedule: persistModule(payload.schedule, nowIso, (value) => {
         if (value === null || value.adjustments !== undefined) {
@@ -592,9 +593,10 @@ export function setJwxtCourseLink(
   jwxtCourseKey: string,
   targetCourseId: string | null,
   matchMode: JwxtCourseLink['matchMode'],
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
+  runWithTx: TransactionRunner = (work) => withJwxtSavepoint(db, work)
 ): void {
-  withJwxtSavepoint(db, () => {
+  runWithTx(() => {
     if (
       matchMode === 'manual' &&
       (!targetCourseId ||
@@ -645,8 +647,11 @@ export function clearJwxtExamEnrichment(db: DatabaseSync): void {
   `)
 }
 
-export function clearJwxtData(db: DatabaseSync): void {
-  withJwxtSavepoint(db, () => {
+export function clearJwxtData(
+  db: DatabaseSync,
+  runWithTx: TransactionRunner = (work) => withJwxtSavepoint(db, work)
+): void {
+  runWithTx(() => {
     for (const link of query<JwxtCourseLinkRow>(db, 'jwxt_course_links', '*'))
       restoreJwxtCourseLink(db, link)
     clearJwxtExamEnrichment(db)

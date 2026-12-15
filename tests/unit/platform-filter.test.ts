@@ -53,6 +53,7 @@ function task(overrides: Partial<Task> & Pick<Task, 'id' | 'source'>): Task {
 const mixedCourses: Course[] = [
   course({ id: 'cx-course', source: 'chaoxing' }),
   course({ id: 'up-course', source: 'unipus' }),
+  course({ id: 'jwxt-course', source: 'jwxt' }),
   course({ id: 'manual-course', source: 'manual' }),
   course({ id: 'import-course', source: 'import' }),
   course({ id: 'demo-course', source: 'demo' })
@@ -65,17 +66,19 @@ describe('defaults', () => {
     expect(platformFilter.DEFAULT_SOURCE_FILTER).toBe('all')
   })
 
-  it('exposes 全部 / 学习通 / U校园 in a stable order', () => {
+  it('exposes 全部 / 学习通 / U校园 / 教务 / 本地与导入 in a stable order', () => {
     expect(platformFilter.SOURCE_FILTER_OPTIONS.map((option) => option.value)).toEqual([
       'all',
       'chaoxing',
       'unipus',
+      'jwxt',
       'local'
     ])
     expect(platformFilter.SOURCE_FILTER_OPTIONS.map((option) => option.label)).toEqual([
       '全部',
       '学习通',
       'U校园',
+      '教务',
       '本地与导入'
     ])
   })
@@ -84,11 +87,28 @@ describe('defaults', () => {
 describe('isUnipusSource', () => {
   it('only accepts the unipus source', () => {
     expect(platformFilter.isUnipusSource('unipus')).toBe(true)
-    for (const source of ['chaoxing', 'manual', 'import', 'demo'] as const) {
+    for (const source of ['chaoxing', 'jwxt', 'manual', 'import', 'demo'] as const) {
       expect(platformFilter.isUnipusSource(source)).toBe(false)
     }
     expect(platformFilter.isUnipusSource(null)).toBe(false)
     expect(platformFilter.isUnipusSource(undefined)).toBe(false)
+  })
+})
+
+describe('isJwxtSource', () => {
+  it('only accepts the jwxt source', () => {
+    expect(platformFilter.isJwxtSource('jwxt')).toBe(true)
+    for (const source of [
+      'chaoxing',
+      'unipus',
+      'manual',
+      'import',
+      'demo',
+      null,
+      undefined
+    ] as const) {
+      expect(platformFilter.isJwxtSource(source)).toBe(false)
+    }
   })
 })
 
@@ -112,7 +132,7 @@ describe('hasUnipusItems / hasNonUnipusItems', () => {
 })
 
 describe('shouldShowSourceFilter', () => {
-  it('renders the inline filter only when both sources are present', () => {
+  it('renders the inline filter when multiple source groups are present', () => {
     expect(platformFilter.shouldShowSourceFilter(mixedCourses)).toBe(true)
   })
 
@@ -134,6 +154,23 @@ describe('shouldShowSourceFilter', () => {
     ).toBe(true)
   })
 
+  it('shows 教务 only when the list contains JWXT data', () => {
+    const jwxtOnly = [{ source: 'jwxt' }] as const
+    const mixed = [...chaoxingOnlyCourses, ...jwxtOnly]
+    expect(platformFilter.shouldShowSourceFilter(jwxtOnly)).toBe(false)
+    expect(platformFilter.shouldShowSourceFilter(mixed)).toBe(true)
+    expect(platformFilter.sourceFilterOptions(mixed, 'all').map(({ value }) => value)).toEqual([
+      'all',
+      'chaoxing',
+      'jwxt'
+    ])
+    for (const active of ['all', 'jwxt'] as const) {
+      expect(
+        platformFilter.sourceFilterOptions(chaoxingOnlyCourses, active).map(({ value }) => value)
+      ).toEqual(['all', 'chaoxing'])
+    }
+  })
+
   it('hides the filter when only unipus data exists', () => {
     expect(
       platformFilter.shouldShowSourceFilter([
@@ -146,7 +183,7 @@ describe('shouldShowSourceFilter', () => {
 
 describe('matchesSourceFilter', () => {
   it('keeps everything for the all filter', () => {
-    for (const source of ['chaoxing', 'unipus', 'manual', 'import', 'demo'] as const) {
+    for (const source of ['chaoxing', 'unipus', 'jwxt', 'manual', 'import', 'demo'] as const) {
       expect(platformFilter.matchesSourceFilter(source, 'all')).toBe(true)
     }
     expect(platformFilter.matchesSourceFilter(undefined, 'all')).toBe(true)
@@ -158,6 +195,24 @@ describe('matchesSourceFilter', () => {
       expect(platformFilter.matchesSourceFilter(source, 'unipus')).toBe(false)
     }
     expect(platformFilter.matchesSourceFilter(undefined, 'unipus')).toBe(false)
+  })
+
+  it('keeps JWXT separate from all other sources', () => {
+    expect(platformFilter.matchesSourceFilter('jwxt', 'jwxt')).toBe(true)
+    for (const filter of ['chaoxing', 'unipus', 'local'] as const) {
+      expect(platformFilter.matchesSourceFilter('jwxt', filter)).toBe(false)
+    }
+    for (const source of [
+      'chaoxing',
+      'unipus',
+      'manual',
+      'import',
+      'demo',
+      null,
+      undefined
+    ] as const) {
+      expect(platformFilter.matchesSourceFilter(source, 'jwxt')).toBe(false)
+    }
   })
 
   it('distinguishes chaoxing from local data', () => {
@@ -173,6 +228,15 @@ describe('matchesSourceFilter', () => {
 describe('filterBySource', () => {
   it('returns the same array reference for the all filter', () => {
     expect(platformFilter.filterBySource(mixedCourses, 'all')).toBe(mixedCourses)
+  })
+
+  it('keeps only jwxt rows and excludes them from chaoxing', () => {
+    expect(platformFilter.filterBySource(mixedCourses, 'jwxt').map(({ id }) => id)).toEqual([
+      'jwxt-course'
+    ])
+    expect(platformFilter.filterBySource(mixedCourses, 'chaoxing').map(({ id }) => id)).toEqual([
+      'cx-course'
+    ])
   })
 
   it('keeps only unipus rows', () => {

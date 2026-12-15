@@ -12,6 +12,7 @@ import {
   withJwxtSavepoint,
   type JwxtCourseLinkRow
 } from '../../storage/domain/jwxt'
+import type { TransactionRunner } from '../../storage/domain/common'
 import type { CourseRow, ExamRow } from '../../storage/rows'
 
 export function normalizeCourseMatchName(raw: string): string {
@@ -280,10 +281,11 @@ export function applyJwxtMerge(
     schedule: true,
     exams: true,
     notices: true
-  }
+  },
+  runWithTx: TransactionRunner = (work) => withJwxtSavepoint(db, work)
 ): void {
   if (!modules.schedule && !modules.exams && !modules.notices) return
-  withJwxtSavepoint(db, () => {
+  runWithTx(() => {
     if (modules.schedule) mergeCourses(db, nowIso)
     if (modules.exams) mergeExams(db, nowIso)
     if (modules.notices) mergeNotices(db, nowIso)
