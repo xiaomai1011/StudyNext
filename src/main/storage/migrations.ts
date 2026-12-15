@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { SCHEMA, STUDY_NOTE_PORTABLE_INDEX_SCHEMA } from './schema'
 
 export const LEGACY_DATA_MIGRATION_VERSION = 1
-export const CURRENT_SCHEMA_VERSION = 3
+export const CURRENT_SCHEMA_VERSION = 4
 
 function ensureColumn(db: DatabaseSync, table: string, name: string, definition: string): void {
   if (
@@ -52,6 +52,9 @@ export function migrateSchema(db: DatabaseSync, runDataMigrations = true): void 
   addCourseColumn('clazz_id', 'TEXT')
   addCourseColumn('class_name', 'TEXT')
   addCourseColumn('learning_progress_json', 'TEXT')
+  ensureColumn(db, 'courses', 'credit', 'REAL')
+  ensureColumn(db, 'courses', 'course_nature', 'TEXT')
+  ensureColumn(db, 'courses', 'schedule_source', 'TEXT')
   const chapterColumns = db
     .prepare('PRAGMA table_info(course_chapters)')
     .all() as unknown as Array<{
@@ -69,6 +72,10 @@ export function migrateSchema(db: DatabaseSync, runDataMigrations = true): void 
   if (!examColumns.some((column) => column.name === 'list_url')) {
     db.exec('ALTER TABLE exams ADD COLUMN list_url TEXT')
   }
+  ensureColumn(db, 'exams', 'location', 'TEXT')
+  ensureColumn(db, 'exams', 'seat_number', 'TEXT')
+  ensureColumn(db, 'exams', 'campus', 'TEXT')
+  ensureColumn(db, 'exams', 'jwxt_exam_id', 'TEXT')
   const taskColumns = db.prepare('PRAGMA table_info(tasks)').all() as unknown as Array<{
     name: string
   }>

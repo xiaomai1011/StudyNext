@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS } from '@shared/constants'
 import type {
   AppNotice,
   AppSettings,
+  BootstrapData,
   Chapter,
   Course,
   CourseLearningProgress,
@@ -15,6 +16,9 @@ import type {
   HomeworkDraftSummary,
   HomeworkSubmissionDraft,
   HomeworkSubmissionDraftUpsertInput,
+  JwxtCourseLink,
+  JwxtSnapshot,
+  JwxtStatus,
   Material,
   MaterialLocalFile,
   OfficialEntry,
@@ -42,11 +46,14 @@ import * as settingsDomain from './domain/settings'
 import * as textDomain from './domain/material-text'
 import * as metaDomain from './domain/meta'
 import * as unipusDomain from './domain/unipus'
+import * as jwxtDomain from './domain/jwxt'
+import { applyJwxtMerge } from '../integrations/jwxt/merge'
 import type { NotificationDeliveryFailure } from './mappers'
 import type { ImportedTaskUpsertResult } from './domain/tasks'
 import { hasTable, type TransactionRunner } from './domain/common'
 
 export type { ImportedTaskUpsertResult } from './domain/tasks'
+export type { JwxtModulePayload } from './domain/jwxt'
 export type { NotificationDeliveryFailure } from './mappers'
 
 export interface StudyNextStoreOptions {
@@ -196,6 +203,29 @@ export class StudyNextStore {
 
   getLastSeedAt(): string | null {
     return metaDomain.getMeta(this.db, 'last_seed_at')
+  }
+
+  /** Storage-backed slice of bootstrap; session and reminder state come from IPC services. */
+  getBootstrap(
+    settings = this.getSettings()
+  ): Omit<BootstrapData, 'syncStatus' | 'chaoxing' | 'unipus' | 'appInfo' | 'reminderRuntime'> {
+    return {
+      courses: this.listCourses(),
+      chapters: this.listChapters(),
+      studyPoints: this.listStudyPoints(),
+      scoreOverviews: Object.fromEntries(
+        this.listCourseScoreOverviews().map(({ courseId, overview }) => [courseId, overview])
+      ),
+      tasks: this.listTasks(),
+      exams: this.listExams(),
+      materials: this.listMaterials(),
+      studyNotes: this.listStudyNotes(),
+      homeworkDraftSummaries: this.listHomeworkDraftSummaries(),
+      settings,
+      notices: this.listNotices(),
+      jwxt: this.getJwxtSnapshot(settings),
+      officialEntries: this.listOfficialEntries()
+    }
   }
 
   listCourses(): Course[] {
@@ -631,6 +661,51 @@ export class StudyNextStore {
 
   deleteOfficialEntry(id: string): void {
     settingsDomain.deleteOfficialEntry(this.db, id)
+  }
+
+  getJwxtSnapshot(settings = this.getSettings()): JwxtSnapshot {
+    return jwxtDomain.readJwxtSnapshot(this.db, settings)
+  }
+
+  saveJwxtStatus(status: JwxtStatus): void {
+    if (!this.readOnly) jwxtDomain.saveJwxtStatus(this.db, status)
+  }
+
+  persistJwxtSyncAndMerge(
+    payload: jwxtDomain.JwxtModulePayload,
+    status?: JwxtStatus,
+    nowIso = new Date().toISOString()
+  ): JwxtSnapshot {
+    return this.tx(() => {
+      const settings = this.getSettings()
+      const previous = status ?? jwxtDomain.readJwxtStatus(this.db, settings)
+      const modules = jwxtDomain.persistJwxtModulePayload(this.db, payload, nowIso)
+      const authoritative = (module: keyof typeof modules): boolean =>
+        modules[module]?.state === 'valid' || modules[module]?.state === 'empty'
+      applyJwxtMerge(this.db, nowIso, {
+        schedule: authoritative('schedule'),
+        exams: authoritative('exams'),
+        notices: authoritative('notices')
+      })
+      this.saveJwxtStatus({ ...previous, modules: { ...previous.modules, ...modules } })
+      return this.getJwxtSnapshot(settings)
+    })
+  }
+
+  setJwxtCourseLink(
+    jwxtCourseKey: string,
+    targetCourseId: string | null,
+    matchMode: JwxtCourseLink['matchMode']
+  ): void {
+    this.tx(() => {
+      const now = new Date().toISOString()
+      jwxtDomain.setJwxtCourseLink(this.db, jwxtCourseKey, targetCourseId, matchMode, now)
+      applyJwxtMerge(this.db, now, { schedule: true })
+    })
+  }
+
+  clearJwxtData(): void {
+    this.tx(() => jwxtDomain.clearJwxtData(this.db))
   }
 
   assertUnipusAccount(openId: string): void {

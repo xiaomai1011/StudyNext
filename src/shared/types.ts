@@ -35,7 +35,7 @@ export type TaskField =
   | 'status'
   | 'dueAt'
   | 'reminders'
-export type DataSource = 'demo' | 'manual' | 'import' | 'chaoxing' | 'unipus'
+export type DataSource = 'demo' | 'manual' | 'import' | 'chaoxing' | 'unipus' | 'jwxt'
 export type PlatformId = 'chaoxing' | 'unipus'
 export type SyncState = 'not_configured' | 'syncing' | 'success' | 'partial' | 'failure'
 
@@ -195,6 +195,170 @@ export interface UnipusLogoutRequest {
   clearLocalData?: boolean
 }
 
+export type JwxtAuthState = 'unknown' | 'logged_out' | 'authenticated' | 'expired'
+export type JwxtAdapterKind = 'zfsoft' | 'generic'
+export type JwxtModuleName =
+  | 'schedule'
+  | 'grades'
+  | 'exams'
+  | 'academicProgress'
+  | 'notices'
+  | 'profile'
+export type JwxtModuleState = 'unread' | 'valid' | 'empty' | 'unavailable' | 'error'
+
+export interface JwxtModuleStatus {
+  state: JwxtModuleState
+  count: number
+  updatedAt: string | null
+  message: string | null
+}
+
+export interface JwxtProfile {
+  studentName: string | null
+  studentIdMasked: string | null
+  college: string | null
+  major: string | null
+  className: string | null
+  gradeYear: string | null
+  currentTerm: string | null
+  statusLabel: string | null
+  updatedAt: string
+}
+
+export interface JwxtCourse {
+  courseKey: string
+  code: string
+  name: string
+  teacher: string
+  semester: string
+  className: string | null
+  credit: number | null
+  courseNature: string | null
+  schedule: CourseSession[]
+  semesterStart: string | null
+  maxWeek: number
+  updatedAt: string
+}
+
+export interface JwxtCourseLink {
+  jwxtCourseKey: string
+  targetCourseId: string | null
+  matchMode: 'auto' | 'manual' | 'unlinked'
+  updatedAt: string
+}
+
+export interface JwxtGradeComponent {
+  label: string
+  score: string
+  weight: string | null
+}
+
+export interface JwxtGrade {
+  id: string
+  semester: string
+  courseCode: string
+  courseName: string
+  credit: number | null
+  score: string
+  numericScore: number | null
+  gpa: number | null
+  courseNature: string | null
+  examNature: string | null
+  passed: boolean | null
+  retake: boolean
+  components: JwxtGradeComponent[]
+  teacher: string | null
+  updatedAt: string
+}
+
+export interface JwxtAcademicProgressItem {
+  id: string
+  category: string
+  requiredCredits: number
+  earnedCredits: number
+  inProgressCredits: number
+  remainingCredits: number
+  sortOrder: number
+  updatedAt: string
+}
+
+export interface JwxtExam {
+  id: string
+  semester: string
+  courseName: string
+  title: string
+  startAt: string | null
+  endAt: string | null
+  location: string | null
+  campus: string | null
+  seatNumber: string | null
+  mode: string | null
+  updatedAt: string
+}
+
+export interface JwxtNotice {
+  id: string
+  title: string
+  body: string
+  publishedAt: string
+  url: string | null
+  updatedAt: string
+}
+
+export interface JwxtScheduleAdjustment {
+  id: string
+  date: string
+  kind: 'holiday' | 'swap'
+  label: string
+  sourceWeekday?: 1 | 2 | 3 | 4 | 5 | 6 | 7
+  updatedAt: string
+}
+
+export interface JwxtStatus {
+  configured: boolean
+  baseUrl: string | null
+  isHttp: boolean
+  adapterKind: JwxtAdapterKind
+  authState: JwxtAuthState
+  syncState: SyncState
+  message: string
+  checkedAt: string | null
+  lastSyncAt: string | null
+  lastCompleteSyncAt: string | null
+  lastOutcome: 'success' | 'partial' | 'failure' | 'cancelled' | null
+  modules: Record<JwxtModuleName, JwxtModuleStatus>
+  warnings: string[]
+}
+
+export interface JwxtSnapshot {
+  status: JwxtStatus
+  profile: JwxtProfile | null
+  courses: JwxtCourse[]
+  links: JwxtCourseLink[]
+  grades: JwxtGrade[]
+  academicProgress: JwxtAcademicProgressItem[]
+  exams: JwxtExam[]
+  notices: JwxtNotice[]
+  adjustments: JwxtScheduleAdjustment[]
+}
+
+export interface JwxtGpaSummary {
+  weightedGpa: number | null
+  weightedAverageScore: number | null
+  totalCredits: number
+  earnedCredits: number
+  courseCount: number
+  passedCount: number
+  failedCount: number
+  retakeCount: number
+  bySemester: Array<{
+    semester: string
+    weightedGpa: number | null
+    earnedCredits: number
+    courseCount: number
+  }>
+}
+
 export interface CourseSession {
   id: string
   weekday: 1 | 2 | 3 | 4 | 5 | 6 | 7
@@ -231,6 +395,9 @@ export interface Course {
   schedule: CourseSession[]
   semesterStart?: string | null
   maxWeek?: number
+  credit?: number | null
+  courseNature?: string | null
+  scheduleSource?: DataSource | null
   learningProgress?: CourseLearningProgress
   source: DataSource
   sourceUrl: string | null
@@ -502,6 +669,11 @@ export interface AppSettings {
   /** 自动刷新间隔（分钟）；0 表示关闭。 */
   autoRefreshMinutes: number
   unipusAutoSyncEnabled: boolean
+  jwxtBaseUrl?: string
+  jwxtTrustedDomains?: string[]
+  /** Explicit opt-in to agent access to academic data. */
+  jwxtAllowAgentAcademicRead?: boolean
+  jwxtHideGrades?: boolean
   agentNoteWriteEnabled: boolean
   /** 界面缩放比例（0.75–1.35，默认 1）。 */
   uiZoom: number
@@ -537,6 +709,9 @@ export interface Exam {
   mode: string | null
   sourceUrl: string | null
   listUrl?: string | null
+  location?: string | null
+  seatNumber?: string | null
+  campus?: string | null
   source: DataSource
   updatedAt: string
 }
@@ -902,6 +1077,7 @@ export interface BootstrapData {
   syncStatus: SyncStatus
   chaoxing: ChaoxingSessionStatus
   unipus: UnipusSessionStatus
+  jwxt?: JwxtSnapshot
   officialEntries: OfficialEntry[]
   appInfo: AppInfo
   reminderRuntime: {

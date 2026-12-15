@@ -23,6 +23,9 @@ export interface CourseRow {
   semester_start: string | null
   max_week: number
   learning_progress_json?: string | null
+  credit?: number | null
+  course_nature?: string | null
+  schedule_source?: string | null
   source: string
   source_url: string | null
   created_at: string
@@ -137,6 +140,10 @@ export interface ExamRow {
   mode: string | null
   source_url: string | null
   list_url?: string | null
+  location?: string | null
+  seat_number?: string | null
+  campus?: string | null
+  jwxt_exam_id?: string | null
   source: string
   updated_at: string
 }

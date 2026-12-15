@@ -344,6 +344,11 @@ function toSettingsPatch(parsed: z.infer<typeof settingsPatchSchema>): Partial<A
   if (parsed.autoRefreshMinutes !== undefined) patch.autoRefreshMinutes = parsed.autoRefreshMinutes
   if (parsed.unipusAutoSyncEnabled !== undefined)
     patch.unipusAutoSyncEnabled = parsed.unipusAutoSyncEnabled
+  if (parsed.jwxtBaseUrl !== undefined) patch.jwxtBaseUrl = parsed.jwxtBaseUrl
+  if (parsed.jwxtTrustedDomains !== undefined) patch.jwxtTrustedDomains = parsed.jwxtTrustedDomains
+  if (parsed.jwxtAllowAgentAcademicRead !== undefined)
+    patch.jwxtAllowAgentAcademicRead = parsed.jwxtAllowAgentAcademicRead
+  if (parsed.jwxtHideGrades !== undefined) patch.jwxtHideGrades = parsed.jwxtHideGrades
   if (parsed.agentNoteWriteEnabled !== undefined)
     patch.agentNoteWriteEnabled = parsed.agentNoteWriteEnabled
   if (parsed.uiZoom !== undefined) patch.uiZoom = Math.round(parsed.uiZoom * 100) / 100
@@ -548,8 +553,8 @@ export function registerIpc(options: RegisterIpcOptions): void {
   }
 
   handle(IPC.bootstrap, () => {
-    const tasks = store.listTasks()
-    const settings = store.getSettings()
+    const stored = store.getBootstrap()
+    const { tasks, settings } = stored
     const systemStatus = systemReminder?.getStatus() ?? {
       supported: false,
       taskName: null,
@@ -578,27 +583,11 @@ export function registerIpc(options: RegisterIpcOptions): void {
             ? '应用运行时由进程内调度器提醒；Windows 计划任务尚未注册成功，当前退出应用后不会触发提醒。'
             : '提醒仅在 StudyNext 运行期间调度；完全退出应用后定时器停止，不会在退出后发送通知。重新启动时会检查并补发最近 10 分钟内错过的提醒。'
     const bootstrap: BootstrapData = {
-      courses: store.listCourses(),
-      chapters: store.listChapters(),
-      studyPoints: store.listStudyPoints(),
-      scoreOverviews: Object.fromEntries(
-        store.listCourseScoreOverviews().map(({ courseId, overview }) => [courseId, overview])
-      ),
-      tasks,
-      exams: store.listExams(),
-      materials: store.listMaterials(),
-      studyNotes: store.listStudyNotes(),
-      homeworkDraftSummaries: store.listHomeworkDraftSummaries(),
-      settings,
-      notices: (() => {
-        const providerNotices = store.listNotices()
-        if (providerNotices.length > 0) return providerNotices
-        return store.hasDemoData() ? notices : []
-      })(),
+      ...stored,
+      notices: stored.notices.length > 0 ? stored.notices : store.hasDemoData() ? notices : [],
       syncStatus: effectiveSyncStatus(),
       chaoxing: chaoxing.getStatus(),
       unipus: unipus.getStatus(),
-      officialEntries: store.listOfficialEntries(),
       appInfo,
       reminderRuntime: {
         mode: systemActive ? 'system_task' : 'process_running',

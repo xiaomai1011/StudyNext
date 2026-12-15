@@ -39,8 +39,8 @@ import { getSettings } from '../main/storage/domain/settings'
 import { listTasks } from '../main/storage/domain/tasks'
 import { readCachedUnipusSession } from '../main/storage/domain/unipus'
 import { isPathCanonicallyWithinDir } from '../main/storage/workspace-path'
-import { mapTaskChangeRow, mapTaskRow } from '../main/storage/mappers'
-import type { TaskChangeRow, TaskRow } from '../main/storage/rows'
+import { mapCourseRow, mapTaskChangeRow, mapTaskRow } from '../main/storage/mappers'
+import type { CourseRow, TaskChangeRow, TaskRow } from '../main/storage/rows'
 import type { ResolvedWorkspace } from './workspace'
 
 import {
@@ -253,7 +253,27 @@ function readSnapshot(db: DatabaseSync): WorkspaceSnapshot {
   const hasCourses = hasTable(db, 'courses')
   const hasChapters = hasTable(db, 'course_chapters')
   const repository = new CourseActivityRepository(db, { readOnly: true })
+  const settings = hasTable(db, 'settings') ? getSettings(db) : DEFAULT_SETTINGS
+  const allowJwxt = settings.jwxtAllowAgentAcademicRead === true
   const courses = hasCourses ? listCourses(db) : []
+  const providerSchedules =
+    !allowJwxt && hasTable(db, 'jwxt_course_links')
+      ? new Map(
+          (
+            db
+              .prepare(
+                `
+        SELECT courses.*, jwxt_course_links.previous_schedule_json AS schedule_json,
+          jwxt_course_links.previous_semester_start AS semester_start,
+          jwxt_course_links.previous_max_week AS max_week, NULL AS schedule_source
+        FROM jwxt_course_links JOIN courses ON courses.id = jwxt_course_links.target_course_id
+        WHERE courses.schedule_source = 'jwxt' AND jwxt_course_links.previous_schedule_json IS NOT NULL
+      `
+              )
+              .all() as unknown as CourseRow[]
+          ).map((row) => [row.id, mapCourseRow(row)])
+        )
+      : new Map<string, Course>()
   const changes = hasTable(db, 'task_change_log')
     ? (db
         .prepare('SELECT * FROM task_change_log ORDER BY changed_at DESC')
@@ -261,20 +281,33 @@ function readSnapshot(db: DatabaseSync): WorkspaceSnapshot {
     : []
   return {
     courses: courses.map((course) => ({
-      ...course,
+      ...(!allowJwxt && course.scheduleSource === 'jwxt' && course.source !== 'jwxt'
+        ? (providerSchedules.get(course.id) ?? {
+            ...course,
+            schedule: [],
+            semesterStart: null,
+            maxWeek: 0,
+            scheduleSource: null
+          })
+        : course),
+      ...(!allowJwxt ? { credit: null, courseNature: null } : {}),
       // Some pre-migration historical course rows have no source URL column.
       sourceUrl: course.sourceUrl ?? null
     })),
     chapters: hasCourses && hasChapters ? listChapters(db) : [],
     studyPoints: hasChapters && hasTable(db, 'study_points') ? listStudyPoints(db) : [],
     tasks: readTasks(db),
-    exams: hasTable(db, 'exams') ? listExams(db) : [],
+    exams: hasTable(db, 'exams')
+      ? listExams(db).map((exam) =>
+          allowJwxt ? exam : { ...exam, location: null, campus: null, seatNumber: null }
+        )
+      : [],
     materials: hasTable(db, 'materials') ? listMaterials(db) : [],
     materialLocalFiles: listMaterialLocalFiles(db),
     downloads: hasTable(db, 'downloads') ? listDownloads(db, -1) : [],
     notices: hasCourses && hasTable(db, 'app_notices') ? listNotices(db, -1) : [],
     studyNotes: listStudyNotes(db, true),
-    settings: hasTable(db, 'settings') ? getSettings(db) : DEFAULT_SETTINGS,
+    settings,
     ...readActivityRows(repository),
     scoreOverviews: new Map(
       listCourseScoreOverviews(db, true).map(({ courseId, overview }) => [courseId, overview])

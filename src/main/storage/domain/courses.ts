@@ -277,7 +277,10 @@ export function upsertProviderCourse(
         : existing.name.trim() || '未命名课程'
     db.prepare(
       `UPDATE courses SET name = ?, teacher = ?, semester = ?, source_url = ?, code = ?, category = ?,
-             clazz_id = ?, class_name = ?, schedule_json = ?, semester_start = ?, max_week = ?,
+             clazz_id = ?, class_name = ?,
+             schedule_json = CASE WHEN schedule_source = 'jwxt' THEN schedule_json ELSE ? END,
+             semester_start = CASE WHEN schedule_source = 'jwxt' THEN semester_start ELSE ? END,
+             max_week = CASE WHEN schedule_source = 'jwxt' THEN max_week ELSE ? END,
              learning_progress_json = COALESCE(?, learning_progress_json), updated_at = ?
            WHERE id = ? AND source = ?`
     ).run(

@@ -1,0 +1,811 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  applyJwxtMerge,
+  areSemestersCompatible,
+  normalizeCourseMatchName
+} from '../../src/main/integrations/jwxt/merge'
+import { upsertProviderCourse } from '../../src/main/storage/domain/courses'
+import {
+  JWXT_SESSION_STATUS_KEY,
+  persistJwxtModulePayload
+} from '../../src/main/storage/domain/jwxt'
+import { upsertProviderExam } from '../../src/main/storage/domain/notes-notices-exams'
+import { migrateSchema } from '../../src/main/storage/migrations'
+import { StudyNextStore } from '../../src/main/storage/store'
+import { readWorkspaceSnapshot } from '../../src/mcp/reader'
+import { visibleSnapshot } from '../../src/mcp/records'
+import { resolveWorkspace } from '../../src/mcp/workspace'
+import {
+  computeJwxtGpaSummary,
+  isJwxtUrlAllowed,
+  maskStudentId,
+  mergeEffectiveScheduleAdjustments,
+  normalizeJwxtBaseUrl,
+  normalizeJwxtTrustedDomains
+} from '../../src/shared/jwxt-url'
+import type {
+  CourseSession,
+  JwxtCourse,
+  JwxtExam,
+  JwxtGrade,
+  JwxtNotice,
+  JwxtProfile
+} from '../../src/shared/types'
+import { settingsPatchSchema } from '../../src/shared/validation'
+
+const now = '2026-09-01T00:00:00.000Z'
+const campusUrl =
+  'http://jw.gzist.edu.cn/jwglxt/xtgl/index_initMenu.html?jsdm=xs&_t=1797309558779&echarts=1'
+const baseUrl = 'http://jw.gzist.edu.cn/jwglxt'
+const originalSchedule: CourseSession[] = [
+  {
+    id: 'original',
+    weekday: 1,
+    startTime: '08:00',
+    endTime: '09:30',
+    location: '在线',
+    weeks: '1-10'
+  }
+]
+const schedule: CourseSession[] = [
+  {
+    id: 'jwxt-session',
+    weekday: 3,
+    startTime: '10:00',
+    endTime: '11:30',
+    location: '教学楼 A101',
+    weeks: '1-16'
+  }
+]
+const profile: JwxtProfile = {
+  studentName: '测试学生',
+  studentIdMasked: '202301020312',
+  college: '测试学院',
+  major: '计算机',
+  className: '一班',
+  gradeYear: '2023',
+  currentTerm: '2026-2027-1',
+  statusLabel: '在读',
+  updatedAt: now
+}
+const course: JwxtCourse = {
+  courseKey: 'test-math',
+  code: 'MATH',
+  name: '高等 数学',
+  teacher: '张 三',
+  semester: '2026-2027-1',
+  className: '一班',
+  credit: 3,
+  courseNature: '必修',
+  schedule,
+  semesterStart: '2026-08-31',
+  maxWeek: 16,
+  updatedAt: now
+}
+const grade: JwxtGrade = {
+  id: 'test-grade',
+  semester: '2026秋',
+  courseCode: 'MATH',
+  courseName: '高等数学',
+  credit: 3,
+  score: '90',
+  numericScore: 90,
+  gpa: 4,
+  courseNature: '必修',
+  examNature: '正常',
+  passed: true,
+  retake: false,
+  components: [{ label: '期末', score: '92', weight: '60%' }],
+  teacher: null,
+  updatedAt: now
+}
+const exam: JwxtExam = {
+  id: 'test-exam',
+  semester: course.semester,
+  courseName: course.name,
+  title: '期末考试',
+  startAt: '2026-12-15T02:00:00.000Z',
+  endAt: '2026-12-15T04:00:00.000Z',
+  location: 'A201',
+  campus: '东校区',
+  seatNumber: '05',
+  mode: '闭卷',
+  updatedAt: now
+}
+const notice: JwxtNotice = {
+  id: 'test-notice',
+  title: '测试通知',
+  body: '开学安排',
+  publishedAt: now,
+  url: null,
+  updatedAt: now
+}
+const stores: StudyNextStore[] = []
+const directories: string[] = []
+function storeAt(path = ':memory:'): StudyNextStore {
+  const store = new StudyNextStore(path)
+  stores.push(store)
+  return store
+}
+afterEach(() => {
+  for (const store of stores.splice(0)) store.close()
+  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+describe('JWXT shared contracts', () => {
+  it('normalizes campus HTTP, HTTPS and ZFSoft routes, and validates settings', () => {
+    expect(normalizeJwxtBaseUrl(campusUrl)).toEqual({
+      ok: true,
+      baseUrl,
+      origin: 'http://jw.gzist.edu.cn',
+      hostname: 'jw.gzist.edu.cn',
+      isHttp: true,
+      adapterHint: 'zfsoft'
+    })
+    for (const route of ['xtgl', 'kbcx', 'cjcx', 'kwgl', 'xsxy', 'xsxxxggl']) {
+      expect(
+        normalizeJwxtBaseUrl(`https://jw.example.edu/tenant/jwglxt/${route}/query?key=ignored`)
+      ).toMatchObject({
+        ok: true,
+        baseUrl: 'https://jw.example.edu/tenant/jwglxt',
+        adapterHint: 'zfsoft'
+      })
+    }
+    expect(normalizeJwxtBaseUrl('https://jw.example.edu/auth/login_slogin.html#s')).toMatchObject({
+      baseUrl: 'https://jw.example.edu/auth',
+      isHttp: false,
+      adapterHint: 'zfsoft'
+    })
+    expect(normalizeJwxtBaseUrl('https://JW.example.edu:8443/portal///#s')).toMatchObject({
+      baseUrl: 'https://jw.example.edu:8443/portal',
+      isHttp: false,
+      adapterHint: 'generic'
+    })
+    expect(
+      settingsPatchSchema.parse({
+        jwxtBaseUrl: campusUrl,
+        jwxtTrustedDomains: [' CAS.Example.edu ', 'cas.example.edu'],
+        jwxtAllowAgentAcademicRead: true,
+        jwxtHideGrades: true
+      })
+    ).toEqual({
+      jwxtBaseUrl: baseUrl,
+      jwxtTrustedDomains: ['cas.example.edu'],
+      jwxtAllowAgentAcademicRead: true,
+      jwxtHideGrades: true
+    })
+    expect(settingsPatchSchema.parse({ jwxtBaseUrl: ' ' })).toEqual({ jwxtBaseUrl: '' })
+    expect(settingsPatchSchema.safeParse({ jwxtTrustedDomains: ['*.example.edu'] }).success).toBe(
+      false
+    )
+    expect(
+      settingsPatchSchema.safeParse({
+        jwxtTrustedDomains: Array.from({ length: 21 }, (_, i) => `sso${i}.example.edu`)
+      }).success
+    ).toBe(false)
+  })
+
+  it('rejects malformed/non-HTTP endpoints, userinfo, and link-local metadata', () => {
+    for (const url of [
+      'javascript:alert(1)',
+      'data:text/plain,test',
+      'blob:https://jw.example.edu/s',
+      'file:///C:/test',
+      'ftp://jw.example.edu/',
+      'https://user:pass@jw.example.edu',
+      'https://@jw.example.edu',
+      'https:///test',
+      'https://bad-.example.edu',
+      'https://jw.example.edu:0',
+      'https://jw.example.edu:65536',
+      'https://jw.example.edu:abc',
+      'http://169.254.169.254/',
+      'http://0xa9fea9fe/',
+      'http://[::ffff:169.254.169.254]/',
+      'http://jw.example.edu\\evil',
+      'jw.example.edu'
+    ]) {
+      expect(normalizeJwxtBaseUrl(url), url).toMatchObject({ ok: false })
+      expect(isJwxtUrlAllowed(url, baseUrl, ['example.edu']), url).toBe(false)
+      expect(settingsPatchSchema.safeParse({ jwxtBaseUrl: url }).success, url).toBe(false)
+    }
+  })
+
+  it('allows only the configured host/port or explicitly trusted CAS/WebVPN domains', () => {
+    expect(
+      normalizeJwxtTrustedDomains([
+        ' CAS.Example.EDU ',
+        'cas.example.edu',
+        '*.example.edu',
+        'cas.example.edu/login',
+        'user@cas.example.edu',
+        'bad-.example.edu',
+        '169.254.169.254',
+        'webvpn.example.edu'
+      ])
+    ).toEqual(['cas.example.edu', 'webvpn.example.edu'])
+    expect(
+      normalizeJwxtTrustedDomains(Array.from({ length: 30 }, (_, i) => `s${i}.example.edu`))
+    ).toHaveLength(20)
+    const trusted = ['cas.example.edu', 'webvpn.example.edu']
+    for (const url of [
+      'http://jw.gzist.edu.cn/jwglxt/kbcx/index',
+      'https://jw.gzist.edu.cn',
+      'https://cas.example.edu/login',
+      'http://sub.webvpn.example.edu:8443/login'
+    ])
+      expect(isJwxtUrlAllowed(url, baseUrl, trusted), url).toBe(true)
+    for (const url of [
+      'https://jw.gzist.edu.cn:8443',
+      'https://other.jw.gzist.edu.cn',
+      'https://jw.gzist.edu.cn.evil.example',
+      'https://fakecas.example.edu',
+      'https://webvpn.example.edu.evil.example'
+    ])
+      expect(isJwxtUrlAllowed(url, baseUrl, trusted), url).toBe(false)
+    expect(isJwxtUrlAllowed('http://jw.example.edu:8443', 'https://jw.example.edu:8443', [])).toBe(
+      true
+    )
+    expect(isJwxtUrlAllowed('https://jw.example.edu', 'https://jw.example.edu:8443', [])).toBe(
+      false
+    )
+  })
+
+  it('masks student numbers, calculates independent weighted denominators, and sorts semesters', () => {
+    expect(maskStudentId(null)).toBeNull()
+    expect(maskStudentId('   ')).toBeNull()
+    expect(maskStudentId('123')).toBe('***')
+    expect(maskStudentId('1234')).toBe('1***4')
+    expect(maskStudentId('1234567')).toBe('12***67')
+    expect(maskStudentId('202301020312')).toBe('2023****0312')
+    const summary = computeJwxtGpaSummary([
+      {
+        ...grade,
+        semester: '2027春',
+        score: 'A',
+        numericScore: null,
+        credit: 2,
+        gpa: 3,
+        passed: null
+      },
+      {
+        ...grade,
+        semester: '2026-2027-2',
+        score: '50',
+        numericScore: null,
+        credit: 1,
+        gpa: null,
+        passed: null,
+        retake: true
+      },
+      grade,
+      {
+        ...grade,
+        semester: '2025-2026 第二学期',
+        credit: null,
+        gpa: 100,
+        passed: null,
+        score: '待录入',
+        numericScore: null
+      }
+    ])
+    expect(summary).toMatchObject({
+      weightedGpa: 3.6,
+      weightedAverageScore: 80,
+      totalCredits: 6,
+      earnedCredits: 5,
+      courseCount: 4,
+      passedCount: 2,
+      failedCount: 1,
+      retakeCount: 1
+    })
+    expect(summary.bySemester[0]?.semester).toBe('2025-2026 第二学期')
+    expect(summary.bySemester[1]?.semester).toBe('2026秋')
+    expect(computeJwxtGpaSummary([])).toMatchObject({
+      weightedAverageScore: null,
+      weightedGpa: null
+    })
+  })
+
+  it('normalizes semester and course labels and gives manual date adjustments precedence', () => {
+    expect(normalizeCourseMatchName(' Ｃａｌｃ　１ ')).toBe('calc1')
+    expect(normalizeCourseMatchName('C++')).not.toBe(normalizeCourseMatchName('C#'))
+    for (const semester of ['2026-2027 第一学期', '2026秋', '2026-2027 秋季学期', '']) {
+      expect(areSemestersCompatible('2026-2027-1', semester)).toBe(true)
+    }
+    for (const semester of ['2026-2027 第二学期', '2027春', '2026-2027 春季学期']) {
+      expect(areSemestersCompatible('2026-2027-2', semester)).toBe(true)
+      expect(areSemestersCompatible('2026-2027-1', semester)).toBe(false)
+    }
+    const manual = {
+      id: 'manual',
+      date: '2026-10-01',
+      kind: 'swap',
+      label: '补周五',
+      sourceWeekday: 5,
+      sourceWeek: 5
+    } as const
+    const imported = { id: 'remote', date: '2026-10-02', kind: 'holiday', label: '放假' } as const
+    expect(
+      mergeEffectiveScheduleAdjustments(
+        [manual],
+        [
+          { ...imported, updatedAt: now },
+          { ...imported, id: 'same-day', date: manual.date, updatedAt: now }
+        ]
+      )
+    ).toEqual([manual, imported])
+  })
+})
+
+describe('JWXT v4 storage and merge', () => {
+  it('creates all new tables on fresh and legacy v3 workspaces without losing data', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studynext-jwxt-v3-'))
+    directories.push(dir)
+    const path = join(dir, 'workspace.sqlite')
+    const db = new DatabaseSync(path)
+    try {
+      migrateSchema(db)
+      db.exec(`
+        ALTER TABLE courses DROP COLUMN credit;
+        ALTER TABLE courses DROP COLUMN course_nature;
+        ALTER TABLE courses DROP COLUMN schedule_source;
+        ALTER TABLE exams DROP COLUMN location;
+        ALTER TABLE exams DROP COLUMN campus;
+        ALTER TABLE exams DROP COLUMN seat_number;
+        ALTER TABLE exams DROP COLUMN jwxt_exam_id;
+        DROP TABLE jwxt_profile; DROP TABLE jwxt_courses; DROP TABLE jwxt_course_links;
+        DROP TABLE jwxt_grades; DROP TABLE jwxt_exams; DROP TABLE jwxt_notices;
+        DROP TABLE jwxt_schedule_adjustments; DROP TABLE jwxt_academic_progress;
+        PRAGMA user_version = 3;
+      `)
+      upsertProviderCourse(db, {
+        externalId: 'legacy',
+        name: '旧课程',
+        teacher: '',
+        sourceUrl: null
+      })
+    } finally {
+      db.close()
+    }
+    const readOnly = new StudyNextStore(path, { readOnly: true })
+    try {
+      expect(readOnly.getJwxtSnapshot().courses).toEqual([])
+      expect(readOnly.listCourses()[0]?.credit).toBeNull()
+    } finally {
+      readOnly.close()
+    }
+    const migrated = storeAt(path)
+    expect(migrated.listCourses()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          externalId: 'legacy',
+          credit: null,
+          courseNature: null,
+          scheduleSource: null
+        })
+      ])
+    )
+    for (const store of [migrated, storeAt()]) {
+      expect(store.db.prepare('PRAGMA user_version').get()?.user_version).toBe(4)
+      expect(
+        store.db
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'jwxt_*'")
+          .all()
+      ).toHaveLength(8)
+      expect(
+        store.db
+          .prepare('PRAGMA table_info(exams)')
+          .all()
+          .map(({ name }) => name)
+      ).toEqual(expect.arrayContaining(['location', 'seat_number', 'campus']))
+    }
+  })
+
+  it('independently persists all six modules and preserves cached data on unread, unavailable, and error', () => {
+    const store = storeAt()
+    expect(store.getSettings()).toMatchObject({
+      jwxtBaseUrl: '',
+      jwxtTrustedDomains: [],
+      jwxtAllowAgentAcademicRead: false,
+      jwxtHideGrades: false
+    })
+    store.updateSettings({
+      jwxtBaseUrl: campusUrl,
+      jwxtTrustedDomains: [' CAS.Example.edu ', 'cas.example.edu'],
+      jwxtHideGrades: true
+    })
+    expect(store.getSettings()).toMatchObject({
+      jwxtBaseUrl: baseUrl,
+      jwxtTrustedDomains: ['cas.example.edu'],
+      jwxtHideGrades: true
+    })
+    const adjustment = {
+      id: 'swap',
+      date: '2026-10-01',
+      kind: 'swap',
+      label: '补周一',
+      sourceWeekday: 1,
+      updatedAt: now
+    } as const
+    const progress = {
+      id: 'core',
+      category: '必修',
+      requiredCredits: 30,
+      earnedCredits: 15,
+      inProgressCredits: 10,
+      remainingCredits: 5,
+      sortOrder: 1,
+      updatedAt: now
+    }
+    const initial = store.getJwxtSnapshot().status
+    const result = store.persistJwxtSyncAndMerge(
+      {
+        schedule: { state: 'valid', data: { courses: [course], adjustments: [adjustment] } },
+        grades: { state: 'valid', data: [grade] },
+        exams: { state: 'valid', data: [exam] },
+        notices: { state: 'valid', data: [notice] },
+        academicProgress: { state: 'valid', data: [progress] },
+        profile: { state: 'valid', data: profile }
+      },
+      { ...initial, authState: 'authenticated', warnings: ['token=private-token-value'] },
+      now
+    )
+    expect(result).toMatchObject({
+      profile: { ...profile, studentIdMasked: '2023****0312' },
+      grades: [grade],
+      courses: [course],
+      academicProgress: [progress],
+      exams: [exam],
+      notices: [notice],
+      adjustments: [adjustment]
+    })
+    expect(result.status).toMatchObject({
+      configured: true,
+      baseUrl,
+      isHttp: true,
+      authState: 'authenticated'
+    })
+    expect(result.status.warnings.join()).not.toContain('private-token-value')
+    expect(Object.values(result.status.modules)).toEqual(
+      Array.from({ length: 6 }, () => ({ state: 'valid', count: 1, updatedAt: now, message: null }))
+    )
+    expect(store.getBootstrap().jwxt).toEqual(store.getJwxtSnapshot())
+    const partial = store.persistJwxtSyncAndMerge(
+      {
+        profile: { state: 'unread' },
+        schedule: { state: 'unavailable' },
+        grades: { state: 'error', message: 'token=private-token-value' },
+        academicProgress: { state: 'empty' },
+        exams: { state: 'empty' },
+        notices: { state: 'empty' }
+      },
+      undefined,
+      now
+    )
+    expect(partial).toMatchObject({
+      profile: result.profile,
+      courses: [course],
+      grades: [grade],
+      adjustments: [adjustment],
+      academicProgress: [],
+      exams: [],
+      notices: []
+    })
+    expect(partial.status.modules.grades).toMatchObject({ state: 'error' })
+    expect(partial.status.modules.grades.message).not.toContain('private-token-value')
+    expect(store.listExams().some((row) => row.source === 'jwxt')).toBe(false)
+    expect(store.listNotices().some((row) => row.source === 'jwxt')).toBe(false)
+    store.persistJwxtSyncAndMerge({
+      grades: { state: 'valid', data: [{ ...grade, score: '95', numericScore: 95 }] }
+    })
+    expect(store.getJwxtSnapshot().grades[0]?.score).toBe('95')
+    store.setMeta(JWXT_SESSION_STATUS_KEY, 'invalid JSON')
+    expect(store.getJwxtSnapshot().status.authState).toBe('unknown')
+  })
+
+  it('auto-matches by semester/name and breaks ties by teacher without replacing provider entities', () => {
+    const store = storeAt()
+    const provider = (externalId: string, teacher: string, semester = '2026秋') =>
+      upsertProviderCourse(store.db, {
+        externalId,
+        name: '高等数学',
+        teacher,
+        semester,
+        schedule: originalSchedule,
+        semesterStart: null,
+        maxWeek: 10,
+        sourceUrl: 'https://i.chaoxing.com/base'
+      }).course
+    const target = provider('one', '张三')
+    const other = provider('two', '李四')
+    const wrongSemester = provider('three', '张三', '2027春')
+    store.db
+      .prepare(
+        `
+      INSERT INTO tasks (id, title, course_id, priority, kind, status, due_at, created_at, updated_at)
+      VALUES ('linked-task', '测试任务', ?, 'low', 'homework', 'todo', ?, ?, ?)
+    `
+      )
+      .run(target.id, now, now, now)
+    store.db
+      .prepare(
+        `
+      INSERT INTO course_chapters (id, course_id, title, source, created_at, updated_at)
+      VALUES ('linked-chapter', ?, '测试章节', 'chaoxing', ?, ?)
+    `
+      )
+      .run(target.id, now, now)
+    const offline = { ...course, courseKey: 'offline', name: '实验课' }
+    persistJwxtModulePayload(store.db, {
+      schedule: { state: 'valid', data: { courses: [course, offline] } }
+    })
+    applyJwxtMerge(store.db, now)
+    const link = store.getJwxtSnapshot().links.find((row) => row.jwxtCourseKey === course.courseKey)
+    expect(link).toMatchObject({ targetCourseId: target.id, matchMode: 'auto' })
+    const merged = store.listCourses().find(({ id }) => id === target.id)
+    expect(merged).toMatchObject({
+      source: 'chaoxing',
+      sourceUrl: target.sourceUrl,
+      credit: 3,
+      courseNature: '必修',
+      scheduleSource: 'jwxt',
+      schedule,
+      maxWeek: 16,
+      semesterStart: course.semesterStart
+    })
+    expect(
+      store
+        .listCourses()
+        .filter(({ id }) => id === other.id || id === wrongSemester.id)
+        .every((row) => row.scheduleSource === null)
+    ).toBe(true)
+    expect(store.getTask('linked-task')?.courseId).toBe(target.id)
+    expect(store.listChapters().find(({ id }) => id === 'linked-chapter')?.courseId).toBe(target.id)
+    const standalone = store.listCourses().find((row) => row.externalId === 'offline')
+    expect(standalone).toMatchObject({
+      source: 'jwxt',
+      scheduleSource: 'jwxt',
+      schedule,
+      credit: 3
+    })
+    provider('one', '张三')
+    expect(store.listCourses().find(({ id }) => id === target.id)?.schedule).toEqual(schedule)
+    applyJwxtMerge(store.db, now)
+    expect(store.listCourses().find((row) => row.externalId === 'offline')).toMatchObject({
+      id: standalone?.id,
+      color: standalone?.color
+    })
+    store.clearJwxtData()
+    expect(store.listCourses().find(({ id }) => id === target.id)).toMatchObject({
+      schedule: originalSchedule,
+      semesterStart: null,
+      maxWeek: 10,
+      scheduleSource: null,
+      credit: null
+    })
+    expect(store.listCourses().some((row) => row.source === 'jwxt')).toBe(false)
+  })
+
+  it('respects manual bindings, restores on unlink and target changes, and retains local tasks on stale courses', () => {
+    const store = storeAt()
+    const unipus = upsertProviderCourse(
+      store.db,
+      {
+        externalId: 'unipus-test',
+        name: '重命名课程',
+        teacher: '',
+        sourceUrl: null,
+        schedule: originalSchedule,
+        semesterStart: '2026-09-07',
+        maxWeek: 12
+      },
+      'unipus'
+    ).course
+    const payload = { schedule: { state: 'valid', data: { courses: [course] } } } as const
+    store.persistJwxtSyncAndMerge(payload)
+    store.setJwxtCourseLink(course.courseKey, unipus.id, 'manual')
+    store.persistJwxtSyncAndMerge(payload)
+    expect(store.getJwxtSnapshot().links[0]).toMatchObject({
+      targetCourseId: unipus.id,
+      matchMode: 'manual'
+    })
+    expect(store.listCourses().find(({ id }) => id === unipus.id)?.schedule).toEqual(schedule)
+    store.setJwxtCourseLink(course.courseKey, null, 'unlinked')
+    store.persistJwxtSyncAndMerge(payload)
+    expect(store.getJwxtSnapshot().links[0]).toMatchObject({
+      targetCourseId: null,
+      matchMode: 'unlinked'
+    })
+    expect(store.listCourses().find(({ id }) => id === unipus.id)).toMatchObject({
+      schedule: originalSchedule,
+      semesterStart: '2026-09-07',
+      maxWeek: 12,
+      scheduleSource: null
+    })
+    const offline = store.listCourses().find((row) => row.externalId === course.courseKey)
+    expect(offline?.source).toBe('jwxt')
+    store.db
+      .prepare(
+        `
+      INSERT INTO tasks (id, title, course_id, priority, kind, status, due_at, created_at, updated_at)
+      VALUES ('user-task', '保留任务', ?, 'low', 'homework', 'todo', ?, ?, ?)
+    `
+      )
+      .run(offline?.id ?? null, now, now, now)
+    store.persistJwxtSyncAndMerge({ schedule: { state: 'empty' } })
+    expect(store.getJwxtSnapshot().courses).toEqual([])
+    expect(store.getTask('user-task')?.courseId).toBe(offline?.id)
+    expect(store.listCourses().find(({ id }) => id === offline?.id)).toBeDefined()
+    store.clearJwxtData()
+    expect(store.getTask('user-task')?.courseId).toBeNull()
+    expect(store.getMeta(JWXT_SESSION_STATUS_KEY)).toBeNull()
+    expect(store.getJwxtSnapshot().links).toEqual([])
+  })
+
+  it('deduplicates nearby exams, upserts separate exams, and preserves the notice read state', () => {
+    const store = storeAt()
+    const provider = upsertProviderExam(store.db, {
+      externalId: 'provider-exam',
+      title: '线上考试',
+      courseName: '高等数学',
+      startAt: '2026-12-15T00:00:00.000Z',
+      sourceUrl: 'https://i.chaoxing.com/exam'
+    }).exam
+    const offline = { ...exam, id: 'offline-exam', startAt: '2026-12-15T08:00:00.000Z' }
+    store.persistJwxtSyncAndMerge({
+      exams: { state: 'valid', data: [exam, offline] },
+      notices: { state: 'valid', data: [notice] }
+    })
+    expect(store.listExams().find(({ id }) => id === provider.id)).toMatchObject({
+      source: 'chaoxing',
+      sourceUrl: provider.sourceUrl,
+      location: 'A201',
+      campus: '东校区',
+      seatNumber: '05'
+    })
+    expect(store.listExams().filter((row) => row.source === 'jwxt')).toEqual([
+      expect.objectContaining({
+        externalId: 'jwxt:offline-exam',
+        location: 'A201',
+        seatNumber: '05'
+      })
+    ])
+    const first = store.listNotices().find((row) => row.source === 'jwxt')
+    store.db.prepare('UPDATE app_notices SET is_read = 1 WHERE id = ?').run(first?.id ?? '')
+    store.persistJwxtSyncAndMerge({
+      notices: { state: 'valid', data: [{ ...notice, title: '更新后通知' }] }
+    })
+    expect(store.listNotices().find((row) => row.source === 'jwxt')).toMatchObject({
+      id: first?.id,
+      title: '更新后通知',
+      read: true
+    })
+    store.clearJwxtData()
+    expect(store.listExams()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: provider.id,
+          location: null,
+          seatNumber: null,
+          sourceUrl: provider.sourceUrl
+        })
+      ])
+    )
+    expect(store.listExams().some((row) => row.source === 'jwxt')).toBe(false)
+    expect(store.listNotices().some((row) => row.source === 'jwxt')).toBe(false)
+  })
+
+  it('rolls back cache writes and projections together when merge fails', () => {
+    const store = storeAt()
+    store.db.exec(`
+      CREATE TRIGGER fail_jwxt_projection BEFORE INSERT ON courses
+      WHEN NEW.source = 'jwxt' BEGIN SELECT RAISE(ABORT, 'forced test failure'); END;
+    `)
+    expect(() =>
+      store.persistJwxtSyncAndMerge({
+        schedule: { state: 'valid', data: { courses: [course] } },
+        grades: { state: 'valid', data: [grade] }
+      })
+    ).toThrow('forced test failure')
+    expect(store.getJwxtSnapshot()).toMatchObject({ courses: [], grades: [] })
+    expect(store.getMeta(JWXT_SESSION_STATUS_KEY)).toBeNull()
+  })
+
+  it('does not expose JWXT-generated records or linked schedule/seat details through existing MCP reads without opt-in', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studynext-jwxt-agent-'))
+    directories.push(dir)
+    const store = storeAt(join(dir, 'workspaces', 'local.sqlite'))
+    const provider = upsertProviderCourse(store.db, {
+      externalId: 'provider-course',
+      name: course.name,
+      teacher: course.teacher,
+      semester: course.semester,
+      schedule: originalSchedule,
+      semesterStart: null,
+      maxWeek: 10,
+      sourceUrl: null
+    }).course
+    const providerExam = upsertProviderExam(store.db, {
+      externalId: 'provider-exam',
+      title: exam.title,
+      courseName: exam.courseName,
+      startAt: exam.startAt
+    }).exam
+    store.persistJwxtSyncAndMerge({
+      schedule: {
+        state: 'valid',
+        data: { courses: [course, { ...course, courseKey: 'offline', name: '离线课程' }] }
+      },
+      exams: { state: 'valid', data: [exam] },
+      notices: { state: 'valid', data: [notice] }
+    })
+    const read = () => visibleSnapshot(readWorkspaceSnapshot(resolveWorkspace(dir)), false)
+    const hidden = read()
+    expect(hidden.courses.some((row) => row.source === 'jwxt')).toBe(false)
+    expect(hidden.notices.some((row) => row.source === 'jwxt')).toBe(false)
+    expect(hidden.courses.find(({ id }) => id === provider.id)).toMatchObject({
+      schedule: originalSchedule,
+      semesterStart: null,
+      maxWeek: 10,
+      scheduleSource: null,
+      credit: null
+    })
+    expect(hidden.exams.find(({ id }) => id === providerExam.id)?.seatNumber).toBeNull()
+    store.updateSettings({ jwxtAllowAgentAcademicRead: true })
+    const visible = read()
+    expect(visible.courses.some((row) => row.source === 'jwxt')).toBe(true)
+    expect(visible.notices.some((row) => row.source === 'jwxt')).toBe(true)
+    expect(visible.courses.find(({ id }) => id === provider.id)?.schedule).toEqual(schedule)
+    expect(visible.exams.find(({ id }) => id === providerExam.id)?.seatNumber).toBe(exam.seatNumber)
+  })
+
+  it('exports no JWXT settings, academic records, or student identifiers', () => {
+    const store = storeAt()
+    store.updateSettings({
+      jwxtBaseUrl: campusUrl,
+      jwxtTrustedDomains: ['cas.example.edu'],
+      jwxtAllowAgentAcademicRead: true,
+      jwxtHideGrades: true
+    })
+    store.persistJwxtSyncAndMerge({
+      profile: { state: 'valid', data: profile },
+      grades: { state: 'valid', data: [grade] },
+      schedule: {
+        state: 'valid',
+        data: { courses: [{ ...course, courseKey: profile.studentIdMasked ?? '' }] }
+      }
+    })
+    const standalone = store.listCourses().find((row) => row.source === 'jwxt')
+    store.db
+      .prepare(
+        `
+      INSERT INTO tasks (id, title, course_id, priority, kind, status, due_at, created_at, updated_at)
+      VALUES ('backup-user-task', '保留个人任务', ?, 'low', 'homework', 'todo', ?, ?, ?)
+    `
+      )
+      .run(standalone?.id ?? null, now, now, now)
+    const backup = JSON.stringify(store.exportPersonalBackup('1.0.0'))
+    expect(backup).toContain('保留个人任务')
+    for (const secret of [
+      'jwxtBaseUrl',
+      'jwxtTrustedDomains',
+      'jwxtAllowAgentAcademicRead',
+      'jwxtHideGrades',
+      'jwxt_profile',
+      'jwxt_grades',
+      'jwxt_academic_progress',
+      'jw.gzist.edu.cn',
+      'cas.example.edu',
+      '202301020312',
+      '2023****0312',
+      '测试学生',
+      'test-grade'
+    ])
+      expect(backup).not.toContain(secret)
+  })
+})

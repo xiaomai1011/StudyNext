@@ -37,6 +37,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   downloadDirectory: '',
   autoRefreshMinutes: 5,
   unipusAutoSyncEnabled: false,
+  jwxtBaseUrl: '',
+  jwxtTrustedDomains: [],
+  jwxtAllowAgentAcademicRead: false,
+  jwxtHideGrades: false,
   agentNoteWriteEnabled: false,
   uiZoom: 1,
   scheduleAdjustments: []
@@ -210,6 +214,8 @@ export const UNIPUS_BUILTIN_ENTRIES = [
 
 export const UNIPUS_ALLOWED_PORTAL_HOSTS = ['unipus.cn'] as const
 export const UNIPUS_PORTAL_PARTITION = 'persist:studynext-unipus'
+export const JWXT_PORTAL_PARTITION = 'persist:studynext-jwxt'
+export const MAX_JWXT_TRUSTED_DOMAINS = 20
 
 export const ALLOWED_PORTAL_HOSTS = ['chaoxing.com', 'xuexitong.com'] as const
 

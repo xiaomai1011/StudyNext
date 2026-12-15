@@ -48,6 +48,100 @@ CREATE TRIGGER IF NOT EXISTS delete_material_text_fts
   END;
 `
 
+export const JWXT_SCHEMA = `
+CREATE TABLE IF NOT EXISTS jwxt_profile (
+  id TEXT PRIMARY KEY CHECK (id = 'singleton'),
+  student_name TEXT,
+  student_id_masked TEXT,
+  college TEXT,
+  major TEXT,
+  class_name TEXT,
+  grade_year TEXT,
+  current_term TEXT,
+  status_label TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jwxt_courses (
+  course_key TEXT PRIMARY KEY,
+  code TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  teacher TEXT NOT NULL DEFAULT '',
+  semester TEXT NOT NULL DEFAULT '',
+  class_name TEXT,
+  credit REAL,
+  course_nature TEXT,
+  schedule_json TEXT NOT NULL DEFAULT '[]',
+  semester_start TEXT,
+  max_week INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jwxt_course_links (
+  jwxt_course_key TEXT PRIMARY KEY,
+  target_course_id TEXT,
+  match_mode TEXT NOT NULL CHECK (match_mode IN ('auto', 'manual', 'unlinked')),
+  previous_schedule_json TEXT,
+  previous_semester_start TEXT,
+  previous_max_week INTEGER,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jwxt_grades (
+  id TEXT PRIMARY KEY,
+  semester TEXT NOT NULL DEFAULT '',
+  course_code TEXT NOT NULL DEFAULT '',
+  course_name TEXT NOT NULL,
+  credit REAL,
+  score TEXT NOT NULL,
+  numeric_score REAL,
+  gpa REAL,
+  course_nature TEXT,
+  exam_nature TEXT,
+  passed INTEGER,
+  retake INTEGER NOT NULL DEFAULT 0 CHECK (retake IN (0, 1)),
+  components_json TEXT NOT NULL DEFAULT '[]',
+  teacher TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jwxt_academic_progress (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL,
+  required_credits REAL NOT NULL DEFAULT 0,
+  earned_credits REAL NOT NULL DEFAULT 0,
+  in_progress_credits REAL NOT NULL DEFAULT 0,
+  remaining_credits REAL NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jwxt_exams (
+  id TEXT PRIMARY KEY,
+  semester TEXT NOT NULL DEFAULT '',
+  course_name TEXT NOT NULL,
+  title TEXT NOT NULL,
+  start_at TEXT,
+  end_at TEXT,
+  location TEXT,
+  campus TEXT,
+  seat_number TEXT,
+  mode TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jwxt_notices (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  published_at TEXT NOT NULL,
+  url TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jwxt_schedule_adjustments (
+  id TEXT PRIMARY KEY,
+  date TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('holiday', 'swap')),
+  label TEXT NOT NULL,
+  source_weekday INTEGER,
+  updated_at TEXT NOT NULL
+);
+`
+
 /**
  * Base schema for a fresh StudyNext workspace. Legacy columns that are added
  * later by `migrations.ts` are also declared here so new databases are created
@@ -70,6 +164,9 @@ CREATE TABLE IF NOT EXISTS courses (
   semester_start TEXT,
   max_week INTEGER NOT NULL DEFAULT 0,
   learning_progress_json TEXT,
+  credit REAL,
+  course_nature TEXT,
+  schedule_source TEXT,
   source TEXT NOT NULL DEFAULT 'manual',
   source_url TEXT,
   created_at TEXT NOT NULL,
@@ -163,6 +260,10 @@ CREATE TABLE IF NOT EXISTS exams (
   mode TEXT,
   source_url TEXT,
   list_url TEXT,
+  location TEXT,
+  seat_number TEXT,
+  campus TEXT,
+  jwxt_exam_id TEXT, -- provenance for exam enrichment, not the platform exam identity
   source TEXT NOT NULL DEFAULT 'chaoxing',
   updated_at TEXT NOT NULL
 );
@@ -305,6 +406,8 @@ CREATE TABLE IF NOT EXISTS app_meta (
 );
 
 ${MATERIAL_TEXT_SCHEMA}
+
+${JWXT_SCHEMA}
 
 CREATE TABLE IF NOT EXISTS study_notes (
   id TEXT PRIMARY KEY,

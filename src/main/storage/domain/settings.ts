@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { DEFAULT_SETTINGS } from '@shared/constants'
+import { normalizeJwxtTrustedDomains } from '@shared/jwxt-url'
+import { jwxtBaseUrlSchema, jwxtTrustedDomainsSchema } from '@shared/validation'
 import { validateScheduleAdjustment } from '@shared/schedule-rules'
 import type { AppSettings, OfficialEntry, OfficialEntryInput } from '@shared/types'
 import { UserFacingError } from '../../lib/errors'
@@ -23,6 +25,8 @@ export function getSettings(db: DatabaseSync): AppSettings {
   const autoCheckUpdates = read('autoCheckUpdates')
   const unipusAutoSyncEnabled = read('unipusAutoSyncEnabled')
   const agentNoteWriteEnabled = read('agentNoteWriteEnabled')
+  const jwxtBaseUrl = jwxtBaseUrlSchema.safeParse(read('jwxtBaseUrl'))
+  const jwxtTrustedDomains = read('jwxtTrustedDomains')
   const rawZoom = read('uiZoom')
   const uiZoom =
     typeof rawZoom === 'number' && Number.isFinite(rawZoom)
@@ -55,6 +59,12 @@ export function getSettings(db: DatabaseSync): AppSettings {
       typeof agentNoteWriteEnabled === 'boolean'
         ? agentNoteWriteEnabled
         : DEFAULT_SETTINGS.agentNoteWriteEnabled,
+    jwxtBaseUrl: jwxtBaseUrl.success ? jwxtBaseUrl.data : '',
+    jwxtTrustedDomains: Array.isArray(jwxtTrustedDomains)
+      ? normalizeJwxtTrustedDomains(jwxtTrustedDomains)
+      : [],
+    jwxtAllowAgentAcademicRead: read('jwxtAllowAgentAcademicRead') === true,
+    jwxtHideGrades: read('jwxtHideGrades') === true,
     uiZoom,
     scheduleAdjustments
   }
@@ -71,8 +81,14 @@ export function updateSettings(
     `)
   tx(() => {
     for (const [key, value] of Object.entries(patch)) {
-      if (!(key in DEFAULT_SETTINGS)) continue
-      statement.run(key, JSON.stringify(value))
+      if (!Object.hasOwn(DEFAULT_SETTINGS, key) || value === undefined) continue
+      const normalized =
+        key === 'jwxtBaseUrl'
+          ? jwxtBaseUrlSchema.parse(value)
+          : key === 'jwxtTrustedDomains'
+            ? jwxtTrustedDomainsSchema.parse(value)
+            : value
+      statement.run(key, JSON.stringify(normalized))
     }
   })
   return getSettings(db)

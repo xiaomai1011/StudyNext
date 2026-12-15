@@ -34,7 +34,7 @@ function noteExternalLinksReader(db: DatabaseSync, readOnly: boolean) {
   const materials = reader('materials')
   const externalId = (query: ReturnType<typeof reader>, id: string | null): string | null => {
     const value = id ? query?.get(id)?.external_id : null
-    return typeof value === 'string' && value ? value : null
+    return typeof value === 'string' && value && !value.startsWith('jwxt:') ? value : null
   }
   return (note: StudyNote): Required<NoteExternalLinks> => ({
     chapterExternalId: externalId(chapters, note.chapterId),
@@ -68,7 +68,9 @@ export function buildPersonalBackup(
   appVersion: string,
   readOnly = false
 ): PersonalBackupPayload {
-  const courses = listCourses(db)
+  // JWXT course keys can include private portal identifiers. Keep the user's
+  // notes/tasks portable, but do not serialize their JWXT-derived references.
+  const courses = listCourses(db).filter((course) => course.source !== 'jwxt')
   const courseById = new Map(courses.map((course) => [course.id, course]))
   const notes = listStudyNotes(db, readOnly).filter((note) => note.source !== 'demo')
   const noteExternalLinks = noteExternalLinksReader(db, readOnly)

@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { MAX_JWXT_TRUSTED_DOMAINS } from './constants'
+import { normalizeJwxtBaseUrl, normalizeJwxtTrustedDomains } from './jwxt-url'
 
 const isoTimestamp = z
   .string()
@@ -73,6 +75,31 @@ const scheduleAdjustmentSchema = z
   })
   .strict()
 
+export const jwxtBaseUrlSchema = z
+  .string()
+  .trim()
+  .max(2048)
+  .transform((raw, ctx) => {
+    if (!raw) return ''
+    const result = normalizeJwxtBaseUrl(raw)
+    if (result.ok) return result.baseUrl
+    ctx.addIssue({ code: 'custom', message: result.error })
+    return z.NEVER
+  })
+
+export const jwxtTrustedDomainsSchema = z
+  .array(
+    z
+      .string()
+      .max(253)
+      .refine(
+        (value) => normalizeJwxtTrustedDomains([value]).length === 1,
+        '教务系统信任域名格式无效'
+      )
+  )
+  .max(MAX_JWXT_TRUSTED_DOMAINS)
+  .transform(normalizeJwxtTrustedDomains)
+
 export const settingsPatchSchema = z
   .object({
     theme: z.enum(['system', 'light', 'dark']).optional(),
@@ -87,6 +114,10 @@ export const settingsPatchSchema = z
     downloadDirectory: z.string().trim().max(500).optional(),
     autoRefreshMinutes: z.number().int().min(0).max(60).optional(),
     unipusAutoSyncEnabled: z.boolean().optional(),
+    jwxtBaseUrl: jwxtBaseUrlSchema.optional(),
+    jwxtTrustedDomains: jwxtTrustedDomainsSchema.optional(),
+    jwxtAllowAgentAcademicRead: z.boolean().optional(),
+    jwxtHideGrades: z.boolean().optional(),
     agentNoteWriteEnabled: z.boolean().optional(),
     uiZoom: z.number().min(0.75).max(1.35).optional(),
     scheduleAdjustments: z

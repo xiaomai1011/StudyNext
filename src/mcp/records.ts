@@ -86,14 +86,20 @@ export function visibleSnapshot(
   includeDemo: boolean,
   source: SourceFilter = 'all'
 ) {
+  const allowed = (value: DataSource) =>
+    value !== 'jwxt' || snapshot.settings.jwxtAllowAgentAcademicRead === true
   const visible = (record: { source: DataSource }): boolean =>
-    matchesSource(record.source, source, includeDemo)
-  const demoCourses = new Set(
+    allowed(record.source) && matchesSource(record.source, source, includeDemo)
+  const hiddenCourses = new Set(
     snapshot.courses
-      .filter((course) => course.source === 'demo' && !matchesSource('demo', source, includeDemo))
+      .filter(
+        (course) =>
+          !allowed(course.source) ||
+          (course.source === 'demo' && !matchesSource('demo', source, includeDemo))
+      )
       .map(({ id }) => id)
   )
-  const visibleCourseId = (id: string | null): boolean => id === null || !demoCourses.has(id)
+  const visibleCourseId = (id: string | null): boolean => id === null || !hiddenCourses.has(id)
   const courses = snapshot.courses.filter(visible)
   const courseById = new Map(
     snapshot.courses
@@ -128,7 +134,8 @@ export function visibleSnapshot(
     const record = id ? records.get(id) : undefined
     return (
       !!record &&
-      (!matchesSource(record.source, 'all', includeDemo) ||
+      (!allowed(record.source) ||
+        !matchesSource(record.source, 'all', includeDemo) ||
         !visibleCourseId(record.courseId ?? null))
     )
   }
@@ -158,9 +165,7 @@ export function visibleSnapshot(
         visibleCourseId(point.courseId) &&
         !hidden(point.chapterId, noteLinks.chapterById)
     ),
-    notices: snapshot.notices.filter((notice) =>
-      matchesSource(noticeSource(notice), source, includeDemo)
-    ),
+    notices: snapshot.notices.filter((notice) => visible({ source: noticeSource(notice) })),
     activities: snapshot.activities.filter(visible),
     courseById,
     chapterById,

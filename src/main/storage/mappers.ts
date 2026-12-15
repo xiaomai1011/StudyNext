@@ -92,6 +92,11 @@ export function mapCourseRow(row: CourseRow): Course {
     schedule,
     semesterStart: row.semester_start,
     maxWeek: row.max_week,
+    credit: row.credit ?? null,
+    courseNature: row.course_nature ?? null,
+    scheduleSource: DATA_SOURCES.includes(row.schedule_source as DataSource)
+      ? (row.schedule_source as DataSource)
+      : null,
     ...optionalStoredObject('learningProgress', row.learning_progress_json),
     source: row.source as DataSource,
     sourceUrl: row.source_url,
@@ -115,6 +120,9 @@ export function mapExamRow(row: ExamRow): Exam {
     mode: row.mode,
     sourceUrl: row.source_url,
     ...(row.list_url ? { listUrl: row.list_url } : {}),
+    location: row.location ?? null,
+    seatNumber: row.seat_number ?? null,
+    campus: row.campus ?? null,
     source: row.source as DataSource,
     updatedAt: row.updated_at
   }
@@ -192,7 +200,7 @@ export const ALL_TASK_FIELDS: TaskField[] = [
   'reminders'
 ]
 
-const DATA_SOURCES: DataSource[] = ['demo', 'manual', 'import', 'chaoxing', 'unipus']
+const DATA_SOURCES: DataSource[] = ['demo', 'manual', 'import', 'chaoxing', 'unipus', 'jwxt']
 
 export function fieldSourcesFor(source: DataSource): Partial<Record<TaskField, DataSource>> {
   return Object.fromEntries(ALL_TASK_FIELDS.map((field) => [field, source])) as Partial<
