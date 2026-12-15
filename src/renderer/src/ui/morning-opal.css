@@ -1374,32 +1374,6 @@ html[data-theme='dark'] .studio-shell .opal-timeline-row.is-ddl .opal-timeline-t
   cursor: pointer;
 }
 
-html[data-theme] .studio-shell .opal-timeline-gap {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-left: 78px;
-  padding: 6px 13px;
-  border-radius: 11px;
-  border: 1px dashed rgba(40, 91, 205, 0.24);
-  background: rgba(236, 244, 255, 0.45);
-  color: #3662c4;
-  font-size: 11.5px;
-  font-weight: 500;
-}
-
-html[data-theme='dark'] .studio-shell .opal-timeline-gap {
-  border-color: rgba(140, 176, 255, 0.26);
-  background: rgba(40, 60, 104, 0.34);
-  color: #a9c6ff;
-}
-
-.studio-shell .opal-timeline-gap-range {
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 html[data-theme] .app-shell.studio-shell .opal-timeline-empty,
 html[data-theme] .app-shell.studio-shell .opal-compact-empty {
   margin-left: 78px;
@@ -1563,9 +1537,9 @@ html[data-theme='dark']
 html[data-theme] .app-shell.studio-shell .opal-bottom-shelf {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 316px;
-  gap: 24px;
-  align-items: stretch;
-  margin-top: 22px;
+  gap: 20px;
+  align-items: end;
+  margin-top: 18px;
 }
 
 html[data-theme] .studio-shell .opal-bottom-shelf.is-solo {
@@ -1624,8 +1598,8 @@ html[data-theme='dark'] .studio-shell .opal-shelf-link {
 html[data-theme] .app-shell.studio-shell .opal-course-cards {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-  flex: 1;
+  gap: 12px;
+  flex: 0 0 auto;
   min-width: 0;
 }
 
@@ -1637,10 +1611,11 @@ html[data-theme] .studio-shell .opal-course-cover {
   flex-direction: column;
   justify-content: flex-end;
   gap: 2px;
-  min-height: 116px;
+  height: 118px;
+  min-height: 118px;
   min-width: 0;
-  padding: 14px 16px;
-  border-radius: 18px;
+  padding: 12px 14px;
+  border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.86);
   background: linear-gradient(
     145deg,
@@ -1681,14 +1656,14 @@ html[data-theme] .studio-shell .opal-course-cover:focus-visible {
 
 .studio-shell .opal-course-cover-badge {
   position: absolute;
-  left: 14px;
-  top: 12px;
+  left: 12px;
+  top: 10px;
   z-index: 2;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.82);
   color: #2a3b60;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
 }
 
@@ -1699,10 +1674,10 @@ html[data-theme='dark'] .studio-shell .opal-course-cover-badge {
 
 .studio-shell .opal-course-cover-art {
   position: absolute;
-  right: -4px;
-  top: -6px;
-  width: 112px;
-  height: 112px;
+  right: -2px;
+  top: -2px;
+  width: 78px;
+  height: 78px;
   pointer-events: none;
 }
 
@@ -1750,23 +1725,25 @@ html[data-theme='dark'] .studio-shell .opal-course-cover-art .cc-node-solid {
 .studio-shell .opal-course-cover-title {
   position: relative;
   z-index: 2;
-  font-size: 14px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13.5px;
   font-weight: 700;
   line-height: 1.25;
   color: var(--opal-ink);
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 
 .studio-shell .opal-course-cover-meta {
   position: relative;
   z-index: 2;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--opal-ink-muted);
-  overflow-wrap: anywhere;
-}
-
-.studio-shell .opal-rhythm-shelf .today-rhythm-card {
-  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* --------------------------------------------------------------------------
@@ -1826,12 +1803,60 @@ html[data-theme='dark'] .studio-shell .studio-today .today-rhythm-card .today-rh
   color: var(--ds-success);
 }
 
+/* --------------------------------------------------------------------------
+   6.5.2 节拍卡向左侧「标题 + 118px 课程卡」的总高收敛
+   两侧底边由 `.opal-bottom-shelf { align-items: end }` 齐平；这里只把右侧
+   内部节奏收紧到与左侧同一视觉重心。声明在 6.5.1 之后且特异度持平，
+   只覆盖间距与高度，不触碰那里的换行收敛。
+   -------------------------------------------------------------------------- */
+
+.studio-shell .opal-rhythm-shelf .today-rhythm-card {
+  flex: 1;
+  padding: 12px 15px;
+}
+
+.studio-shell .opal-rhythm-shelf .today-rhythm-card .today-rhythm-head {
+  min-height: 20px;
+}
+
+.studio-shell .opal-rhythm-shelf .today-rhythm-card .today-rhythm-hero {
+  margin-top: 6px;
+  row-gap: 4px;
+}
+
+.studio-shell .opal-rhythm-shelf .today-rhythm-card .today-rhythm-chart {
+  margin-top: 6px;
+}
+
+.studio-shell .opal-rhythm-shelf .today-rhythm-card .today-rhythm-plot,
+.studio-shell .opal-rhythm-shelf .today-rhythm-card .today-rhythm-svg {
+  height: 38px;
+}
+
+.studio-shell .opal-rhythm-shelf .today-rhythm-card .today-rhythm-days {
+  margin-top: 2px;
+}
+
+.studio-shell .opal-rhythm-shelf .today-rhythm-card .today-rhythm-day-btn {
+  height: 24px;
+}
+
+.studio-shell .opal-rhythm-shelf .today-rhythm-card .today-rhythm-caption {
+  margin-top: 6px;
+  min-height: 1.5em;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* 6.6 首屏以下的次级书桌架：考试 / 等待批阅 / 笔记 / 通知。 */
 html[data-theme] .app-shell.studio-shell .studio-today .today-side-col.opal-desk-shelf {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   gap: 18px;
-  align-items: start;
+  align-items: stretch;
   margin-top: 22px;
 }
 
@@ -1874,6 +1899,159 @@ html[data-theme='dark']
 .studio-shell .studio-today .today-review-all-link:focus-visible {
   outline: 0;
   box-shadow: var(--ds-focus-ring);
+}
+
+/* --------------------------------------------------------------------------
+   6.6.1 三栏卡片顶边 / 表头基线 / 底边严丝合缝对齐
+   1) 三个直接子卡片统一为同一套玻璃容器（清除 `studio.css` 给
+      `.today-review-block` 的 `margin-top: 16px` 与各卡自带内边距）；
+   2) `.today-desk-surface` 是该栏唯一的玻璃容器，内层 `.today-notes-block` /
+      `.today-notices-inline` 不再叠第二层边框与背景；
+   3) 表头单行等高，右链永不折行。
+   全部选择器同时命中浅色与深色（`html[data-theme]`），且只声明几何与
+   `transparent / none`，不引入任何主题色，因此不存在深色特异性倒挂。
+   -------------------------------------------------------------------------- */
+
+html[data-theme]
+  .app-shell.studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  > :is(.today-review-block, .today-exam-block, .today-desk-surface, .today-review-uncertain) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 16px 18px;
+}
+
+/* 空态提示条保留原有的图标 + 文案单行排布，只跟随三栏的等高与内边距规格。 */
+html[data-theme]
+  .app-shell.studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  > .today-review-uncertain {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-theme]
+  .app-shell.studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  .today-desk-surface
+  > :is(.today-notes-block, .today-notices-inline) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 上方同时存在「待复习笔记」时，两个内层块之间只留一道发丝分割线。 */
+html[data-theme]
+  .app-shell.studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  .today-desk-surface
+  > .today-notices-inline:not(:first-child) {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--opal-hairline);
+}
+
+html[data-theme]
+  .app-shell.studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  .studio-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+  margin-bottom: 12px;
+}
+
+html[data-theme]
+  .app-shell.studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  .today-review-head
+  .today-review-title-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 7px;
+  min-width: 0;
+}
+
+html[data-theme]
+  .app-shell.studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  .today-review-heading {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 冗余副标题行：DOM 与无障碍结构保留，视觉上并入单行基线。 */
+html[data-theme]
+  .app-shell.studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  .today-review-heading-note {
+  display: none;
+}
+
+html[data-theme]
+  .app-shell.studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  :is(
+    .today-review-heading h3,
+    .today-exam-block h2,
+    .today-notices-inline h2,
+    .today-notes-block h2
+  ) {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+html[data-theme]
+  .app-shell.studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  :is(
+    .today-review-all-link,
+    .today-exam-all-link,
+    .today-notes-all-link,
+    .studio-section-head .text-link
+  ) {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+html[data-theme]
+  .app-shell.studio-shell
+  .studio-today
+  .today-side-col.opal-desk-shelf
+  .today-review-pending {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 /* --------------------------------------------------------------------------
@@ -2973,7 +3151,6 @@ html[data-theme='dark'] .studio-shell .studio-account-popover {
     left: 60px;
   }
 
-  html[data-theme] .studio-shell .opal-timeline-gap,
   html[data-theme] .studio-shell .opal-timeline-empty {
     margin-left: 68px;
   }

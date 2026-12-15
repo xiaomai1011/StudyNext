@@ -46,6 +46,8 @@ export interface ChaoxingSchedule {
   currentWeek: number
   sections: SectionTime[]
   lessons: AggregatedScheduleLesson[]
+  /** 有周次读取失败时标记为残缺课表，落库时绝不拿它覆写完整的教务备份。 */
+  incomplete?: boolean | undefined
 }
 
 const DEFAULT_SECTIONS: SectionTime[] = [

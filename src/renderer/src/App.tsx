@@ -1367,14 +1367,13 @@ export default function App(): JSX.Element {
     [setData]
   )
 
-  const applyJwxtStatus = useCallback(
-    (status: JwxtStatus): void => {
-      setData((current) =>
-        current && current.jwxt ? { ...current, jwxt: { ...current.jwxt, status } } : current
-      )
-    },
-    [setData]
-  )
+  const applyJwxtStatus = useCallback((status: JwxtStatus): void => {
+    // 这是主进程异步推送的进度回调，不能走会自增 dataRevisionRef 的 setData，
+    // 否则会打断进行中的 refreshBootstrap 并丢弃最新的完整 BootstrapData。
+    setDataState((current) =>
+      current && current.jwxt ? { ...current, jwxt: { ...current.jwxt, status } } : current
+    )
+  }, [])
 
   const jwxt = useJwxt({
     api,

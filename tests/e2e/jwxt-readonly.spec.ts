@@ -71,6 +71,19 @@ const responses = new Map<string, string | object>([
     }
   ],
   [
+    'POST /jwglxt/kbcx/xskbcx_cxRjc.html?gnmkdm=N2151',
+    {
+      jcList: [
+        { jcdm: '1', kssj: '08:00', jssj: '08:45' },
+        { jcdm: '2', kssj: '08:55', jssj: '09:40' },
+        { jcdm: '3', kssj: '10:00', jssj: '10:45' },
+        { jcdm: '4', kssj: '10:55', jssj: '11:40' },
+        { jcdm: '5', kssj: '14:00', jssj: '14:45' },
+        { jcdm: '6', kssj: '14:55', jssj: '15:40' }
+      ]
+    }
+  ],
+  [
     'POST /jwglxt/kbcx/xskbcx_cxXstkxx.html?doType=query&gnmkdm=N2151',
     { items: [{ kind: 'holiday', date: '2026-10-01', label: '夹具停课' }] }
   ],

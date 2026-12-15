@@ -67,6 +67,9 @@ export interface StudyNextStoreOptions {
 // Use only inside this.tx(), which already rolls back the entire JWXT write.
 const useExistingJwxtTransaction: TransactionRunner = (work) => work()
 
+export const JWXT_SCHEDULE_CALIBRATION_VERSION = '2'
+const JWXT_SCHEDULE_CALIBRATION_META_KEY = 'jwxt_schedule_calibration_v'
+
 /**
  * Public storage facade. Schema, migrations, mappers, demo seeding and the
  * domain DAOs live in sibling modules; this class only wires them together so
@@ -117,6 +120,27 @@ export class StudyNextStore {
           this.db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION}`)
         }
         demoSeed.seedDefaults(this.db, this.tx)
+        if (
+          metaDomain.getMeta(this.db, JWXT_SCHEDULE_CALIBRATION_META_KEY) !==
+          JWXT_SCHEDULE_CALIBRATION_VERSION
+        ) {
+          if (
+            hasTable(this.db, 'jwxt_courses') &&
+            this.db.prepare('SELECT 1 FROM jwxt_courses LIMIT 1').get()
+          ) {
+            applyJwxtMerge(
+              this.db,
+              new Date().toISOString(),
+              { schedule: true },
+              useExistingJwxtTransaction
+            )
+          }
+          metaDomain.setMeta(
+            this.db,
+            JWXT_SCHEDULE_CALIBRATION_META_KEY,
+            JWXT_SCHEDULE_CALIBRATION_VERSION
+          )
+        }
       })
     } catch (error) {
       this.db.close()
@@ -725,6 +749,15 @@ export class StudyNextStore {
       this.saveJwxtStatus({ ...previous, modules: { ...previous.modules, ...modules } })
       return this.getJwxtSnapshot(settings)
     })
+  }
+
+  reapplyJwxtScheduleMerge(nowIso = new Date().toISOString()): boolean {
+    if (this.readOnly || !hasTable(this.db, 'jwxt_courses')) return false
+    if (!this.db.prepare('SELECT 1 FROM jwxt_courses LIMIT 1').get()) return false
+    this.tx(() => {
+      applyJwxtMerge(this.db, nowIso, { schedule: true }, useExistingJwxtTransaction)
+    })
+    return true
   }
 
   setJwxtCourseLink(

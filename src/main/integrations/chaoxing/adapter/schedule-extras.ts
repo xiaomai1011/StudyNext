@@ -233,7 +233,7 @@ export async function fetchSchedule(
       if (failedWeeks.length > 0) {
         warnings.push(`课表：第 ${failedWeeks.join('、')} 周读取失败，本次课表可能不完整`)
       }
-      return schedule
+      return { ...schedule, incomplete: failedWeeks.length > 0 }
     } catch (fallbackError) {
       if (runtime.isFatal(fallbackError, ctx)) throw fallbackError
       warnings.push(`课表：${describeError(fallbackError)}`)
@@ -320,7 +320,8 @@ async function fetchScheduleViaHttp(
     maxWeek,
     currentWeek: first.currentWeek,
     sections: first.sections,
-    lessons
+    lessons,
+    incomplete: failedWeeks.length > 0
   }
 }
 

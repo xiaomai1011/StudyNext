@@ -202,32 +202,57 @@ function planCourseTargets(
 
 function buildSemesterStartByTerm(
   courses: readonly JwxtCourse[],
-  semesterStartRows: readonly Pick<CourseRow, 'semester' | 'semester_start'>[],
+  semesterStartRows: readonly Pick<
+    CourseRow,
+    'id' | 'semester' | 'semester_start' | 'schedule_source'
+  >[],
   existing: readonly Pick<CourseRow, 'id' | 'semester'>[],
   linkRows: readonly JwxtCourseLinkRow[]
 ): Map<string, string> {
-  const votes = new Map<string, Map<string, number>>()
-  const add = (semester: string | null | undefined, start: string | null | undefined) => {
+  const votes = new Map<string, Map<string, { count: number; fromLink: boolean }>>()
+  const add = (
+    semester: string | null | undefined,
+    start: string | null | undefined,
+    fromLink = false
+  ) => {
     if (!semester || !start || parseCivilDateUtcMs(start) === null) return
     const key = jwxtSemesterKey(semester)
     if (!key) return
-    const counts = votes.get(key) ?? new Map<string, number>()
-    counts.set(start, (counts.get(start) ?? 0) + 1)
+    const counts = votes.get(key) ?? new Map<string, { count: number; fromLink: boolean }>()
+    const current = counts.get(start) ?? { count: 0, fromLink: false }
+    counts.set(start, { count: current.count + 1, fromLink: current.fromLink || fromLink })
     votes.set(key, counts)
   }
   for (const course of courses) add(course.semester, course.semesterStart)
-  for (const row of semesterStartRows) add(row.semester, row.semester_start)
   const existingById = new Map(existing.map((row) => [row.id, row]))
+  // 已由教务接管、且学习通已把开学日期写入 `previous_semester_start` 的课程行：
+  // 它自己的旧 `semester_start` 已过期，不能再参与投票压过更新后的日期。
+  const supersededByLink = new Set<string>()
+  for (const link of linkRows) {
+    const target = link.target_course_id ? existingById.get(link.target_course_id) : undefined
+    if (!target || !link.previous_semester_start) continue
+    if (parseCivilDateUtcMs(link.previous_semester_start) === null) continue
+    supersededByLink.add(target.id)
+  }
+  for (const row of semesterStartRows) {
+    if (row.schedule_source === 'jwxt' && supersededByLink.has(row.id)) continue
+    add(row.semester, row.semester_start)
+  }
   for (const link of linkRows) {
     const targetSemester = link.target_course_id
       ? existingById.get(link.target_course_id)?.semester
       : undefined
-    add(targetSemester, link.previous_semester_start)
+    add(targetSemester, link.previous_semester_start, true)
   }
   const result = new Map<string, string>()
   for (const [key, counts] of votes) {
+    // 票数优先；平票时学习通最新写回的 previous_semester_start 胜过教务行里
+    // 由历史投票推断出来的旧日期，最后才用“日期较新”兜底。
     const best = [...counts.entries()].sort(
-      (a, b) => b[1] - a[1] || (parseCivilDateUtcMs(b[0]) ?? 0) - (parseCivilDateUtcMs(a[0]) ?? 0)
+      (a, b) =>
+        b[1].count - a[1].count ||
+        Number(b[1].fromLink) - Number(a[1].fromLink) ||
+        (parseCivilDateUtcMs(b[0]) ?? 0) - (parseCivilDateUtcMs(a[0]) ?? 0)
     )[0]
     if (best) result.set(key, best[0])
   }
@@ -596,8 +621,10 @@ function mergeCourses(db: DatabaseSync, nowIso: string): void {
   const targets = planCourseTargets(courses, refreshedExisting, refreshedLinks)
   const calibrationBySemester = buildCampusBellCalibration(courses, targets, refreshedLinks)
   const semesterStartRows = db
-    .prepare('SELECT semester, semester_start FROM courses WHERE semester_start IS NOT NULL')
-    .all() as unknown as Pick<CourseRow, 'semester' | 'semester_start'>[]
+    .prepare(
+      'SELECT id, semester, semester_start, schedule_source FROM courses WHERE semester_start IS NOT NULL'
+    )
+    .all() as unknown as Pick<CourseRow, 'id' | 'semester' | 'semester_start' | 'schedule_source'>[]
   const semesterStartByTerm = buildSemesterStartByTerm(
     courses,
     semesterStartRows,
@@ -651,7 +678,11 @@ function mergeCourses(db: DatabaseSync, nowIso: string): void {
           link && link.target_course_id === target.id ? link.previous_semester_start : null
         const effectiveStart =
           course.semesterStart ??
-          (compatibleTarget ? (target.semester_start ?? previousStart) : null) ??
+          (compatibleTarget
+            ? target.schedule_source === 'jwxt' && parseCivilDateUtcMs(previousStart) !== null
+              ? previousStart
+              : (target.semester_start ?? previousStart)
+            : null) ??
           semesterStartByTerm.get(jwxtSemesterKey(course.semester)) ??
           null
         backup.run(course.courseKey)

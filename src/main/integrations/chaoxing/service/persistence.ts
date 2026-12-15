@@ -168,7 +168,8 @@ export function persistCoursesList(
           ? {
               schedule: bundle.schedule,
               semesterStart: schedule.semesterStart,
-              maxWeek: schedule.maxWeek
+              maxWeek: schedule.maxWeek,
+              scheduleComplete: !schedule.incomplete
             }
           : {})
       },
@@ -177,6 +178,7 @@ export function persistCoursesList(
     courseIdMap.set(bundle.externalId, course.id)
     persisted += 1
   }
+  if (schedule && persisted > 0) store.reapplyJwxtScheduleMerge()
   return persisted
 }
 

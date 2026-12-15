@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { COURSE_COLORS } from '@shared/constants'
+import { parseCivilDateUtcMs } from '@shared/domain'
+import { jwxtSemesterKey } from '@shared/jwxt-semester'
 import type {
   Chapter,
   ChapterLearningStrategy,
@@ -13,6 +15,7 @@ import type {
   StudyPointKind
 } from '@shared/types'
 import { UserFacingError } from '../../lib/errors'
+import { hasTable } from './common'
 import type { ChapterRow, CourseRow, StudyPointRow } from '../rows'
 import {
   clampProgress,
@@ -47,6 +50,26 @@ export interface ProviderCourseInput {
   code?: string
   category?: string
   learningProgress?: CourseLearningProgress
+  /**
+   * 本次课表是否完整（默认 `true`，向后兼容）。
+   * 学习通部分周次读取失败时为 `false`：绝不能拿残缺课表覆写完整的教务备份。
+   */
+  scheduleComplete?: boolean | undefined
+}
+
+/**
+ * 由开学日期推算所属学年学期键（与 `jwxtSemesterKey` 输出一致：`YYYY-YYYY-1|2`）。
+ * 8 月及以后算秋季学期，1 月仍属上一学年的秋季学期，2–7 月属春季学期。
+ */
+export function semesterKeyFromStartDate(startDate: string | null | undefined): string {
+  if (parseCivilDateUtcMs(startDate) === null) return ''
+  const [yearRaw, monthRaw] = (startDate as string).split('-')
+  const year = Number(yearRaw)
+  const month = Number(monthRaw)
+  if (!Number.isInteger(year) || !Number.isInteger(month)) return ''
+  const academicYear = month < 8 ? year - 1 : year
+  const term = month >= 8 || month === 1 ? '1' : '2'
+  return `${academicYear}-${academicYear + 1}-${term}`
 }
 
 export interface SnapshotChapterInput {
@@ -300,6 +323,31 @@ export function upsertProviderCourse(
       existing.id,
       source
     )
+    if (
+      input.schedule &&
+      input.schedule.length > 0 &&
+      input.scheduleComplete !== false &&
+      hasTable(db, 'jwxt_course_links')
+    ) {
+      // 学期一致性校验：绝不让新学期学习通课表污染旧学期课程的备份与校准依据。
+      const existingTerm = jwxtSemesterKey(input.semester?.trim() || existing.semester)
+      const incomingTerm = jwxtSemesterKey(semesterKeyFromStartDate(input.semesterStart))
+      const sameTerm = !existingTerm || !incomingTerm || existingTerm === incomingTerm
+      if (sameTerm) {
+        db.prepare(
+          `UPDATE jwxt_course_links SET
+             previous_schedule_json = ?,
+             previous_semester_start = COALESCE(?, previous_semester_start),
+             previous_max_week = COALESCE(?, previous_max_week)
+           WHERE target_course_id = ? AND previous_schedule_json IS NOT NULL`
+        ).run(
+          JSON.stringify(input.schedule),
+          input.semesterStart ?? null,
+          input.maxWeek ?? null,
+          existing.id
+        )
+      }
+    }
     const course = getCourse(db, existing.id)
     if (!course) throw new UserFacingError('COURSE_UPDATE_FAILED', '课程更新失败')
     return { course, created: false }

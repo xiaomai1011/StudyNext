@@ -21,8 +21,10 @@ import {
   persistJwxtModulePayload
 } from '../../src/main/storage/domain/jwxt'
 import { upsertProviderExam } from '../../src/main/storage/domain/notes-notices-exams'
+import { persistCoursesList } from '../../src/main/integrations/chaoxing/service/persistence'
+import { currentSemesterLabel } from '../../src/main/storage/mappers'
 import { migrateSchema } from '../../src/main/storage/migrations'
-import { StudyNextStore } from '../../src/main/storage/store'
+import { JWXT_SCHEDULE_CALIBRATION_VERSION, StudyNextStore } from '../../src/main/storage/store'
 import { readWorkspaceSnapshot } from '../../src/mcp/reader'
 import { visibleSnapshot } from '../../src/mcp/records'
 import { resolveWorkspace } from '../../src/mcp/workspace'
@@ -1440,7 +1442,8 @@ describe('JWXT cross-source campus bell calibration', () => {
     externalId: string,
     name: string,
     schedule: CourseSession[],
-    semester = '2026-2027-1'
+    semester = '2026-2027-1',
+    semesterStart: string | null = null
   ) =>
     upsertProviderCourse(store.db, {
       externalId,
@@ -1448,7 +1451,7 @@ describe('JWXT cross-source campus bell calibration', () => {
       teacher: '',
       semester,
       schedule,
-      semesterStart: null,
+      semesterStart,
       maxWeek: 16,
       sourceUrl: null
     }).course
@@ -1775,5 +1778,296 @@ describe('JWXT cross-source campus bell calibration', () => {
       [1, '08:25', '09:10'],
       [1, '08:55', '09:40']
     ])
+  })
+
+  it('recalibrates existing local workspaces on open without network access', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studynext-jwxt-calibration-'))
+    directories.push(dir)
+    const path = join(dir, 'workspace.sqlite')
+    const original = [session('orig-1', 1, '08:20', '10:00', '1-16', '线上')]
+    const legacy = [session('m-1', 1, '08:00', '09:40')]
+    let providerId = ''
+    const initial = new StudyNextStore(path)
+    try {
+      const provider = addProvider(initial, 'math-provider', '高等数学', original)
+      providerId = provider.id
+      const jwxt = jwxtCourse('jwxt-math', '高等数学', legacy)
+      const standalone = jwxtCourse('jwxt-standalone', '独立课程', [
+        session('s-1', 2, '08:00', '09:40')
+      ])
+      initial.persistJwxtSyncAndMerge({
+        schedule: { state: 'valid', data: { courses: [jwxt, standalone] } }
+      })
+      initial.db
+        .prepare('UPDATE courses SET schedule_json = ?, schedule_source = ? WHERE id = ?')
+        .run(JSON.stringify(legacy), 'jwxt', providerId)
+      initial.db
+        .prepare(
+          "UPDATE courses SET schedule_json = ?, schedule_source = 'jwxt' WHERE source = 'jwxt'"
+        )
+        .run(JSON.stringify([session('s-1', 2, '08:00', '09:40')]))
+      const previous = initial.db
+        .prepare(
+          'SELECT previous_schedule_json AS previous FROM jwxt_course_links WHERE jwxt_course_key = ?'
+        )
+        .get('jwxt-math') as { previous: string } | undefined
+      expect(JSON.parse(previous?.previous ?? 'null')).toEqual(original)
+      initial.db.prepare("DELETE FROM app_meta WHERE key = 'jwxt_schedule_calibration_v'").run()
+    } finally {
+      initial.close()
+    }
+
+    const reopened = storeAt(path)
+    expect(times(reopened.getCourse(providerId)?.schedule)).toEqual([[1, '08:20', '10:00']])
+    expect(
+      times(reopened.listCourses().find((row) => row.externalId === 'jwxt-standalone')?.schedule)
+    ).toEqual([[2, '08:20', '10:00']])
+    expect(reopened.getMeta('jwxt_schedule_calibration_v')).toBe(JWXT_SCHEDULE_CALIBRATION_VERSION)
+  })
+
+  it('reapplies calibration when chaoxing schedule arrives after a JWXT sync', () => {
+    const store = storeAt()
+    const semester = currentSemesterLabel()
+    const standalone = jwxtCourse(
+      'jwxt-order',
+      '同步顺序课程',
+      [session('order-1', 1, '08:00', '09:40')],
+      semester
+    )
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [standalone] } }
+    })
+    expect(
+      times(store.listCourses().find((row) => row.externalId === 'jwxt-order')?.schedule)
+    ).toEqual([[1, '08:00', '09:40']])
+
+    const realSchedule = [session('cx-1', 1, '08:30', '10:05', '1-16', '线上')]
+    const bundle = {
+      externalId: 'chaoxing-order',
+      courseId: 'course-order',
+      clazzId: 'clazz-order',
+      cpi: 'cpi-order',
+      name: '同步顺序课程',
+      teacher: '',
+      sourceUrl:
+        'https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=course-order&clazzid=clazz-order',
+      schedule: realSchedule
+    }
+    const schedulePayload = {
+      semesterStart: '2026-08-31',
+      maxWeek: 16,
+      currentWeek: 1,
+      sections: [],
+      lessons: []
+    }
+    expect(persistCoursesList(store, [bundle], schedulePayload, new Map())).toBe(1)
+    const provider = store.findCourseByExternalId('chaoxing', 'chaoxing-order')
+    expect(provider).not.toBeNull()
+    expect(times(provider?.schedule)).toEqual([[1, '08:30', '10:05']])
+    expect(store.listCourses().some((row) => row.externalId === 'jwxt-order')).toBe(false)
+    const link = store.db
+      .prepare(
+        'SELECT previous_schedule_json AS previous FROM jwxt_course_links WHERE jwxt_course_key = ?'
+      )
+      .get('jwxt-order') as { previous: string } | undefined
+    expect(JSON.parse(link?.previous ?? 'null')).toEqual(realSchedule)
+
+    const refreshedSchedule = [session('cx-2', 1, '09:00', '10:35', '1-16', '线上')]
+    persistCoursesList(
+      store,
+      [{ ...bundle, schedule: refreshedSchedule }],
+      { ...schedulePayload, currentWeek: 2 },
+      new Map()
+    )
+    expect(times(store.getCourse(provider?.id ?? '')?.schedule)).toEqual([[1, '09:00', '10:35']])
+    const refreshedLink = store.db
+      .prepare(
+        'SELECT previous_schedule_json AS previous FROM jwxt_course_links WHERE jwxt_course_key = ?'
+      )
+      .get('jwxt-order') as { previous: string } | undefined
+    expect(JSON.parse(refreshedLink?.previous ?? 'null')).toEqual(refreshedSchedule)
+  })
+
+  const linkRow = (store: StudyNextStore, courseKey: string) =>
+    store.db
+      .prepare(
+        `SELECT previous_schedule_json AS previousScheduleJson,
+                previous_semester_start AS previousSemesterStart,
+                previous_max_week AS previousMaxWeek
+           FROM jwxt_course_links WHERE jwxt_course_key = ?`
+      )
+      .get(courseKey) as
+      | {
+          previousScheduleJson: string | null
+          previousSemesterStart: string | null
+          previousMaxWeek: number | null
+        }
+      | undefined
+
+  it('never overwrites a complete previous_schedule_json backup with a partial chaoxing schedule', () => {
+    const store = storeAt()
+    const original = [session('partial-orig', 1, '08:20', '10:00', '1-16', '线上')]
+    const provider = addProvider(
+      store,
+      'partial-provider',
+      '残缺周次课程',
+      original,
+      '2026-2027-1',
+      '2026-08-31'
+    )
+    store.persistJwxtSyncAndMerge({
+      schedule: {
+        state: 'valid',
+        data: {
+          courses: [
+            jwxtCourse('jwxt-partial', '残缺周次课程', [session('jp-1', 1, '08:00', '09:40')])
+          ]
+        }
+      }
+    })
+    expect(JSON.parse(linkRow(store, 'jwxt-partial')?.previousScheduleJson ?? 'null')).toEqual(
+      original
+    )
+
+    // 部分周次读取失败：绝不拿残缺课表覆写已有完整备份。
+    const partial = [session('partial-2', 1, '09:00', '10:35', '1-16', '线上')]
+    upsertProviderCourse(store.db, {
+      externalId: 'partial-provider',
+      name: '残缺周次课程',
+      teacher: '',
+      semester: '2026-2027-1',
+      schedule: partial,
+      semesterStart: '2026-08-31',
+      maxWeek: 16,
+      sourceUrl: null,
+      scheduleComplete: false
+    })
+    expect(JSON.parse(linkRow(store, 'jwxt-partial')?.previousScheduleJson ?? 'null')).toEqual(
+      original
+    )
+    expect(times(store.getCourse(provider.id)?.schedule)).toEqual([[1, '08:20', '10:00']])
+
+    // 完整刷新（默认 scheduleComplete=true）仍会正常刷新备份。
+    upsertProviderCourse(store.db, {
+      externalId: 'partial-provider',
+      name: '残缺周次课程',
+      teacher: '',
+      semester: '2026-2027-1',
+      schedule: partial,
+      semesterStart: '2026-08-31',
+      maxWeek: 16,
+      sourceUrl: null
+    })
+    expect(JSON.parse(linkRow(store, 'jwxt-partial')?.previousScheduleJson ?? 'null')).toEqual(
+      partial
+    )
+  })
+
+  it('keeps old-term backups when a new-term chaoxing schedule arrives', () => {
+    const store = storeAt()
+    const original = [session('old-orig', 2, '08:20', '10:00', '1-16', '线上')]
+    addProvider(
+      store,
+      'old-term-provider',
+      '旧学期课程',
+      original,
+      '2025-2026 秋季学期',
+      '2025-09-01'
+    )
+    store.persistJwxtSyncAndMerge({
+      schedule: {
+        state: 'valid',
+        data: {
+          courses: [
+            jwxtCourse(
+              'jwxt-old-term',
+              '旧学期课程',
+              [session('jo-1', 2, '08:00', '09:40')],
+              '2025-2026 秋季学期'
+            )
+          ]
+        }
+      }
+    })
+    const before = linkRow(store, 'jwxt-old-term')
+    expect(JSON.parse(before?.previousScheduleJson ?? 'null')).toEqual(original)
+    expect(before?.previousSemesterStart).toBe('2025-09-01')
+
+    // 新学期学习通课表（semesterStart 2026-08-31）不得污染旧学期备份。
+    upsertProviderCourse(store.db, {
+      externalId: 'old-term-provider',
+      name: '旧学期课程',
+      teacher: '',
+      semester: '2025-2026 秋季学期',
+      schedule: [session('new-term', 2, '09:00', '10:35', '1-16', '线上')],
+      semesterStart: '2026-08-31',
+      maxWeek: 16,
+      sourceUrl: null
+    })
+    const after = linkRow(store, 'jwxt-old-term')
+    expect(JSON.parse(after?.previousScheduleJson ?? 'null')).toEqual(original)
+    expect(after?.previousSemesterStart).toBe('2025-09-01')
+  })
+
+  it('adopts a corrected chaoxing semester start for linked and same-term JWXT courses', () => {
+    const store = storeAt()
+    const provider = addProvider(
+      store,
+      'corrected-provider',
+      '开学日期课程',
+      [session('cp-orig', 1, '08:20', '10:00', '1-16', '线上')],
+      '2026-2027-1',
+      '2026-09-07'
+    )
+    store.persistJwxtSyncAndMerge({
+      schedule: {
+        state: 'valid',
+        data: {
+          courses: [
+            {
+              ...jwxtCourse('jwxt-corrected', '开学日期课程', [
+                session('jc-1', 1, '08:00', '09:40')
+              ]),
+              semesterStart: null
+            },
+            {
+              ...jwxtCourse('jwxt-corrected-peer', '同学期无日期课程', [
+                session('jp-1', 3, '08:00', '09:40')
+              ]),
+              semesterStart: null
+            }
+          ]
+        }
+      }
+    })
+    expect(store.getCourse(provider.id)).toMatchObject({
+      scheduleSource: 'jwxt',
+      semesterStart: '2026-09-07'
+    })
+    expect(
+      store.listCourses().find((row) => row.externalId === 'jwxt-corrected-peer')?.semesterStart
+    ).toBe('2026-09-07')
+
+    // 学习通把开学日期从 2026-09-07 更正为 2026-08-31。
+    upsertProviderCourse(store.db, {
+      externalId: 'corrected-provider',
+      name: '开学日期课程',
+      teacher: '',
+      semester: '2026-2027-1',
+      schedule: [session('cp-new', 1, '08:30', '10:05', '1-16', '线上')],
+      semesterStart: '2026-08-31',
+      maxWeek: 16,
+      sourceUrl: null
+    })
+    expect(linkRow(store, 'jwxt-corrected')?.previousSemesterStart).toBe('2026-08-31')
+
+    expect(store.reapplyJwxtScheduleMerge()).toBe(true)
+    expect(store.getCourse(provider.id)).toMatchObject({
+      scheduleSource: 'jwxt',
+      semesterStart: '2026-08-31'
+    })
+    expect(
+      store.listCourses().find((row) => row.externalId === 'jwxt-corrected-peer')?.semesterStart
+    ).toBe('2026-08-31')
   })
 })

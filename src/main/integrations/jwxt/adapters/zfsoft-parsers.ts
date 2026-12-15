@@ -188,7 +188,10 @@ export function parseZfsoftPeriods(
   return { startTime, endTime }
 }
 
+/** 明确作息列表键：优先级高于通用列表键，单独成候选表。 */
 const BELL_LIST_KEYS = ['jcList', 'sjdList', 'jcsjList', 'skjcList'] as const
+/** 通用列表键：只有没有明确作息列表键时才作为候选。 */
+const BELL_GENERIC_LIST_KEYS = ['items', 'rows', 'list'] as const
 
 interface BellEntry {
   period: number
@@ -197,21 +200,132 @@ interface BellEntry {
   matched: boolean
 }
 
-function bellListItems(value: unknown): unknown[] {
-  const items: unknown[] = []
-  const collect = (source: unknown) => {
+function bellListEntries(items: readonly unknown[]): BellEntry[] {
+  const entries: BellEntry[] = []
+  for (const item of items) {
+    if (typeof item === 'string') {
+      const text = item.normalize('NFKC').trim()
+      const periodMatch = /第\s*(\d{1,2})\s*节/u.exec(text) ?? /^(\d{1,2})\s*节/u.exec(text)
+      if (!periodMatch) continue
+      const range = extractClockRange(text)
+      if (!range.matched) continue
+      entries.push({
+        period: Number(periodMatch[1]),
+        startTime: range.startTime,
+        endTime: range.endTime,
+        matched: range.matched
+      })
+      continue
+    }
+    const row = record(item)
+    const period = bellPeriod(row)
+    if (period === null) continue
+    const range = bellTimeRange(row)
+    if (!range) continue
+    entries.push({
+      period,
+      startTime: range.startTime,
+      endTime: range.endTime,
+      matched: range.matched
+    })
+  }
+  return entries
+}
+
+function bellMappingPeriod(key: string): number | null {
+  const match = /^第?\s*(\d{1,2})\s*节?$/u.exec(key.normalize('NFKC').trim())
+  if (!match) return null
+  const period = Number(match[1])
+  return Number.isInteger(period) && period >= 1 && period <= 16 ? period : null
+}
+
+/** 单个平面键值映射对象自身的节次条目（绝不递归进其它容器）。 */
+function bellMappingEntries(value: unknown): BellEntry[] {
+  const entries: BellEntry[] = []
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return entries
+  for (const [key, raw] of Object.entries(record(value))) {
+    const period = bellMappingPeriod(key)
+    if (period === null) continue
+    const range =
+      typeof raw === 'string'
+        ? extractClockRange(raw)
+        : raw !== null && typeof raw === 'object'
+          ? bellTimeRange(record(raw))
+          : null
+    if (!range) continue
+    entries.push({
+      period,
+      startTime: range.startTime,
+      endTime: range.endTime,
+      matched: range.matched
+    })
+  }
+  return entries
+}
+
+interface BellCandidate {
+  entries: readonly BellEntry[]
+  /** 0 = 明确作息键，1 = 通用列表键，2 = 键值映射。 */
+  rank: number
+  /** 容器在响应中的出现顺序，用于同级 tie-break。 */
+  index: number
+}
+
+/**
+ * 把 JSON 响应拆成彼此独立的作息候选容器：每个数组容器、每个平面键值映射对象
+ * 各自成候选，绝不跨容器累加节次（否则 `jcList` 的 1-2 节会与 `data.rows` 的
+ * 3-4 节被混拼成一张假的官方表）。
+ */
+function bellJsonCandidates(value: unknown): BellCandidate[] {
+  const candidates: BellCandidate[] = []
+  const seen = new Set<object>()
+  let index = 0
+  const pushArray = (items: readonly unknown[], rank: number) => {
+    candidates.push({ entries: bellListEntries(items), rank, index })
+    index += 1
+  }
+  const pushMapping = (obj: unknown, rank: number) => {
+    candidates.push({ entries: bellMappingEntries(obj), rank, index })
+    index += 1
+  }
+  const walk = (source: unknown, depth: number) => {
+    if (depth > 3 || source === null || typeof source !== 'object') return
+    if (seen.has(source)) return
+    seen.add(source)
+    if (Array.isArray(source)) {
+      pushArray(source, 1)
+      return
+    }
     const obj = record(source)
     for (const key of BELL_LIST_KEYS) {
-      const candidate = obj[key]
-      if (Array.isArray(candidate)) items.push(...candidate)
+      const nested = obj[key]
+      if (Array.isArray(nested)) pushArray(nested, 0)
+      else if (nested && typeof nested === 'object') walk(nested, depth + 1)
     }
+    for (const key of BELL_GENERIC_LIST_KEYS) {
+      const nested = obj[key]
+      if (Array.isArray(nested)) pushArray(nested, 1)
+    }
+    pushMapping(obj, 2)
+    if (obj.data !== undefined) walk(obj.data, depth + 1)
   }
-  if (Array.isArray(value)) items.push(...value)
-  else {
-    collect(value)
-    collect(record(value).data)
+  walk(value, 0)
+  return candidates
+}
+
+/** 从所有独立候选中整表择优：绝不跨容器合并节次。 */
+function bestBellTable(value: unknown): Map<number, readonly [string, string]> {
+  const finalized: {
+    table: Map<number, readonly [string, string]>
+    rank: number
+    index: number
+  }[] = []
+  for (const candidate of bellJsonCandidates(value)) {
+    const table = finalizeBellTable(candidate.entries)
+    if (table.size > 0) finalized.push({ table, rank: candidate.rank, index: candidate.index })
   }
-  return items
+  finalized.sort((a, b) => a.rank - b.rank || b.table.size - a.table.size || a.index - b.index)
+  return finalized[0]?.table ?? new Map()
 }
 
 function bellPeriod(row: Row): number | null {
@@ -247,38 +361,6 @@ function bellTimeRange(row: Row): ClockRangeResult | null {
     if (range.matched) return range
   }
   return null
-}
-
-function jsonBellEntries(value: unknown): BellEntry[] {
-  const entries: BellEntry[] = []
-  for (const item of bellListItems(value)) {
-    if (typeof item === 'string') {
-      const text = item.normalize('NFKC').trim()
-      const periodMatch = /第\s*(\d{1,2})\s*节/u.exec(text) ?? /^(\d{1,2})\s*节/u.exec(text)
-      if (!periodMatch) continue
-      const range = extractClockRange(text)
-      if (!range.matched) continue
-      entries.push({
-        period: Number(periodMatch[1]),
-        startTime: range.startTime,
-        endTime: range.endTime,
-        matched: range.matched
-      })
-      continue
-    }
-    const row = record(item)
-    const period = bellPeriod(row)
-    if (period === null) continue
-    const range = bellTimeRange(row)
-    if (!range) continue
-    entries.push({
-      period,
-      startTime: range.startTime,
-      endTime: range.endTime,
-      matched: range.matched
-    })
-  }
-  return entries
 }
 
 function htmlRowPeriod(texts: readonly string[]): number | null {
@@ -364,6 +446,63 @@ function htmlTextBellEntries(html: string): BellEntry[] {
   return entries
 }
 
+function parseScriptObjectLiteral(literal: string): Row {
+  const row: Row = {}
+  const pairs =
+    /(?:["']([^"']+)["']|([A-Za-z_$][\w$]*))\s*:\s*(?:["']([^"']*)["']|(-?\d+(?:\.\d+)?))/gu
+  for (const match of literal.matchAll(pairs)) {
+    const key = (match[1] ?? match[2] ?? '').trim()
+    const value = match[3] ?? match[4]
+    if (key && value !== undefined) row[key] = value
+  }
+  return row
+}
+
+/** 单个文本片段中所有对象字面量对应的作息条目（不跨片段合并）。 */
+function scriptTextBellEntries(text: string): BellEntry[] {
+  const entries: BellEntry[] = []
+  if (!/(?:kssj|qssj|jssj|sjd|jcsj)/u.test(text)) return entries
+  for (const match of text.matchAll(/\{[^{}]*\}/gu)) {
+    const literal = match[0]
+    if (!/(?:jcdm|jc|kssj|qssj|jssj|sjd|jcsj)/u.test(literal)) continue
+    const row = parseScriptObjectLiteral(literal)
+    const period = bellPeriod(row)
+    if (period === null) continue
+    const range = bellTimeRange(row)
+    if (!range) continue
+    entries.push({
+      period,
+      startTime: range.startTime,
+      endTime: range.endTime,
+      matched: range.matched
+    })
+  }
+  return entries
+}
+
+/**
+ * `<script>` 内联作息表的独立候选：每个数组字面量各自成表；
+ * 如果某个 `<script>` 中根本没有数组字面量，才退化为该 script 块自身。
+ * 绝不跨 `<script>`（或跨数组）合并节次。
+ */
+function htmlScriptBellTables(html: string): Map<number, readonly [string, string]> {
+  const candidates: { table: Map<number, readonly [string, string]>; index: number }[] = []
+  let index = 0
+  for (const [, script] of html.matchAll(/<\s*script\b[^>]*>([\s\S]*?)<\s*\/\s*script\s*>/giu)) {
+    const text = script ?? ''
+    if (!/(?:kssj|qssj|jssj|sjd|jcsj)/u.test(text)) continue
+    const blocks = [...text.matchAll(/\[[^[\]]*\]/gu)].map((match) => match[0])
+    const segments = blocks.length > 0 ? blocks : [text]
+    for (const segment of segments) {
+      const table = finalizeBellTable(scriptTextBellEntries(segment))
+      if (table.size > 0) candidates.push({ table, index })
+      index += 1
+    }
+  }
+  candidates.sort((a, b) => b.table.size - a.table.size || a.index - b.index)
+  return candidates[0]?.table ?? new Map()
+}
+
 function htmlBellTable(html: string): Map<number, readonly [string, string]> {
   const candidates: {
     table: Map<number, readonly [string, string]>
@@ -391,6 +530,8 @@ function htmlBellTable(html: string): Map<number, readonly [string, string]> {
     )
     return candidates[0]?.table ?? new Map()
   }
+  const scriptBell = htmlScriptBellTables(html)
+  if (scriptBell.size > 0) return scriptBell
   return finalizeBellTable(htmlTextBellEntries(html))
 }
 
@@ -438,7 +579,7 @@ export function parseZfsoftPeriodBellTable(
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       try {
         const parsed: unknown = JSON.parse(trimmed)
-        return finalizeBellTable(jsonBellEntries(parsed))
+        return bestBellTable(parsed)
       } catch {
         // Not JSON: fall through to HTML extraction.
       }
@@ -446,7 +587,7 @@ export function parseZfsoftPeriodBellTable(
     return htmlBellTable(htmlOrJson)
   }
   if (htmlOrJson && typeof htmlOrJson === 'object') {
-    return finalizeBellTable(jsonBellEntries(htmlOrJson))
+    return bestBellTable(htmlOrJson)
   }
   return new Map()
 }
@@ -570,9 +711,8 @@ export function parseZfsoftScheduleResponse(
   const info = record(obj.xsxx ?? record(obj.data).xsxx)
   const fallbackProfile = parseProfile(info, nowIso)
   const officialPeriodMap = parseZfsoftPeriodBellTable(json)
-  const effectivePeriodMap = new Map<number, readonly [string, string]>()
-  if (periodMap) for (const [period, range] of periodMap) effectivePeriodMap.set(period, range)
-  for (const [period, range] of officialPeriodMap) effectivePeriodMap.set(period, range)
+  // 整表择优：官方整表优先，绝不把两张来源不同的作息表逐键混拼。
+  const effectivePeriodMap = officialPeriodMap.size > 0 ? officialPeriodMap : periodMap
   const courses = new Map<string, JwxtCourse>()
   for (const item of rows(json, ['kbList', 'data']) ?? []) {
     const row = record(item)

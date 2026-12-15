@@ -22,7 +22,8 @@ import {
   parseZfsoftProgressResponse,
   parseZfsoftScheduleResponse,
   record,
-  rows
+  rows,
+  type ZfsoftPeriodMap
 } from './zfsoft-parsers'
 
 export * from './zfsoft-parsers'
@@ -198,6 +199,33 @@ export const zfsoftAdapter: JwxtAdapter = {
 
     const index = await optional(() => request('term'))
     const indexPeriodMap = parseZfsoftPeriodBellTable(index ?? '')
+    const bellProbeCache = new Map<string, Map<number, readonly [string, string]>>()
+    const bellEndpoints: readonly { endpoint: Endpoint; form: (term: Form) => Form }[] = [
+      { endpoint: 'bellTimes', form: (term) => ({ ...term, kzlx: 'ck' }) },
+      { endpoint: 'bellTimesGet', form: () => ({}) },
+      { endpoint: 'bellTimesFallback', form: (term) => ({ ...term, kzlx: 'ck' }) },
+      { endpoint: 'bellTimesFallbackGet', form: () => ({}) }
+    ]
+    const resolveEndpointPeriodMap = async (
+      candidate: Form
+    ): Promise<Map<number, readonly [string, string]>> => {
+      const cacheKey = `${candidate.xnm ?? ''}:${candidate.xqm ?? ''}`
+      const cached = bellProbeCache.get(cacheKey)
+      if (cached) return cached
+      let found = new Map<number, readonly [string, string]>()
+      for (const { endpoint, form } of bellEndpoints) {
+        const parsed = await optional(async () => {
+          const raw = decodeResponse(await request(endpoint, form(candidate)))
+          return parseZfsoftPeriodBellTable(raw)
+        })
+        if (parsed && parsed.size > 0) {
+          found = parsed
+          break
+        }
+      }
+      bellProbeCache.set(cacheKey, found)
+      return found
+    }
     const selectedTerm = termFromIndex(index ?? null, nowIso)
     const termsList = candidateTerms(index ?? null, nowIso)
     let effectiveTerms = selectedTerm
@@ -214,9 +242,16 @@ export const zfsoftAdapter: JwxtAdapter = {
           const candidateSemester = formatZfsoftSemester(candidate.xnm ?? '', candidate.xqm ?? '')
           const page = await optional(async () => {
             const data = decodeResponse(await request(endpoint, { ...candidate, kzlx: 'ck' }))
+            const raw = rows(data, ['kbList', 'data'])
+            // 按需探测：只有确实拿到课程行、且响应自身没有完整官方作息表时才探测节次时间接口。
+            let periodMap: ZfsoftPeriodMap = indexPeriodMap
+            if (raw && raw.length > 0 && parseZfsoftPeriodBellTable(data).size === 0) {
+              const endpointPeriodMap = await resolveEndpointPeriodMap(candidate)
+              if (endpointPeriodMap.size > 0) periodMap = endpointPeriodMap
+            }
             return {
-              raw: rows(data, ['kbList', 'data']),
-              ...parseZfsoftScheduleResponse(data, nowIso, candidateSemester, indexPeriodMap)
+              raw,
+              ...parseZfsoftScheduleResponse(data, nowIso, candidateSemester, periodMap)
             }
           })
           if (!page) {

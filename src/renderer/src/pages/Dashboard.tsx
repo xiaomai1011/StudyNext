@@ -103,12 +103,10 @@ import {
   findNextUpcomingClass,
   findTaskClassConflict,
   formatLocalDateKey,
-  formatMinutesSpan,
   getSessionsForDate,
   getUpcomingDashboardExams,
   groupExamsByLocalDay,
   groupTasksByLocalDay,
-  parseTimeToMinutes,
   prioritizeDashboardNotices,
   selectCoursesActiveAt,
   type DayExamItem
@@ -1438,91 +1436,74 @@ export function Dashboard({
                         </div>
                       ) : null}
                       {selectedStripSessions.map(
-                        ({ course, session, state, timeHint, pendingTaskCount }, index) => {
-                          const previous = index > 0 ? selectedStripSessions[index - 1] : null
-                          const gapMinutes = previous
-                            ? parseTimeToMinutes(session.startTime) -
-                              parseTimeToMinutes(previous.session.endTime)
-                            : 0
+                        ({ course, session, state, timeHint, pendingTaskCount }) => {
                           const identity = courseDisplay(course)
                           const parityBadge = formatWeekParityBadge(session.weeks)
                           return (
-                            <Fragment key={session.id}>
-                              {gapMinutes >= 45 ? (
-                                <div className="opal-timeline-gap">
-                                  <span>
-                                    课表空档 · {formatMinutesSpan(gapMinutes)} · 适合推进作业
-                                  </span>
-                                  <span className="opal-timeline-gap-range">
-                                    {previous?.session.endTime}–{session.startTime}
-                                  </span>
-                                </div>
-                              ) : null}
-                              <div className={`opal-timeline-row is-${state}`}>
-                                <div className="opal-timeline-time">
-                                  <strong>{session.startTime}</strong>
-                                  <span>{session.endTime}</span>
-                                </div>
-                                <span
-                                  className="opal-timeline-node"
-                                  style={{ background: course.color }}
-                                  aria-hidden="true"
-                                />
-                                <button
-                                  type="button"
-                                  className={[
-                                    'today-ribbon-card',
-                                    `is-${state}`,
-                                    state === 'live' ? 'is-ongoing' : '',
-                                    state === 'next' || state === 'later' ? 'is-upcoming' : '',
-                                    state === 'done' ? 'is-ended' : ''
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' ')}
-                                  style={{ '--course-color': course.color } as CSSProperties}
-                                  onClick={() => onOpenCourse(course)}
-                                  title={identity.fullLabel}
-                                >
-                                  <span className="today-ribbon-card-top">
-                                    <span className="today-ribbon-time">
-                                      {session.startTime}–{session.endTime}
-                                    </span>
-                                    {parityBadge ? (
-                                      <span className="week-parity-badge">{parityBadge}</span>
-                                    ) : null}
-                                    <SessionStatePill
-                                      session={session}
-                                      state={state}
-                                      timeHint={timeHint}
-                                      nowMinutes={nowMinutes}
-                                    />
-                                  </span>
-                                  <span className="today-ribbon-name">
-                                    <span
-                                      className="today-course-dot"
-                                      style={{ background: course.color }}
-                                      aria-hidden="true"
-                                    />
-                                    <span>{identity.title}</span>
-                                    <SourcePill source={course.source} />
-                                  </span>
-                                  {identity.classTag ? (
-                                    <span className="today-class-tag">{identity.classTag}</span>
-                                  ) : null}
-                                  <span className="today-ribbon-foot">
-                                    <span className="today-ribbon-place">
-                                      <MapPin size={11} aria-hidden="true" />
-                                      <span>{session.location || '地点待确认'}</span>
-                                    </span>
-                                    {pendingTaskCount > 0 ? (
-                                      <span className="today-ribbon-pending">
-                                        {pendingTaskCount} 项待交
-                                      </span>
-                                    ) : null}
-                                  </span>
-                                </button>
+                            <div key={session.id} className={`opal-timeline-row is-${state}`}>
+                              <div className="opal-timeline-time">
+                                <strong>{session.startTime}</strong>
+                                <span>{session.endTime}</span>
                               </div>
-                            </Fragment>
+                              <span
+                                className="opal-timeline-node"
+                                style={{ background: course.color }}
+                                aria-hidden="true"
+                              />
+                              <button
+                                type="button"
+                                className={[
+                                  'today-ribbon-card',
+                                  `is-${state}`,
+                                  state === 'live' ? 'is-ongoing' : '',
+                                  state === 'next' || state === 'later' ? 'is-upcoming' : '',
+                                  state === 'done' ? 'is-ended' : ''
+                                ]
+                                  .filter(Boolean)
+                                  .join(' ')}
+                                style={{ '--course-color': course.color } as CSSProperties}
+                                onClick={() => onOpenCourse(course)}
+                                title={identity.fullLabel}
+                              >
+                                <span className="today-ribbon-card-top">
+                                  <span className="today-ribbon-time">
+                                    {session.startTime}–{session.endTime}
+                                  </span>
+                                  {parityBadge ? (
+                                    <span className="week-parity-badge">{parityBadge}</span>
+                                  ) : null}
+                                  <SessionStatePill
+                                    session={session}
+                                    state={state}
+                                    timeHint={timeHint}
+                                    nowMinutes={nowMinutes}
+                                  />
+                                </span>
+                                <span className="today-ribbon-name">
+                                  <span
+                                    className="today-course-dot"
+                                    style={{ background: course.color }}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{identity.title}</span>
+                                  <SourcePill source={course.source} />
+                                </span>
+                                {identity.classTag ? (
+                                  <span className="today-class-tag">{identity.classTag}</span>
+                                ) : null}
+                                <span className="today-ribbon-foot">
+                                  <span className="today-ribbon-place">
+                                    <MapPin size={11} aria-hidden="true" />
+                                    <span>{session.location || '地点待确认'}</span>
+                                  </span>
+                                  {pendingTaskCount > 0 ? (
+                                    <span className="today-ribbon-pending">
+                                      {pendingTaskCount} 项待交
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </button>
+                            </div>
                           )
                         }
                       )}

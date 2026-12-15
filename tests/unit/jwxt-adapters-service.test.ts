@@ -304,6 +304,25 @@ describe('ZFSoft read-only parsers', () => {
     expect(isJwxtReadRequest(BASE, new URL(BASE + '/xk/save.html'), {})).toBe(false)
   })
 
+  it('allows only the four read-only bell-time endpoints and blocks write-shaped bodies', () => {
+    const bellPost = new URL(BASE + '/kbcx/xskbcx_cxRjc.html?gnmkdm=N2151')
+    const bellGet = new URL(BASE + '/kbcx/xskbcx_cxRjc.html?gnmkdm=N2151')
+    const fallbackPost = new URL(BASE + '/kbcx/cxRjc.html?gnmkdm=N2151')
+    const fallbackGet = new URL(BASE + '/kbcx/cxRjc.html?gnmkdm=N2151')
+    expect(
+      isJwxtReadRequest(BASE, bellPost, { method: 'POST', body: 'xnm=2026&xqm=3&kzlx=ck' })
+    ).toBe(true)
+    expect(isJwxtReadRequest(BASE, bellGet, { method: 'GET' })).toBe(true)
+    expect(
+      isJwxtReadRequest(BASE, fallbackPost, { method: 'POST', body: 'xnm=2026&xqm=12&kzlx=ck' })
+    ).toBe(true)
+    expect(isJwxtReadRequest(BASE, fallbackGet, { method: 'GET' })).toBe(true)
+    for (const body of ['kzlx=save', 'kzlx=ck&password=value', 'xnm=2026&xqm=3'])
+      expect(isJwxtReadRequest(BASE, bellPost, { method: 'POST', body })).toBe(false)
+    expect(isJwxtReadRequest(BASE, bellGet, { method: 'GET', body: 'kzlx=ck' })).toBe(false)
+    expect(isJwxtReadRequest(BASE, fallbackGet, { method: 'GET', body: 'kzlx=ck' })).toBe(false)
+  })
+
   it('uses fallback endpoints and paces sequential, abortable read-only queries', async () => {
     const { portal, overrides } = portalFixture()
     overrides.set('xskbcx_cxXsgrkb.html', result(BASE, '', 404))
@@ -726,6 +745,99 @@ describe('ZFSoft read-only parsers', () => {
     expect(parseZfsoftPeriodBellTable(conflicting).size).toBe(0)
   })
 
+  it('parses wrapped and flat key-value bell tables and inline script arrays strictly', () => {
+    const flat = {
+      '1': '08:30-09:15',
+      '2': '09:25-10:10',
+      '3': '10:30-11:15',
+      '4': '11:25-12:10'
+    }
+    const expected = [
+      [1, ['08:30', '09:15']],
+      [2, ['09:25', '10:10']],
+      [3, ['10:30', '11:15']],
+      [4, ['11:25', '12:10']]
+    ]
+    expect([...parseZfsoftPeriodBellTable(flat).entries()]).toEqual(expected)
+    expect([...parseZfsoftPeriodBellTable({ data: flat }).entries()]).toEqual(expected)
+    expect([...parseZfsoftPeriodBellTable(JSON.stringify(flat)).entries()]).toEqual(expected)
+    expect(parseZfsoftPeriodBellTable({ ...flat, '2': '09:10-09:55' }).size).toBe(0)
+    const rows = [
+      { jcdm: '1', kssj: '08:20', jssj: '09:05' },
+      { jcdm: '2', kssj: '09:15', jssj: '10:00' },
+      { jcdm: '3', kssj: '10:20', jssj: '11:05' },
+      { jcdm: '4', kssj: '11:15', jssj: '12:00' }
+    ]
+    for (const wrapped of [{ items: rows }, { rows }, { list: rows }, { data: rows }])
+      expect(parseZfsoftPeriodBellTable(wrapped).get(2)).toEqual(['09:15', '10:00'])
+    const scriptHtml = `<html><body><script>
+      var jcList = [
+        {jcdm: '1', kssj: '08:30', jssj: '09:15'},
+        {jc: 2, sjd: '09:25-10:10'},
+        {"jcdm":"3","kssj":"10:30","jssj":"11:15"},
+        {jcdm: '4', kssj: '11:25', jssj: '12:10'}
+      ];
+    </script></body></html>`
+    expect([...parseZfsoftPeriodBellTable(scriptHtml).entries()]).toEqual(expected)
+    const overlappingScript = `<script>var bell = [
+      {jcdm:'1',kssj:'08:30',jssj:'09:20'},
+      {jcdm:'2',kssj:'09:15',jssj:'10:00'},
+      {jcdm:'3',kssj:'10:30',jssj:'11:15'},
+      {jcdm:'4',kssj:'11:25',jssj:'12:10'}
+    ];</script>`
+    expect(parseZfsoftPeriodBellTable(overlappingScript).size).toBe(0)
+  })
+
+  it('never merges bell periods across JSON containers or separate script arrays', () => {
+    const early = [
+      { jcdm: '1', kssj: '08:00', jssj: '08:45' },
+      { jcdm: '2', kssj: '08:55', jssj: '09:40' }
+    ]
+    const late = [
+      { jcdm: '3', kssj: '10:00', jssj: '10:45' },
+      { jcdm: '4', kssj: '10:55', jssj: '11:40' }
+    ]
+    // jcList 只有 1-2 节、data.rows 只有 3-4 节：各自独立不足 4 节，必须全部拒绝。
+    expect(parseZfsoftPeriodBellTable({ jcList: early, data: { rows: late } }).size).toBe(0)
+    expect(parseZfsoftPeriodBellTable({ jcList: early, rows: late }).size).toBe(0)
+    expect(
+      parseZfsoftPeriodBellTable(JSON.stringify({ jcList: early, data: { rows: late } })).size
+    ).toBe(0)
+    // 平面键值映射同样不跨对象累加节次。
+    expect(
+      parseZfsoftPeriodBellTable({
+        '1': '08:00-08:45',
+        '2': '08:55-09:40',
+        data: { '3': '10:00-10:45', '4': '10:55-11:40' }
+      }).size
+    ).toBe(0)
+    // 两个独立 <script> 各 2 节：拒绝混拼成 4 节官方表。
+    const splitScripts = `<script>var jcList = [
+      {jcdm:'1',kssj:'08:00',jssj:'08:45'},
+      {jcdm:'2',kssj:'08:55',jssj:'09:40'}
+    ];</script><script>var rows = [
+      {jcdm:'3',kssj:'10:00',jssj:'10:45'},
+      {jcdm:'4',kssj:'10:55',jssj:'11:40'}
+    ];</script>`
+    expect(parseZfsoftPeriodBellTable(splitScripts).size).toBe(0)
+    // 同一个 <script> 内的两个数组也不混拼：只采用自身足够 4 节的那一个数组。
+    const twoArrays = `<script>var partial = [
+      {jcdm:'1',kssj:'08:00',jssj:'08:45'},
+      {jcdm:'2',kssj:'08:55',jssj:'09:40'}
+    ]; var full = [
+      {jcdm:'1',kssj:'08:30',jssj:'09:15'},
+      {jcdm:'2',kssj:'09:25',jssj:'10:10'},
+      {jcdm:'3',kssj:'10:30',jssj:'11:15'},
+      {jcdm:'4',kssj:'11:25',jssj:'12:10'}
+    ];</script>`
+    expect([...parseZfsoftPeriodBellTable(twoArrays).entries()]).toEqual([
+      [1, ['08:30', '09:15']],
+      [2, ['09:25', '10:10']],
+      [3, ['10:30', '11:15']],
+      [4, ['11:25', '12:10']]
+    ])
+  })
+
   it('falls back to full default periods when an official table misses either boundary', () => {
     const partialOfficial = new Map<number, readonly [string, string]>([
       [1, ['08:00', '08:45']],
@@ -1128,6 +1240,96 @@ describe('manual-only JWXT service', () => {
       status: { authState: 'logged_out' }
     })
     expect(store.getCourse(chaoxing.id)?.schedule).toEqual(original)
+  })
+
+  it('loads official bell times from the dedicated endpoint and falls back from POST to GET', async () => {
+    const jcList = [
+      { jcdm: '1', kssj: '08:20', jssj: '09:05' },
+      { jcdm: '2', kssj: '09:15', jssj: '10:00' },
+      { jcdm: '3', kssj: '10:20', jssj: '11:05' },
+      { jcdm: '4', kssj: '11:15', jssj: '12:00' }
+    ]
+    const { portal, overrides } = portalFixture()
+    overrides.set('xskbcx_cxRjc.html', result(BASE, { jcList }))
+    const pulled = await zfsoftAdapter.pullAll(BASE, portal.fetchInSession, {
+      nowIso: NOW,
+      delayMs: 0
+    })
+    expect(pulled.schedule).toMatchObject({ state: 'valid' })
+    const scheduleResult = pulled.schedule
+    if (!scheduleResult || scheduleResult.state !== 'valid') throw new Error('schedule missing')
+    expect(scheduleResult.data.courses[0]?.schedule).toEqual([
+      expect.objectContaining({
+        weekday: 2,
+        startTime: '08:20',
+        endTime: '10:00',
+        timeSource: 'official'
+      }),
+      expect.objectContaining({
+        weekday: 4,
+        startTime: '10:20',
+        endTime: '12:00',
+        timeSource: 'official'
+      })
+    ])
+    const bellCalls = portal.fetchInSession.mock.calls.filter(([url]) => url.includes('cxRjc'))
+    expect(bellCalls).toHaveLength(1)
+    expect(bellCalls[0]?.[1]?.method).toBe('POST')
+    expect(bellCalls[0]?.[1]?.body).toBe('xnm=2026&xqm=3&kzlx=ck')
+
+    const bellCallsSeen: Array<{ method?: string; body?: string | undefined }> = []
+    const fetchFallback = vi.fn<JwxtHttpFetcher>(async (url, init) => {
+      expect(isJwxtReadRequest(BASE, new URL(url), init ?? {})).toBe(true)
+      const path = new URL(url).pathname.split('/').at(-1) ?? ''
+      if (path === 'xskbcx_cxRjc.html') {
+        const method = init?.method ?? 'GET'
+        bellCallsSeen.push({ method, body: init?.body })
+        if (method === 'POST') return result(url, '', 404)
+        return result(url, { jcList })
+      }
+      const responses: Record<string, unknown> = {
+        'xskbcx_cxXskbcxIndex.html': TERM_HTML,
+        'xskbcx_cxXsgrkb.html': SCHEDULE,
+        'cjcx_cxXsgrcj.html': GRADES,
+        'kscx_cxXsksxxIndex.html': EXAMS,
+        'xsxyqk_cxXsxyqkIndex.html': PROGRESS,
+        'index_cxNews.html': NOTICE,
+        'xskbcx_cxXstkxx.html': ADJUSTMENTS,
+        'xsgrxxwh_cxXsgrxx.html': PROFILE
+      }
+      return path in responses ? result(url, responses[path]) : result(url, '', 404)
+    })
+    const fallback = await zfsoftAdapter.pullAll(BASE, fetchFallback, {
+      nowIso: NOW,
+      delayMs: 0
+    })
+    expect(fallback.schedule).toMatchObject({ state: 'valid' })
+    const fallbackResult = fallback.schedule
+    if (!fallbackResult || fallbackResult.state !== 'valid') throw new Error('schedule missing')
+    expect(fallbackResult.data.courses[0]?.schedule[0]).toMatchObject({
+      startTime: '08:20',
+      endTime: '10:00',
+      timeSource: 'official'
+    })
+    expect(bellCallsSeen.slice(0, 2)).toEqual([
+      { method: 'POST', body: 'xnm=2026&xqm=3&kzlx=ck' },
+      { method: 'GET', body: undefined }
+    ])
+  })
+
+  it('skips bell-time probing for candidate terms that return no schedule rows', async () => {
+    const { portal, overrides } = portalFixture()
+    overrides.set('xskbcx_cxXsgrkb.html', result(BASE, { kbList: [] }))
+    const pulled = await zfsoftAdapter.pullAll(BASE, portal.fetchInSession, {
+      nowIso: NOW,
+      delayMs: 0
+    })
+    expect(pulled.schedule).toEqual({ state: 'empty' })
+    const paths = portal.fetchInSession.mock.calls.map(
+      ([url]) => new URL(url).pathname.split('/').at(-1) ?? ''
+    )
+    expect(paths.filter((path) => path.includes('cxRjc'))).toEqual([])
+    expect(paths.filter((path) => path === 'xskbcx_cxXsgrkb.html')).toHaveLength(2)
   })
 
   it('applies campus bell tables from the index page and falls back to default periods on dirty tables', async () => {
