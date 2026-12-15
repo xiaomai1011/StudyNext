@@ -5,7 +5,8 @@ import type { JwxtUntrustedDomain } from '@shared/jwxt-contract'
 import {
   isJwxtUrlAllowed,
   normalizeJwxtBaseUrl,
-  normalizeJwxtTrustedDomains
+  normalizeJwxtTrustedDomains,
+  parseHttpUrl
 } from '@shared/jwxt-url'
 import {
   assertJwxtResponse,
@@ -19,18 +20,33 @@ import { buildPortalWebPreferences, denyPortalPermissions } from './security'
 
 interface PortalOptions {
   getParentWindow: () => BrowserWindow | null
-  getConfig: () => { baseUrl: string; trustedDomains: readonly string[] }
+  getConfig: () => { baseUrl: string; loginEntryUrl?: string; trustedDomains: readonly string[] }
   // Persist the owner separately from cookies so a workspace switch (even after
   // a restart/crash) cannot reuse another workspace's academic login.
   ownerPath: string
   workspaceId: string
   onUntrustedDomain?: (event: JwxtUntrustedDomain) => void
+  onLoginDetected?: (url: string) => void
 }
 
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+const MAX_CHILD_WINDOWS = 4
+
+function isJwxtPortalHomeUrl(rawUrl: string, baseUrl: string): boolean {
+  const url = parseHttpUrl(rawUrl)
+  const base = parseHttpUrl(baseUrl)
+  if (!url || !base || base.hostname !== url.hostname || base.port !== url.port) return false
+  const prefix = base.pathname.replace(/\/$/, '')
+  return (
+    (url.pathname === prefix || url.pathname.startsWith(prefix + '/')) &&
+    !isJwxtAuthUrl(rawUrl) &&
+    !/\/sso(?:\/|$)/i.test(url.pathname)
+  )
+}
 
 export class JwxtPortalController {
   private loginWindow: BrowserWindow | null = null
+  private readonly childWindows = new Set<BrowserWindow>()
   private loginGeneration = 0
   private pendingUntrustedUrl: string | null = null
   private partition: Session | null = null
@@ -41,8 +57,8 @@ export class JwxtPortalController {
 
   private allowed(raw: string): boolean {
     if (this.closing.signal.aborted) return false
-    const { baseUrl, trustedDomains } = this.options.getConfig()
-    return Boolean(baseUrl) && isJwxtUrlAllowed(raw, baseUrl, trustedDomains)
+    const { baseUrl, loginEntryUrl, trustedDomains } = this.options.getConfig()
+    return Boolean(baseUrl) && isJwxtUrlAllowed(raw, baseUrl, trustedDomains, loginEntryUrl)
   }
 
   private notifyUntrusted(raw: string): void {
@@ -110,10 +126,11 @@ export class JwxtPortalController {
   async openLogin(authenticated = false): Promise<void> {
     const lifetime = this.closing.signal
     const opening = ++this.loginGeneration
-    const { baseUrl } = this.options.getConfig()
+    const { baseUrl, loginEntryUrl } = this.options.getConfig()
     if (!baseUrl) throw new UserFacingError('JWXT_NOT_CONFIGURED', '请先配置教务系统地址。')
-    if (this.loginWindow && !this.loginWindow.isDestroyed()) {
-      this.loginWindow.focus()
+    const activeWindow = this.activeWindow()
+    if (activeWindow) {
+      activeWindow.focus()
       return
     }
     await this.prepareSession()
@@ -121,14 +138,8 @@ export class JwxtPortalController {
     if (opening !== this.loginGeneration) return
     const parent = this.options.getParentWindow()
     const window = new BrowserWindow({
-      width: 1120,
-      height: 820,
-      title: 'StudyNext · 教务系统',
-      ...(parent && !parent.isDestroyed() ? { parent } : {}),
-      webPreferences: buildPortalWebPreferences({
-        partition: JWXT_PORTAL_PARTITION,
-        allowDevTools: false
-      })
+      ...this.loginWindowOptions(),
+      ...(parent && !parent.isDestroyed() ? { parent } : {})
     })
     this.loginWindow = window
     window.on('closed', () => {
@@ -137,28 +148,91 @@ export class JwxtPortalController {
         this.pendingUntrustedUrl = null
       }
     })
+    this.attachWindowGuards(window)
+    const zfsoft = /\/jwglxt$/i.test(baseUrl)
+    const directLogin = zfsoft ? baseUrl + '/xtgl/login_slogin.html' : baseUrl
+    const url =
+      authenticated && zfsoft ? baseUrl + '/xtgl/index_initMenu.html' : loginEntryUrl || directLogin
+    await this.load(window, url)
+  }
+
+  private loginWindowOptions(): Electron.BrowserWindowConstructorOptions {
+    return {
+      width: 1120,
+      height: 820,
+      title: 'StudyNext · 教务系统',
+      webPreferences: buildPortalWebPreferences({
+        partition: JWXT_PORTAL_PARTITION,
+        allowDevTools: false
+      })
+    }
+  }
+
+  private activeWindow(): BrowserWindow | undefined {
+    const windows = [this.loginWindow, ...this.childWindows].filter(
+      (window): window is BrowserWindow => window !== null && !window.isDestroyed()
+    )
+    return windows.find((window) => window.isFocused()) ?? windows.at(-1)
+  }
+
+  private attachWindowGuards(window: BrowserWindow): void {
+    const contents = window.webContents
     const guard = (details: { url: string; preventDefault(): void }, mainFrame: boolean) => {
       if (this.allowed(details.url)) return
       details.preventDefault()
       if (mainFrame) this.notifyUntrusted(details.url)
     }
-    window.webContents.on('will-navigate', (details) => guard(details, true))
-    window.webContents.on('will-frame-navigate', (details) => {
+    contents.on('will-navigate', (details) => guard(details, true))
+    contents.on('will-frame-navigate', (details) => {
       if (!details.isMainFrame && details.url !== 'about:blank' && details.url !== 'about:srcdoc')
         guard(details, false)
     })
-    window.webContents.on('will-redirect', (details) => guard(details, details.isMainFrame))
-    window.webContents.setWindowOpenHandler(({ url }) => {
-      if (!this.allowed(url)) this.notifyUntrusted(url)
-      else void this.load(window, url).catch(() => undefined)
-      return { action: 'deny' }
+    contents.on('will-redirect', (details) => guard(details, details.isMainFrame))
+    const detectLogin = async (url: string): Promise<void> => {
+      const closing = this.closing.signal
+      const { baseUrl } = this.options.getConfig()
+      if (closing.aborted || window.isDestroyed() || !isJwxtPortalHomeUrl(url, baseUrl)) return
+
+      // Some schools serve their login form at the portal root.
+      let hasPasswordInput: unknown
+      try {
+        hasPasswordInput = await contents.executeJavaScript(
+          "Boolean(document.querySelector('input[type=password]'))"
+        )
+      } catch {
+        return
+      }
+
+      if (hasPasswordInput !== false || window.isDestroyed() || closing.aborted) return
+      const currentUrl = contents.getURL()
+      if (currentUrl === url && isJwxtPortalHomeUrl(currentUrl, baseUrl))
+        this.options.onLoginDetected?.(url)
+    }
+    contents.on('did-finish-load', () => {
+      void detectLogin(contents.getURL())
     })
-    await this.load(
-      window,
-      /\/jwglxt$/i.test(baseUrl)
-        ? baseUrl + (authenticated ? '/xtgl/index_initMenu.html' : '/xtgl/login_slogin.html')
-        : baseUrl
-    )
+    contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (isMainFrame) void detectLogin(url)
+    })
+    contents.setWindowOpenHandler(({ url }) => {
+      if (url !== 'about:blank' && !this.allowed(url)) {
+        this.notifyUntrusted(url)
+        return { action: 'deny' }
+      }
+      if (this.closing.signal.aborted || this.childWindows.size >= MAX_CHILD_WINDOWS)
+        return { action: 'deny' }
+      // Electron handles the original navigation, including a form's POST body.
+      return { action: 'allow', overrideBrowserWindowOptions: this.loginWindowOptions() }
+    })
+    contents.on('did-create-window', (child) => {
+      if (this.closing.signal.aborted || this.childWindows.size >= MAX_CHILD_WINDOWS) {
+        child.destroy()
+        return
+      }
+      this.childWindows.add(child)
+      child.once('closed', () => this.childWindows.delete(child))
+      this.attachWindowGuards(child)
+    })
   }
 
   private async load(window: BrowserWindow, url: string): Promise<void> {
@@ -176,7 +250,7 @@ export class JwxtPortalController {
 
   approveTrustedDomainAndResume(hostname: string): void {
     const pending = this.pendingUntrustedUrl
-    const window = this.loginWindow
+    const window = this.activeWindow()
     if (!pending || !window || !this.allowed(pending) || new URL(pending).hostname !== hostname)
       return
     this.pendingUntrustedUrl = null
@@ -188,6 +262,10 @@ export class JwxtPortalController {
     this.pendingUntrustedUrl = null
     const window = this.loginWindow
     this.loginWindow = null
+    for (const child of this.childWindows) {
+      if (!child.isDestroyed()) child.destroy()
+    }
+    this.childWindows.clear()
     if (window && !window.isDestroyed()) window.destroy()
   }
 
@@ -201,8 +279,13 @@ export class JwxtPortalController {
   }
 
   readonly fetchInSession: JwxtHttpFetcher = async (raw, init = {}) => {
-    const { baseUrl } = this.options.getConfig()
-    if (!baseUrl || !this.allowed(raw) || !isJwxtReadRequest(baseUrl, new URL(raw), init))
+    const { baseUrl, loginEntryUrl } = this.options.getConfig()
+    const isReadRequest = (rawUrl: string) => {
+      if (!baseUrl || !this.allowed(rawUrl)) return false
+      const url = new URL(rawUrl)
+      return url.href !== loginEntryUrl && isJwxtReadRequest(baseUrl, url, init)
+    }
+    if (!isReadRequest(raw))
       throw new UserFacingError('JWXT_REQUEST_BLOCKED', '教务请求不在只读白名单内。')
     const signals = [this.closing.signal, AbortSignal.timeout(20_000)]
     if (init.signal) signals.push(init.signal)
@@ -247,9 +330,8 @@ export class JwxtPortalController {
         }
         if (
           ++redirects > 6 ||
-          !this.allowed(nextUrl) ||
           nextMethod !== method ||
-          !isJwxtReadRequest(baseUrl, new URL(nextUrl), init) ||
+          !isReadRequest(nextUrl) ||
           (url.startsWith('https:') && !nextUrl.startsWith('https:'))
         ) {
           fail(new UserFacingError('JWXT_REDIRECT_BLOCKED', '已阻止教务请求跳转到非只读地址。'))
@@ -302,9 +384,8 @@ export class JwxtPortalController {
   }
 
   async captureActivePageHtml(): Promise<{ url: string; html: string }> {
-    const window = this.loginWindow
-    if (!window || window.isDestroyed())
-      throw new UserFacingError('JWXT_PORTAL_CLOSED', '请先打开教务页面。')
+    const window = this.activeWindow()
+    if (!window) throw new UserFacingError('JWXT_PORTAL_CLOSED', '请先打开教务页面。')
     const frame = window.webContents.mainFrame
     const expectedUrl = frame.url
     if (!this.allowed(expectedUrl))
@@ -348,7 +429,7 @@ export class JwxtPortalController {
       page.url !== expectedUrl ||
       typeof page.html !== 'string' ||
       !Array.isArray(page.frames) ||
-      this.loginWindow !== window ||
+      (this.loginWindow !== window && !this.childWindows.has(window)) ||
       window.isDestroyed() ||
       window.webContents.mainFrame !== frame ||
       frame.url !== expectedUrl ||

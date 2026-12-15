@@ -29,7 +29,7 @@ export interface JwxtConnectorActions {
   cancelling: boolean
   busy: boolean
   liveModuleStates: Partial<Record<JwxtModuleName, JwxtModuleState>>
-  handleConfigure: (baseUrl: string) => void
+  handleConfigure: (baseUrl: string, loginEntryUrl?: string) => void
   handleOpenLogin: () => void
   handleCheck: () => void
   handleSync: () => void
@@ -142,13 +142,19 @@ export function JwxtConnectorCard({
   const status = jwxt?.status
   const configured = status?.configured === true
   const baseUrl = settings.jwxtBaseUrl ?? ''
+  const loginEntryUrl = settings.jwxtLoginEntryUrl ?? ''
   const [draft, setDraft] = useState(baseUrl)
+  const [loginEntryDraft, setLoginEntryDraft] = useState(loginEntryUrl)
   const [domainDraft, setDomainDraft] = useState('')
   const [linksOpen, setLinksOpen] = useState(false)
 
   useEffect(() => {
     setDraft(baseUrl)
   }, [baseUrl])
+
+  useEffect(() => {
+    setLoginEntryDraft(loginEntryUrl)
+  }, [loginEntryUrl])
 
   const trustedDomains = settings.jwxtTrustedDomains ?? []
   const bindableCourses = useMemo(
@@ -197,6 +203,9 @@ export function JwxtConnectorCard({
 
   const trimmedDraft = draft.trim()
   const urlDirty = trimmedDraft !== baseUrl.trim()
+  const trimmedLoginEntry = loginEntryDraft.trim()
+  const loginEntryDirty = trimmedLoginEntry !== loginEntryUrl.trim()
+  const hasLoginEntry = loginEntryUrl.trim().length > 0
 
   return (
     <div className="jwxt-card" data-testid="jwxt-settings-card" id="settings-jwxt" tabIndex={-1}>
@@ -225,7 +234,7 @@ export function JwxtConnectorCard({
           type="url"
           className="input jwxt-url-input"
           aria-label="教务系统地址"
-          placeholder="例如：http://jw.gzist.edu.cn/jwglxt/..."
+          placeholder="例如：https://jw.example.edu.cn/jwglxt"
           value={draft}
           disabled={!canWriteSettings}
           onChange={(event) => setDraft(event.target.value)}
@@ -233,8 +242,8 @@ export function JwxtConnectorCard({
         <button
           type="button"
           className="btn small primary"
-          onClick={() => onConfigure(trimmedDraft)}
-          disabled={!canWriteSettings || busy || !urlDirty}
+          onClick={() => onConfigure(trimmedDraft, trimmedLoginEntry)}
+          disabled={!canWriteSettings || busy || (!urlDirty && !loginEntryDirty)}
         >
           <Save size={13} /> 保存地址
         </button>
@@ -258,8 +267,38 @@ export function JwxtConnectorCard({
           {status?.isHttp ? (
             <span className="jwxt-pill is-amber">校内 HTTP 连接（仅限本校主机）</span>
           ) : null}
+          {hasLoginEntry ? <span className="jwxt-pill">已配置统一认证入口</span> : null}
         </div>
       ) : null}
+
+      <div className="jwxt-login-entry">
+        <div className="setting-label">统一认证 / 门户登录入口（可选）</div>
+        <div className="setting-desc">
+          如果学校无法直接登录教务、必须经过统一身份认证（CAS/SSO）或校内门户跳转，可填入登录入口地址（完整保留
+          ?service=... 参数）。留空则直接打开教务登录页。
+        </div>
+        <div className="jwxt-url-row">
+          <input
+            type="url"
+            className="input jwxt-url-input"
+            aria-label="统一认证或门户登录入口地址"
+            placeholder="例如：https://authserver.example.edu.cn/login?service=..."
+            value={loginEntryDraft}
+            disabled={!canWriteSettings}
+            onChange={(event) => setLoginEntryDraft(event.target.value)}
+          />
+          {trimmedLoginEntry.length > 0 ? (
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => onConfigure(baseUrl, '')}
+              disabled={!canWriteSettings || busy}
+            >
+              清空入口
+            </button>
+          ) : null}
+        </div>
+      </div>
 
       <div className="jwxt-domains">
         <div className="setting-label">可信 SSO / WebVPN 域名</div>
@@ -281,7 +320,11 @@ export function JwxtConnectorCard({
             ))}
           </div>
         ) : (
-          <div className="setting-desc">尚未信任任何额外域名；仅允许已配置的教务地址。</div>
+          <div className="setting-desc">
+            {
+              '尚未信任任何额外域名；遇到统一身份认证、校内门户、WebVPN 或扫码登录跳转时可在此管理可信域名。'
+            }
+          </div>
         )}
         <div className="jwxt-domain-add">
           <input

@@ -17,7 +17,7 @@ function validHostname(hostname: string): boolean {
   return hostname.length <= 253 && hostname.split('.').every((label) => HOST_LABEL.test(label))
 }
 
-function parseHttpUrl(raw: string): URL | null {
+export function parseHttpUrl(raw: string): URL | null {
   // Require an explicit authority; WHATWG otherwise repairs malformed URLs and
   // normalizes ambiguous IPv4 spellings. Reject userinfo even when both fields are empty.
   const value = raw.trim()
@@ -68,6 +68,22 @@ export function normalizeJwxtBaseUrl(raw: string): JwxtBaseUrlResult {
   }
 }
 
+export function normalizeJwxtLoginEntryUrl(
+  raw: string
+):
+  | { ok: true; url: string; origin: string; hostname: string; isHttp: boolean }
+  | { ok: false; error: string } {
+  const url = /[\u0000-\u001f\u007f]/u.test(raw) ? null : parseHttpUrl(raw)
+  if (!url) return { ok: false, error: '请输入有效的教务登录入口 HTTP 或 HTTPS 地址' }
+  return {
+    ok: true,
+    url: url.origin + url.pathname + url.search,
+    origin: url.origin,
+    hostname: url.hostname,
+    isHttp: url.protocol === 'http:'
+  }
+}
+
 export function normalizeJwxtTrustedDomains(raw: readonly string[]): string[] {
   const domains = new Set<string>()
   for (const item of raw) {
@@ -89,7 +105,8 @@ export function normalizeJwxtTrustedDomains(raw: readonly string[]): string[] {
 export function isJwxtUrlAllowed(
   rawUrl: string,
   configuredBaseUrl: string | null,
-  trustedDomains: readonly string[]
+  trustedDomains: readonly string[],
+  configuredLoginEntryUrl?: string | null
 ): boolean {
   const url = parseHttpUrl(rawUrl)
   if (!url) return false
@@ -97,6 +114,8 @@ export function isJwxtUrlAllowed(
   // A configured non-default port must match. Otherwise either scheme's default
   // port is allowed, so an explicitly configured HTTP portal can upgrade to HTTPS.
   if (base && base.hostname === url.hostname && base.port === url.port) return true
+  const entry = configuredLoginEntryUrl ? parseHttpUrl(configuredLoginEntryUrl) : null
+  if (entry && entry.hostname === url.hostname && entry.port === url.port) return true
   return normalizeJwxtTrustedDomains(trustedDomains).some(
     (domain) => url.hostname === domain || url.hostname.endsWith('.' + domain)
   )

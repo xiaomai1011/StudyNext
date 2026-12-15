@@ -1,6 +1,10 @@
 import { z } from 'zod'
 import { MAX_JWXT_TRUSTED_DOMAINS } from './constants'
-import { normalizeJwxtBaseUrl, normalizeJwxtTrustedDomains } from './jwxt-url'
+import {
+  normalizeJwxtBaseUrl,
+  normalizeJwxtLoginEntryUrl,
+  normalizeJwxtTrustedDomains
+} from './jwxt-url'
 
 const isoTimestamp = z
   .string()
@@ -87,6 +91,18 @@ export const jwxtBaseUrlSchema = z
     return z.NEVER
   })
 
+export const jwxtLoginEntryUrlSchema = z
+  .string()
+  .max(2048)
+  .transform((raw, ctx) => {
+    if (raw === '') return ''
+    const result = normalizeJwxtLoginEntryUrl(raw)
+    if (result.ok) return result.url
+    ctx.addIssue({ code: 'custom', message: result.error })
+    return z.NEVER
+  })
+  .pipe(z.string().max(2048))
+
 export const jwxtTrustedDomainsSchema = z
   .array(
     z
@@ -115,6 +131,7 @@ export const settingsPatchSchema = z
     autoRefreshMinutes: z.number().int().min(0).max(60).optional(),
     unipusAutoSyncEnabled: z.boolean().optional(),
     jwxtBaseUrl: jwxtBaseUrlSchema.optional(),
+    jwxtLoginEntryUrl: jwxtLoginEntryUrlSchema.optional(),
     jwxtTrustedDomains: jwxtTrustedDomainsSchema.optional(),
     jwxtAllowAgentAcademicRead: z.boolean().optional(),
     jwxtHideGrades: z.boolean().optional(),

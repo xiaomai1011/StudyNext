@@ -6,6 +6,7 @@ import type {
 } from '@shared/jwxt-contract'
 import { normalizeJwxtBaseUrl, normalizeJwxtTrustedDomains } from '@shared/jwxt-url'
 import type { AppSettings, JwxtCourseLink, JwxtSnapshot, JwxtStatus } from '@shared/types'
+import { jwxtLoginEntryUrlSchema } from '@shared/validation'
 import { UserFacingError } from '../../lib/errors'
 import type { JwxtPortalController } from '../../portal/jwxt-portal'
 import { createEmptyJwxtStatus } from '../../storage/domain/jwxt'
@@ -134,11 +135,23 @@ export class JwxtSessionService {
     return snapshot
   }
 
-  configure(rawBaseUrl: string): JwxtSnapshot {
+  configure(rawBaseUrl: string, rawLoginEntryUrl?: string): JwxtSnapshot {
     const value = rawBaseUrl.trim()
     const url = value ? normalizeJwxtBaseUrl(value) : null
     if (url && !url.ok) throw new UserFacingError('JWXT_INVALID_URL', url.error)
-    this.updateSettings({ jwxtBaseUrl: url?.baseUrl ?? '' })
+    const patch: Partial<AppSettings> = { jwxtBaseUrl: url?.baseUrl ?? '' }
+    if (rawLoginEntryUrl !== undefined) {
+      const entry = jwxtLoginEntryUrlSchema.safeParse(rawLoginEntryUrl)
+      if (!entry.success)
+        throw new UserFacingError(
+          'JWXT_INVALID_URL',
+          '请输入有效的教务登录入口地址（最多 2048 字符）。'
+        )
+      patch.jwxtLoginEntryUrl = entry.data
+    } else if (!value) {
+      patch.jwxtLoginEntryUrl = ''
+    }
+    this.updateSettings(patch)
     return this.getSnapshot()
   }
 
@@ -148,7 +161,10 @@ export class JwxtSessionService {
     const prior = this.options.store.getSettings()
     const changed =
       patch.jwxtBaseUrl !== undefined && patch.jwxtBaseUrl !== (prior.jwxtBaseUrl ?? '')
-    if (changed || patch.jwxtTrustedDomains !== undefined) this.closeLogin()
+    const loginEntryChanged =
+      patch.jwxtLoginEntryUrl !== undefined &&
+      patch.jwxtLoginEntryUrl !== (prior.jwxtLoginEntryUrl ?? '')
+    if (changed || loginEntryChanged || patch.jwxtTrustedDomains !== undefined) this.closeLogin()
     // Domain approvals belong to the configured portal, not to any future host.
     const settings = this.options.store.updateSettings(
       changed ? { ...patch, jwxtTrustedDomains: [] } : patch
@@ -205,6 +221,21 @@ export class JwxtSessionService {
 
   closeLogin(): void {
     this.options.portal.closeLogin()
+  }
+
+  handleLoginDetected(): void {
+    if (this.suspended || this.options.store.readOnly || this.activeSync) return
+    const { status } = this.getSnapshot()
+    if (!status.configured || status.authState === 'authenticated') return
+    this.setStatus({
+      ...status,
+      authState: 'authenticated',
+      checkedAt: this.now(),
+      message:
+        status.adapterKind === 'zfsoft'
+          ? '已检测到教务系统登录成功，可点击「手动同步教务」。'
+          : '已检测到教务系统登录成功，可在教务页面使用「抓取当前页」导入。'
+    })
   }
 
   async checkSession(): Promise<JwxtStatus> {

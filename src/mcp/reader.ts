@@ -117,7 +117,7 @@ export interface WorkspaceSnapshot extends Omit<ActivitySnapshot, 'health'> {
   downloads: PortalDownload[]
   notices: AppNotice[]
   studyNotes: StudyNote[]
-  settings: AppSettings
+  settings: Omit<AppSettings, 'jwxtLoginEntryUrl'>
   scoreOverviews: Map<string, CourseScoreOverviewDto>
   homeworkDraftByTaskId: Map<string, DraftSummary>
   taskChangeLog: TaskChange[]
@@ -147,6 +147,11 @@ export const EMPTY_UNIPUS_SESSION: CachedUnipusSession = {
 
 const EMPTY_SESSIONS = { session: EMPTY_SESSION, unipusSession: EMPTY_UNIPUS_SESSION }
 
+function snapshotSettings(settings: AppSettings): WorkspaceSnapshot['settings'] {
+  const { jwxtLoginEntryUrl: _loginEntryUrl, ...visibleSettings } = settings
+  return visibleSettings
+}
+
 function emptySnapshot(): WorkspaceSnapshot {
   return {
     courses: [],
@@ -159,7 +164,7 @@ function emptySnapshot(): WorkspaceSnapshot {
     downloads: [],
     notices: [],
     studyNotes: [],
-    settings: DEFAULT_SETTINGS,
+    settings: snapshotSettings(DEFAULT_SETTINGS),
     activities: [],
     activityScans: [],
     ignoredCourseKeys: [],
@@ -308,7 +313,7 @@ function readSnapshot(db: DatabaseSync): WorkspaceSnapshot {
     downloads: hasTable(db, 'downloads') ? listDownloads(db, -1) : [],
     notices: hasCourses && hasTable(db, 'app_notices') ? listNotices(db, -1) : [],
     studyNotes: listStudyNotes(db, true),
-    settings,
+    settings: snapshotSettings(settings),
     ...readActivityRows(repository),
     scoreOverviews: new Map(
       listCourseScoreOverviews(db, true).map(({ courseId, overview }) => [courseId, overview])

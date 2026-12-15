@@ -676,6 +676,7 @@ export interface AppSettings {
   autoRefreshMinutes: number
   unipusAutoSyncEnabled: boolean
   jwxtBaseUrl?: string
+  jwxtLoginEntryUrl?: string
   jwxtTrustedDomains?: string[]
   /** Explicit opt-in to agent access to academic data. */
   jwxtAllowAgentAcademicRead?: boolean
@@ -1343,7 +1344,7 @@ export interface StudyNextApi {
   }
   jwxt: {
     snapshot: () => Promise<JwxtSnapshot>
-    configure: (baseUrl: string) => Promise<JwxtSnapshot>
+    configure: (baseUrl: string, loginEntryUrl?: string) => Promise<JwxtSnapshot>
     openLogin: () => Promise<void>
     closeLogin: () => Promise<void>
     check: () => Promise<JwxtStatus>

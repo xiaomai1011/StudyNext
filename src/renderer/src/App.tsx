@@ -21,6 +21,7 @@ import type {
   HomeworkStageResult,
   JwxtAuthState,
   JwxtSnapshot,
+  JwxtStatus,
   Material,
   NavigateTarget,
   StudyPoint,
@@ -1365,12 +1366,22 @@ export default function App(): JSX.Element {
     [setData]
   )
 
+  const applyJwxtStatus = useCallback(
+    (status: JwxtStatus): void => {
+      setData((current) =>
+        current && current.jwxt ? { ...current, jwxt: { ...current.jwxt, status } } : current
+      )
+    },
+    [setData]
+  )
+
   const jwxt = useJwxt({
     api,
     refreshBootstrap,
     updateSettings: handleSettingsUpdate,
     notify,
-    onJwxtSnapshot: applyJwxtSnapshot
+    onJwxtSnapshot: applyJwxtSnapshot,
+    onJwxtStatus: applyJwxtStatus
   })
 
   const handleSyncRun = async (options?: { silent?: boolean }): Promise<SyncRunResult> => {
@@ -1638,7 +1649,7 @@ export default function App(): JSX.Element {
     cancelling: jwxt.cancelling,
     busy: jwxt.busy,
     liveModuleStates: jwxt.liveModuleStates,
-    handleConfigure: (baseUrl) => void jwxt.handleConfigure(baseUrl),
+    handleConfigure: (baseUrl, loginEntryUrl) => void jwxt.handleConfigure(baseUrl, loginEntryUrl),
     handleOpenLogin: () => void jwxt.handleOpenLogin(),
     handleCheck: () => void jwxt.handleCheck(),
     handleSync: () => void jwxt.handleSync(),

@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { DEFAULT_SETTINGS } from '@shared/constants'
 import { normalizeJwxtTrustedDomains } from '@shared/jwxt-url'
-import { jwxtBaseUrlSchema, jwxtTrustedDomainsSchema } from '@shared/validation'
+import {
+  jwxtBaseUrlSchema,
+  jwxtLoginEntryUrlSchema,
+  jwxtTrustedDomainsSchema
+} from '@shared/validation'
 import { validateScheduleAdjustment } from '@shared/schedule-rules'
 import type { AppSettings, OfficialEntry, OfficialEntryInput } from '@shared/types'
 import { UserFacingError } from '../../lib/errors'
@@ -26,6 +30,7 @@ export function getSettings(db: DatabaseSync): AppSettings {
   const unipusAutoSyncEnabled = read('unipusAutoSyncEnabled')
   const agentNoteWriteEnabled = read('agentNoteWriteEnabled')
   const jwxtBaseUrl = jwxtBaseUrlSchema.safeParse(read('jwxtBaseUrl'))
+  const jwxtLoginEntryUrl = jwxtLoginEntryUrlSchema.safeParse(read('jwxtLoginEntryUrl'))
   const jwxtTrustedDomains = read('jwxtTrustedDomains')
   const rawZoom = read('uiZoom')
   const uiZoom =
@@ -60,6 +65,7 @@ export function getSettings(db: DatabaseSync): AppSettings {
         ? agentNoteWriteEnabled
         : DEFAULT_SETTINGS.agentNoteWriteEnabled,
     jwxtBaseUrl: jwxtBaseUrl.success ? jwxtBaseUrl.data : '',
+    jwxtLoginEntryUrl: jwxtLoginEntryUrl.success ? jwxtLoginEntryUrl.data : '',
     jwxtTrustedDomains: Array.isArray(jwxtTrustedDomains)
       ? normalizeJwxtTrustedDomains(jwxtTrustedDomains)
       : [],
@@ -85,9 +91,11 @@ export function updateSettings(
       const normalized =
         key === 'jwxtBaseUrl'
           ? jwxtBaseUrlSchema.parse(value)
-          : key === 'jwxtTrustedDomains'
-            ? jwxtTrustedDomainsSchema.parse(value)
-            : value
+          : key === 'jwxtLoginEntryUrl'
+            ? jwxtLoginEntryUrlSchema.parse(value)
+            : key === 'jwxtTrustedDomains'
+              ? jwxtTrustedDomainsSchema.parse(value)
+              : value
       statement.run(key, JSON.stringify(normalized))
     }
   })

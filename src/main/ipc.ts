@@ -58,6 +58,7 @@ import {
   homeworkStageRequestSchema,
   homeworkSubmissionDraftUpsertSchema,
   importPayloadSchema,
+  jwxtLoginEntryUrlSchema,
   scheduleIcsExportSchema,
   settingsPatchSchema,
   studyNoteExportSchema,
@@ -356,6 +357,7 @@ function toSettingsPatch(parsed: z.infer<typeof settingsPatchSchema>): Partial<A
   if (parsed.unipusAutoSyncEnabled !== undefined)
     patch.unipusAutoSyncEnabled = parsed.unipusAutoSyncEnabled
   if (parsed.jwxtBaseUrl !== undefined) patch.jwxtBaseUrl = parsed.jwxtBaseUrl
+  if (parsed.jwxtLoginEntryUrl !== undefined) patch.jwxtLoginEntryUrl = parsed.jwxtLoginEntryUrl
   if (parsed.jwxtTrustedDomains !== undefined) patch.jwxtTrustedDomains = parsed.jwxtTrustedDomains
   if (parsed.jwxtAllowAgentAcademicRead !== undefined)
     patch.jwxtAllowAgentAcademicRead = parsed.jwxtAllowAgentAcademicRead
@@ -860,7 +862,9 @@ export function registerIpc(options: RegisterIpcOptions): void {
   handle(IPC.settingsUpdate, (_event, patch) => {
     const parsed = toSettingsPatch(parseInput(settingsPatchSchema, patch))
     const settings =
-      parsed.jwxtBaseUrl !== undefined || parsed.jwxtTrustedDomains !== undefined
+      parsed.jwxtBaseUrl !== undefined ||
+      parsed.jwxtLoginEntryUrl !== undefined ||
+      parsed.jwxtTrustedDomains !== undefined
         ? jwxt.updateSettings(parsed)
         : store.updateSettings(parsed)
     onSettingsChanged(settings)
@@ -1006,8 +1010,11 @@ export function registerIpc(options: RegisterIpcOptions): void {
   handleNoArguments(IPC.jwxtSync, () => jwxt.syncNow())
   handleNoArguments(IPC.jwxtCancel, () => jwxt.cancelSync())
   handle(IPC.jwxtConfigure, (_event, ...args) => {
-    const [url] = parseInput(z.tuple([z.string().trim().max(2048)]), args)
-    return jwxt.configure(url)
+    const [url, loginEntryUrl] = parseInput(
+      z.tuple([z.string().trim().max(2048), jwxtLoginEntryUrlSchema.optional()]),
+      args
+    )
+    return jwxt.configure(url, loginEntryUrl)
   })
   const jwxtDomainArgs = z.tuple([z.string().trim().min(1).max(253)])
   handle(IPC.jwxtTrustDomain, (_event, ...args) =>

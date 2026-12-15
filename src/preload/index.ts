@@ -228,10 +228,12 @@ const api: StudyNextApi = {
   jwxt: {
     snapshot: () =>
       ipcRenderer.invoke(IPC.jwxtSnapshot) as ReturnType<StudyNextApi['jwxt']['snapshot']>,
-    configure: (baseUrl) =>
-      ipcRenderer.invoke(IPC.jwxtConfigure, baseUrl) as ReturnType<
-        StudyNextApi['jwxt']['configure']
-      >,
+    configure: (baseUrl, loginEntryUrl) =>
+      ipcRenderer.invoke(
+        IPC.jwxtConfigure,
+        baseUrl,
+        ...(loginEntryUrl === undefined ? [] : [loginEntryUrl])
+      ) as ReturnType<StudyNextApi['jwxt']['configure']>,
     openLogin: () =>
       ipcRenderer.invoke(IPC.jwxtOpenLogin) as ReturnType<StudyNextApi['jwxt']['openLogin']>,
     closeLogin: () =>

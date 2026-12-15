@@ -34,6 +34,8 @@ const baseUrl = 'http://campus.example.edu/jwglxt'
 const term = baseUrl + '/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151'
 const mainMenu = baseUrl + '/xtgl/index_initMenu.html'
 const loginPage = baseUrl + '/xtgl/login_slogin.html'
+const loginEntryUrl =
+  'https://ids.example.edu/lyuapServer/login?service=http://campus.example.edu/sso/lyiotlogin'
 let directory: string
 
 beforeEach(() => {
@@ -42,18 +44,21 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(directory, { recursive: true, force: true }))
 
-function controller(workspaceId = 'first') {
+function controller(workspaceId = 'first', entry = '', portalBaseUrl = baseUrl) {
   const trustedDomains: string[] = []
   const onUntrustedDomain = vi.fn()
+  const onLoginDetected = vi.fn()
   return {
     portal: new JwxtPortalController({
       getParentWindow: () => null,
-      getConfig: () => ({ baseUrl, trustedDomains }),
+      getConfig: () => ({ baseUrl: portalBaseUrl, loginEntryUrl: entry, trustedDomains }),
       ownerPath: join(directory, 'owner.json'),
       workspaceId,
-      onUntrustedDomain
+      onUntrustedDomain,
+      onLoginDetected
     }),
     onUntrustedDomain,
+    onLoginDetected,
     trustedDomains
   }
 }
@@ -70,21 +75,31 @@ function simulatedRequest(end: (client: EventEmitter) => void) {
   return client
 }
 
-function simulatedWindow(mainFrame?: {
-  url: string
-  executeJavaScript: (code: string) => unknown
-}) {
+function simulatedWindow(
+  mainFrame?: {
+    url: string
+    executeJavaScript: (code: string) => unknown
+  },
+  asPopup = false
+) {
   const webContents = Object.assign(new EventEmitter(), {
     mainFrame,
+    getURL: vi.fn(() => mainFrame?.url ?? 'about:blank'),
+    executeJavaScript: vi.fn<(code: string) => Promise<unknown>>().mockResolvedValue(false),
     setWindowOpenHandler: vi.fn()
   })
   const browser = Object.assign(new EventEmitter(), {
     webContents,
-    isDestroyed: () => false,
+    isDestroyed: vi.fn(() => false),
+    isFocused: vi.fn(() => false),
+    focus: vi.fn(),
     loadURL: vi.fn(async () => {}),
-    destroy: vi.fn()
+    destroy: vi.fn(() => {
+      browser.isDestroyed.mockReturnValue(true)
+      browser.emit('closed')
+    })
   })
-  mock.window.mockReturnValueOnce(browser)
+  if (!asPopup) mock.window.mockReturnValueOnce(browser)
   return browser
 }
 
@@ -138,6 +153,166 @@ it.each([
   const window = simulatedWindow()
   await portal.openLogin(authenticated)
   expect(window.loadURL).toHaveBeenCalledExactlyOnceWith(url)
+})
+
+it.each([
+  [false, loginEntryUrl],
+  [true, mainMenu]
+])(
+  'selects the unified login or JWXT home based on authentication (%s)',
+  async (authenticated, url) => {
+    const { portal } = controller('first', loginEntryUrl)
+    const window = simulatedWindow()
+    await portal.openLogin(authenticated)
+    expect(window.loadURL).toHaveBeenCalledExactlyOnceWith(url)
+  }
+)
+
+it('allows native SSO popups in the same sandbox and caps the number of children', async () => {
+  const { portal, onUntrustedDomain } = controller('first', loginEntryUrl)
+  const window = simulatedWindow()
+  await portal.openLogin()
+  const open = window.webContents.setWindowOpenHandler.mock.calls[0]?.[0]
+  for (const url of ['about:blank', loginEntryUrl, mainMenu]) {
+    const action = open({ url })
+    expect(action).toMatchObject({
+      action: 'allow',
+      overrideBrowserWindowOptions: mock.window.mock.calls[0]?.[0]
+    })
+    expect(action.overrideBrowserWindowOptions.webPreferences).not.toHaveProperty('preload')
+  }
+  const untrusted = 'https://untrusted.example.edu/path'
+  expect(open({ url: untrusted })).toEqual({ action: 'deny' })
+  expect(onUntrustedDomain).toHaveBeenCalledOnce()
+  expect(window.loadURL).toHaveBeenCalledExactlyOnceWith(loginEntryUrl)
+
+  const children = Array.from({ length: 4 }, () => {
+    const child = simulatedWindow(undefined, true)
+    window.webContents.emit('did-create-window', child)
+    expect(child.webContents.setWindowOpenHandler).toHaveBeenCalledOnce()
+    return child
+  })
+  expect(open({ url: mainMenu })).toEqual({ action: 'deny' })
+  const preventDefault = vi.fn()
+  children[0]?.webContents.emit('will-redirect', {
+    isMainFrame: true,
+    url: untrusted,
+    preventDefault
+  })
+  expect(preventDefault).toHaveBeenCalledOnce()
+  children[0]?.destroy()
+  expect(open({ url: mainMenu }).action).toBe('allow')
+  portal.suspend()
+  for (const child of children) expect(child.destroy).toHaveBeenCalledOnce()
+  expect(window.destroy).toHaveBeenCalledOnce()
+})
+
+it('detects login landings and captures the focused or latest alive popup', async () => {
+  const { portal, onLoginDetected } = controller('first', loginEntryUrl)
+  const window = simulatedWindow({
+    url: term,
+    executeJavaScript: () => ({ url: term, html: tableHtml, frames: [] })
+  })
+  await portal.openLogin()
+  const child = simulatedWindow(
+    {
+      url: mainMenu,
+      executeJavaScript: () => ({ url: mainMenu, html: shellHtml, frames: [] })
+    },
+    true
+  )
+  window.webContents.emit('did-create-window', child)
+  for (const url of [
+    loginEntryUrl,
+    loginPage,
+    baseUrl + '/sso/lyiotlogin',
+    'http://campus.example.edu/sso/lyiotlogin',
+    baseUrl + '-other/page',
+    'http://campus.example.edu:8080/jwglxt/xtgl/index_initMenu.html'
+  ]) {
+    child.webContents.getURL.mockReturnValue(url)
+    child.webContents.emit('did-finish-load')
+  }
+  child.webContents.emit('did-navigate-in-page', {}, mainMenu, false)
+  expect(child.webContents.executeJavaScript).not.toHaveBeenCalled()
+
+  window.webContents.getURL.mockReturnValue(mainMenu)
+  child.webContents.getURL.mockReturnValue(mainMenu)
+  window.webContents.emit('did-finish-load')
+  child.webContents.emit('did-finish-load')
+  await Promise.resolve()
+  child.webContents.getURL.mockReturnValue(mainMenu + '#tab')
+  child.webContents.emit('did-navigate-in-page', {}, mainMenu + '#tab', true)
+  await Promise.resolve()
+  expect(onLoginDetected.mock.calls).toEqual([[mainMenu], [mainMenu], [mainMenu + '#tab']])
+
+  await expect(portal.captureActivePageHtml()).resolves.toMatchObject({ url: mainMenu })
+  window.isFocused.mockReturnValue(true)
+  await expect(portal.captureActivePageHtml()).resolves.toMatchObject({ url: term })
+  portal.closeLogin()
+  await expect(portal.captureActivePageHtml()).rejects.toMatchObject({ code: 'JWXT_PORTAL_CLOSED' })
+})
+
+it('waits for a loaded generic portal page without a password input before detecting login', async () => {
+  const genericBaseUrl = 'http://campus.example.edu/jsxsd'
+  const { portal, onLoginDetected } = controller('first', '', genericBaseUrl)
+  const { webContents } = simulatedWindow()
+  await portal.openLogin()
+
+  const loginUrl = genericBaseUrl + '/'
+  webContents.getURL.mockReturnValue(loginUrl)
+  webContents.emit('did-navigate', {}, loginUrl)
+  expect(webContents.executeJavaScript).not.toHaveBeenCalled()
+
+  webContents.executeJavaScript.mockResolvedValueOnce(true)
+  webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(webContents.executeJavaScript).toHaveBeenCalledExactlyOnceWith(
+    "Boolean(document.querySelector('input[type=password]'))"
+  )
+  expect(onLoginDetected).not.toHaveBeenCalled()
+
+  const homeUrl = genericBaseUrl + '/framework/xsMain.jsp'
+  webContents.getURL.mockReturnValue(homeUrl)
+  webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith(homeUrl)
+})
+
+it('ignores failed or stale DOM checks after navigation or window closure', async () => {
+  const { portal, onLoginDetected } = controller()
+  const { webContents } = simulatedWindow()
+  await portal.openLogin()
+
+  webContents.getURL.mockReturnValue(mainMenu)
+  webContents.executeJavaScript.mockRejectedValueOnce(new Error('Navigation interrupted the check'))
+  webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(onLoginDetected).not.toHaveBeenCalled()
+
+  webContents.emit('did-finish-load')
+  webContents.getURL.mockReturnValue(term)
+  await Promise.resolve()
+  expect(onLoginDetected).not.toHaveBeenCalled()
+
+  webContents.emit('did-finish-load')
+  portal.closeLogin()
+  await Promise.resolve()
+  expect(onLoginDetected).not.toHaveBeenCalled()
+})
+
+it('blocks automated reads to the configured login entry and never follows a redirect there', async () => {
+  const { portal } = controller('first', loginEntryUrl)
+  await expect(portal.fetchInSession(loginEntryUrl)).rejects.toMatchObject({
+    code: 'JWXT_REQUEST_BLOCKED'
+  })
+  expect(mock.request).not.toHaveBeenCalled()
+  const redirect = simulatedRequest((client) => client.emit('redirect', 302, 'GET', loginEntryUrl))
+  await expect(portal.fetchInSession(term)).rejects.toBeInstanceOf(JwxtAuthExpiredError)
+  expect(redirect.followRedirect).not.toHaveBeenCalled()
+  await expect(controller('first', term).portal.fetchInSession(term)).rejects.toMatchObject({
+    code: 'JWXT_REQUEST_BLOCKED'
+  })
 })
 
 it('appends same-origin iframe tables and skips inaccessible frames', async () => {

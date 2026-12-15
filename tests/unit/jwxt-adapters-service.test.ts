@@ -346,6 +346,59 @@ describe('generic page capture', () => {
 })
 
 describe('manual-only JWXT service', () => {
+  it('normalizes, preserves, and clears the unified login entry through configure', () => {
+    const { service, store, portal } = serviceFixture()
+    const entry = 'https://ids.example.edu/login?service=http://jw.example.edu/sso/callback'
+    portal.closeLogin.mockClear()
+    expect(service.configure(BASE, entry + '#fragment').status.configured).toBe(true)
+    expect(store.getSettings().jwxtLoginEntryUrl).toBe(entry)
+    expect(portal.closeLogin).toHaveBeenCalledOnce()
+    service.configure(BASE)
+    expect(store.getSettings().jwxtLoginEntryUrl).toBe(entry)
+    expect(portal.closeLogin).toHaveBeenCalledOnce()
+    expect(() => service.configure(BASE, 'https://user@ids.example.edu')).toThrow()
+    expect(store.getSettings().jwxtLoginEntryUrl).toBe(entry)
+    service.configure('')
+    expect(store.getSettings().jwxtLoginEntryUrl).toBe('')
+    service.configure('', entry)
+    expect(store.getSettings().jwxtLoginEntryUrl).toBe(entry)
+    service.configure(BASE, '')
+    expect(store.getSettings().jwxtLoginEntryUrl).toBe('')
+  })
+
+  it.each([
+    {
+      baseUrl: BASE,
+      adapterKind: 'zfsoft',
+      message: '已检测到教务系统登录成功，可点击「手动同步教务」。'
+    },
+    {
+      baseUrl: 'http://jw.example.edu/jsxsd',
+      adapterKind: 'generic',
+      message: '已检测到教务系统登录成功，可在教务页面使用「抓取当前页」导入。'
+    }
+  ])(
+    'records a detected $adapterKind login once and leaves synchronization manual',
+    ({ baseUrl, adapterKind, message }) => {
+      const { service, store, portal, onProgress } = serviceFixture()
+      service.configure(baseUrl)
+      onProgress.mockClear()
+      service.handleLoginDetected()
+      expect(store.getJwxtSnapshot().status).toMatchObject({
+        adapterKind,
+        authState: 'authenticated',
+        checkedAt: NOW,
+        message
+      })
+      service.handleLoginDetected()
+      expect(onProgress).toHaveBeenCalledOnce()
+      expect(portal.fetchInSession).not.toHaveBeenCalled()
+      service.configure('')
+      service.handleLoginDetected()
+      expect(store.getJwxtSnapshot().status.authState).not.toBe('authenticated')
+    }
+  )
+
   it('syncs six modules, projects schedules, binds courses, and restores their original schedules on logout', async () => {
     const { store, portal, service, onProgress, onDataUpdated } = serviceFixture()
     const original: CourseSession[] = [
@@ -440,6 +493,8 @@ describe('manual-only JWXT service', () => {
         )
     )
     const pull = service.syncNow()
+    service.handleLoginDetected()
+    expect(service.getSnapshot().status.authState).not.toBe('authenticated')
     await expect(service.syncNow()).rejects.toMatchObject({ code: 'JWXT_BUSY' })
     service.cancelSync()
     expect((await pull).status.lastOutcome).toBe('cancelled')

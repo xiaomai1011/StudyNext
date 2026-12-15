@@ -3000,6 +3000,13 @@ html[data-theme='dark'] .source-pill.jwxt {
   color: var(--ds-warning);
 }
 
+.jwxt-login-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
 .jwxt-domains {
   display: flex;
   flex-direction: column;

@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoRefreshMinutes: 5,
   unipusAutoSyncEnabled: false,
   jwxtBaseUrl: '',
+  jwxtLoginEntryUrl: '',
   jwxtTrustedDomains: [],
   jwxtAllowAgentAcademicRead: false,
   jwxtHideGrades: false,

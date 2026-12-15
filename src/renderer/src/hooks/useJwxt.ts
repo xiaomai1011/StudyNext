@@ -5,7 +5,8 @@ import type {
   JwxtCourseLink,
   JwxtModuleName,
   JwxtModuleState,
-  JwxtSnapshot
+  JwxtSnapshot,
+  JwxtStatus
 } from '@shared/types'
 import type {
   JwxtCaptureKind,
@@ -23,6 +24,8 @@ export interface UseJwxtOptions {
   notify: (kind: ToastKind, message: string) => void
   /** 每次主进程推送教务快照时回调：用于就地更新 bootstrap 中的 `jwxt` 切片。 */
   onJwxtSnapshot: (snapshot: JwxtSnapshot) => void
+  /** 每次主进程推送进度事件时回调：用于就地更新 bootstrap 中的 `jwxt.status`（含登录落地检测）。 */
+  onJwxtStatus?: (status: JwxtStatus) => void
 }
 
 export interface UseJwxtResult {
@@ -42,7 +45,7 @@ export interface UseJwxtResult {
   captureError: string | null
   logoutOpen: boolean
   setLogoutOpen: (open: boolean) => void
-  handleConfigure: (baseUrl: string) => Promise<void>
+  handleConfigure: (baseUrl: string, loginEntryUrl?: string) => Promise<void>
   handleOpenLogin: () => Promise<void>
   handleCheck: () => Promise<void>
   handleSync: () => Promise<void>
@@ -74,7 +77,8 @@ export function useJwxt({
   refreshBootstrap,
   updateSettings,
   notify,
-  onJwxtSnapshot
+  onJwxtSnapshot,
+  onJwxtStatus
 }: UseJwxtOptions): UseJwxtResult {
   const [syncing, setSyncing] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -93,6 +97,12 @@ export function useJwxt({
 
   const onJwxtSnapshotRef = useRef(onJwxtSnapshot)
   onJwxtSnapshotRef.current = onJwxtSnapshot
+  const onJwxtStatusRef = useRef(onJwxtStatus)
+  onJwxtStatusRef.current = onJwxtStatus
+  const notifyRef = useRef(notify)
+  notifyRef.current = notify
+  /** 上一次推送的登录态：用于只在「非已登录 → 已登录」时提示一次。 */
+  const lastAuthStateRef = useRef<JwxtStatus['authState'] | null>(null)
   const refreshBootstrapRef = useRef(refreshBootstrap)
   refreshBootstrapRef.current = refreshBootstrap
 
@@ -108,6 +118,22 @@ export function useJwxt({
     const jwxt = api.jwxt
     if (!jwxt) return
     const offProgress = jwxt.onSyncProgress?.((event: JwxtSyncProgress) => {
+      const status = event.status
+      if (status) {
+        // 无 module 的进度事件也要落地：自动登录检测（handleLoginDetected）只推送 status。
+        onJwxtStatusRef.current?.(status)
+        const previous = lastAuthStateRef.current
+        lastAuthStateRef.current = status.authState
+        if (
+          !event.module &&
+          status.authState === 'authenticated' &&
+          previous !== 'authenticated' &&
+          typeof status.message === 'string' &&
+          status.message.includes('已检测到教务系统登录成功')
+        ) {
+          notifyRef.current('success', status.message)
+        }
+      }
       const moduleName = event.module
       const moduleState = event.moduleState
       if (!moduleName || !moduleState) return
@@ -128,15 +154,18 @@ export function useJwxt({
   }, [api, applySnapshot, refresh])
 
   const handleConfigure = useCallback(
-    async (baseUrl: string): Promise<void> => {
+    async (baseUrl: string, loginEntryUrl?: string): Promise<void> => {
       const jwxt = api.jwxt
       if (!jwxt) return
       setOpBusy(true)
       try {
-        const snapshot = await jwxt.configure(baseUrl)
+        const snapshot =
+          loginEntryUrl === undefined
+            ? await jwxt.configure(baseUrl)
+            : await jwxt.configure(baseUrl, loginEntryUrl)
         applySnapshot(snapshot)
         await refresh()
-        notify('success', baseUrl.trim() ? '已保存教务系统地址' : '已清空教务系统地址')
+        notify('success', baseUrl.trim() ? '已保存教务系统配置' : '已清空教务系统地址')
       } catch (error) {
         notify('error', errorMessage(error))
       } finally {

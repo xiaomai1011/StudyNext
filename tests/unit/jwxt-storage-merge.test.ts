@@ -25,6 +25,7 @@ import {
   maskStudentId,
   mergeEffectiveScheduleAdjustments,
   normalizeJwxtBaseUrl,
+  normalizeJwxtLoginEntryUrl,
   normalizeJwxtTrustedDomains
 } from '../../src/shared/jwxt-url'
 import type {
@@ -231,6 +232,44 @@ describe('JWXT shared contracts', () => {
       expect(isJwxtUrlAllowed(url, baseUrl, ['example.edu']), url).toBe(false)
       expect(settingsPatchSchema.safeParse({ jwxtBaseUrl: url }).success, url).toBe(false)
     }
+  })
+
+  it('stores unified login entries with their service query and an exact host and port allowance', () => {
+    const base = 'http://jw.gzist.edu.cn/jwglxt'
+    const entry =
+      'https://ids.gzist.edu.cn/lyuapServer/login?service=http://jw.gzist.edu.cn/sso/lyiotlogin'
+    expect(normalizeJwxtLoginEntryUrl(entry + '#fragment')).toEqual({
+      ok: true,
+      url: entry,
+      origin: 'https://ids.gzist.edu.cn',
+      hostname: 'ids.gzist.edu.cn',
+      isHttp: false
+    })
+    for (const raw of [
+      'https://user@ids.gzist.edu.cn/login',
+      'javascript:void(0)',
+      'http://169.254.1.1/login',
+      'https://invalid_host.example.edu/login',
+      'https://ids.gzist.edu.cn/\\login',
+      entry + '\n'
+    ]) {
+      expect(normalizeJwxtLoginEntryUrl(raw)).toMatchObject({ ok: false })
+      expect(settingsPatchSchema.safeParse({ jwxtLoginEntryUrl: raw }).success).toBe(false)
+    }
+    expect(isJwxtUrlAllowed(base, base, [], entry)).toBe(true)
+    expect(isJwxtUrlAllowed(entry, base, [], entry)).toBe(true)
+    expect(isJwxtUrlAllowed('https://ids.gzist.edu.cn:8443/login', base, [], entry)).toBe(false)
+    expect(isJwxtUrlAllowed('https://other.ids.gzist.edu.cn/login', base, [], entry)).toBe(false)
+    expect(isJwxtUrlAllowed('https://unrelated.example.edu/login', base, [], entry)).toBe(false)
+    expect(isJwxtUrlAllowed(entry, base, [], 'https://user@ids.gzist.edu.cn')).toBe(false)
+
+    const store = storeAt()
+    expect(store.getSettings().jwxtLoginEntryUrl).toBe('')
+    expect(store.updateSettings({ jwxtLoginEntryUrl: entry + '#fragment' }).jwxtLoginEntryUrl).toBe(
+      entry
+    )
+    expect(() => store.updateSettings({ jwxtLoginEntryUrl: entry + 'a'.repeat(2048) })).toThrow()
+    expect(store.getSettings().jwxtLoginEntryUrl).toBe(entry)
   })
 
   it('allows only the configured host/port or explicitly trusted CAS/WebVPN domains', () => {
@@ -803,6 +842,7 @@ describe('JWXT v4 storage and merge', () => {
     const store = storeAt()
     store.updateSettings({
       jwxtBaseUrl: campusUrl,
+      jwxtLoginEntryUrl: 'https://ids.example.edu/login?service=private-callback',
       jwxtTrustedDomains: ['cas.example.edu'],
       jwxtAllowAgentAcademicRead: true,
       jwxtHideGrades: true
@@ -828,6 +868,9 @@ describe('JWXT v4 storage and merge', () => {
     expect(backup).toContain('保留个人任务')
     for (const secret of [
       'jwxtBaseUrl',
+      'jwxtLoginEntryUrl',
+      'ids.example.edu',
+      'private-callback',
       'jwxtTrustedDomains',
       'jwxtAllowAgentAcademicRead',
       'jwxtHideGrades',

@@ -545,11 +545,13 @@ async function initialize(): Promise<void> {
       const settings = jwxtStore.getSettings()
       return {
         baseUrl: settings.jwxtBaseUrl ?? '',
+        loginEntryUrl: settings.jwxtLoginEntryUrl ?? '',
         trustedDomains: settings.jwxtTrustedDomains ?? []
       }
     },
     ownerPath: join(app.getPath('userData'), 'jwxt-session-owner.json'),
     workspaceId: startupWorkspace.id,
+    onLoginDetected: () => jwxtService?.handleLoginDetected(),
     onUntrustedDomain: (event) => {
       if (mainWindow && !mainWindow.isDestroyed())
         mainWindow.webContents.send(IPC.jwxtUntrustedDomain, event)
