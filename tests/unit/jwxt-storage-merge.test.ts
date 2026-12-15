@@ -5,7 +5,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   jwxtRowKey,
-  parseZfsoftExamsResponse
+  parseZfsoftExamsResponse,
+  parseZfsoftScheduleResponse
 } from '../../src/main/integrations/jwxt/adapters/zfsoft'
 import {
   applyJwxtMerge,
@@ -1421,5 +1422,358 @@ describe('JWXT v4 storage and merge', () => {
     expect(
       tieStore.listCourses().find((row) => row.externalId === 'offline-tie')?.semesterStart
     ).toBe('2026-09-07')
+  })
+})
+
+describe('JWXT cross-source campus bell calibration', () => {
+  const session = (
+    id: string,
+    weekday: CourseSession['weekday'],
+    startTime: string,
+    endTime: string,
+    weeks = '1-16',
+    location = '教学楼'
+  ): CourseSession => ({ id, weekday, startTime, endTime, weeks, location })
+
+  const addProvider = (
+    store: StudyNextStore,
+    externalId: string,
+    name: string,
+    schedule: CourseSession[],
+    semester = '2026-2027-1'
+  ) =>
+    upsertProviderCourse(store.db, {
+      externalId,
+      name,
+      teacher: '',
+      semester,
+      schedule,
+      semesterStart: null,
+      maxWeek: 16,
+      sourceUrl: null
+    }).course
+
+  const jwxtCourse = (
+    courseKey: string,
+    name: string,
+    sessions: CourseSession[],
+    semester = '2026-2027-1'
+  ): JwxtCourse => ({
+    ...course,
+    courseKey,
+    code: courseKey,
+    name,
+    teacher: '',
+    semester,
+    className: '测试班',
+    schedule: sessions
+  })
+
+  const times = (schedule: CourseSession[] | undefined) =>
+    schedule?.map((item) => [item.weekday, item.startTime, item.endTime])
+
+  it('calibrates default JWXT periods from matched provider schedules, including cross-period and standalone courses', () => {
+    const store = storeAt()
+    const mathOriginal = [
+      session('math-1', 1, '08:20', '10:00', '1-8', '线上'),
+      session('math-2', 3, '10:20', '12:00', '1-8', '线上')
+    ]
+    const physicsOriginal = [session('physics-1', 5, '18:40', '20:00', '1-8', '线上')]
+    const spanOriginal = [
+      session('span-1', 2, '08:20', '10:00', '1-8', '线上'),
+      session('span-2', 2, '10:20', '12:00', '1-8', '线上'),
+      session('span-3', 4, '08:20', '17:40', '1-8', '线上')
+    ]
+    const math = addProvider(store, 'math-provider', '高等数学', mathOriginal)
+    const physics = addProvider(store, 'physics-provider', '大学物理', physicsOriginal)
+    const span = addProvider(store, 'span-provider', '跨节课程', spanOriginal)
+    const jwxtMath = jwxtCourse('jwxt-math', '高等数学', [
+      session('m-1', 1, '08:00', '09:40'),
+      session('m-2', 3, '10:00', '11:40')
+    ])
+    const jwxtPhysics = jwxtCourse('jwxt-physics', '大学物理', [
+      session('p-1', 5, '19:00', '20:40')
+    ])
+    const jwxtSpan = jwxtCourse('jwxt-span', '跨节课程', [
+      session('s-1', 2, '08:00', '11:40'),
+      session('s-2', 4, '08:00', '17:40')
+    ])
+    const standalone = jwxtCourse('jwxt-standalone', '独立教务课程', [
+      session('o-1', 6, '08:00', '09:40'),
+      session('o-2', 7, '19:00', '20:40')
+    ])
+    store.persistJwxtSyncAndMerge({
+      schedule: {
+        state: 'valid',
+        data: { courses: [jwxtMath, jwxtPhysics, jwxtSpan, standalone] }
+      }
+    })
+    expect(times(store.getCourse(math.id)?.schedule)).toEqual([
+      [1, '08:20', '10:00'],
+      [3, '10:20', '12:00']
+    ])
+    expect(times(store.getCourse(physics.id)?.schedule)).toEqual([[5, '18:40', '20:00']])
+    expect(times(store.getCourse(span.id)?.schedule)).toEqual([
+      [2, '08:20', '12:00'],
+      [4, '08:20', '17:40']
+    ])
+    expect(
+      times(store.listCourses().find((row) => row.externalId === 'jwxt-standalone')?.schedule)
+    ).toEqual([
+      [6, '08:20', '10:00'],
+      [7, '18:40', '20:00']
+    ])
+    expect(
+      times(store.getJwxtSnapshot().courses.find((row) => row.courseKey === 'jwxt-span')?.schedule)
+    ).toEqual([
+      [2, '08:00', '11:40'],
+      [4, '08:00', '17:40']
+    ])
+    const previous = store.db
+      .prepare(
+        'SELECT previous_schedule_json AS previous FROM jwxt_course_links WHERE jwxt_course_key = ?'
+      )
+      .get('jwxt-math') as { previous: string } | undefined
+    expect(JSON.parse(previous?.previous ?? 'null')).toEqual(mathOriginal)
+  })
+
+  it('calibrates a second campus bell schedule without configuration', () => {
+    const store = storeAt()
+    const first = addProvider(store, 'c1', '课程一', [session('c1-1', 1, '08:30', '10:05')])
+    const second = addProvider(store, 'c2', '课程二', [session('c2-1', 2, '14:30', '16:05')])
+    const third = addProvider(store, 'c3', '课程三', [session('c3-1', 3, '19:30', '21:05')])
+    store.persistJwxtSyncAndMerge({
+      schedule: {
+        state: 'valid',
+        data: {
+          courses: [
+            jwxtCourse('jwxt-c1', '课程一', [session('j1', 1, '08:00', '09:40')]),
+            jwxtCourse('jwxt-c2', '课程二', [session('j2', 2, '14:00', '15:40')]),
+            jwxtCourse('jwxt-c3', '课程三', [session('j3', 3, '19:00', '20:40')]),
+            jwxtCourse('jwxt-standalone', '独立课程', [session('j4', 4, '14:00', '15:40')])
+          ]
+        }
+      }
+    })
+    expect(times(store.getCourse(first.id)?.schedule)).toEqual([[1, '08:30', '10:05']])
+    expect(times(store.getCourse(second.id)?.schedule)).toEqual([[2, '14:30', '16:05']])
+    expect(times(store.getCourse(third.id)?.schedule)).toEqual([[3, '19:30', '21:05']])
+    expect(
+      times(store.listCourses().find((row) => row.externalId === 'jwxt-standalone')?.schedule)
+    ).toEqual([[4, '14:30', '16:05']])
+  })
+
+  it('keeps calibration idempotent across three repeated sync and merge passes', () => {
+    const store = storeAt()
+    const original = [
+      session('math-1', 1, '08:20', '10:00', '1-8', '线上'),
+      session('math-2', 3, '10:20', '12:00', '1-8', '线上')
+    ]
+    const math = addProvider(store, 'math-provider', '高等数学', original)
+    const jwxtMath = jwxtCourse('jwxt-math', '高等数学', [
+      session('m-1', 1, '08:00', '09:40'),
+      session('m-2', 3, '10:00', '11:40')
+    ])
+    const standalone = jwxtCourse('jwxt-standalone', '独立教务课程', [
+      session('o-1', 6, '08:00', '09:40')
+    ])
+    const payload = {
+      schedule: {
+        state: 'valid' as const,
+        data: { courses: [jwxtMath, standalone] }
+      }
+    }
+    const snapshots: unknown[] = []
+    for (let pass = 0; pass < 3; pass += 1) {
+      store.persistJwxtSyncAndMerge(payload)
+      snapshots.push({
+        merged: store.getCourse(math.id)?.schedule.map(({ id, weekday, startTime, endTime }) => ({
+          id,
+          weekday,
+          startTime,
+          endTime
+        })),
+        standalone: store
+          .listCourses()
+          .find((row) => row.externalId === 'jwxt-standalone')
+          ?.schedule.map(({ id, weekday, startTime, endTime }) => ({
+            id,
+            weekday,
+            startTime,
+            endTime
+          }))
+      })
+    }
+    expect(snapshots[1]).toEqual(snapshots[0])
+    expect(snapshots[2]).toEqual(snapshots[1])
+    expect(snapshots[2]).toEqual({
+      merged: [
+        { id: 'm-1', weekday: 1, startTime: '08:20', endTime: '10:00' },
+        { id: 'm-2', weekday: 3, startTime: '10:20', endTime: '12:00' }
+      ],
+      standalone: [{ id: 'o-1', weekday: 6, startTime: '08:20', endTime: '10:00' }]
+    })
+    const previous = store.db
+      .prepare(
+        'SELECT previous_schedule_json AS previous FROM jwxt_course_links WHERE jwxt_course_key = ?'
+      )
+      .get('jwxt-math') as { previous: string } | undefined
+    expect(JSON.parse(previous?.previous ?? 'null')).toEqual(original)
+  })
+
+  it('does not let cross-semester manual links pollute the current semester calibration', () => {
+    const store = storeAt()
+    const historical = addProvider(
+      store,
+      'historical',
+      '历史课程',
+      [session('h-1', 1, '09:00', '10:40')],
+      '2025-2026-1'
+    )
+    const jwxtHistory = jwxtCourse('jwxt-history', '历史课程', [
+      session('jh-1', 1, '08:00', '09:40')
+    ])
+    const standalone = jwxtCourse('jwxt-current-standalone', '当前独立课程', [
+      session('jc-1', 1, '08:00', '09:40')
+    ])
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [jwxtHistory] } }
+    })
+    store.setJwxtCourseLink(jwxtHistory.courseKey, historical.id, 'manual')
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [jwxtHistory, standalone] } }
+    })
+    expect(
+      store.listCourses().find((row) => row.externalId === 'jwxt-current-standalone')?.schedule[0]
+    ).toMatchObject({ startTime: '08:00', endTime: '09:40' })
+  })
+
+  it('keeps default periods for pure JWXT courses without provider references', () => {
+    const store = storeAt()
+    store.persistJwxtSyncAndMerge({
+      schedule: {
+        state: 'valid',
+        data: {
+          courses: [
+            jwxtCourse('jwxt-pure', '纯教务课程', [
+              session('pure-1', 1, '08:00', '09:40'),
+              session('pure-2', 2, '14:00', '15:40')
+            ])
+          ]
+        }
+      }
+    })
+    expect(store.listCourses().find((row) => row.externalId === 'jwxt-pure')?.schedule).toEqual([
+      expect.objectContaining({ weekday: 1, startTime: '08:00', endTime: '09:40' }),
+      expect.objectContaining({ weekday: 2, startTime: '14:00', endTime: '15:40' })
+    ])
+  })
+
+  it('never overrides official JWXT clocks or lets them vote in calibration', () => {
+    const store = storeAt()
+    const officialProvider = addProvider(store, 'official-provider', '官方课程', [
+      session('op-1', 1, '08:20', '10:00', '1-16', '线上')
+    ])
+    const rowProvider = addProvider(store, 'row-provider', '行内课程', [
+      session('rp-1', 2, '08:20', '10:00', '1-16', '线上')
+    ])
+    const parsed = parseZfsoftScheduleResponse(
+      {
+        jcList: [
+          { jcdm: '1', kssj: '08:00', jssj: '08:45' },
+          { jcdm: '2', kssj: '08:55', jssj: '09:40' },
+          { jcdm: '3', kssj: '10:00', jssj: '10:45' },
+          { jcdm: '4', kssj: '10:55', jssj: '11:40' }
+        ],
+        kbList: [
+          {
+            kcmc: '官方课程',
+            kch: 'O1',
+            jxb_id: 'o1',
+            xqj: 1,
+            jcs: '1-2',
+            zcd: '1-16周',
+            cdmc: '教学楼'
+          },
+          {
+            kcmc: '行内课程',
+            kch: 'O2',
+            jxb_id: 'o2',
+            xqj: 2,
+            jcs: '1-2',
+            zcd: '1-16周',
+            cdmc: '教学楼',
+            kssj: '08:00',
+            jssj: '09:40'
+          }
+        ]
+      },
+      now,
+      '2026-2027-1'
+    )
+    expect(parsed.courses).toHaveLength(2)
+    expect(parsed.courses.every((row) => row.schedule[0]?.timeSource === 'official')).toBe(true)
+    const standalone = jwxtCourse('jwxt-official-standalone', '独立默认课程', [
+      session('os-1', 1, '08:00', '09:40')
+    ])
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [...parsed.courses, standalone] } }
+    })
+    expect(times(store.getCourse(officialProvider.id)?.schedule)).toEqual([[1, '08:00', '09:40']])
+    expect(times(store.getCourse(rowProvider.id)?.schedule)).toEqual([[2, '08:00', '09:40']])
+    expect(
+      times(
+        store.listCourses().find((row) => row.externalId === 'jwxt-official-standalone')?.schedule
+      )
+    ).toEqual([[1, '08:00', '09:40']])
+    expect(store.getCourse(officialProvider.id)?.schedule[0]).not.toHaveProperty('timeSource')
+    const persisted = store.getJwxtSnapshot().courses.find((row) => row.name === '官方课程')
+    expect(persisted?.schedule[0]).toMatchObject({
+      startTime: '08:00',
+      endTime: '09:40',
+      timeSource: 'official'
+    })
+  })
+
+  it('rejects ambiguous same-day JWXT periods that compete for one provider slot', () => {
+    const store = storeAt()
+    const provider = addProvider(store, 'ambiguous-provider', '歧义课程', [
+      session('ap-1', 1, '08:25', '09:10', '1-16')
+    ])
+    const ambiguous = jwxtCourse('jwxt-ambiguous', '歧义课程', [
+      session('am-1', 1, '08:00', '08:45', '1-16'),
+      session('am-2', 1, '08:55', '09:40', '1-16')
+    ])
+    const standalone = jwxtCourse('jwxt-ambiguous-other', '其他默认课程', [
+      session('ao-1', 1, '08:00', '08:45', '1-16')
+    ])
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [ambiguous, standalone] } }
+    })
+    expect(times(store.getCourse(provider.id)?.schedule)).toEqual([
+      [1, '08:00', '08:45'],
+      [1, '08:55', '09:40']
+    ])
+    expect(
+      times(store.listCourses().find((row) => row.externalId === 'jwxt-ambiguous-other')?.schedule)
+    ).toEqual([[1, '08:00', '08:45']])
+  })
+
+  it('matches one of two adjacent JWXT periods when disjoint weeks remove ambiguity', () => {
+    const store = storeAt()
+    const provider = addProvider(store, 'week-provider', '周次课程', [
+      session('wp-1', 1, '08:25', '09:10', '4')
+    ])
+    const weekly = jwxtCourse('jwxt-weekly', '周次课程', [
+      session('wm-1', 1, '08:00', '08:45', '4'),
+      session('wm-2', 1, '08:55', '09:40', '5')
+    ])
+    store.persistJwxtSyncAndMerge({
+      schedule: { state: 'valid', data: { courses: [weekly] } }
+    })
+    expect(times(store.getCourse(provider.id)?.schedule)).toEqual([
+      [1, '08:25', '09:10'],
+      [1, '08:55', '09:40']
+    ])
   })
 })

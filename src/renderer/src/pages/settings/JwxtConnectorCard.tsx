@@ -19,6 +19,7 @@ import type {
   JwxtCourseLink,
   JwxtModuleName,
   JwxtModuleState,
+  JwxtOpenLoginOptions,
   JwxtSnapshot
 } from '@shared/types'
 import { formatOptionalDateTime } from '../../lib/format'
@@ -30,7 +31,7 @@ export interface JwxtConnectorActions {
   busy: boolean
   liveModuleStates: Partial<Record<JwxtModuleName, JwxtModuleState>>
   handleConfigure: (baseUrl: string, loginEntryUrl?: string) => void
-  handleOpenLogin: () => void
+  handleOpenLogin: (options?: JwxtOpenLoginOptions) => void
   handleCheck: () => void
   handleSync: () => void
   handleCancel: () => void
@@ -356,12 +357,18 @@ export function JwxtConnectorCard({
         <button
           type="button"
           className="btn small primary"
-          onClick={onOpenLogin}
+          onClick={() =>
+            authState === 'authenticated' ? onOpenLogin() : onOpenLogin({ forceLogin: true })
+          }
           disabled={!configured || busy}
         >
           {authState === 'authenticated' ? (
             <>
               <ExternalLink size={13} /> 打开教务页面
+            </>
+          ) : authState === 'expired' ? (
+            <>
+              <LogIn size={13} /> 重新登录教务
             </>
           ) : (
             <>
@@ -369,6 +376,21 @@ export function JwxtConnectorCard({
             </>
           )}
         </button>
+        {authState === 'authenticated' ? (
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => onOpenLogin({ forceLogin: true })}
+            disabled={!configured || syncing || busy}
+            title={
+              hasLoginEntry
+                ? '优先打开已配置的统一认证 / 门户入口重新登录，登入后自动同步一次'
+                : '重新打开教务登录页，登入后自动同步一次'
+            }
+          >
+            <LogIn size={13} /> 重新登录
+          </button>
+        ) : null}
         <button
           type="button"
           className="btn small"

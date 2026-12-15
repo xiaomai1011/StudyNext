@@ -552,6 +552,8 @@ async function initialize(): Promise<void> {
     ownerPath: join(app.getPath('userData'), 'jwxt-session-owner.json'),
     workspaceId: startupWorkspace.id,
     onLoginDetected: () => jwxtService?.handleLoginDetected(),
+    onAuthGateSeen: () => jwxtService?.handleAuthGateSeen(),
+    onAllLoginWindowsClosed: () => jwxtService?.handleLoginWindowsClosed(),
     onUntrustedDomain: (event) => {
       if (mainWindow && !mainWindow.isDestroyed())
         mainWindow.webContents.send(IPC.jwxtUntrustedDomain, event)

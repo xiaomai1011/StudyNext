@@ -78,7 +78,7 @@ export function parseZfsoftWeeks(zcd: string): { weeks: string; maxWeek: number 
   }
 }
 
-const PERIODS = [
+export const DEFAULT_ZFSOFT_PERIODS = [
   ['08:00', '08:45'],
   ['08:55', '09:40'],
   ['10:00', '10:45'],
@@ -93,15 +93,362 @@ const PERIODS = [
   ['21:35', '22:20']
 ] as const
 
-export function parseZfsoftPeriods(jcs: string): { startTime: string; endTime: string } {
+export type ZfsoftPeriodMap = ReadonlyMap<number, readonly [string, string]>
+
+export function normalizeClockTime(raw: string): string {
+  const match = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/u.exec(raw.normalize('NFKC').trim())
+  if (!match) return ''
+  const hour = Number(match[1])
+  const minute = Number(match[2])
+  const second = match[3] === undefined ? 0 : Number(match[3])
+  if (hour > 23 || minute > 59 || second > 59) return ''
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+function clockMinutes(value: string): number | null {
+  const normalized = normalizeClockTime(value)
+  if (!normalized) return null
+  const [hour, minute] = normalized.split(':').map(Number)
+  return (hour ?? 0) * 60 + (minute ?? 0)
+}
+
+interface ClockRangeResult {
+  startTime: string
+  endTime: string
+  matched: boolean
+}
+
+function extractClockRange(raw: string): ClockRangeResult {
+  const text = raw.normalize('NFKC')
+  const pattern = /(\d{1,2}:\d{1,2}(?::\d{1,2})?)\s*[-~—–至到]\s*(\d{1,2}:\d{1,2}(?::\d{1,2})?)/gu
+  for (const match of text.matchAll(pattern)) {
+    const startTime = normalizeClockTime(match[1] ?? '')
+    const endTime = normalizeClockTime(match[2] ?? '')
+    if (startTime && endTime && (clockMinutes(startTime) ?? 0) < (clockMinutes(endTime) ?? 0))
+      return { startTime, endTime, matched: true }
+    return { startTime: '', endTime: '', matched: true }
+  }
+  return { startTime: '', endTime: '', matched: false }
+}
+
+export function parseClockRange(raw: string): { startTime: string; endTime: string } {
+  const { startTime, endTime } = extractClockRange(raw)
+  return { startTime, endTime }
+}
+
+function extractClockTime(raw: string): string {
+  const match = /(\d{1,2}:\d{1,2}(?::\d{1,2})?)/u.exec(raw.normalize('NFKC'))
+  return match ? normalizeClockTime(match[1] ?? '') : ''
+}
+
+interface ParsedZfsoftPeriods {
+  startTime: string
+  endTime: string
+  timeSource?: 'official' | 'default'
+}
+
+function buildZfsoftPeriodRange(
+  rawStart: string,
+  rawEnd: string,
+  timeSource: 'official' | 'default'
+): ParsedZfsoftPeriods {
+  const startTime = normalizeClockTime(rawStart)
+  const endTime = normalizeClockTime(rawEnd)
+  const start = clockMinutes(startTime)
+  const end = clockMinutes(endTime)
+  if (start === null || end === null || start >= end) return { startTime: '', endTime: '' }
+  return { startTime, endTime, timeSource }
+}
+
+function parseZfsoftPeriodsWithSource(
+  jcs: string,
+  periodMap?: ZfsoftPeriodMap
+): ParsedZfsoftPeriods {
   const value = jcs.normalize('NFKC').replace(/[第节\s]/gu, '')
   const found = /^(\d{1,2})(?:[-~—–至](\d{1,2}))?$/u.exec(value)
   const start = Number(found?.[1])
   const end = Number(found?.[2] ?? found?.[1])
   if (!found || end < start) return { startTime: '', endTime: '' }
-  const left = PERIODS[start - 1]
-  const right = PERIODS[end - 1]
-  return left && right ? { startTime: left[0], endTime: right[1] } : { startTime: '', endTime: '' }
+  const officialStart = periodMap?.get(start)
+  const officialEnd = periodMap?.get(end)
+  if (officialStart && officialEnd) {
+    return buildZfsoftPeriodRange(officialStart[0], officialEnd[1], 'official')
+  }
+  const left = DEFAULT_ZFSOFT_PERIODS[start - 1]
+  const right = DEFAULT_ZFSOFT_PERIODS[end - 1]
+  if (!left || !right) return { startTime: '', endTime: '' }
+  return buildZfsoftPeriodRange(left[0], right[1], 'default')
+}
+
+export function parseZfsoftPeriods(
+  jcs: string,
+  periodMap?: ZfsoftPeriodMap
+): { startTime: string; endTime: string } {
+  const { startTime, endTime } = parseZfsoftPeriodsWithSource(jcs, periodMap)
+  return { startTime, endTime }
+}
+
+const BELL_LIST_KEYS = ['jcList', 'sjdList', 'jcsjList', 'skjcList'] as const
+
+interface BellEntry {
+  period: number
+  startTime: string
+  endTime: string
+  matched: boolean
+}
+
+function bellListItems(value: unknown): unknown[] {
+  const items: unknown[] = []
+  const collect = (source: unknown) => {
+    const obj = record(source)
+    for (const key of BELL_LIST_KEYS) {
+      const candidate = obj[key]
+      if (Array.isArray(candidate)) items.push(...candidate)
+    }
+  }
+  if (Array.isArray(value)) items.push(...value)
+  else {
+    collect(value)
+    collect(record(value).data)
+  }
+  return items
+}
+
+function bellPeriod(row: Row): number | null {
+  const raw = field(row, 'jcdm', 'jc', 'xh', 'jcid', 'jcmc', 'mc')
+  if (!raw) return null
+  const match = /^第?(\d{1,2})(?:节)?$/u.exec(raw.normalize('NFKC').replace(/\s+/gu, ''))
+  return match ? Number(match[1]) : null
+}
+
+function bellTimeRange(row: Row): ClockRangeResult | null {
+  const startField = field(row, 'kssj', 'qssj', 'skkssj', 'kssjd', 'startTime')
+  const endField = field(row, 'jssj', 'skjssj', 'jssjd', 'endTime')
+  if (startField) {
+    const startRange = extractClockRange(startField)
+    if (startRange.matched) return startRange
+    if (endField) {
+      const startTime = extractClockTime(startField)
+      const endTime = extractClockTime(endField)
+      if (startTime || endTime) {
+        const valid =
+          Boolean(startTime && endTime) &&
+          (clockMinutes(startTime) ?? 0) < (clockMinutes(endTime) ?? 0)
+        return valid
+          ? { startTime, endTime, matched: true }
+          : { startTime: '', endTime: '', matched: true }
+      }
+    }
+  }
+  for (const key of ['jcsj', 'sjd', 'sksj', 'sj']) {
+    const raw = field(row, key)
+    if (!raw) continue
+    const range = extractClockRange(raw)
+    if (range.matched) return range
+  }
+  return null
+}
+
+function jsonBellEntries(value: unknown): BellEntry[] {
+  const entries: BellEntry[] = []
+  for (const item of bellListItems(value)) {
+    if (typeof item === 'string') {
+      const text = item.normalize('NFKC').trim()
+      const periodMatch = /第\s*(\d{1,2})\s*节/u.exec(text) ?? /^(\d{1,2})\s*节/u.exec(text)
+      if (!periodMatch) continue
+      const range = extractClockRange(text)
+      if (!range.matched) continue
+      entries.push({
+        period: Number(periodMatch[1]),
+        startTime: range.startTime,
+        endTime: range.endTime,
+        matched: range.matched
+      })
+      continue
+    }
+    const row = record(item)
+    const period = bellPeriod(row)
+    if (period === null) continue
+    const range = bellTimeRange(row)
+    if (!range) continue
+    entries.push({
+      period,
+      startTime: range.startTime,
+      endTime: range.endTime,
+      matched: range.matched
+    })
+  }
+  return entries
+}
+
+function htmlRowPeriod(texts: readonly string[]): number | null {
+  for (const text of texts) {
+    const normalized = text.normalize('NFKC').trim()
+    if (!normalized) continue
+    const exact = /^(?:第\s*)?(\d{1,2})\s*(?:节)?$/u.exec(normalized)
+    if (exact) return Number(exact[1])
+    const inline =
+      /^第\s*(\d{1,2})\s*节/u.exec(normalized) ?? /^(\d{1,2})\s+(?=\d{1,2}:\d{2})/u.exec(normalized)
+    if (inline) return Number(inline[1])
+  }
+  return null
+}
+
+function htmlRowRange(texts: readonly string[]): ClockRangeResult | null {
+  for (const text of texts) {
+    const range = extractClockRange(text)
+    if (range.matched) return range
+  }
+  const times: string[] = []
+  for (const text of texts) {
+    for (const match of text.normalize('NFKC').matchAll(/(\d{1,2}:\d{1,2}(?::\d{1,2})?)/gu)) {
+      const normalized = normalizeClockTime(match[1] ?? '')
+      if (normalized) times.push(normalized)
+    }
+  }
+  if (times.length < 2) return null
+  const startTime = times[0] ?? ''
+  const endTime = times[1] ?? ''
+  const valid = (clockMinutes(startTime) ?? 0) < (clockMinutes(endTime) ?? 0)
+  return valid
+    ? { startTime, endTime, matched: true }
+    : { startTime: '', endTime: '', matched: true }
+}
+
+type HtmlTable = ReturnType<typeof htmlTables>[number]
+
+function htmlTableBellEntries(table: HtmlTable): BellEntry[] {
+  const entries: BellEntry[] = []
+  for (const row of table) {
+    const texts = row.map((cell) => cell?.text ?? '')
+    const period = htmlRowPeriod(texts)
+    if (period === null) continue
+    const range = htmlRowRange(texts)
+    if (!range) continue
+    entries.push({
+      period,
+      startTime: range.startTime,
+      endTime: range.endTime,
+      matched: range.matched
+    })
+  }
+  return entries
+}
+
+function htmlTableHasBellHeader(table: HtmlTable): boolean {
+  return table.some((row) => row.some((cell) => /节次|时间/u.test(cell?.text ?? '')))
+}
+
+function htmlTextBellEntries(html: string): BellEntry[] {
+  const entries: BellEntry[] = []
+  const lines = stripNonContent(html)
+    .replace(/<br\b[^>]*>/giu, '\n')
+    .replace(/<\/(?:tr|div|p|li|td|th)\s*>/giu, '\n')
+    .replace(/<[^>]*>/g, ' ')
+  for (const rawLine of lines.split(/\r?\n/u)) {
+    const line = rawLine.normalize('NFKC').replace(/\s+/gu, ' ').trim()
+    if (!line) continue
+    const periodMatch =
+      /第\s*(\d{1,2})\s*节/u.exec(line) ??
+      /^(\d{1,2})\s*(?:节|[、.．:：])?\s*(?=\d{1,2}:\d{2})/u.exec(line)
+    if (!periodMatch) continue
+    const range = extractClockRange(line)
+    if (!range.matched) continue
+    entries.push({
+      period: Number(periodMatch[1]),
+      startTime: range.startTime,
+      endTime: range.endTime,
+      matched: range.matched
+    })
+  }
+  return entries
+}
+
+function htmlBellTable(html: string): Map<number, readonly [string, string]> {
+  const candidates: {
+    table: Map<number, readonly [string, string]>
+    headerMatched: boolean
+    index: number
+  }[] = []
+  let index = 0
+  for (const table of htmlTables(html)) {
+    const finalized = finalizeBellTable(htmlTableBellEntries(table))
+    if (finalized.size > 0) {
+      candidates.push({
+        table: finalized,
+        headerMatched: htmlTableHasBellHeader(table),
+        index
+      })
+    }
+    index += 1
+  }
+  if (candidates.length > 0) {
+    candidates.sort(
+      (a, b) =>
+        Number(b.headerMatched) - Number(a.headerMatched) ||
+        b.table.size - a.table.size ||
+        a.index - b.index
+    )
+    return candidates[0]?.table ?? new Map()
+  }
+  return finalizeBellTable(htmlTextBellEntries(html))
+}
+
+function finalizeBellTable(entries: readonly BellEntry[]): Map<number, readonly [string, string]> {
+  const empty = new Map<number, readonly [string, string]>()
+  if (!entries.length) return empty
+  const result = new Map<number, readonly [string, string]>()
+  for (const entry of entries) {
+    if (!entry.matched) return empty
+    if (!Number.isInteger(entry.period) || entry.period < 1 || entry.period > 16) return empty
+    const startTime = normalizeClockTime(entry.startTime)
+    const endTime = normalizeClockTime(entry.endTime)
+    const start = clockMinutes(startTime)
+    const end = clockMinutes(endTime)
+    if (start === null || end === null || start >= end) return empty
+    const duration = end - start
+    if (duration < 20 || duration > 120) return empty
+    const existing = result.get(entry.period)
+    if (existing) {
+      if (existing[0] !== startTime || existing[1] !== endTime) return empty
+      continue
+    }
+    result.set(entry.period, [startTime, endTime])
+  }
+  if (result.size < 4) return empty
+  const sorted = [...result.entries()].sort((a, b) => a[0] - b[0])
+  let previousStart = -1
+  let previousEnd = -1
+  for (const [, [startTime, endTime]] of sorted) {
+    const start = clockMinutes(startTime) ?? -1
+    const end = clockMinutes(endTime) ?? -1
+    if (start <= previousStart) return empty
+    if (previousEnd > start) return empty
+    previousStart = start
+    previousEnd = end
+  }
+  return result
+}
+
+export function parseZfsoftPeriodBellTable(
+  htmlOrJson: unknown
+): Map<number, readonly [string, string]> {
+  if (typeof htmlOrJson === 'string') {
+    const trimmed = htmlOrJson.trim()
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        return finalizeBellTable(jsonBellEntries(parsed))
+      } catch {
+        // Not JSON: fall through to HTML extraction.
+      }
+    }
+    return htmlBellTable(htmlOrJson)
+  }
+  if (htmlOrJson && typeof htmlOrJson === 'object') {
+    return finalizeBellTable(jsonBellEntries(htmlOrJson))
+  }
+  return new Map()
 }
 
 function dateKey(input: string): string | null {
@@ -213,7 +560,8 @@ function parseProfile(row: Row, updatedAt: string): JwxtProfile | null {
 export function parseZfsoftScheduleResponse(
   json: unknown,
   nowIso: string,
-  semester = ''
+  semester = '',
+  periodMap?: ZfsoftPeriodMap
 ): {
   courses: JwxtCourse[]
   fallbackProfile: JwxtProfile | null
@@ -221,6 +569,10 @@ export function parseZfsoftScheduleResponse(
   const obj = record(json)
   const info = record(obj.xsxx ?? record(obj.data).xsxx)
   const fallbackProfile = parseProfile(info, nowIso)
+  const officialPeriodMap = parseZfsoftPeriodBellTable(json)
+  const effectivePeriodMap = new Map<number, readonly [string, string]>()
+  if (periodMap) for (const [period, range] of periodMap) effectivePeriodMap.set(period, range)
+  for (const [period, range] of officialPeriodMap) effectivePeriodMap.set(period, range)
   const courses = new Map<string, JwxtCourse>()
   for (const item of rows(json, ['kbList', 'data']) ?? []) {
     const row = record(item)
@@ -237,7 +589,15 @@ export function parseZfsoftScheduleResponse(
     )
     const weekday = jwxtWeekday(field(row, 'xqj', 'xqjmc'))
     const { weeks, maxWeek } = parseZfsoftWeeks(field(row, 'zcd', 'zcs'))
-    const { startTime, endTime } = parseZfsoftPeriods(field(row, 'jcs', 'jc'))
+    const rowRange = bellTimeRange(row)
+    const { startTime, endTime, timeSource } =
+      rowRange?.matched && rowRange.startTime && rowRange.endTime
+        ? {
+            startTime: rowRange.startTime,
+            endTime: rowRange.endTime,
+            timeSource: 'official' as const
+          }
+        : parseZfsoftPeriodsWithSource(field(row, 'jcs', 'jc'), effectivePeriodMap)
     const location = field(row, 'cdmc', 'croommc')
     const course = courses.get(courseKey) ?? {
       courseKey,
@@ -258,7 +618,15 @@ export function parseZfsoftScheduleResponse(
     if (weekday && startTime && endTime && weeks) {
       const id = jwxtRowKey(courseKey, String(weekday), startTime, endTime, weeks, location)
       if (!course.schedule.some((s) => s.id === id))
-        course.schedule.push({ id, weekday, startTime, endTime, weeks, location })
+        course.schedule.push({
+          id,
+          weekday,
+          startTime,
+          endTime,
+          weeks,
+          location,
+          ...(timeSource ? { timeSource } : {})
+        })
       course.maxWeek = Math.max(course.maxWeek, maxWeek)
     }
     courses.set(courseKey, course)

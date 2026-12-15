@@ -20,6 +20,7 @@ import type {
   HomeworkDraftSummary,
   HomeworkStageResult,
   JwxtAuthState,
+  JwxtOpenLoginOptions,
   JwxtSnapshot,
   JwxtStatus,
   Material,
@@ -1657,7 +1658,7 @@ export default function App(): JSX.Element {
         },
         onRelogin: () => {
           setAccountMenuOpen(false)
-          void jwxt.handleOpenLogin()
+          void jwxt.handleOpenLogin({ forceLogin: true })
         },
         onOpenSettings: () => {
           setAccountMenuOpen(false)
@@ -1665,7 +1666,7 @@ export default function App(): JSX.Element {
           setFocusJwxtSettings(true)
         },
         openLabel: '打开教务',
-        reloginLabel: '打开教务',
+        reloginLabel: '重新登录',
         settingsLabel: '教务设置'
       }
     : undefined
@@ -1676,7 +1677,7 @@ export default function App(): JSX.Element {
     busy: jwxt.busy,
     liveModuleStates: jwxt.liveModuleStates,
     handleConfigure: (baseUrl, loginEntryUrl) => void jwxt.handleConfigure(baseUrl, loginEntryUrl),
-    handleOpenLogin: () => void jwxt.handleOpenLogin(),
+    handleOpenLogin: (options?: JwxtOpenLoginOptions) => void jwxt.handleOpenLogin(options),
     handleCheck: () => void jwxt.handleCheck(),
     handleSync: () => void jwxt.handleSync(),
     handleCancel: () => void jwxt.handleCancel(),

@@ -352,7 +352,8 @@ const scheduleSchema = z.array(
     startTime: z.string(),
     endTime: z.string(),
     location: z.string(),
-    weeks: z.string()
+    weeks: z.string(),
+    timeSource: z.enum(['official', 'default']).optional()
   })
 )
 const componentsSchema = z.array(

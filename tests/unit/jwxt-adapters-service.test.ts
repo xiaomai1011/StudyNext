@@ -8,15 +8,19 @@ import {
 } from '../../src/main/integrations/jwxt/adapter'
 import { parseGenericJwxtPageHtml } from '../../src/main/integrations/jwxt/adapters/generic-page'
 import {
+  DEFAULT_ZFSOFT_PERIODS,
   candidateTerms,
   formatZfsoftSemester,
   isZfsoftAuthHtml,
   jwxtRowKey,
+  normalizeClockTime,
+  parseClockRange,
   parseZfsoftAdjustmentsResponse,
   parseZfsoftExamTime,
   parseZfsoftExamsResponse,
   parseZfsoftGradesResponse,
   parseZfsoftNoticesResponse,
+  parseZfsoftPeriodBellTable,
   parseZfsoftPeriods,
   parseZfsoftProfileHtml,
   parseZfsoftProgressResponse,
@@ -584,6 +588,307 @@ describe('ZFSoft read-only parsers', () => {
       }
     ])
   })
+
+  it('normalizes clock ranges and parses official bell tables from JSON and HTML', () => {
+    expect(DEFAULT_ZFSOFT_PERIODS).toHaveLength(12)
+    expect(DEFAULT_ZFSOFT_PERIODS[0]).toEqual(['08:00', '08:45'])
+    expect(normalizeClockTime('8:5')).toBe('08:05')
+    expect(normalizeClockTime(' 23:59 ')).toBe('23:59')
+    expect(normalizeClockTime('24:00')).toBe('')
+    expect(normalizeClockTime('12:60')).toBe('')
+    expect(parseClockRange('8:30-9:15')).toEqual({ startTime: '08:30', endTime: '09:15' })
+    expect(parseClockRange('08:30~09:15')).toEqual({ startTime: '08:30', endTime: '09:15' })
+    expect(parseClockRange('第1节 08:30—09:15')).toEqual({
+      startTime: '08:30',
+      endTime: '09:15'
+    })
+    expect(parseClockRange('10:00-09:00')).toEqual({ startTime: '', endTime: '' })
+    expect(parseClockRange('25:00-26:00')).toEqual({ startTime: '', endTime: '' })
+    expect(
+      parseZfsoftPeriods(
+        '1-2',
+        new Map([
+          [1, ['08:20', '09:05']],
+          [2, ['09:15', '10:00']]
+        ])
+      )
+    ).toEqual({ startTime: '08:20', endTime: '10:00' })
+
+    const jcList = [
+      { jcdm: '1', kssj: '08:20', jssj: '09:05' },
+      { jcdm: '2', kssj: '09:15', jssj: '10:00' },
+      { jcdm: '3', kssj: '10:20', jssj: '11:05' },
+      { jcdm: '4', kssj: '11:15', jssj: '12:00' }
+    ]
+    expect(parseZfsoftPeriodBellTable({ jcList }).get(2)).toEqual(['09:15', '10:00'])
+    expect(
+      parseZfsoftPeriodBellTable({
+        sjdList: [
+          { jc: 1, sjd: '08:20-09:05' },
+          { jc: 2, sjd: '09:15-10:00' },
+          { jc: 3, sjd: '10:20-11:05' },
+          { jc: 4, sjd: '11:15-12:00' }
+        ]
+      }).get(1)
+    ).toEqual(['08:20', '09:05'])
+    expect(
+      parseZfsoftPeriodBellTable({
+        skjcList: [
+          { xh: '1', jcsj: '08:20-09:05' },
+          { xh: '2', jcsj: '09:15-10:00' },
+          { xh: '3', jcsj: '10:20-11:05' },
+          { xh: '4', jcsj: '11:15-12:00' }
+        ]
+      }).size
+    ).toBe(4)
+    const htmlTable = `<table>
+      <tr><th>节次</th><th>时间</th></tr>
+      <tr><td>第1节</td><td>08:30-09:15</td></tr>
+      <tr><td>2</td><td>09:25</td><td>10:10</td></tr>
+      <tr><td>第3节</td><td>10:30-11:15</td></tr>
+      <tr><td>4</td><td>11:25-12:10</td></tr>
+    </table>`
+    const htmlBell = parseZfsoftPeriodBellTable(htmlTable)
+    expect([...htmlBell.entries()]).toEqual([
+      [1, ['08:30', '09:15']],
+      [2, ['09:25', '10:10']],
+      [3, ['10:30', '11:15']],
+      [4, ['11:25', '12:10']]
+    ])
+    for (const dirty of [
+      `<table>
+        <tr><td>1</td><td>08:30-09:15</td></tr>
+        <tr><td>2</td><td>08:20-09:05</td></tr>
+        <tr><td>3</td><td>10:30-11:15</td></tr>
+        <tr><td>4</td><td>11:25-12:10</td></tr>
+      </table>`,
+      `<table>
+        <tr><td>1</td><td>08:30-09:15</td></tr>
+        <tr><td>2</td><td>09:25-10:10</td></tr>
+        <tr><td>3</td><td>10:30-11:15</td></tr>
+      </table>`,
+      `<table>
+        <tr><td>1</td><td>08:30-09:15</td></tr>
+        <tr><td>2</td><td>25:00-26:00</td></tr>
+        <tr><td>3</td><td>10:30-11:15</td></tr>
+        <tr><td>4</td><td>11:25-12:10</td></tr>
+      </table>`,
+      `<table>
+        <tr><td>1</td><td>08:30-08:40</td></tr>
+        <tr><td>2</td><td>09:25-10:10</td></tr>
+        <tr><td>3</td><td>10:30-11:15</td></tr>
+        <tr><td>4</td><td>11:25-12:10</td></tr>
+      </table>`,
+      `<table>
+        <tr><td>1</td><td>08:00-11:00</td></tr>
+        <tr><td>2</td><td>11:25-12:10</td></tr>
+        <tr><td>3</td><td>14:00-14:45</td></tr>
+        <tr><td>4</td><td>15:00-15:45</td></tr>
+      </table>`
+    ])
+      expect(parseZfsoftPeriodBellTable(dirty).size).toBe(0)
+  })
+
+  it('keeps HTML bell tables independent and rejects overlapping or conflicting periods', () => {
+    const html = `<table>
+      <tr><th>节次</th><th>上课时间</th></tr>
+      <tr><td>1</td><td>08:30-09:15</td></tr>
+      <tr><td>2</td><td>09:25-10:10</td></tr>
+      <tr><td>3</td><td>10:30-11:15</td></tr>
+      <tr><td>4</td><td>11:25-12:10</td></tr>
+    </table>
+    <table>
+      <tr><td>通知</td></tr>
+      <tr><td>1</td><td>08:00-09:00</td></tr>
+    </table>`
+    expect([...parseZfsoftPeriodBellTable(html).entries()]).toEqual([
+      [1, ['08:30', '09:15']],
+      [2, ['09:25', '10:10']],
+      [3, ['10:30', '11:15']],
+      [4, ['11:25', '12:10']]
+    ])
+    const overlapping = `<table>
+      <tr><th>节次</th><th>时间</th></tr>
+      <tr><td>1</td><td>08:00-09:10</td></tr>
+      <tr><td>2</td><td>09:00-09:45</td></tr>
+      <tr><td>3</td><td>10:00-10:45</td></tr>
+      <tr><td>4</td><td>11:00-11:45</td></tr>
+    </table>`
+    expect(parseZfsoftPeriodBellTable(overlapping).size).toBe(0)
+    const conflicting = `<table>
+      <tr><th>节次</th><th>时间</th></tr>
+      <tr><td>1</td><td>08:00-08:45</td></tr>
+      <tr><td>1</td><td>08:05-08:50</td></tr>
+      <tr><td>2</td><td>08:55-09:40</td></tr>
+      <tr><td>3</td><td>10:00-10:45</td></tr>
+      <tr><td>4</td><td>10:55-11:40</td></tr>
+    </table>`
+    expect(parseZfsoftPeriodBellTable(conflicting).size).toBe(0)
+  })
+
+  it('falls back to full default periods when an official table misses either boundary', () => {
+    const partialOfficial = new Map<number, readonly [string, string]>([
+      [1, ['08:00', '08:45']],
+      [2, ['08:55', '09:40']],
+      [3, ['10:00', '10:45']],
+      [4, ['15:00', '16:30']]
+    ])
+    expect(parseZfsoftPeriods('4-5', partialOfficial)).toEqual({
+      startTime: '10:55',
+      endTime: '14:45'
+    })
+    const parsed = parseZfsoftScheduleResponse(
+      {
+        jcList: [
+          { jcdm: '1', kssj: '08:00', jssj: '08:45' },
+          { jcdm: '2', kssj: '08:55', jssj: '09:40' },
+          { jcdm: '3', kssj: '10:00', jssj: '10:45' },
+          { jcdm: '4', kssj: '15:00', jssj: '16:30' }
+        ],
+        kbList: [
+          { kcmc: '缺端课程', kch: 'P1', jxb_id: 'p1', xqj: 1, jcs: '4-5', zcd: '1-16周' },
+          { kcmc: '完整官方课程', kch: 'P2', jxb_id: 'p2', xqj: 2, jcs: '1-4', zcd: '1-16周' }
+        ]
+      },
+      NOW
+    )
+    expect(parsed.courses.find((row) => row.code === 'P1')?.schedule[0]).toMatchObject({
+      startTime: '10:55',
+      endTime: '14:45',
+      timeSource: 'default'
+    })
+    expect(parsed.courses.find((row) => row.code === 'P2')?.schedule[0]).toMatchObject({
+      startTime: '08:00',
+      endTime: '16:30',
+      timeSource: 'official'
+    })
+  })
+
+  it('tags schedule sessions with their official or default clock source', () => {
+    const official = parseZfsoftScheduleResponse(
+      {
+        jcList: [
+          { jcdm: '1', kssj: '08:00', jssj: '08:45' },
+          { jcdm: '2', kssj: '08:55', jssj: '09:40' },
+          { jcdm: '3', kssj: '10:00', jssj: '10:45' },
+          { jcdm: '4', kssj: '10:55', jssj: '11:40' }
+        ],
+        kbList: [
+          { kcmc: '官方钟点课程', kch: 'S1', jxb_id: 's1', xqj: 1, jcs: '1-2', zcd: '1-16周' },
+          {
+            kcmc: '行内钟点课程',
+            kch: 'S2',
+            jxb_id: 's2',
+            xqj: 2,
+            jcs: '1-2',
+            zcd: '1-16周',
+            kssj: '08:00',
+            jssj: '09:40'
+          }
+        ]
+      },
+      NOW
+    )
+    expect(official.courses.find((row) => row.code === 'S1')?.schedule[0]).toMatchObject({
+      startTime: '08:00',
+      endTime: '09:40',
+      timeSource: 'official'
+    })
+    expect(official.courses.find((row) => row.code === 'S2')?.schedule[0]).toMatchObject({
+      startTime: '08:00',
+      endTime: '09:40',
+      timeSource: 'official'
+    })
+    const fallback = parseZfsoftScheduleResponse(SCHEDULE, NOW)
+    expect(fallback.courses[0]?.schedule[0]).toMatchObject({ timeSource: 'default' })
+  })
+
+  it('uses JSON official bell tables and inline row clocks in schedule responses', () => {
+    const jcList = [
+      { jcdm: '1', kssj: '08:20', jssj: '09:05' },
+      { jcdm: '2', kssj: '09:15', jssj: '10:00' },
+      { jcdm: '3', kssj: '10:20', jssj: '11:05' },
+      { jcdm: '4', kssj: '11:15', jssj: '12:00' }
+    ]
+    const kbList = [
+      { kcmc: '官方作息课程', kch: 'B1', jxb_id: 'b1', xqj: 1, jcs: '1-2', zcd: '1-16周' },
+      {
+        kcmc: '行内起止课程',
+        kch: 'B2',
+        jxb_id: 'b2',
+        xqj: 2,
+        jcs: '1-2',
+        zcd: '1-16周',
+        kssj: '08:30',
+        jssj: '10:05'
+      },
+      {
+        kcmc: '行内区间课程',
+        kch: 'B3',
+        jxb_id: 'b3',
+        xqj: 3,
+        jcs: '3-4',
+        zcd: '1-16周',
+        sksj: '10:25-12:00'
+      },
+      {
+        kcmc: '行内节次时间课程',
+        kch: 'B4',
+        jxb_id: 'b4',
+        xqj: 4,
+        jcs: '5-6',
+        zcd: '1-16周',
+        jcsj: '14:30-16:05'
+      },
+      {
+        kcmc: '行内前缀字段课程',
+        kch: 'B5',
+        jxb_id: 'b5',
+        xqj: 5,
+        jcs: '9-10',
+        zcd: '1-16周',
+        qssj: '19:30',
+        skjssj: '21:05'
+      }
+    ]
+    const official = parseZfsoftScheduleResponse({ jcList, kbList }, NOW)
+    expect(official.courses.find((row) => row.code === 'B1')?.schedule[0]).toMatchObject({
+      startTime: '08:20',
+      endTime: '10:00'
+    })
+    expect(official.courses.find((row) => row.code === 'B2')?.schedule[0]).toMatchObject({
+      startTime: '08:30',
+      endTime: '10:05'
+    })
+    expect(official.courses.find((row) => row.code === 'B3')?.schedule[0]).toMatchObject({
+      startTime: '10:25',
+      endTime: '12:00'
+    })
+    expect(official.courses.find((row) => row.code === 'B4')?.schedule[0]).toMatchObject({
+      startTime: '14:30',
+      endTime: '16:05'
+    })
+    expect(official.courses.find((row) => row.code === 'B5')?.schedule[0]).toMatchObject({
+      startTime: '19:30',
+      endTime: '21:05'
+    })
+    const htmlFallback = new Map<number, readonly [string, string]>([
+      [1, ['07:00', '07:45']],
+      [2, ['07:55', '08:40']],
+      [3, ['08:50', '09:35']],
+      [4, ['09:45', '10:30']]
+    ])
+    const overridden = parseZfsoftScheduleResponse(
+      { jcList, kbList: [kbList[0]!] },
+      NOW,
+      '',
+      htmlFallback
+    )
+    expect(overridden.courses[0]?.schedule[0]).toMatchObject({
+      startTime: '08:20',
+      endTime: '10:00'
+    })
+  })
 })
 
 describe('generic page capture', () => {
@@ -823,6 +1128,39 @@ describe('manual-only JWXT service', () => {
       status: { authState: 'logged_out' }
     })
     expect(store.getCourse(chaoxing.id)?.schedule).toEqual(original)
+  })
+
+  it('applies campus bell tables from the index page and falls back to default periods on dirty tables', async () => {
+    const bellIndex = `${TERM_HTML}<table>
+      <tr><th>节次</th><th>时间</th></tr>
+      <tr><td>第1节</td><td>08:30-09:15</td></tr>
+      <tr><td>第2节</td><td>09:25-10:10</td></tr>
+      <tr><td>第3节</td><td>10:30-11:15</td></tr>
+      <tr><td>第4节</td><td>11:25-12:10</td></tr>
+    </table>`
+    const { service, overrides } = serviceFixture()
+    overrides.set('xskbcx_cxXskbcxIndex.html', result(BASE, bellIndex))
+    const synced = await service.syncNow()
+    expect(synced.status.lastOutcome).toBe('success')
+    expect(synced.courses[0]?.schedule).toEqual([
+      expect.objectContaining({ weekday: 2, startTime: '08:30', endTime: '10:10' }),
+      expect.objectContaining({ weekday: 4, startTime: '10:30', endTime: '12:10' })
+    ])
+
+    const dirtyIndex = `${TERM_HTML}<table>
+      <tr><td>1</td><td>08:30-09:15</td></tr>
+      <tr><td>2</td><td>08:20-09:05</td></tr>
+      <tr><td>3</td><td>10:30-11:15</td></tr>
+      <tr><td>4</td><td>11:25-12:10</td></tr>
+    </table>`
+    const fallbackFixture = serviceFixture()
+    fallbackFixture.overrides.set('xskbcx_cxXskbcxIndex.html', result(BASE, dirtyIndex))
+    const fallback = await fallbackFixture.service.syncNow()
+    expect(fallback.status.lastOutcome).toBe('success')
+    expect(fallback.courses[0]?.schedule).toEqual([
+      expect.objectContaining({ weekday: 2, startTime: '08:00', endTime: '09:40' }),
+      expect.objectContaining({ weekday: 4, startTime: '10:00', endTime: '11:40' })
+    ])
   })
 
   it('preserves failed modules, and discards every staged module on late 401 or auth redirect', async () => {

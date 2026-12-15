@@ -1006,7 +1006,13 @@ export function registerIpc(options: RegisterIpcOptions): void {
     })
   }
   handleNoArguments(IPC.jwxtSnapshot, () => jwxt.getSnapshot())
-  handleNoArguments(IPC.jwxtOpenLogin, () => jwxt.openLogin())
+  handle(IPC.jwxtOpenLogin, (_event, ...args) => {
+    const [options] = parseInput(
+      z.tuple([z.object({ forceLogin: z.boolean().optional() }).strict().optional()]),
+      args.length ? args : [undefined]
+    )
+    return jwxt.openLogin(options)
+  })
   handleNoArguments(IPC.jwxtCloseLogin, () => jwxt.closeLogin())
   handleNoArguments(IPC.jwxtCheck, () => jwxt.checkSession())
   handleNoArguments(IPC.jwxtSync, () => jwxt.syncNow())

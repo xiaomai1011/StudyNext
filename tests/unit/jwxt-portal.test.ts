@@ -48,6 +48,8 @@ function controller(workspaceId = 'first', entry = '', portalBaseUrl = baseUrl) 
   const trustedDomains: string[] = []
   const onUntrustedDomain = vi.fn()
   const onLoginDetected = vi.fn()
+  const onAuthGateSeen = vi.fn()
+  const onAllLoginWindowsClosed = vi.fn()
   return {
     portal: new JwxtPortalController({
       getParentWindow: () => null,
@@ -55,10 +57,14 @@ function controller(workspaceId = 'first', entry = '', portalBaseUrl = baseUrl) 
       ownerPath: join(directory, 'owner.json'),
       workspaceId,
       onUntrustedDomain,
-      onLoginDetected
+      onLoginDetected,
+      onAuthGateSeen,
+      onAllLoginWindowsClosed
     }),
     onUntrustedDomain,
     onLoginDetected,
+    onAuthGateSeen,
+    onAllLoginWindowsClosed,
     trustedDomains
   }
 }
@@ -464,6 +470,129 @@ it('uses hardened web preferences, prompts with only an origin, and resumes only
   expect(browser.loadURL).toHaveBeenCalledWith(url)
   portal.suspend()
   expect(browser.destroy).toHaveBeenCalledOnce()
+})
+
+it.each([
+  [{ authenticated: true, forceLogin: true }, loginEntryUrl],
+  [{ authenticated: false }, loginEntryUrl],
+  [{ authenticated: true, forceLogin: false }, mainMenu]
+])('selects the login entry before the JWXT menu for %j', async (options, expectedUrl) => {
+  const { portal } = controller('first', loginEntryUrl)
+  const window = simulatedWindow()
+  await portal.openLogin(options)
+  expect(window.loadURL).toHaveBeenCalledExactlyOnceWith(expectedUrl)
+})
+
+it('closes popups and navigates an open window back to the login entry on forceLogin', async () => {
+  const { portal } = controller('first', loginEntryUrl)
+  const window = simulatedWindow()
+  await portal.openLogin({ authenticated: true, forceLogin: false })
+  expect(window.loadURL).toHaveBeenCalledExactlyOnceWith(mainMenu)
+  const child = simulatedWindow(undefined, true)
+  window.webContents.emit('did-create-window', child)
+  window.focus.mockClear()
+  window.loadURL.mockClear()
+
+  await portal.openLogin({ authenticated: true, forceLogin: true })
+  expect(child.destroy).toHaveBeenCalledOnce()
+  expect(window.destroy).not.toHaveBeenCalled()
+  expect(window.loadURL).toHaveBeenCalledExactlyOnceWith(loginEntryUrl)
+  expect(window.focus).toHaveBeenCalledOnce()
+})
+
+it('rebuilds the login window when forceLogin finds only popups left', async () => {
+  const { portal, onAllLoginWindowsClosed } = controller('first', loginEntryUrl)
+  const window = simulatedWindow()
+  await portal.openLogin()
+  const child = simulatedWindow(undefined, true)
+  window.webContents.emit('did-create-window', child)
+  window.destroy()
+  expect(child.destroy).not.toHaveBeenCalled()
+
+  const reopened = simulatedWindow()
+  await portal.openLogin({ authenticated: true, forceLogin: true })
+  expect(child.destroy).toHaveBeenCalledOnce()
+  expect(window.loadURL).toHaveBeenCalledExactlyOnceWith(loginEntryUrl)
+  expect(reopened.loadURL).toHaveBeenCalledExactlyOnceWith(loginEntryUrl)
+  expect(mock.window).toHaveBeenCalledTimes(2)
+  expect(onAllLoginWindowsClosed).not.toHaveBeenCalled()
+})
+
+it('reports the last closed login window but not while forceLogin rebuilds windows', async () => {
+  const { portal, onAllLoginWindowsClosed } = controller('first', loginEntryUrl)
+  const window = simulatedWindow()
+  await portal.openLogin()
+  const child = simulatedWindow(undefined, true)
+  window.webContents.emit('did-create-window', child)
+  window.destroy()
+  expect(onAllLoginWindowsClosed).not.toHaveBeenCalled()
+  child.destroy()
+  expect(onAllLoginWindowsClosed).toHaveBeenCalledOnce()
+
+  const reopened = simulatedWindow()
+  await portal.openLogin()
+  const popup = simulatedWindow(undefined, true)
+  reopened.webContents.emit('did-create-window', popup)
+  await portal.openLogin({ forceLogin: true })
+  expect(popup.destroy).toHaveBeenCalledOnce()
+  expect(onAllLoginWindowsClosed).toHaveBeenCalledOnce()
+  reopened.destroy()
+  expect(onAllLoginWindowsClosed).toHaveBeenCalledTimes(2)
+})
+
+it('never detects a login on a configured entry page inside the portal base', async () => {
+  const entry = baseUrl + '/portal/qr-entry.html'
+  const { portal, onAuthGateSeen, onLoginDetected } = controller('first', entry)
+  const { webContents } = simulatedWindow()
+  await portal.openLogin()
+
+  webContents.getURL.mockReturnValue(entry)
+  webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(onAuthGateSeen).toHaveBeenCalledTimes(1)
+  expect(onLoginDetected).not.toHaveBeenCalled()
+  expect(webContents.executeJavaScript).not.toHaveBeenCalled()
+
+  webContents.getURL.mockReturnValue(mainMenu)
+  webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith(mainMenu)
+})
+
+it('reports every auth gate category and keeps onLoginDetected at one argument', async () => {
+  const { portal, onAuthGateSeen, onLoginDetected } = controller('first', loginEntryUrl)
+  const { webContents } = simulatedWindow()
+  await portal.openLogin()
+
+  // The main window initially opened at the configured login entry.
+  webContents.getURL.mockReturnValue(loginEntryUrl)
+  webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(onAuthGateSeen).toHaveBeenCalledTimes(1)
+
+  webContents.getURL.mockReturnValue(loginPage)
+  webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(onAuthGateSeen).toHaveBeenCalledTimes(2)
+
+  const ssoPath = 'http://campus.example.edu/sso/lyiotlogin'
+  webContents.getURL.mockReturnValue(ssoPath)
+  webContents.emit('did-navigate-in-page', {}, ssoPath, true)
+  await Promise.resolve()
+  expect(onAuthGateSeen).toHaveBeenCalledTimes(3)
+
+  webContents.getURL.mockReturnValue(mainMenu)
+  webContents.executeJavaScript.mockResolvedValueOnce(true)
+  webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(onAuthGateSeen).toHaveBeenCalledTimes(4)
+
+  webContents.getURL.mockReturnValue(mainMenu)
+  webContents.executeJavaScript.mockResolvedValueOnce(false)
+  webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith(mainMenu)
+  for (const call of onLoginDetected.mock.calls) expect(call).toHaveLength(1)
 })
 
 it('clears isolated portal storage before any requests from a different workspace', async () => {

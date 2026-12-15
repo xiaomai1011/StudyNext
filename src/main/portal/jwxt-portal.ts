@@ -27,15 +27,29 @@ interface PortalOptions {
   workspaceId: string
   onUntrustedDomain?: (event: JwxtUntrustedDomain) => void
   onLoginDetected?: (url: string) => void
+  onAuthGateSeen?: () => void
+  /** Fired when the user or the OS closes the last remaining login window. */
+  onAllLoginWindowsClosed?: () => void
 }
 
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 const MAX_CHILD_WINDOWS = 4
 
-function isJwxtPortalHomeUrl(rawUrl: string, baseUrl: string): boolean {
+function normalizePathname(url: URL): string {
+  return url.pathname.replace(/\/+$/, '') || '/'
+}
+
+function isSameUrlPath(a: URL, b: URL): boolean {
+  return a.origin === b.origin && normalizePathname(a) === normalizePathname(b)
+}
+
+function isJwxtPortalHomeUrl(rawUrl: string, baseUrl: string, loginEntryUrl?: string): boolean {
   const url = parseHttpUrl(rawUrl)
   const base = parseHttpUrl(baseUrl)
   if (!url || !base || base.hostname !== url.hostname || base.port !== url.port) return false
+  // A configured login entry can live under the portal base. It is never the home page.
+  const entry = loginEntryUrl ? parseHttpUrl(loginEntryUrl) : null
+  if (entry && isSameUrlPath(entry, url)) return false
   const prefix = base.pathname.replace(/\/$/, '')
   return (
     (url.pathname === prefix || url.pathname.startsWith(prefix + '/')) &&
@@ -52,6 +66,8 @@ export class JwxtPortalController {
   private partition: Session | null = null
   private ownerCheck: Promise<void> | null = null
   private closing = new AbortController()
+  private readonly entryStartupWindows = new WeakSet<BrowserWindow>()
+  private suppressClosedNotice = false
 
   constructor(private readonly options: PortalOptions) {}
 
@@ -123,15 +139,42 @@ export class JwxtPortalController {
     return partition
   }
 
-  async openLogin(authenticated = false): Promise<void> {
+  async openLogin(
+    options?: boolean | { authenticated?: boolean; forceLogin?: boolean }
+  ): Promise<void> {
+    const authenticated = typeof options === 'boolean' ? options : options?.authenticated === true
+    const forceLogin = typeof options === 'boolean' ? false : options?.forceLogin === true
     const lifetime = this.closing.signal
     const opening = ++this.loginGeneration
     const { baseUrl, loginEntryUrl } = this.options.getConfig()
     if (!baseUrl) throw new UserFacingError('JWXT_NOT_CONFIGURED', '请先配置教务系统地址。')
+    const zfsoft = /\/jwglxt$/i.test(baseUrl)
+    const directLogin = zfsoft ? baseUrl + '/xtgl/login_slogin.html' : baseUrl
+    const entryUrl = loginEntryUrl || directLogin
+    const url =
+      !forceLogin && authenticated && zfsoft ? baseUrl + '/xtgl/index_initMenu.html' : entryUrl
     const activeWindow = this.activeWindow()
-    if (activeWindow) {
+    if (!forceLogin && activeWindow) {
       activeWindow.focus()
       return
+    }
+    if (forceLogin) {
+      // Destroying popups while reopening must not look like the user closed everything.
+      this.withoutClosedNotice(() => {
+        for (const child of this.childWindows) {
+          if (!child.isDestroyed()) child.destroy()
+        }
+        this.childWindows.clear()
+      })
+      const loginWindow = this.loginWindow
+      if (loginWindow && !loginWindow.isDestroyed()) {
+        this.pendingUntrustedUrl = null
+        if (loginEntryUrl && url === loginEntryUrl) this.entryStartupWindows.add(loginWindow)
+        await this.load(loginWindow, url)
+        if (!loginWindow.isDestroyed()) loginWindow.focus()
+        return
+      }
+      // Only popups survived: fall through and rebuild a fresh main login window.
     }
     await this.prepareSession()
     lifetime.throwIfAborted()
@@ -148,13 +191,45 @@ export class JwxtPortalController {
         this.loginWindow = null
         this.pendingUntrustedUrl = null
       }
+      this.notifyAllLoginWindowsClosed()
     })
+    if (loginEntryUrl && url === loginEntryUrl) this.entryStartupWindows.add(window)
     this.attachWindowGuards(window)
-    const zfsoft = /\/jwglxt$/i.test(baseUrl)
-    const directLogin = zfsoft ? baseUrl + '/xtgl/login_slogin.html' : baseUrl
-    const url =
-      authenticated && zfsoft ? baseUrl + '/xtgl/index_initMenu.html' : loginEntryUrl || directLogin
     await this.load(window, url)
+  }
+
+  private withoutClosedNotice(run: () => void): void {
+    const previous = this.suppressClosedNotice
+    this.suppressClosedNotice = true
+    try {
+      run()
+    } finally {
+      this.suppressClosedNotice = previous
+    }
+  }
+
+  private notifyAllLoginWindowsClosed(): void {
+    if (this.closing.signal.aborted || this.suppressClosedNotice) return
+    if (this.loginWindow && !this.loginWindow.isDestroyed()) return
+    if (this.childWindows.size > 0) return
+    this.options.onAllLoginWindowsClosed?.()
+  }
+
+  private isAuthGateUrl(rawUrl: string, window?: BrowserWindow): boolean {
+    if (window && this.entryStartupWindows.delete(window)) return true
+    const url = parseHttpUrl(rawUrl)
+    if (!url) return false
+    if (isJwxtAuthUrl(rawUrl)) return true
+    if (/\/sso(?:\/|$)/i.test(url.pathname)) return true
+    const { loginEntryUrl } = this.options.getConfig()
+    const entry = loginEntryUrl ? parseHttpUrl(loginEntryUrl) : null
+    return Boolean(entry && isSameUrlPath(entry, url))
+  }
+
+  private notifyAuthGate(window: BrowserWindow, rawUrl: string): void {
+    if (this.closing.signal.aborted) return
+    if (!this.isAuthGateUrl(rawUrl, window)) return
+    this.options.onAuthGateSeen?.()
   }
 
   private loginWindowOptions(): Electron.BrowserWindowConstructorOptions {
@@ -180,20 +255,27 @@ export class JwxtPortalController {
   private attachWindowGuards(window: BrowserWindow): void {
     const contents = window.webContents
     const guard = (details: { url: string; preventDefault(): void }, mainFrame: boolean) => {
-      if (this.allowed(details.url)) return
+      if (this.allowed(details.url)) return true
       details.preventDefault()
       if (mainFrame) this.notifyUntrusted(details.url)
+      return false
     }
-    contents.on('will-navigate', (details) => guard(details, true))
+    contents.on('will-navigate', (details) => {
+      if (guard(details, true)) this.notifyAuthGate(window, details.url)
+    })
     contents.on('will-frame-navigate', (details) => {
       if (!details.isMainFrame && details.url !== 'about:blank' && details.url !== 'about:srcdoc')
         guard(details, false)
     })
-    contents.on('will-redirect', (details) => guard(details, details.isMainFrame))
+    contents.on('will-redirect', (details) => {
+      if (guard(details, details.isMainFrame) && details.isMainFrame)
+        this.notifyAuthGate(window, details.url)
+    })
     const detectLogin = async (url: string): Promise<void> => {
       const closing = this.closing.signal
-      const { baseUrl } = this.options.getConfig()
-      if (closing.aborted || window.isDestroyed() || !isJwxtPortalHomeUrl(url, baseUrl)) return
+      const { baseUrl, loginEntryUrl } = this.options.getConfig()
+      if (closing.aborted || window.isDestroyed()) return
+      if (!isJwxtPortalHomeUrl(url, baseUrl, loginEntryUrl)) return
 
       // Some schools serve their login form at the portal root.
       let hasPasswordInput: unknown
@@ -205,16 +287,24 @@ export class JwxtPortalController {
         return
       }
 
+      if (hasPasswordInput === true) {
+        if (!window.isDestroyed() && !closing.aborted) this.options.onAuthGateSeen?.()
+        return
+      }
       if (hasPasswordInput !== false || window.isDestroyed() || closing.aborted) return
       const currentUrl = contents.getURL()
-      if (currentUrl === url && isJwxtPortalHomeUrl(currentUrl, baseUrl))
+      if (currentUrl === url && isJwxtPortalHomeUrl(currentUrl, baseUrl, loginEntryUrl))
         this.options.onLoginDetected?.(url)
     }
     contents.on('did-finish-load', () => {
-      void detectLogin(contents.getURL())
+      const url = contents.getURL()
+      this.notifyAuthGate(window, url)
+      void detectLogin(url)
     })
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (isMainFrame) void detectLogin(url)
+      if (!isMainFrame) return
+      this.notifyAuthGate(window, url)
+      void detectLogin(url)
     })
     contents.setWindowOpenHandler(({ url }) => {
       if (url !== 'about:blank' && !this.allowed(url)) {
@@ -233,7 +323,10 @@ export class JwxtPortalController {
       }
       child.setMenuBarVisibility?.(false)
       this.childWindows.add(child)
-      child.once('closed', () => this.childWindows.delete(child))
+      child.once('closed', () => {
+        this.childWindows.delete(child)
+        this.notifyAllLoginWindowsClosed()
+      })
       this.attachWindowGuards(child)
     })
   }
@@ -265,11 +358,13 @@ export class JwxtPortalController {
     this.pendingUntrustedUrl = null
     const window = this.loginWindow
     this.loginWindow = null
-    for (const child of this.childWindows) {
-      if (!child.isDestroyed()) child.destroy()
-    }
-    this.childWindows.clear()
-    if (window && !window.isDestroyed()) window.destroy()
+    this.withoutClosedNotice(() => {
+      for (const child of this.childWindows) {
+        if (!child.isDestroyed()) child.destroy()
+      }
+      this.childWindows.clear()
+      if (window && !window.isDestroyed()) window.destroy()
+    })
   }
 
   suspend(): void {

@@ -3,7 +3,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { COURSE_COLORS } from '@shared/constants'
 import { parseCivilDateUtcMs } from '@shared/domain'
 import { jwxtSemesterKey } from '@shared/jwxt-semester'
-import type { JwxtCourse } from '@shared/types'
+import { parseScheduleWeekNumbers } from '@shared/schedule-rules'
+import type { CourseSession, JwxtCourse } from '@shared/types'
 import {
   clearJwxtExamEnrichment,
   readJwxtCourses,
@@ -15,6 +16,7 @@ import {
 } from '../../storage/domain/jwxt'
 import type { TransactionRunner } from '../../storage/domain/common'
 import type { CourseRow, ExamRow } from '../../storage/rows'
+import { DEFAULT_ZFSOFT_PERIODS } from './adapters/zfsoft-parsers'
 
 export function normalizeCourseMatchName(raw: string): string {
   return raw.normalize('NFKC').toLowerCase().replace(/\s+/gu, '')
@@ -232,6 +234,336 @@ function buildSemesterStartByTerm(
   return result
 }
 
+const DEFAULT_START_SET = new Set<string>(DEFAULT_ZFSOFT_PERIODS.map(([start]) => start))
+const DEFAULT_END_SET = new Set<string>(DEFAULT_ZFSOFT_PERIODS.map(([, end]) => end))
+
+export function isCalibratableDefaultSession(session: {
+  startTime: string
+  endTime: string
+  timeSource?: CourseSession['timeSource']
+}): boolean {
+  if (session.timeSource === 'official') return false
+  return DEFAULT_START_SET.has(session.startTime) && DEFAULT_END_SET.has(session.endTime)
+}
+
+export interface CampusBellCalibration {
+  slots: ReadonlyMap<string, readonly [string, string]>
+  starts: ReadonlyMap<string, string>
+  ends: ReadonlyMap<string, string>
+}
+
+interface BellSessionTime {
+  weekday: number
+  startTime: string
+  endTime: string
+  weeks: ReadonlySet<number>
+  timeSource?: CourseSession['timeSource']
+}
+
+function normalizeBellClock(raw: string): string {
+  const match = /^(\d{1,2}):(\d{1,2})$/u.exec(raw.trim())
+  if (!match) return ''
+  const hour = Number(match[1])
+  const minute = Number(match[2])
+  if (hour > 23 || minute > 59) return ''
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+function clockMinutes(value: string): number | null {
+  const normalized = normalizeBellClock(value)
+  if (!normalized) return null
+  const [hour, minute] = normalized.split(':').map(Number)
+  return (hour ?? 0) * 60 + (minute ?? 0)
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function parseStoredSchedule(raw: string | null | undefined): BellSessionTime[] {
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const result: BellSessionTime[] = []
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      const weekday = Number(row.weekday)
+      const startTime = typeof row.startTime === 'string' ? normalizeBellClock(row.startTime) : ''
+      const endTime = typeof row.endTime === 'string' ? normalizeBellClock(row.endTime) : ''
+      const start = clockMinutes(startTime)
+      const end = clockMinutes(endTime)
+      if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) continue
+      if (start === null || end === null || start >= end) continue
+      const weeks = new Set(
+        parseScheduleWeekNumbers(typeof row.weeks === 'string' ? row.weeks : '')
+      )
+      const timeSource =
+        row.timeSource === 'official' || row.timeSource === 'default' ? row.timeSource : undefined
+      result.push({
+        weekday,
+        startTime,
+        endTime,
+        weeks,
+        ...(timeSource ? { timeSource } : {})
+      })
+    }
+    return result
+  } catch {
+    return []
+  }
+}
+
+function mergeBellSessions(sessions: readonly BellSessionTime[]): BellSessionTime[] {
+  const merged = new Map<
+    string,
+    {
+      weekday: number
+      startTime: string
+      endTime: string
+      weeks: Set<number>
+      timeSource?: CourseSession['timeSource']
+    }
+  >()
+  for (const session of sessions) {
+    const key = `${session.weekday}|${session.startTime}|${session.endTime}`
+    const existing = merged.get(key)
+    if (existing) {
+      for (const week of session.weeks) existing.weeks.add(week)
+      if (session.timeSource === 'official') existing.timeSource = 'official'
+      else if (!existing.timeSource && session.timeSource) existing.timeSource = session.timeSource
+    } else {
+      merged.set(key, {
+        weekday: session.weekday,
+        startTime: session.startTime,
+        endTime: session.endTime,
+        weeks: new Set(session.weeks),
+        ...(session.timeSource ? { timeSource: session.timeSource } : {})
+      })
+    }
+  }
+  return [...merged.values()]
+}
+
+function addVote<K>(tally: Map<K, number>, key: K): void {
+  tally.set(key, (tally.get(key) ?? 0) + 1)
+}
+
+interface SlotVote {
+  startTime: string
+  endTime: string
+  count: number
+}
+
+interface SemesterBellAccumulator {
+  slots: Map<string, Map<string, SlotVote>>
+  starts: Map<string, Map<string, number>>
+  ends: Map<string, Map<string, number>>
+}
+
+function resolveBoundaryVote(
+  defaultTime: string,
+  tally: ReadonlyMap<string, number>
+): string | null {
+  const defaultMinutes = clockMinutes(defaultTime) ?? 0
+  const ranked = [...tally.entries()].sort((a, b) => {
+    if (b[1] !== a[1]) return b[1] - a[1]
+    const deviationA = Math.abs((clockMinutes(a[0]) ?? 0) - defaultMinutes)
+    const deviationB = Math.abs((clockMinutes(b[0]) ?? 0) - defaultMinutes)
+    if (deviationA !== deviationB) return deviationA - deviationB
+    return compareText(a[0], b[0])
+  })
+  return ranked[0]?.[0] ?? null
+}
+
+export function buildCampusBellCalibration(
+  courses: readonly JwxtCourse[],
+  targets: ReadonlyMap<string, CourseRow>,
+  links: ReadonlyMap<string, JwxtCourseLinkRow>
+): Map<string, CampusBellCalibration> {
+  const accumulators = new Map<string, SemesterBellAccumulator>()
+  for (const course of courses) {
+    const target = targets.get(course.courseKey)
+    if (!target) continue
+    if (!areSemestersCompatible(course.semester, target.semester)) continue
+    const link = links.get(course.courseKey)
+    let referenceJson: string | null | undefined
+    if (link && link.target_course_id === target.id && link.previous_schedule_json) {
+      referenceJson = link.previous_schedule_json
+    } else if (target.schedule_source !== 'jwxt') {
+      referenceJson = target.schedule_json
+    } else {
+      continue
+    }
+    const referenceSessions = mergeBellSessions(parseStoredSchedule(referenceJson))
+    if (!referenceSessions.length) continue
+    const jwxtSessions = mergeBellSessions(
+      course.schedule
+        .filter((session) => isCalibratableDefaultSession(session))
+        .map((session) => ({
+          weekday: session.weekday,
+          startTime: session.startTime,
+          endTime: session.endTime,
+          weeks: new Set(parseScheduleWeekNumbers(session.weeks)),
+          ...(session.timeSource ? { timeSource: session.timeSource } : {})
+        }))
+    )
+    if (!jwxtSessions.length) continue
+    const semesterKey = jwxtSemesterKey(course.semester)
+    const accumulator = accumulators.get(semesterKey) ?? {
+      slots: new Map<string, Map<string, SlotVote>>(),
+      starts: new Map<string, Map<string, number>>(),
+      ends: new Map<string, Map<string, number>>()
+    }
+    accumulators.set(semesterKey, accumulator)
+    const jwxtByWeekday = new Map<number, BellSessionTime[]>()
+    for (const session of jwxtSessions) {
+      const list = jwxtByWeekday.get(session.weekday)
+      if (list) list.push(session)
+      else jwxtByWeekday.set(session.weekday, [session])
+    }
+    const referenceByWeekday = new Map<number, BellSessionTime[]>()
+    for (const session of referenceSessions) {
+      const list = referenceByWeekday.get(session.weekday)
+      if (list) list.push(session)
+      else referenceByWeekday.set(session.weekday, [session])
+    }
+    for (const [weekday, jwxtSlots] of jwxtByWeekday) {
+      const referenceSlots = referenceByWeekday.get(weekday)
+      if (!referenceSlots?.length) continue
+      const compatibleReferences = new Map<BellSessionTime, BellSessionTime[]>()
+      const compatibleJwxt = new Map<BellSessionTime, BellSessionTime[]>()
+      for (const jwxtSlot of jwxtSlots) {
+        const jwxtStart = clockMinutes(jwxtSlot.startTime)
+        const jwxtEnd = clockMinutes(jwxtSlot.endTime)
+        if (jwxtStart === null || jwxtEnd === null) continue
+        const jwxtDuration = jwxtEnd - jwxtStart
+        for (const reference of referenceSlots) {
+          const refStart = clockMinutes(reference.startTime)
+          const refEnd = clockMinutes(reference.endTime)
+          if (refStart === null || refEnd === null) continue
+          const refDuration = refEnd - refStart
+          if (
+            Math.abs(refStart - jwxtStart) > 90 ||
+            Math.abs(refEnd - jwxtEnd) > 90 ||
+            Math.abs(refDuration - jwxtDuration) > 45
+          ) {
+            continue
+          }
+          if (jwxtSlot.weeks.size > 0 && reference.weeks.size > 0) {
+            let sharesWeek = false
+            for (const week of jwxtSlot.weeks) {
+              if (reference.weeks.has(week)) {
+                sharesWeek = true
+                break
+              }
+            }
+            if (!sharesWeek) continue
+          }
+          const refs = compatibleReferences.get(jwxtSlot) ?? []
+          refs.push(reference)
+          compatibleReferences.set(jwxtSlot, refs)
+          const slots = compatibleJwxt.get(reference) ?? []
+          slots.push(jwxtSlot)
+          compatibleJwxt.set(reference, slots)
+        }
+      }
+      for (const jwxtSlot of jwxtSlots) {
+        const compatible = compatibleReferences.get(jwxtSlot)
+        if (compatible?.length !== 1) continue
+        const reference = compatible[0]
+        if (!reference) continue
+        if (compatibleJwxt.get(reference)?.length !== 1) continue
+        const jwxtStart = clockMinutes(jwxtSlot.startTime)
+        const jwxtEnd = clockMinutes(jwxtSlot.endTime)
+        if (jwxtStart === null || jwxtEnd === null) continue
+        const jwxtDuration = jwxtEnd - jwxtStart
+        const slotKey = `${jwxtSlot.startTime}|${jwxtSlot.endTime}`
+        const slotTally = accumulator.slots.get(slotKey) ?? new Map<string, SlotVote>()
+        const pairKey = `${reference.startTime}|${reference.endTime}`
+        const existing = slotTally.get(pairKey)
+        if (existing) existing.count += 1
+        else
+          slotTally.set(pairKey, {
+            startTime: reference.startTime,
+            endTime: reference.endTime,
+            count: 1
+          })
+        accumulator.slots.set(slotKey, slotTally)
+        if (jwxtDuration <= 150) {
+          const startTally = accumulator.starts.get(jwxtSlot.startTime) ?? new Map<string, number>()
+          addVote(startTally, reference.startTime)
+          accumulator.starts.set(jwxtSlot.startTime, startTally)
+          const endTally = accumulator.ends.get(jwxtSlot.endTime) ?? new Map<string, number>()
+          addVote(endTally, reference.endTime)
+          accumulator.ends.set(jwxtSlot.endTime, endTally)
+        }
+      }
+    }
+  }
+  const result = new Map<string, CampusBellCalibration>()
+  for (const [semesterKey, accumulator] of accumulators) {
+    const slots = new Map<string, readonly [string, string]>()
+    for (const [slotKey, tally] of accumulator.slots) {
+      const [defaultStart = '', defaultEnd = ''] = slotKey.split('|')
+      const defaultStartMinutes = clockMinutes(defaultStart) ?? 0
+      const defaultEndMinutes = clockMinutes(defaultEnd) ?? 0
+      const ranked = [...tally.values()].sort((a, b) => {
+        if (b.count !== a.count) return b.count - a.count
+        const deviationA =
+          Math.abs((clockMinutes(a.startTime) ?? 0) - defaultStartMinutes) +
+          Math.abs((clockMinutes(a.endTime) ?? 0) - defaultEndMinutes)
+        const deviationB =
+          Math.abs((clockMinutes(b.startTime) ?? 0) - defaultStartMinutes) +
+          Math.abs((clockMinutes(b.endTime) ?? 0) - defaultEndMinutes)
+        if (deviationA !== deviationB) return deviationA - deviationB
+        return compareText(`${a.startTime}|${a.endTime}`, `${b.startTime}|${b.endTime}`)
+      })
+      const best = ranked[0]
+      if (best) slots.set(slotKey, [best.startTime, best.endTime])
+    }
+    const starts = new Map<string, string>()
+    for (const [jwxtStart, tally] of accumulator.starts) {
+      const resolved = resolveBoundaryVote(jwxtStart, tally)
+      if (resolved) starts.set(jwxtStart, resolved)
+    }
+    const ends = new Map<string, string>()
+    for (const [jwxtEnd, tally] of accumulator.ends) {
+      const resolved = resolveBoundaryVote(jwxtEnd, tally)
+      if (resolved) ends.set(jwxtEnd, resolved)
+    }
+    if (slots.size || starts.size || ends.size) result.set(semesterKey, { slots, starts, ends })
+  }
+  return result
+}
+
+function withoutTimeSource(session: CourseSession): CourseSession {
+  if (!('timeSource' in session)) return session
+  const clean = { ...session }
+  delete clean.timeSource
+  return clean
+}
+
+export function calibrateJwxtSchedule(
+  schedule: readonly CourseSession[],
+  calibration?: CampusBellCalibration | null
+): CourseSession[] {
+  if (!calibration) return schedule.map(withoutTimeSource)
+  return schedule.map((session) => {
+    const clean = withoutTimeSource(session)
+    if (!isCalibratableDefaultSession(session)) return clean
+    const slot = calibration.slots.get(`${session.startTime}|${session.endTime}`)
+    const mappedStart = slot?.[0] ?? calibration.starts.get(session.startTime) ?? session.startTime
+    const mappedEnd = slot?.[1] ?? calibration.ends.get(session.endTime) ?? session.endTime
+    const start = clockMinutes(mappedStart)
+    const end = clockMinutes(mappedEnd)
+    if (start === null || end === null || start >= end) return clean
+    if (mappedStart === session.startTime && mappedEnd === session.endTime) return clean
+    return { ...clean, startTime: mappedStart, endTime: mappedEnd }
+  })
+}
+
 function mergeCourses(db: DatabaseSync, nowIso: string): void {
   const courses = readJwxtCourses(db)
   const existing = db
@@ -262,6 +594,7 @@ function mergeCourses(db: DatabaseSync, nowIso: string): void {
     .all() as unknown as JwxtCourseLinkRow[]
   const refreshedLinks = new Map(refreshedLinkRows.map((row) => [row.jwxt_course_key, row]))
   const targets = planCourseTargets(courses, refreshedExisting, refreshedLinks)
+  const calibrationBySemester = buildCampusBellCalibration(courses, targets, refreshedLinks)
   const semesterStartRows = db
     .prepare('SELECT semester, semester_start FROM courses WHERE semester_start IS NOT NULL')
     .all() as unknown as Pick<CourseRow, 'semester' | 'semester_start'>[]
@@ -308,7 +641,8 @@ function mergeCourses(db: DatabaseSync, nowIso: string): void {
     const mode = link?.match_mode ?? 'auto'
     const targetId = target?.id ?? (mode === 'manual' ? (link?.target_course_id ?? null) : null)
     upsertLink.run(course.courseKey, targetId, mode, nowIso)
-    const schedule = JSON.stringify(course.schedule)
+    const calibration = calibrationBySemester.get(jwxtSemesterKey(course.semester))
+    const schedule = JSON.stringify(calibrateJwxtSchedule(course.schedule, calibration))
     if (target) {
       enrich.run(course.credit, course.courseNature, nowIso, target.id)
       if (course.schedule.length > 0) {

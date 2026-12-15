@@ -5,6 +5,7 @@ import type {
   JwxtCourseLink,
   JwxtModuleName,
   JwxtModuleState,
+  JwxtOpenLoginOptions,
   JwxtSnapshot,
   JwxtStatus
 } from '@shared/types'
@@ -46,7 +47,7 @@ export interface UseJwxtResult {
   logoutOpen: boolean
   setLogoutOpen: (open: boolean) => void
   handleConfigure: (baseUrl: string, loginEntryUrl?: string) => Promise<void>
-  handleOpenLogin: () => Promise<void>
+  handleOpenLogin: (options?: JwxtOpenLoginOptions) => Promise<void>
   handleCheck: () => Promise<void>
   handleSync: () => Promise<void>
   handleCancel: () => Promise<void>
@@ -101,8 +102,8 @@ export function useJwxt({
   onJwxtStatusRef.current = onJwxtStatus
   const notifyRef = useRef(notify)
   notifyRef.current = notify
-  /** 上一次推送的登录态：用于只在「非已登录 → 已登录」时提示一次。 */
-  const lastAuthStateRef = useRef<JwxtStatus['authState'] | null>(null)
+  /** 上一次「登录成功自动同步」提示的去重键：重启应用或显式重新登录时不再吞掉提示。 */
+  const lastLoginToastKeyRef = useRef<string | null>(null)
   const refreshBootstrapRef = useRef(refreshBootstrap)
   refreshBootstrapRef.current = refreshBootstrap
 
@@ -122,16 +123,17 @@ export function useJwxt({
       if (status) {
         // 无 module 的进度事件也要落地：自动登录检测（handleLoginDetected）只推送 status。
         onJwxtStatusRef.current?.(status)
-        const previous = lastAuthStateRef.current
-        lastAuthStateRef.current = status.authState
         if (
           !event.module &&
           status.authState === 'authenticated' &&
-          previous !== 'authenticated' &&
           typeof status.message === 'string' &&
           status.message.includes('已检测到教务系统登录成功')
         ) {
-          notifyRef.current('success', status.message)
+          const toastKey = `${status.checkedAt ?? ''}|${status.message}`
+          if (lastLoginToastKeyRef.current !== toastKey) {
+            lastLoginToastKeyRef.current = toastKey
+            notifyRef.current('success', status.message)
+          }
         }
       }
       const moduleName = event.module
@@ -175,15 +177,22 @@ export function useJwxt({
     [api, applySnapshot, notify, refresh]
   )
 
-  const handleOpenLogin = useCallback(async (): Promise<void> => {
-    const jwxt = api.jwxt
-    if (!jwxt) return
-    try {
-      await jwxt.openLogin()
-    } catch (error) {
-      notify('error', errorMessage(error))
-    }
-  }, [api, notify])
+  const handleOpenLogin = useCallback(
+    async (options?: JwxtOpenLoginOptions): Promise<void> => {
+      const jwxt = api.jwxt
+      if (!jwxt) return
+      try {
+        if (options === undefined) {
+          await jwxt.openLogin()
+        } else {
+          await jwxt.openLogin(options)
+        }
+      } catch (error) {
+        notify('error', errorMessage(error))
+      }
+    },
+    [api, notify]
+  )
 
   const handleCheck = useCallback(async (): Promise<void> => {
     const jwxt = api.jwxt

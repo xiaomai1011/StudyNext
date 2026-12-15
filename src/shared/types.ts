@@ -201,6 +201,10 @@ export interface UnipusLogoutRequest {
   clearLocalData?: boolean
 }
 
+export interface JwxtOpenLoginOptions {
+  forceLogin?: boolean | undefined
+}
+
 export type JwxtAuthState = 'unknown' | 'logged_out' | 'authenticated' | 'expired'
 export type JwxtAdapterKind = 'zfsoft' | 'generic'
 export type JwxtModuleName =
@@ -372,6 +376,8 @@ export interface CourseSession {
   endTime: string
   location: string
   weeks: string
+  /** Whether the clock range came from an official bell table or built-in defaults. */
+  timeSource?: 'official' | 'default' | undefined
 }
 
 export interface CourseLearningProgress {
@@ -1349,7 +1355,7 @@ export interface StudyNextApi {
   jwxt: {
     snapshot: () => Promise<JwxtSnapshot>
     configure: (baseUrl: string, loginEntryUrl?: string) => Promise<JwxtSnapshot>
-    openLogin: () => Promise<void>
+    openLogin: (options?: JwxtOpenLoginOptions) => Promise<void>
     closeLogin: () => Promise<void>
     check: () => Promise<JwxtStatus>
     sync: () => Promise<JwxtSnapshot>

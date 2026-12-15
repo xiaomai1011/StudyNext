@@ -17,6 +17,7 @@ import {
   parseZfsoftExamsResponse,
   parseZfsoftGradesResponse,
   parseZfsoftNoticesResponse,
+  parseZfsoftPeriodBellTable,
   parseZfsoftProfileHtml,
   parseZfsoftProgressResponse,
   parseZfsoftScheduleResponse,
@@ -196,6 +197,7 @@ export const zfsoftAdapter: JwxtAdapter = {
     }
 
     const index = await optional(() => request('term'))
+    const indexPeriodMap = parseZfsoftPeriodBellTable(index ?? '')
     const selectedTerm = termFromIndex(index ?? null, nowIso)
     const termsList = candidateTerms(index ?? null, nowIso)
     let effectiveTerms = selectedTerm
@@ -214,7 +216,7 @@ export const zfsoftAdapter: JwxtAdapter = {
             const data = decodeResponse(await request(endpoint, { ...candidate, kzlx: 'ck' }))
             return {
               raw: rows(data, ['kbList', 'data']),
-              ...parseZfsoftScheduleResponse(data, nowIso, candidateSemester)
+              ...parseZfsoftScheduleResponse(data, nowIso, candidateSemester, indexPeriodMap)
             }
           })
           if (!page) {

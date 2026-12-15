@@ -5,7 +5,13 @@ import type {
   JwxtSyncProgress
 } from '@shared/jwxt-contract'
 import { normalizeJwxtBaseUrl, normalizeJwxtTrustedDomains } from '@shared/jwxt-url'
-import type { AppSettings, JwxtCourseLink, JwxtSnapshot, JwxtStatus } from '@shared/types'
+import type {
+  AppSettings,
+  JwxtCourseLink,
+  JwxtOpenLoginOptions,
+  JwxtSnapshot,
+  JwxtStatus
+} from '@shared/types'
 import { jwxtLoginEntryUrlSchema } from '@shared/validation'
 import { UserFacingError } from '../../lib/errors'
 import type { JwxtPortalController } from '../../portal/jwxt-portal'
@@ -94,6 +100,9 @@ export class JwxtSessionService {
   private activeSync = false
   private suspended = false
   private loginSyncTimer: ReturnType<typeof setTimeout> | null = null
+  private verifiedInRuntime = false
+  private autoSyncOnNextLogin = false
+  private pendingPostLoginSync = false
 
   constructor(private readonly options: ServiceOptions) {}
 
@@ -101,6 +110,11 @@ export class JwxtSessionService {
     if (this.loginSyncTimer === null) return
     clearTimeout(this.loginSyncTimer)
     this.loginSyncTimer = null
+  }
+
+  private cancelPendingPostLoginSync(): void {
+    this.pendingPostLoginSync = false
+    this.clearLoginSyncTimer()
   }
 
   private now(): string {
@@ -179,7 +193,10 @@ export class JwxtSessionService {
     const settings = this.options.store.updateSettings(
       changed ? { ...patch, jwxtTrustedDomains: [] } : patch
     )
-    if (changed) this.setStatus(createEmptyJwxtStatus(settings))
+    if (changed) {
+      this.verifiedInRuntime = false
+      this.setStatus(createEmptyJwxtStatus(settings))
+    }
     return settings
   }
 
@@ -220,25 +237,57 @@ export class JwxtSessionService {
     return { trustedDomains, snapshot: this.getSnapshot() }
   }
 
-  async openLogin(): Promise<void> {
+  async openLogin(options?: JwxtOpenLoginOptions): Promise<void> {
     const operation = this.begin()
+    const previouslyArmed = this.autoSyncOnNextLogin
+    let armed = false
     try {
-      await this.options.portal.openLogin(this.getSnapshot().status.authState === 'authenticated')
+      const { status } = this.getSnapshot()
+      const forceLogin = Boolean(options?.forceLogin)
+      const isLiveSession =
+        !forceLogin && this.verifiedInRuntime && status.authState === 'authenticated'
+      if (!isLiveSession && status.adapterKind === 'zfsoft') {
+        this.autoSyncOnNextLogin = true
+        armed = true
+      }
+      await this.options.portal.openLogin({ authenticated: isLiveSession, forceLogin })
+    } catch (error) {
+      if (armed && !previouslyArmed) this.autoSyncOnNextLogin = false
+      throw error
     } finally {
-      if (this.operation === operation) this.operation = null
+      if (this.operation === operation) {
+        this.operation = null
+        this.tryRunPendingPostLoginSync()
+      }
     }
   }
 
   closeLogin(): void {
-    this.clearLoginSyncTimer()
+    this.cancelPendingPostLoginSync()
+    this.autoSyncOnNextLogin = false
     this.options.portal.closeLogin()
+  }
+
+  handleAuthGateSeen(): void {
+    if (this.suspended || this.options.store.readOnly) return
+    if (this.getSnapshot().status.adapterKind !== 'zfsoft') return
+    this.autoSyncOnNextLogin = true
+  }
+
+  handleLoginWindowsClosed(): void {
+    // A forced relogin window closed without finishing must not leave auto sync armed.
+    if (this.pendingPostLoginSync) return
+    this.autoSyncOnNextLogin = false
   }
 
   handleLoginDetected(): void {
     if (this.suspended || this.options.store.readOnly || this.activeSync) return
     const { status } = this.getSnapshot()
-    // An already authenticated user may reopen the portal just to browse or capture a page.
-    if (!status.configured || status.authState === 'authenticated') return
+    if (!status.configured) return
+    const shouldSync = status.authState !== 'authenticated' || this.autoSyncOnNextLogin
+    if (!shouldSync) return
+    this.autoSyncOnNextLogin = false
+    this.verifiedInRuntime = true
     if (status.adapterKind !== 'zfsoft') {
       this.setStatus({
         ...status,
@@ -248,6 +297,7 @@ export class JwxtSessionService {
       })
       return
     }
+    this.pendingPostLoginSync = true
     this.setStatus({
       ...status,
       authState: 'authenticated',
@@ -258,11 +308,25 @@ export class JwxtSessionService {
     // One-shot completion of the explicit login action, never a background poll.
     this.loginSyncTimer = setTimeout(() => {
       this.loginSyncTimer = null
-      if (this.suspended || this.options.store.readOnly || this.activeSync || this.operation) return
-      this.options.portal.closeLogin()
-      this.options.onFocusMainWindow?.()
-      void this.syncNow().catch(() => undefined)
+      this.tryRunPendingPostLoginSync()
     }, this.options.loginSettleMs ?? 800)
+  }
+
+  private tryRunPendingPostLoginSync(): void {
+    // A concurrent operation keeps the pending flag so the sync is never dropped silently.
+    if (!this.pendingPostLoginSync) return
+    if (
+      this.suspended ||
+      this.options.store.readOnly ||
+      this.activeSync ||
+      this.operation ||
+      this.loginSyncTimer
+    )
+      return
+    // Closing the portal directly avoids clearing the pending flag via closeLogin().
+    this.options.portal.closeLogin()
+    this.options.onFocusMainWindow?.()
+    void this.syncNow().catch(() => undefined)
   }
 
   async checkSession(): Promise<JwxtStatus> {
@@ -276,6 +340,7 @@ export class JwxtSessionService {
         signal: operation.signal
       })
       operation.signal.throwIfAborted()
+      this.verifiedInRuntime = true
       return this.setStatus({
         ...status,
         authState: 'authenticated',
@@ -285,6 +350,11 @@ export class JwxtSessionService {
     } catch (error) {
       if (operation.signal.aborted) return status
       const expired = error instanceof JwxtAuthExpiredError
+      if (expired) {
+        this.verifiedInRuntime = false
+        // An expired session must never replay the pending post-login sync.
+        this.cancelPendingPostLoginSync()
+      }
       return this.setStatus({
         ...status,
         authState: expired ? 'expired' : 'unknown',
@@ -292,7 +362,10 @@ export class JwxtSessionService {
         message: expired ? error.message : '无法确认教务会话，请检查校园网络。'
       })
     } finally {
-      if (this.operation === operation) this.operation = null
+      if (this.operation === operation) {
+        this.operation = null
+        this.tryRunPendingPostLoginSync()
+      }
     }
   }
 
@@ -303,6 +376,8 @@ export class JwxtSessionService {
     if (status.adapterKind !== 'zfsoft')
       throw new UserFacingError('JWXT_CAPTURE_REQUIRED', '此教务系统请使用当前页读取。')
     const operation = this.begin()
+    this.pendingPostLoginSync = false
+    this.autoSyncOnNextLogin = false
     this.activeSync = true
     try {
       const syncing = this.setStatus({
@@ -348,13 +423,17 @@ export class JwxtSessionService {
         nowIso
       )
       this.options.onProgress?.({ status: snapshot.status })
-      if (count) this.options.onDataUpdated?.(snapshot)
+      if (count) {
+        this.verifiedInRuntime = true
+        this.options.onDataUpdated?.(snapshot)
+      }
       return snapshot
     } catch (error) {
       // No module writes before this operation has checked every response for auth interruption.
       if (this.suspended || this.operation !== operation) throw error
       const cancelled = operation.signal.aborted
       const expired = !cancelled && error instanceof JwxtAuthExpiredError
+      if (expired) this.verifiedInRuntime = false
       this.setStatus({
         ...status,
         authState: expired ? 'expired' : status.authState,
@@ -376,6 +455,7 @@ export class JwxtSessionService {
       if (this.operation === operation) {
         this.operation = null
         this.activeSync = false
+        this.tryRunPendingPostLoginSync()
       }
     }
   }
@@ -428,7 +508,10 @@ export class JwxtSessionService {
       }
       throw error
     } finally {
-      if (this.operation === operation) this.operation = null
+      if (this.operation === operation) {
+        this.operation = null
+        this.tryRunPendingPostLoginSync()
+      }
     }
   }
 
@@ -450,6 +533,7 @@ export class JwxtSessionService {
     const operation = this.begin()
     try {
       this.closeLogin()
+      this.verifiedInRuntime = false
       await this.options.portal.clearSession()
       operation.signal.throwIfAborted()
       if (options?.clearLocalData) this.options.store.clearJwxtData()
@@ -463,13 +547,17 @@ export class JwxtSessionService {
       this.options.onDataUpdated?.(snapshot)
       return snapshot
     } finally {
-      if (this.operation === operation) this.operation = null
+      if (this.operation === operation) {
+        this.operation = null
+        this.tryRunPendingPostLoginSync()
+      }
     }
   }
 
   suspend(): void {
     this.suspended = true
-    this.clearLoginSyncTimer()
+    this.autoSyncOnNextLogin = false
+    this.cancelPendingPostLoginSync()
     this.operation?.abort()
     this.operation = null
     this.activeSync = false
