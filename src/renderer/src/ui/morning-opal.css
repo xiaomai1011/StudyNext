@@ -2824,6 +2824,10 @@ html[data-theme='dark'] .studio-shell .studio-account-popover {
     transition: none;
   }
 
+  .jwxt-sensitive-value {
+    transition: none;
+  }
+
   html[data-theme] .app-shell.studio-shell .opal-cw-block:hover,
   html[data-theme] .app-shell.studio-shell .opal-course-cover:hover {
     transform: none;
@@ -2852,4 +2856,1103 @@ html[data-theme='dark'] .studio-shell .studio-account-popover {
   html[data-theme='dark'] .app-shell.studio-shell .opal-compact-empty {
     background: #121828;
   }
+}
+
+/* --------------------------------------------------------------------------
+   12. JWXT Read-Only Surfaces (Morning Opal & Midnight Opal)
+   教务系统（只读）连接器、教务成绩单、培养方案进度与考场字段。
+   纪律：全部走 `--ds-*` 语义 token，因此浅色 / 深色天然同构；
+   仅在需要与既有高特异规则对抗时使用 `html[data-theme] …` 前缀。
+   未接入教务系统（无缓存数据）时这些元素完全不渲染，零噪。
+   -------------------------------------------------------------------------- */
+
+/* 12.1 来源胶囊：教务（蓝宝石半透明玻璃） */
+.source-pill.jwxt {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+html[data-theme='dark'] .source-pill.jwxt {
+  background: var(--ds-info-soft);
+  border-color: var(--ds-info-border);
+  color: var(--ds-info);
+}
+
+/* 12.2 设置页连接器卡片 */
+.jwxt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+  outline: 0;
+}
+
+.jwxt-card:focus-visible {
+  box-shadow: var(--ds-focus-ring);
+}
+
+.jwxt-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.jwxt-card-head-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.jwxt-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.jwxt-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+  white-space: nowrap;
+}
+
+.jwxt-status-badge .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.jwxt-status-badge.is-ok {
+  border-color: var(--ds-success-border);
+  background: var(--ds-success-soft);
+  color: var(--ds-success);
+}
+
+.jwxt-status-badge.is-warn {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+.jwxt-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jwxt-url-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: var(--ds-control-md);
+}
+
+.jwxt-capability-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jwxt-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 9px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+  white-space: nowrap;
+}
+
+.jwxt-pill.is-amber {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+.jwxt-domains {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jwxt-domain-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jwxt-domain-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 4px 0 9px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jwxt-domain-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ds-text-faint);
+  cursor: pointer;
+}
+
+.jwxt-domain-remove:hover:not(:disabled) {
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.jwxt-domain-remove:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.jwxt-domain-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jwxt-domain-input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: var(--ds-control-md);
+}
+
+.jwxt-actions {
+  margin-top: 2px;
+}
+
+.jwxt-status-message {
+  padding: 7px 10px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-sm);
+  line-height: var(--ds-leading-snug);
+}
+
+/* 12.3 六模块状态网格 */
+.jwxt-module-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+}
+
+.jwxt-module-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+}
+
+.jwxt-module-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ds-text-faint);
+}
+
+.jwxt-module-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-medium);
+}
+
+.jwxt-module-count {
+  flex: 0 0 auto;
+  font-weight: var(--ds-weight-semibold);
+  color: var(--ds-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.jwxt-module-state {
+  flex: 0 0 auto;
+  color: var(--ds-text-faint);
+}
+
+.jwxt-module-pill.is-valid {
+  border-color: var(--ds-success-border);
+}
+
+.jwxt-module-pill.is-valid .jwxt-module-dot {
+  background: var(--ds-success);
+}
+
+.jwxt-module-pill.is-empty .jwxt-module-dot {
+  background: var(--ds-text-faint);
+}
+
+.jwxt-module-pill.is-unread .jwxt-module-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ds-text-faint);
+}
+
+.jwxt-module-pill.is-unavailable {
+  border-color: var(--ds-warning-border);
+}
+
+.jwxt-module-pill.is-unavailable .jwxt-module-dot {
+  background: var(--ds-warning);
+}
+
+.jwxt-module-pill.is-error {
+  border-color: var(--ds-danger-border);
+}
+
+.jwxt-module-pill.is-error .jwxt-module-dot {
+  background: var(--ds-danger);
+}
+
+/* 12.4 学籍概览条 */
+.jwxt-profile-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 6px 12px;
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-lg);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-surface-muted);
+}
+
+.jwxt-profile-strip > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.jwxt-profile-strip span {
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+}
+
+.jwxt-profile-strip strong {
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+/* 12.5 课程匹配校准 */
+.jwxt-links-panel {
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-surface-muted);
+  overflow: hidden;
+}
+
+.jwxt-links-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ds-text);
+  font-family: var(--ds-font-ui);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.jwxt-links-toggle:hover {
+  background: var(--ds-surface-hover);
+}
+
+.jwxt-links-toggle:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.jwxt-links-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.jwxt-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+}
+
+.jwxt-link-row + .jwxt-link-row {
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.jwxt-link-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.jwxt-link-info strong {
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jwxt-link-info > span:not(.jwxt-link-badge) {
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+}
+
+.jwxt-link-badge {
+  align-self: flex-start;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-size: var(--ds-text-xs);
+  line-height: 17px;
+}
+
+.jwxt-link-select {
+  flex: 0 1 240px;
+  min-width: 0;
+  max-width: 100%;
+  height: var(--ds-control-md);
+}
+
+/* 12.6 教务官方成绩单 */
+.jwxt-grades-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+}
+
+.jwxt-grades-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.jwxt-grades-head-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.jwxt-grades-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.jwxt-grades-title {
+  margin: 0;
+  color: var(--ds-text);
+  font-size: var(--ds-text-md);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.jwxt-grades-sub {
+  margin: 2px 0 0;
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+}
+
+.jwxt-privacy-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--ds-control-md);
+  padding: 0 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text);
+  font-family: var(--ds-font-ui);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-medium);
+  cursor: pointer;
+}
+
+.jwxt-privacy-toggle:hover {
+  background: var(--ds-surface-hover);
+}
+
+.jwxt-privacy-toggle[aria-pressed='true'] {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.jwxt-privacy-toggle:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.jwxt-gpa-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.jwxt-gpa-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-surface-muted);
+}
+
+.jwxt-gpa-kpi-label {
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+}
+
+.jwxt-gpa-kpi-value {
+  color: var(--ds-text);
+  font-size: var(--ds-text-xl);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.jwxt-gpa-kpi.is-warning {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+}
+
+.jwxt-gpa-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.jwxt-gpa-bar-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 11px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-surface-muted);
+}
+
+.jwxt-gpa-bar-semester {
+  grid-column: 1 / -1;
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jwxt-gpa-bar-track {
+  grid-column: 1 / 2;
+  display: block;
+  height: 6px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-active);
+  overflow: hidden;
+}
+
+.jwxt-gpa-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--ds-accent-solid), var(--ds-info));
+}
+
+.jwxt-gpa-bar-value {
+  grid-column: 2 / 3;
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.jwxt-gpa-bar-credits {
+  grid-column: 1 / -1;
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+}
+
+.jwxt-semester-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jwxt-semester-pill {
+  height: 24px;
+  padding: 0 11px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-family: var(--ds-font-ui);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.jwxt-semester-pill:hover:not(.active) {
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+
+.jwxt-semester-pill.active {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.jwxt-semester-pill:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.jwxt-grades-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-lg);
+}
+
+.jwxt-grades-table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+  font-size: var(--ds-text-sm);
+}
+
+.jwxt-grades-table th,
+.jwxt-grades-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  text-align: left;
+  vertical-align: middle;
+  color: var(--ds-text-secondary);
+  white-space: nowrap;
+}
+
+.jwxt-grades-table thead th {
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.jwxt-grades-table tbody tr:last-child th,
+.jwxt-grades-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.jwxt-grade-course {
+  max-width: 260px;
+  white-space: normal !important;
+}
+
+.jwxt-grade-name {
+  display: block;
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-medium);
+}
+
+.jwxt-grade-sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+}
+
+.jwxt-grade-status {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.jwxt-grade-status.is-passed {
+  border-color: var(--ds-success-border);
+  background: var(--ds-success-soft);
+  color: var(--ds-success);
+}
+
+.jwxt-grade-status.is-failed {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.jwxt-grade-status.is-retake {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+/* 12.7 隐私遮罩：真正的模糊，悬停也不解锁。 */
+.jwxt-sensitive-value {
+  transition: filter var(--ds-duration-normal) var(--ds-ease-standard);
+}
+
+.jwxt-grades-card[data-grades-hidden='true'] .jwxt-sensitive-value {
+  filter: blur(7px);
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+
+.jwxt-grades-card[data-grades-hidden='true'] .jwxt-sensitive-value:hover {
+  filter: blur(7px);
+}
+
+/* 12.8 培养方案学分进度 */
+.jwxt-progress-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+}
+
+.jwxt-progress-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.jwxt-progress-head-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.jwxt-progress-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.jwxt-progress-title {
+  margin: 0;
+  color: var(--ds-text);
+  font-size: var(--ds-text-md);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.jwxt-progress-headline {
+  margin: 2px 0 0;
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-sm);
+}
+
+.jwxt-progress-headline strong {
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.jwxt-progress-inprogress-text {
+  color: var(--ds-text-faint);
+}
+
+.jwxt-progress-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-family: var(--ds-font-ui);
+  font-size: var(--ds-text-xs);
+  cursor: pointer;
+}
+
+.jwxt-progress-toggle:hover {
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+
+.jwxt-progress-toggle:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.jwxt-progress-track {
+  position: relative;
+  height: 8px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-active);
+  overflow: hidden;
+}
+
+.jwxt-progress-earned {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: var(--ds-radius-pill);
+  background: linear-gradient(90deg, var(--ds-accent-solid), var(--ds-accent));
+}
+
+.jwxt-progress-inprogress {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--ds-info-soft);
+  box-shadow: inset 0 0 0 1px var(--ds-info-border);
+}
+
+.jwxt-progress-cats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jwxt-progress-cat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+}
+
+.jwxt-progress-cat-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jwxt-progress-cat-value {
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 12.9 课程卡片学分 / 课程性质元数据 */
+.course-gallery-credit {
+  display: block;
+  margin-top: 2px;
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+}
+
+.course-hero-credit,
+.course-hero-nature {
+  color: var(--ds-text-secondary);
+}
+
+/* 12.10 考场字段：座位号与今日考场 */
+.exam-seat-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.today-exam-venue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+}
+
+.today-exam-seat {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-weight: var(--ds-weight-semibold);
+}
+
+/* 12.11 通用抓取预览弹窗 */
+.jwxt-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.jwxt-modal-origin {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-muted);
+}
+
+.jwxt-modal-origin span {
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+}
+
+.jwxt-modal-origin strong {
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-medium);
+  word-break: break-all;
+}
+
+.jwxt-capture-kinds {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jwxt-capture-kind {
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-family: var(--ds-font-ui);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+  cursor: pointer;
+}
+
+.jwxt-capture-kind:hover:not(:disabled):not(.active) {
+  background: var(--ds-surface-hover);
+  color: var(--ds-text);
+}
+
+.jwxt-capture-kind.active {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.jwxt-capture-kind:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.jwxt-capture-rerun {
+  margin-left: auto;
+}
+
+.jwxt-capture-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-sm);
+}
+
+.jwxt-capture-status.is-error {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.jwxt-capture-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-muted);
+}
+
+.jwxt-capture-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jwxt-capture-summary {
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-medium);
+}
+
+.jwxt-capture-detected {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.jwxt-capture-detected.is-empty {
+  border-color: var(--ds-border);
+  background: var(--ds-surface);
+  color: var(--ds-text-faint);
+}
+
+.jwxt-capture-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jwxt-capture-preview-list li {
+  padding: 5px 8px;
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jwxt-capture-empty {
+  margin: 0;
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-sm);
+  line-height: var(--ds-leading-snug);
+}
+
+/* 12.12 账号菜单教务胶囊：已配置但尚未登录时保持平静，不占用警告色。 */
+.studio-popover-status.idle {
+  background: var(--ds-surface-muted);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-text-secondary);
 }

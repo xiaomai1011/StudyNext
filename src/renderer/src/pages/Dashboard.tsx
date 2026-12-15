@@ -2351,6 +2351,14 @@ export function Dashboard({
                           {exam.courseName || '课程未标注'}
                           {exam.startAt ? ` · ${formatDateTime(exam.startAt)}` : ''}
                         </span>
+                        {exam.location || exam.seatNumber ? (
+                          <span className="today-exam-venue">
+                            {[exam.campus, exam.location].filter(Boolean).join(' ')}
+                            {exam.seatNumber ? (
+                              <span className="today-exam-seat">座位 {exam.seatNumber}</span>
+                            ) : null}
+                          </span>
+                        ) : null}
                       </span>
                       <span
                         className={`today-exam-pill${bucket === 'ongoing' ? ' is-ongoing' : ''}`}

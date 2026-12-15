@@ -19,6 +19,8 @@ import type {
   Exam,
   HomeworkDraftSummary,
   HomeworkStageResult,
+  JwxtAuthState,
+  JwxtSnapshot,
   Material,
   NavigateTarget,
   StudyPoint,
@@ -46,6 +48,7 @@ import { useActivitiesAndScores } from './hooks/useActivitiesAndScores'
 import { usePortalAndDownloads } from './hooks/usePortalAndDownloads'
 import { useStudyNotesWorkflow } from './hooks/useStudyNotesWorkflow'
 import { useSyncScheduler } from './hooks/useSyncScheduler'
+import { useJwxt } from './hooks/useJwxt'
 import { AppMainView } from './app-shell/AppMainView'
 import {
   AppModals,
@@ -56,6 +59,8 @@ import {
 import { AppTopbar } from './app-shell/AppTopbar'
 import { handleCommandPaletteShortcut, hasOpenModal } from './components/modal-focus'
 import type { PdfPreviewTarget } from './components/PdfPreviewModal'
+import type { JwxtModalsProps } from './components/JwxtModals'
+import type { JwxtConnectorActions } from './pages/settings/JwxtConnectorCard'
 import type { ToastItem, ToastKind } from './components/ToastStack'
 import {
   createBootstrapRefreshQueue,
@@ -80,6 +85,13 @@ const ROUTE_TITLE: Record<NavigateTarget, string> = {
 }
 
 const UNIPUS_BUSY_WAIT_MESSAGE = '正在自动识别 U校园 登录，请稍候，无需重复点击。'
+
+/** 教务会话态 → 账号菜单胶囊：已配置但从未登录时是平静的「未登录」，而不是「已过期」。 */
+function jwxtSecondaryStatus(authState: JwxtAuthState): 'connected' | 'expired' | 'idle' {
+  if (authState === 'authenticated') return 'connected'
+  if (authState === 'expired') return 'expired'
+  return 'idle'
+}
 
 interface FocusableActivityLike {
   id?: string | undefined
@@ -170,6 +182,7 @@ export default function App(): JSX.Element {
   const taskViewRef = useRef<TasksHubView>('list')
   const [restoredTaskView, setRestoredTaskView] = useState<TasksHubView | null>(null)
   const [focusUnipusSettings, setFocusUnipusSettings] = useState(false)
+  const [focusJwxtSettings, setFocusJwxtSettings] = useState(false)
   const onCourseViewChange = useCallback((courseId: string | null, tab: CourseWorkspaceTab) => {
     courseViewRef.current = { courseId, tab }
   }, [])
@@ -1345,6 +1358,21 @@ export default function App(): JSX.Element {
     setData((current) => (current ? { ...current, settings: next } : current))
   }
 
+  const applyJwxtSnapshot = useCallback(
+    (snapshot: JwxtSnapshot): void => {
+      setData((current) => (current ? { ...current, jwxt: snapshot } : current))
+    },
+    [setData]
+  )
+
+  const jwxt = useJwxt({
+    api,
+    refreshBootstrap,
+    updateSettings: handleSettingsUpdate,
+    notify,
+    onJwxtSnapshot: applyJwxtSnapshot
+  })
+
   const handleSyncRun = async (options?: { silent?: boolean }): Promise<SyncRunResult> => {
     return syncControllerRef.current!.runSyncRun(
       (operationId) => api.sync.run(operationId),
@@ -1534,7 +1562,10 @@ export default function App(): JSX.Element {
     Boolean(confirmTask) ||
     loginDialogOpen ||
     unipusLoginOpen ||
-    unipusLogoutOpen
+    unipusLogoutOpen ||
+    jwxt.captureModalOpen ||
+    jwxt.logoutOpen ||
+    jwxt.untrustedDomain !== null
   const handleTopSync = (): void => {
     if (chaoxingConnected) {
       void handleChaoxingSync(true).catch(() => undefined)
@@ -1569,6 +1600,77 @@ export default function App(): JSX.Element {
     handleCancelUpdateDownload,
     handleInstallUpdate,
     handleOpenUpdateRelease
+  }
+
+  // 教务系统：仅在已配置时出现在账号菜单；未接入时零痕迹。
+  const jwxtStatus = data.jwxt?.status
+  const jwxtProfile = data.jwxt?.profile ?? null
+  const jwxtSecondary = jwxtStatus?.configured
+    ? {
+        label: '教务系统',
+        status: jwxtSecondaryStatus(jwxtStatus.authState),
+        detail: jwxtProfile
+          ? [jwxtProfile.college, jwxtProfile.major, jwxtProfile.studentIdMasked]
+              .filter(Boolean)
+              .join(' · ') || null
+          : null,
+        onOpenPortal: () => {
+          setAccountMenuOpen(false)
+          void jwxt.handleOpenLogin()
+        },
+        onRelogin: () => {
+          setAccountMenuOpen(false)
+          void jwxt.handleOpenLogin()
+        },
+        onOpenSettings: () => {
+          setAccountMenuOpen(false)
+          navigate('settings')
+          setFocusJwxtSettings(true)
+        },
+        openLabel: '打开教务',
+        reloginLabel: '打开教务',
+        settingsLabel: '教务设置'
+      }
+    : undefined
+
+  const jwxtConnectorActions: JwxtConnectorActions = {
+    syncing: jwxt.syncing,
+    cancelling: jwxt.cancelling,
+    busy: jwxt.busy,
+    liveModuleStates: jwxt.liveModuleStates,
+    handleConfigure: (baseUrl) => void jwxt.handleConfigure(baseUrl),
+    handleOpenLogin: () => void jwxt.handleOpenLogin(),
+    handleCheck: () => void jwxt.handleCheck(),
+    handleSync: () => void jwxt.handleSync(),
+    handleCancel: () => void jwxt.handleCancel(),
+    handleOpenCapture: () => jwxt.handleOpenCapture(),
+    handleOpenLogout: () => jwxt.setLogoutOpen(true),
+    handleTrustDomain: (hostname) => void jwxt.handleTrustDomain(hostname),
+    handleRemoveTrustedDomain: (hostname) => void jwxt.handleRemoveTrustedDomain(hostname),
+    handleSetCourseLink: (jwxtCourseKey, targetCourseId, matchMode) =>
+      void jwxt.handleSetCourseLink(jwxtCourseKey, targetCourseId, matchMode),
+    handleToggleHideGrades: jwxt.handleToggleHideGrades
+  }
+
+  const jwxtModals: JwxtModalsProps = {
+    untrustedDomain: jwxt.untrustedDomain,
+    onDismissUntrustedDomain: () => jwxt.setUntrustedDomain(null),
+    onTrustDomain: (hostname) => void jwxt.handleTrustDomain(hostname),
+    trustBusy: jwxt.busy,
+    captureOpen: jwxt.captureModalOpen,
+    captureKind: jwxt.captureKind,
+    capturePreview: jwxt.capturePreview,
+    captureLoading: jwxt.captureLoading,
+    captureCommitting: jwxt.captureCommitting,
+    captureError: jwxt.captureError,
+    onCloseCapture: () => jwxt.setCaptureModalOpen(false),
+    onSelectCaptureKind: (kind) => void jwxt.handleRunCapturePreview(kind),
+    onConfirmCapture: () => void jwxt.handleConfirmCapture(),
+    onOpenJwxtPage: () => void jwxt.handleOpenLogin(),
+    logoutOpen: jwxt.logoutOpen,
+    logoutBusy: jwxt.busy,
+    onCloseLogout: () => jwxt.setLogoutOpen(false),
+    onConfirmLogout: (options) => void jwxt.handleLogout(options)
   }
   const courseFocus = {
     studyCourseId,
@@ -1648,6 +1750,7 @@ export default function App(): JSX.Element {
         zoomMenu={{ zoomMenuOpen, zoomMenuRef, setZoomMenuOpen, handleSetUiZoom }}
         sync={sync}
         unipus={unipusTopbar}
+        {...(jwxtSecondary ? { jwxtSecondary } : {})}
         isWorkspaceReadOnly={isWorkspaceReadOnly}
         updateActions={updateActions}
         updateState={updateState}
@@ -1666,6 +1769,9 @@ export default function App(): JSX.Element {
           restoredTaskView={restoredTaskView}
           focusUnipusSettings={focusUnipusSettings}
           onUnipusSettingsFocused={() => setFocusUnipusSettings(false)}
+          focusJwxtSettings={focusJwxtSettings}
+          onJwxtSettingsFocused={() => setFocusJwxtSettings(false)}
+          jwxtActions={jwxtConnectorActions}
           handleOpenExam={handlePaletteExam}
           unipus={data.unipus}
           unipusExpiredDismissed={unipusExpiredDismissed}
@@ -1778,6 +1884,7 @@ export default function App(): JSX.Element {
           onClose: () => setUnipusLogoutOpen(false),
           onConfirm: (options) => void handleUnipusLogoutConfirm(options)
         }}
+        jwxtModals={jwxtModals}
         notify={notify}
       />
     </div>

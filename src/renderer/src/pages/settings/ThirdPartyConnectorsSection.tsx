@@ -1,8 +1,15 @@
 import type { JSX } from 'react'
 import { ExternalLink, LogIn, LogOut, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react'
-import type { AppSettings, UnipusAuthState, UnipusSessionStatus } from '@shared/types'
+import type {
+  AppSettings,
+  Course,
+  JwxtSnapshot,
+  UnipusAuthState,
+  UnipusSessionStatus
+} from '@shared/types'
 import { isSyncStale } from '@shared/domain'
 import { formatOptionalDateTime } from '../../lib/format'
+import { JwxtConnectorCard, type JwxtConnectorActions } from './JwxtConnectorCard'
 
 /** 设置页「第三方学习平台接入」暴露的 U校园 操作集合（由 App 注入）。 */
 export interface SettingsUnipusActions {
@@ -37,6 +44,10 @@ export interface ThirdPartyConnectorsSectionProps {
   unipus: UnipusSessionStatus
   unipusActions: SettingsUnipusActions
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>
+  /** 教务系统快照与操作（可选）；传入时在 U校园 卡片下方渲染只读连接器。 */
+  jwxt?: JwxtSnapshot | undefined
+  courses?: readonly Course[] | undefined
+  jwxtActions?: JwxtConnectorActions | undefined
 }
 
 /**
@@ -49,7 +60,10 @@ export function ThirdPartyConnectorsSection({
   unipus,
   unipusActions,
   capabilities,
-  onUpdateSettings
+  onUpdateSettings,
+  jwxt,
+  courses = [],
+  jwxtActions
 }: ThirdPartyConnectorsSectionProps): JSX.Element {
   return (
     <div
@@ -229,6 +243,17 @@ export function ThirdPartyConnectorsSection({
           </label>
         </div>
       </div>
+
+      {jwxtActions ? (
+        <JwxtConnectorCard
+          settings={settings}
+          jwxt={jwxt}
+          courses={courses}
+          capabilities={capabilities}
+          actions={jwxtActions}
+          onUpdateSettings={(patch) => void onUpdateSettings(patch)}
+        />
+      ) : null}
     </div>
   )
 }

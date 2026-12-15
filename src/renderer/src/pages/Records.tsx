@@ -1,6 +1,6 @@
 import { useMemo, useState, type JSX } from 'react'
 import { ClipboardList, ExternalLink, FileText, Search } from 'lucide-react'
-import type { Course, Task } from '@shared/types'
+import type { Course, JwxtSnapshot, Task } from '@shared/types'
 import { getCourseClassLabel } from '@shared/course-identity'
 import {
   getTaskPortalAction,
@@ -18,6 +18,7 @@ import {
 import { formatDueAt, formatOptionalDateTime } from '../lib/format'
 import { Badge, Button, EmptyState, PageHeader } from '../ui/primitives'
 import { SourceFilterPills } from '../components/SourceBadges'
+import { JwxtGradesSection } from '../components/JwxtGradesSection'
 import { filterBySource, shouldShowSourceFilter, type SourceFilter } from '../lib/platform-filter'
 import { platformStatusTone } from '../ui/status'
 
@@ -26,6 +27,10 @@ interface RecordsProps {
   courses: Course[]
   dataUpdatedAt?: string | null
   embedded?: boolean
+  /** 教务系统快照；未接入或无成绩时本组件不渲染任何内容。 */
+  jwxt?: JwxtSnapshot | undefined
+  hideGrades?: boolean
+  onToggleHideGrades?: ((hidden: boolean) => void) | undefined
   onOpenTask: (task: Task) => void
   onOpenInPortal: (task: Task) => void
 }
@@ -58,6 +63,9 @@ export function Records({
   courses,
   dataUpdatedAt,
   embedded = false,
+  jwxt,
+  hideGrades = false,
+  onToggleHideGrades,
   onOpenTask,
   onOpenInPortal
 }: RecordsProps): JSX.Element {
@@ -190,6 +198,12 @@ export function Records({
           subtitle={`只展示平台实际返回的数据。零分保留为 0，未评分与未知不会混为一谈。已批阅只统计教师完成批阅，已完成单独统计。数据更新 ${formatOptionalDateTime(dataUpdatedAt ?? null)}。`}
         />
       ) : null}
+
+      <JwxtGradesSection
+        jwxt={jwxt}
+        hideGrades={hideGrades}
+        onToggleHideGrades={(hidden) => onToggleHideGrades?.(hidden)}
+      />
 
       {gradeAtelier.numericCount > 0 ? (
         <section className="grade-atelier" aria-label="成绩概览">

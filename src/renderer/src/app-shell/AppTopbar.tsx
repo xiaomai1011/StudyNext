@@ -38,7 +38,11 @@ import type {
 import { isTaskActionable } from '@shared/task-state'
 import { AppUpdateBanner } from '../components/AppUpdateBanner'
 import { BrandMark } from '../components/BrandMark'
-import { TopbarAccountMenu, TopbarZoomMenu } from '../components/TopbarMenus'
+import {
+  TopbarAccountMenu,
+  TopbarZoomMenu,
+  type TopbarSecondaryAccount
+} from '../components/TopbarMenus'
 import type { useAccountMenu } from '../hooks/useAccountMenu'
 import type { AppNavigation, AppSync } from './AppMainView'
 import type { AppPanels } from './AppModals'
@@ -110,6 +114,8 @@ interface AppTopbarProps {
     | 'handleTopCancelSync'
   >
   unipus: UnipusTopbarState
+  /** 教务系统（只读）账号菜单块；仅在已配置时传入。 */
+  jwxtSecondary?: TopbarSecondaryAccount | undefined
   isWorkspaceReadOnly: boolean
   updateActions: AppUpdateActions
   updateState: AppUpdateState | null
@@ -156,6 +162,7 @@ export function AppTopbar({
     handleTopCancelSync
   },
   unipus,
+  jwxtSecondary,
   isWorkspaceReadOnly,
   updateActions: {
     handleDownloadUpdate,
@@ -296,6 +303,20 @@ export function AppTopbar({
     : syncProgress?.message || '正在后台同步学习通数据，你可继续浏览页面…'
   const syncProgressEvent = unipusBusy ? unipus.progress : syncProgress
   const syncCancelling = cancellingSync || unipus.cancelling
+
+  // 账号菜单底部的已接入平台：U校园 在前、教务系统在后；未接入的平台不出现任何痕迹。
+  const secondaryAccounts: TopbarSecondaryAccount[] = []
+  if (unipusConnected) {
+    secondaryAccounts.push({
+      label: 'U校园 AI 版',
+      status: unipusAuthenticated ? 'connected' : 'expired',
+      detail: unipus.status.displayName?.trim() || unipus.status.school?.trim() || null,
+      onOpenPortal: unipus.handleOpenPortal,
+      onRelogin: unipus.handleStartLogin,
+      onOpenSettings: unipus.handleOpenSettings
+    })
+  }
+  if (jwxtSecondary) secondaryAccounts.push(jwxtSecondary)
 
   return (
     <>
@@ -480,19 +501,7 @@ export function AppTopbar({
               setAccountMenuOpen(false)
               void window.studynext.app.openExternal('https://i.chaoxing.com/base')
             }}
-            {...(unipusConnected
-              ? {
-                  secondary: {
-                    label: 'U校园 AI 版',
-                    status: unipusAuthenticated ? ('connected' as const) : ('expired' as const),
-                    detail:
-                      unipus.status.displayName?.trim() || unipus.status.school?.trim() || null,
-                    onOpenPortal: unipus.handleOpenPortal,
-                    onRelogin: unipus.handleStartLogin,
-                    onOpenSettings: unipus.handleOpenSettings
-                  }
-                }
-              : {})}
+            secondaryAccounts={secondaryAccounts}
           />
 
           <button

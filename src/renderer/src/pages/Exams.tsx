@@ -10,6 +10,7 @@ import {
 import { useMinuteClock } from '../hooks/useMinuteClock'
 import { formatDateTime, formatOptionalDateTime, formatTime, type DdlBurnDown } from '../lib/format'
 import { Button, DdlBurnLine } from '../ui/primitives'
+import { SourcePill } from '../components/SourceBadges'
 
 interface ExamsProps {
   exams: Exam[]
@@ -126,11 +127,16 @@ function statusTone(exam: Exam, bucket: ExamBucket): string {
 function examMatchesKeyword(exam: Exam, keyword: string): boolean {
   if (!keyword) return true
   const normalizedCourse = exam.courseName?.trim() ?? ''
+  const venue = [exam.campus, exam.location, exam.seatNumber]
+    .filter((value): value is string => Boolean(value))
+    .join(' ')
+    .toLowerCase()
   return (
     exam.title.toLowerCase().includes(keyword) ||
     normalizedCourse.toLowerCase().includes(keyword) ||
     exam.examStatus.toLowerCase().includes(keyword) ||
-    exam.answerStatus.toLowerCase().includes(keyword)
+    exam.answerStatus.toLowerCase().includes(keyword) ||
+    venue.includes(keyword)
   )
 }
 
@@ -378,6 +384,7 @@ export function Exams({
                   <span className={`exam-status ${statusTone(exam, bucket)}`}>
                     {BUCKET_LABEL[bucket]}
                   </span>
+                  <SourcePill source={exam.source} />
                   {exam.examStatus ? <span className="exam-chip">{exam.examStatus}</span> : null}
                   {exam.answerStatus ? (
                     <span className="exam-chip">{exam.answerStatus}</span>
@@ -433,6 +440,20 @@ export function Exams({
                     <dt>方式</dt>
                     <dd>{exam.mode ?? '—'}</dd>
                   </div>
+                  {exam.campus || exam.location ? (
+                    <div>
+                      <dt>考场地点</dt>
+                      <dd>{[exam.campus, exam.location].filter(Boolean).join(' · ')}</dd>
+                    </div>
+                  ) : null}
+                  {exam.seatNumber ? (
+                    <div>
+                      <dt>座位号</dt>
+                      <dd>
+                        <span className="exam-seat-badge">{exam.seatNumber} 号</span>
+                      </dd>
+                    </div>
+                  ) : null}
                 </dl>
                 <div className="exam-card-foot">
                   <span className="exam-updated">更新于 {formatDateTime(exam.updatedAt)}</span>

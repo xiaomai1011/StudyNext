@@ -8,6 +8,7 @@ import type {
   CourseScoreOverviewDto,
   Exam,
   HomeworkDraftSummary,
+  JwxtAcademicProgressItem,
   Material,
   MaterialLocalFile,
   PortalDownload,
@@ -61,6 +62,8 @@ export interface CourseWorkspaceProps {
   exams: Exam[]
   notices: AppNotice[]
   downloads: PortalDownload[]
+  /** 教务培养方案学分进度（只读）；为空时课程页不渲染任何额外元素。 */
+  academicProgress?: readonly JwxtAcademicProgressItem[] | undefined
   readOnly?: boolean | undefined
   capabilities?: import('../../lib/workspace-capabilities').WorkspaceCapabilities
   authenticated?: boolean | undefined

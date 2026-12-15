@@ -1,6 +1,7 @@
 import { useRef, useState, type ComponentProps, type JSX } from 'react'
 import { getCourseOfficialUrl } from '@shared/course-context'
 import { resolveUnipusPortalTargetUrl } from '@shared/portal-url'
+import { mergeEffectiveScheduleAdjustments } from '@shared/jwxt-url'
 import type {
   AppSettings,
   AppUpdateState,
@@ -31,6 +32,7 @@ import { CourseWorkspace, type CourseWorkspaceTab } from '../pages/CourseWorkspa
 import { Tasks } from '../pages/Tasks'
 import { Notices } from '../pages/Notices'
 import { Settings } from '../pages/Settings'
+import type { JwxtConnectorActions } from '../pages/settings/JwxtConnectorCard'
 import type { AppPanels, AppTaskActions } from './AppModals'
 import type { AppUpdateActions } from './AppTopbar'
 
@@ -122,6 +124,10 @@ interface AppMainViewProps {
   restoredTaskView: ComponentProps<typeof Tasks>['initialView'] | null
   focusUnipusSettings: boolean
   onUnipusSettingsFocused: () => void
+  focusJwxtSettings?: boolean
+  onJwxtSettingsFocused?: () => void
+  /** 教务系统（只读）连接器操作；缺省时不渲染连接器卡片。 */
+  jwxtActions?: JwxtConnectorActions | undefined
   handleOpenExam: NonNullable<ComponentProps<typeof Dashboard>['onOpenExam']>
   unipus: UnipusSessionStatus
   unipusActions: UnipusActions
@@ -211,6 +217,9 @@ export function AppMainView({
   restoredTaskView,
   focusUnipusSettings,
   onUnipusSettingsFocused,
+  focusJwxtSettings = false,
+  onJwxtSettingsFocused,
+  jwxtActions,
   handleOpenExam,
   unipus,
   unipusActions,
@@ -336,6 +345,11 @@ export function AppMainView({
   notify
 }: AppMainViewProps): JSX.Element {
   const workspaceId = data.appInfo.workspace.id
+  // 手动调休规则优先于教务发布的节假日 / 调课规则（同一日期以手动为准）。
+  const effectiveScheduleAdjustments = mergeEffectiveScheduleAdjustments(
+    data.settings.scheduleAdjustments,
+    data.jwxt?.adjustments ?? []
+  )
   // App keys this shell by workspace. Page and tab unmounts do not discard drafts.
   const [noteDrafts] = useState(createNoteDraftStore)
   const [openOverdue, setOpenOverdue] = useState(false)
@@ -394,7 +408,7 @@ export function AppMainView({
         autoRefreshMinutes={data.settings.autoRefreshMinutes}
         weekStartsOn={data.settings.calendarWeekStartsOn}
         theme={data.settings.theme}
-        scheduleAdjustments={data.settings.scheduleAdjustments}
+        scheduleAdjustments={effectiveScheduleAdjustments}
         homeworkDraftSummaries={data.homeworkDraftSummaries ?? {}}
         unipusExpiredBanner={unipusExpiredBanner}
         onOpenTask={(task) => setSelectedTaskId(task.id)}
@@ -438,6 +452,7 @@ export function AppMainView({
         exams={data.exams}
         notices={data.notices}
         downloads={downloads}
+        academicProgress={data.jwxt?.academicProgress ?? []}
         capabilities={capabilities}
         onViewContextChange={onCourseViewChange}
         authenticated={chaoxingConnected}
@@ -557,6 +572,9 @@ export function AppMainView({
         exams={data.exams}
         authenticated={chaoxingConnected}
         capabilities={capabilities}
+        jwxt={data.jwxt}
+        hideGrades={data.settings.jwxtHideGrades === true}
+        onToggleHideGrades={jwxtActions?.handleToggleHideGrades}
         onViewChange={onTaskViewChange}
         dataUpdatedAt={lastCompleteSyncAt}
         syncStatus={effectiveSyncStatus}
@@ -625,11 +643,16 @@ export function AppMainView({
         capabilities={capabilities}
         focusUnipus={focusUnipusSettings}
         onUnipusFocused={onUnipusSettingsFocused}
+        focusJwxt={focusJwxtSettings}
+        onJwxtFocused={onJwxtSettingsFocused}
         settings={data.settings}
         syncStatus={effectiveSyncStatus}
         chaoxing={data.chaoxing}
         unipus={unipus}
         unipusActions={unipusActions}
+        jwxt={data.jwxt}
+        courses={data.courses}
+        jwxtActions={jwxtActions}
         appInfo={data.appInfo}
         reminderRuntime={data.reminderRuntime}
         updateState={updateState}

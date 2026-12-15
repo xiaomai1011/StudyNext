@@ -130,11 +130,20 @@ export function TopbarZoomMenu({
 
 export interface TopbarSecondaryAccount {
   label: string
-  status: 'connected' | 'expired'
+  /** 连接态：`idle` 表示已配置但尚未登录（区别于会话过期的 `expired`）。 */
+  status: 'connected' | 'expired' | 'idle'
   detail: string | null
   onOpenPortal: () => void
   onRelogin: () => void
   onOpenSettings: () => void
+  /** 状态胶囊文案（默认「已连接」/「已过期」/「未登录」）。 */
+  statusLabel?: string | undefined
+  /** 已连接时的入口文案（默认「打开 U校园」）。 */
+  openLabel?: string | undefined
+  /** 未连接时的入口文案（默认「重新登录」）。 */
+  reloginLabel?: string | undefined
+  /** 设置入口文案（默认「平台设置」）。 */
+  settingsLabel?: string | undefined
 }
 
 export interface TopbarAccountMenuProps {
@@ -157,6 +166,55 @@ export interface TopbarAccountMenuProps {
   onOpenExternalHome: () => void
   /** 已接入的第三方平台（仅在已接入时传入），渲染在账号菜单底部。 */
   secondary?: TopbarSecondaryAccount | undefined
+  /** 多个已接入的第三方平台（如 U校园 + 教务系统）；与 `secondary` 同时存在时依次渲染。 */
+  secondaryAccounts?: readonly TopbarSecondaryAccount[] | undefined
+}
+
+const SECONDARY_STATUS_LABEL: Record<TopbarSecondaryAccount['status'], string> = {
+  connected: '已连接',
+  expired: '已过期',
+  idle: '未登录'
+}
+
+const SECONDARY_STATUS_TONE: Record<TopbarSecondaryAccount['status'], string> = {
+  connected: 'ok',
+  expired: 'warn',
+  idle: 'idle'
+}
+
+function SecondaryAccountBlock({ account }: { account: TopbarSecondaryAccount }): JSX.Element {
+  const connected = account.status === 'connected'
+  return (
+    <div className="studio-popover-secondary">
+      <div className="studio-popover-divider" />
+      <div className="studio-popover-secondary-head">
+        <span className="studio-popover-secondary-name">{account.label}</span>
+        <span className={`studio-popover-status ${SECONDARY_STATUS_TONE[account.status]}`}>
+          {account.statusLabel ?? SECONDARY_STATUS_LABEL[account.status]}
+        </span>
+      </div>
+      {account.detail ? (
+        <div className="studio-popover-secondary-detail">{account.detail}</div>
+      ) : null}
+      <div className="studio-popover-secondary-actions">
+        {connected ? (
+          <button type="button" className="studio-popover-item" onClick={account.onOpenPortal}>
+            <ExternalLink size={13} />
+            <span>{account.openLabel ?? '打开 U校园'}</span>
+          </button>
+        ) : (
+          <button type="button" className="studio-popover-item" onClick={account.onRelogin}>
+            <LogIn size={13} />
+            <span>{account.reloginLabel ?? '重新登录'}</span>
+          </button>
+        )}
+        <button type="button" className="studio-popover-item" onClick={account.onOpenSettings}>
+          <SettingsIcon size={13} />
+          <span>{account.settingsLabel ?? '平台设置'}</span>
+        </button>
+      </div>
+    </div>
+  )
 }
 
 export function TopbarAccountMenu({
@@ -177,7 +235,8 @@ export function TopbarAccountMenu({
   onOpenQuickStart,
   onToggleTheme,
   onOpenExternalHome,
-  secondary
+  secondary,
+  secondaryAccounts
 }: TopbarAccountMenuProps): JSX.Element {
   return (
     <div className="studio-account-wrap" ref={menuRef}>
@@ -246,55 +305,10 @@ export function TopbarAccountMenu({
             </button>
           </div>
 
-          {secondary ? (
-            <div className="studio-popover-secondary">
-              <div className="studio-popover-divider" />
-              <div className="studio-popover-secondary-head">
-                <span className="studio-popover-secondary-name">{secondary.label}</span>
-                <span
-                  className={
-                    secondary.status === 'connected'
-                      ? 'studio-popover-status ok'
-                      : 'studio-popover-status warn'
-                  }
-                >
-                  {secondary.status === 'connected' ? '已连接' : '已过期'}
-                </span>
-              </div>
-              {secondary.detail ? (
-                <div className="studio-popover-secondary-detail">{secondary.detail}</div>
-              ) : null}
-              <div className="studio-popover-secondary-actions">
-                {secondary.status === 'connected' ? (
-                  <button
-                    type="button"
-                    className="studio-popover-item"
-                    onClick={secondary.onOpenPortal}
-                  >
-                    <ExternalLink size={13} />
-                    <span>打开 U校园</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="studio-popover-item"
-                    onClick={secondary.onRelogin}
-                  >
-                    <LogIn size={13} />
-                    <span>重新登录</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="studio-popover-item"
-                  onClick={secondary.onOpenSettings}
-                >
-                  <SettingsIcon size={13} />
-                  <span>平台设置</span>
-                </button>
-              </div>
-            </div>
-          ) : null}
+          {secondary ? <SecondaryAccountBlock account={secondary} /> : null}
+          {secondaryAccounts?.map((account) => (
+            <SecondaryAccountBlock key={account.label} account={account} />
+          ))}
         </div>
       ) : null}
     </div>

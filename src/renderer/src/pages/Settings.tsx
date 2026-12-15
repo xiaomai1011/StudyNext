@@ -6,6 +6,8 @@ import type {
   AppUpdateState,
   BootstrapData,
   ChaoxingSessionStatus,
+  Course,
+  JwxtSnapshot,
   SyncStatus,
   UnipusSessionStatus
 } from '@shared/types'
@@ -22,6 +24,7 @@ import { ImportSection } from './settings/ImportSection'
 import { PortalSyncSection } from './settings/PortalSyncSection'
 import { RemindersSection } from './settings/RemindersSection'
 import type { SettingsUnipusActions } from './settings/ThirdPartyConnectorsSection'
+import type { JwxtConnectorActions } from './settings/JwxtConnectorCard'
 import {
   READ_ONLY_WORKSPACE_HINT,
   workspaceCapabilities,
@@ -35,11 +38,17 @@ interface SettingsProps {
   capabilities?: WorkspaceCapabilities
   focusUnipus?: boolean
   onUnipusFocused?: () => void
+  /** 定位到教务系统连接器卡片（账号菜单 → 教务设置）。 */
+  focusJwxt?: boolean
+  onJwxtFocused?: (() => void) | undefined
   settings: AppSettings
   syncStatus: SyncStatus
   chaoxing: ChaoxingSessionStatus
   unipus: UnipusSessionStatus
   unipusActions: SettingsUnipusActions
+  jwxt?: JwxtSnapshot | undefined
+  courses?: readonly Course[] | undefined
+  jwxtActions?: JwxtConnectorActions | undefined
   appInfo: AppInfo
   reminderRuntime: BootstrapData['reminderRuntime']
   updateState: AppUpdateState | null
@@ -91,11 +100,16 @@ export function Settings({
   capabilities,
   focusUnipus,
   onUnipusFocused,
+  focusJwxt,
+  onJwxtFocused,
   settings,
   syncStatus,
   chaoxing,
   unipus,
   unipusActions,
+  jwxt,
+  courses,
+  jwxtActions,
   appInfo,
   reminderRuntime,
   updateState,
@@ -155,6 +169,23 @@ export function Settings({
       if (revealFrame !== null) cancelAnimationFrame(revealFrame)
     }
   }, [focusUnipus, onUnipusFocused])
+
+  useEffect(() => {
+    if (!focusJwxt) return
+    let revealFrame: number | null = null
+    const frame = requestAnimationFrame(() => {
+      revealFrame = requestAnimationFrame(() => {
+        const section = document.getElementById('settings-jwxt')
+        section?.focus({ preventScroll: true })
+        section?.scrollIntoView({ block: 'start' })
+        onJwxtFocused?.()
+      })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      if (revealFrame !== null) cancelAnimationFrame(revealFrame)
+    }
+  }, [focusJwxt, onJwxtFocused])
 
   const update = async (patch: Partial<AppSettings>, message?: string): Promise<boolean> => {
     try {
@@ -224,6 +255,9 @@ export function Settings({
             chaoxing={chaoxing}
             unipus={unipus}
             unipusActions={unipusActions}
+            jwxt={jwxt}
+            courses={courses}
+            jwxtActions={jwxtActions}
             appInfo={appInfo}
             accountBusy={accountBusy}
             update={update}

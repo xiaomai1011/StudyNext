@@ -18,6 +18,7 @@ import { CommandPalette } from '../components/CommandPalette'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DownloadQueue } from '../components/DownloadQueue'
 import { HomeworkSubmissionModal } from '../components/HomeworkSubmissionModal'
+import { JwxtModals, type JwxtModalsProps } from '../components/JwxtModals'
 import { LoginDialog } from '../components/LoginDialog'
 import { Modal } from '../components/Modal'
 import { PdfPreviewModal, type PdfPreviewTarget } from '../components/PdfPreviewModal'
@@ -185,6 +186,8 @@ interface AppModalsProps {
   confirmDelete: () => Promise<void>
   unipusLogin: UnipusLoginDialogState
   unipusLogout: UnipusLogoutDialogState
+  /** 教务系统（只读）的三个确认弹窗；三个弹窗都未打开时不渲染任何 DOM。 */
+  jwxtModals: JwxtModalsProps
   notify: (kind: ToastKind, message: string) => void
 }
 
@@ -287,6 +290,7 @@ export function AppModals({
   confirmDelete,
   unipusLogin,
   unipusLogout,
+  jwxtModals,
   notify
 }: AppModalsProps): JSX.Element {
   const selectedCourse = selectedTask?.courseId
@@ -605,6 +609,8 @@ export function AppModals({
       ) : null}
 
       {shortcutsOpen ? <ShortcutsModal onClose={() => setShortcutsOpen(false)} /> : null}
+
+      <JwxtModals {...jwxtModals} />
     </>
   )
 }

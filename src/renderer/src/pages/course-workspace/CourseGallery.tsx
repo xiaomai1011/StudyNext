@@ -3,8 +3,16 @@ import { ArrowLeft, LayoutGrid, Star } from 'lucide-react'
 import { getCourseClassLabel } from '@shared/course-identity'
 import { getCourseProgress } from '@shared/study-progress'
 import { isTaskActionable } from '@shared/task-state'
-import type { Chapter, Course, Material, StudyPoint, Task } from '@shared/types'
+import type {
+  Chapter,
+  Course,
+  JwxtAcademicProgressItem,
+  Material,
+  StudyPoint,
+  Task
+} from '@shared/types'
 import { SourcePill } from '../../components/SourceBadges'
+import { JwxtAcademicProgressStrip } from '../../components/JwxtAcademicProgressStrip'
 import { pickCourseCoverPattern, type CourseCoverPattern } from '../../lib/course-schedule-display'
 
 /**
@@ -70,6 +78,8 @@ export interface CourseGalleryProps {
   tasks: readonly Task[]
   materials: readonly Material[]
   activityCountByCourseId?: ReadonlyMap<string, number> | undefined
+  /** 教务培养方案学分进度；为空时不渲染任何额外元素。 */
+  academicProgress?: readonly JwxtAcademicProgressItem[] | undefined
   readOnly?: boolean | undefined
   hasActiveFilters?: boolean | undefined
   onSelectCourse: (courseId: string) => void
@@ -94,6 +104,7 @@ export function CourseGallery({
   tasks,
   materials,
   activityCountByCourseId,
+  academicProgress,
   readOnly = false,
   hasActiveFilters = false,
   onSelectCourse,
@@ -150,6 +161,8 @@ export function CourseGallery({
         ) : null}
       </header>
 
+      <JwxtAcademicProgressStrip items={academicProgress ?? []} />
+
       {courses.length === 0 ? (
         <div className="course-gallery-empty">
           <LayoutGrid size={20} aria-hidden="true" />
@@ -204,6 +217,13 @@ export function CourseGallery({
                       : course.teacher || '未标注教师'}
                     {course.semester ? ` · ${course.semester}` : ''}
                   </span>
+                  {course.credit != null || course.courseNature ? (
+                    <span className="course-gallery-credit">
+                      {course.credit != null ? `${course.credit} 学分` : ''}
+                      {course.credit != null && course.courseNature ? ' · ' : ''}
+                      {course.courseNature ?? ''}
+                    </span>
+                  ) : null}
                   {progress !== null ? (
                     <span className="course-gallery-progress">
                       <span className="course-gallery-progress-track" aria-hidden="true">

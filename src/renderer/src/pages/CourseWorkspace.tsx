@@ -149,6 +149,7 @@ export function CourseWorkspace({
   exams,
   notices,
   downloads,
+  academicProgress = [],
   capabilities,
   readOnly = capabilities?.readOnly ?? false,
   authenticated = false,
@@ -1059,6 +1060,7 @@ export function CourseWorkspace({
             tasks={tasks}
             materials={materials}
             activityCountByCourseId={activityCountByCourseId}
+            academicProgress={academicProgress}
             readOnly={readOnly}
             hasActiveFilters={hasActiveFilters}
             onSelectCourse={handleSelectCourse}
@@ -1131,6 +1133,12 @@ export function CourseWorkspace({
                   </span>
                   {activeCourse.semester ? <span>{activeCourse.semester}</span> : null}
                   {activeCourse.className ? <span>{activeCourse.className}</span> : null}
+                  {activeCourse.credit != null ? (
+                    <span className="course-hero-credit">{activeCourse.credit} 学分</span>
+                  ) : null}
+                  {activeCourse.courseNature ? (
+                    <span className="course-hero-nature">{activeCourse.courseNature}</span>
+                  ) : null}
                   {textbookPointsLabel ? (
                     <span className="course-hero-textbook" title="U校园 数字教材任务点进度">
                       教材进度 {textbookPointsLabel}

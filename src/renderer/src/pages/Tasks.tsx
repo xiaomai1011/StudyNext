@@ -33,6 +33,7 @@ import type {
   Course,
   Exam,
   HomeworkDraftSummary,
+  JwxtSnapshot,
   Material,
   MaterialLocalFile,
   PortalDownload,
@@ -160,6 +161,10 @@ interface TasksProps {
   initialView?: TasksHubView
   onViewChange?: (view: TasksHubView) => void
   onFocusHandled?: () => void
+  /** 教务系统快照（只读）；无成绩时「作业记录」页不渲染任何额外元素。 */
+  jwxt?: JwxtSnapshot | undefined
+  hideGrades?: boolean
+  onToggleHideGrades?: ((hidden: boolean) => void) | undefined
   onCreate: () => void
   onOpen: (task: Task) => void
   onOpenInPortal?: (task: Task) => void
@@ -212,6 +217,9 @@ export function Tasks({
   initialView = 'list',
   onViewChange,
   onFocusHandled,
+  jwxt,
+  hideGrades = false,
+  onToggleHideGrades,
   onCreate,
   onOpen,
   onOpenInPortal,
@@ -1005,6 +1013,9 @@ export function Tasks({
             tasks={tasks}
             courses={courses}
             dataUpdatedAt={lastCompleteSyncAt}
+            jwxt={jwxt}
+            hideGrades={hideGrades}
+            onToggleHideGrades={onToggleHideGrades}
             onOpenTask={onOpen}
             onOpenInPortal={onOpenInPortal ?? onOpen}
             embedded

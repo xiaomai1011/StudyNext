@@ -14,6 +14,8 @@ import type {
   AppInfo,
   AppSettings,
   ChaoxingSessionStatus,
+  Course,
+  JwxtSnapshot,
   PortalSecurityState,
   SyncProgressEvent,
   SyncStatus,
@@ -27,6 +29,7 @@ import {
   ThirdPartyConnectorsSection,
   type SettingsUnipusActions
 } from './ThirdPartyConnectorsSection'
+import type { JwxtConnectorActions } from './JwxtConnectorCard'
 import {
   AUTH_STATE_LABEL,
   SYNC_STATE_LABEL,
@@ -46,6 +49,10 @@ export interface PortalSyncSectionProps {
   unipusActions: SettingsUnipusActions
   appInfo: AppInfo
   accountBusy: boolean
+  /** 教务系统（只读）快照与操作；可选，缺省时不渲染连接器卡片。 */
+  jwxt?: JwxtSnapshot | undefined
+  courses?: readonly Course[] | undefined
+  jwxtActions?: JwxtConnectorActions | undefined
   update: SettingsUpdater
   notify: (kind: ToastKind, message: string) => void
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>
@@ -68,6 +75,9 @@ export function PortalSyncSection({
   unipusActions,
   appInfo,
   accountBusy,
+  jwxt,
+  courses,
+  jwxtActions,
   update,
   notify,
   onUpdateSettings,
@@ -426,6 +436,9 @@ export function PortalSyncSection({
           capabilities={permissions}
           unipusActions={unipusActions}
           onUpdateSettings={onUpdateSettings}
+          jwxt={jwxt}
+          courses={courses}
+          jwxtActions={jwxtActions}
         />
 
         {!(chaoxing.authState === 'authenticated' && syncStatus.state === 'not_configured') ? (

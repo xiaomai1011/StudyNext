@@ -8,7 +8,7 @@ import {
   type SourceLike
 } from '../lib/platform-filter'
 
-/** 第三方平台来源标签：仅在 U校园 数据上渲染，样式走 `--ds-*` token（明暗一致）。 */
+/** 第三方平台来源标签：仅在 U校园 / 教务 数据上渲染，样式走 `--ds-*` token（明暗一致）。 */
 export function SourcePill({
   source,
   className
@@ -16,6 +16,16 @@ export function SourcePill({
   source: DataSource | null | undefined
   className?: string | undefined
 }): JSX.Element | null {
+  if (source === 'jwxt') {
+    return (
+      <span
+        className={className ? `source-pill jwxt ${className}` : 'source-pill jwxt'}
+        title="来自学校教务系统（只读）"
+      >
+        教务
+      </span>
+    )
+  }
   if (!isUnipusSource(source)) return null
   return (
     <span
