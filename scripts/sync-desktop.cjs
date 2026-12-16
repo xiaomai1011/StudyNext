@@ -208,14 +208,190 @@ $desktop = [Environment]::GetFolderPath('Desktop')
 if (-not $desktop -or -not $env:APPDATA) { throw 'Cannot locate user shortcut directories.' }
 $programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 $shell = New-Object -ComObject WScript.Shell
+$appId = 'com.studynext.desktop'
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+
+namespace StudyNext {
+  [ComImport]
+  [Guid("00021401-0000-0000-C000-000000000046")]
+  public class ShellLink {
+  }
+
+  [ComImport]
+  [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  [Guid("000214F9-0000-0000-C000-000000000046")]
+  public interface IShellLinkW {
+    void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszFile, int cch, IntPtr pfd, uint fFlags);
+    void GetIDList(out IntPtr ppidl);
+    void SetIDList(IntPtr pidl);
+    void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszName, int cch);
+    void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+    void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszDir, int cch);
+    void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+    void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszArgs, int cch);
+    void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+    void GetHotkey(out short pwHotkey);
+    void SetHotkey(short wHotkey);
+    void GetShowCmd(out int piShowCmd);
+    void SetShowCmd(int iShowCmd);
+    void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszIconPath, int cch, out int piIcon);
+    void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+    void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+    void Resolve(IntPtr hwnd, uint fFlags);
+    void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+  }
+
+  [ComImport]
+  [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+  public interface IPropertyStore {
+    void GetCount(out uint cProps);
+    void GetAt(uint iProp, out PropertyKey pkey);
+    [PreserveSig]
+    int GetValue(ref PropertyKey key, ref PropVariant pv);
+    void SetValue(ref PropertyKey key, ref PropVariant pv);
+    void Commit();
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  public struct PropertyKey {
+    public Guid fmtid;
+    public uint pid;
+    public PropertyKey(Guid fmtid, uint pid) {
+      this.fmtid = fmtid;
+      this.pid = pid;
+    }
+  }
+
+  [StructLayout(LayoutKind.Explicit)]
+  public struct PropVariant {
+    [FieldOffset(0)]
+    public ushort vt;
+    [FieldOffset(8)]
+    public IntPtr ptr;
+  }
+
+  public static class ShortcutAppId {
+    private static readonly Guid AppUserModelIdFormatId = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+    private const uint AppUserModelIdPropertyId = 5;
+    private const ushort VtLpwstr = 31;
+    private const ushort VtBstr = 8;
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PropVariant pvar);
+
+    public static void SetAppUserModelId(string shortcutPath, string appId) {
+      object shellLinkObject = null;
+      PropVariant value = new PropVariant();
+      IntPtr allocated = IntPtr.Zero;
+      try {
+        shellLinkObject = new ShellLink();
+        IPersistFile persistFile = (IPersistFile)shellLinkObject;
+        persistFile.Load(shortcutPath, 2);
+        IPropertyStore propertyStore = (IPropertyStore)shellLinkObject;
+        PropertyKey key = new PropertyKey(AppUserModelIdFormatId, AppUserModelIdPropertyId);
+        allocated = Marshal.StringToCoTaskMemUni(appId);
+        value.vt = VtLpwstr;
+        value.ptr = allocated;
+        allocated = IntPtr.Zero;
+        propertyStore.SetValue(ref key, ref value);
+        propertyStore.Commit();
+        persistFile.Save(shortcutPath, true);
+      } finally {
+        if (value.vt != 0) {
+          PropVariantClear(ref value);
+          value.vt = 0;
+        }
+        if (allocated != IntPtr.Zero) {
+          Marshal.FreeCoTaskMem(allocated);
+          allocated = IntPtr.Zero;
+        }
+        if (shellLinkObject != null) {
+          Marshal.ReleaseComObject(shellLinkObject);
+        }
+      }
+    }
+
+    public static string GetAppUserModelId(string shortcutPath) {
+      object shellLinkObject = null;
+      PropVariant value = new PropVariant();
+      try {
+        shellLinkObject = new ShellLink();
+        IPersistFile persistFile = (IPersistFile)shellLinkObject;
+        persistFile.Load(shortcutPath, 0);
+        IPropertyStore propertyStore = (IPropertyStore)shellLinkObject;
+        PropertyKey key = new PropertyKey(AppUserModelIdFormatId, AppUserModelIdPropertyId);
+        int hr = propertyStore.GetValue(ref key, ref value);
+        if (hr == 0) {
+          if (value.vt == VtLpwstr && value.ptr != IntPtr.Zero) {
+            return Marshal.PtrToStringUni(value.ptr);
+          }
+          if (value.vt == VtBstr && value.ptr != IntPtr.Zero) {
+            return Marshal.PtrToStringBSTR(value.ptr);
+          }
+        }
+        return null;
+      } finally {
+        if (value.vt != 0) {
+          PropVariantClear(ref value);
+          value.vt = 0;
+        }
+        if (shellLinkObject != null) {
+          Marshal.ReleaseComObject(shellLinkObject);
+        }
+      }
+    }
+  }
+}
+'@
+
+$electronLink = Join-Path $programs 'Electron.lnk'
+if (Test-Path -LiteralPath $electronLink -PathType Leaf) {
+  $electronTarget = ''
+  try {
+    $electronTarget = [string]$shell.CreateShortcut($electronLink).TargetPath
+  } catch {
+    $electronTarget = ''
+  }
+  $electronAppId = $null
+  try {
+    $electronAppId = [StudyNext.ShortcutAppId]::GetAppUserModelId($electronLink)
+  } catch {
+    $electronAppId = $null
+  }
+  $isElectronTarget = $electronTarget -and ([IO.Path]::GetFileName($electronTarget) -ieq 'electron.exe')
+  $hijacksStudyNext = ($electronAppId -ieq $appId) -or ($electronTarget.IndexOf('StudyNext', [StringComparison]::OrdinalIgnoreCase) -ge 0)
+  if ($isElectronTarget -and $hijacksStudyNext) {
+    Remove-Item -LiteralPath $electronLink -Force
+  }
+}
+
 foreach ($directory in @($desktop, $programs)) {
   [IO.Directory]::CreateDirectory($directory) | Out-Null
-  $shortcut = $shell.CreateShortcut((Join-Path $directory 'StudyNext.lnk'))
+  $shortcutPath = Join-Path $directory 'StudyNext.lnk'
+  $shortcut = $shell.CreateShortcut($shortcutPath)
   $shortcut.TargetPath = $exe
   $shortcut.WorkingDirectory = $target
   $shortcut.IconLocation = $icon
   $shortcut.Arguments = ''
   $shortcut.Save()
+  [StudyNext.ShortcutAppId]::SetAppUserModelId($shortcutPath, $appId)
+}
+
+$taskbarPinned = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\StudyNext.lnk'
+if (Test-Path -LiteralPath $taskbarPinned -PathType Leaf) {
+  $pinned = $shell.CreateShortcut($taskbarPinned)
+  if ($pinned.TargetPath -and ([IO.Path]::GetFileName($pinned.TargetPath) -ieq 'StudyNext.exe')) {
+    $pinned.TargetPath = $exe
+    $pinned.WorkingDirectory = $target
+    $pinned.IconLocation = $icon
+    $pinned.Save()
+    [StudyNext.ShortcutAppId]::SetAppUserModelId($taskbarPinned, $appId)
+  }
 }
 
 $protocol = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classes\studynext')
@@ -228,6 +404,31 @@ try {
   try { $command.SetValue('', ('"{0}" "%1"' -f $exe)) } finally { $command.Dispose() }
 } finally {
   $protocol.Dispose()
+}
+
+$appUserModel = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Classes\AppUserModelId\com.studynext.desktop')
+try {
+  $appUserModel.SetValue('DisplayName', 'StudyNext')
+  $appUserModel.SetValue('IconUri', (Join-Path $target 'resources\icon.png'))
+  $appUserModel.SetValue('IconBackgroundColor', 'FF14161C')
+} finally {
+  $appUserModel.Dispose()
+}
+
+Add-Type -Namespace StudyNext -Name ShellNotify -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("shell32.dll")]
+public static extern void SHChangeNotify(uint wEventId, uint uFlags, System.IntPtr dwItem1, System.IntPtr dwItem2);
+'@
+[StudyNext.ShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
+
+if ($env:SystemRoot) {
+  $ie4uinit = Join-Path $env:SystemRoot 'System32\ie4uinit.exe'
+  if (Test-Path -LiteralPath $ie4uinit -PathType Leaf) {
+    try {
+      Start-Process -FilePath $ie4uinit -ArgumentList '-show' -WindowStyle Hidden -Wait -ErrorAction Stop | Out-Null
+    } catch {
+    }
+  }
 }
 `,
     { STUDYNEXT_SYNC_TARGET: target },
@@ -276,7 +477,9 @@ function main() {
       console.log('已跳过快捷方式和 studynext:// 协议注册。')
     } else {
       updateUserIntegration(target)
-      console.log('已更新当前用户的桌面、开始菜单快捷方式及 studynext:// 协议。')
+      console.log(
+        '已更新当前用户的桌面、任务栏、开始菜单快捷方式、系统图标缓存及 studynext:// 协议。'
+      )
     }
     const legacyInstall = 'C:\\Program Files\\StudyNext'
     if (win32.relative(target, legacyInstall) && existsSync(join(legacyInstall, EXE))) {

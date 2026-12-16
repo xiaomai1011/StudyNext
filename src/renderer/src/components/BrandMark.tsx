@@ -5,15 +5,129 @@ export interface BrandMarkProps {
   className?: string | undefined
 }
 
-// A 19.2-unit capsule from (77, 73) to (179, 183), matching generate-icons.py.
-const RIBBON_PATH =
-  'M91.078749 59.945160 L193.078749 169.945160 A19.2 19.2 0 0 1 164.921251 196.054840 L62.921251 86.054840 A19.2 19.2 0 0 1 91.078749 59.945160 Z'
+interface Dot {
+  x: number
+  y: number
+  r: number
+  halo: number
+  fill: string
+  opacity: number
+}
 
-/** StudyNext · A3-2 浅雾珍珠琉璃 (Pearl Mist Glass N). */
+interface DotLayer {
+  haloOpacity: number
+  dots: Dot[]
+}
+
+const BASE_PATH =
+  'M72 8 H184 C228 8 248 28 248 72 V184 C248 228 228 248 184 248 H72 C28 248 8 228 8 184 V72 C8 28 28 8 72 8 Z'
+const BEVEL_PATH =
+  'M72 10 H184 C226.5 10 246 29.5 246 72 V184 C246 226.5 226.5 246 184 246 H72 C29.5 246 10 226.5 10 184 V72 C10 29.5 29.5 10 72 10 Z'
+
+const round = (value: number): number => Math.round(value * 100) / 100
+
+const mix = (from: string, to: string, t: number): string => {
+  const a = parseInt(from.slice(1), 16)
+  const b = parseInt(to.slice(1), 16)
+  const channel = (shift: number): string =>
+    Math.round(((a >> shift) & 255) + (((b >> shift) & 255) - ((a >> shift) & 255)) * t)
+      .toString(16)
+      .padStart(2, '0')
+  return `#${channel(16)}${channel(8)}${channel(0)}`
+}
+
+function distSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const dx = bx - ax
+  const dy = by - ay
+  const t = Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+}
+
+/** 9B 光学分类：左竖 / 右竖 / 蓝宝石棱镜 / 背景微孔，只在模块初始化时跑一次。 */
+function buildLayer(
+  count: number,
+  margin: number,
+  step: number,
+  pad: number,
+  dense: boolean
+): DotLayer {
+  const reach = 128 - pad
+  const dots: Dot[] = []
+
+  for (let row = 0; row < count; row++) {
+    for (let col = 0; col < count; col++) {
+      const cx = margin + col * step
+      const cy = margin + row * step
+      if ((Math.abs(cx - 128) / reach) ** 4.4 + (Math.abs(cy - 128) / reach) ** 4.4 > 1) continue
+
+      const dLp = distSegment(cx, cy, 78, 76, 78, 182) - 17.5
+      const dRp = distSegment(cx, cy, 178, 74, 178, 180) - 17.5
+      const dDiag = distSegment(cx, cy, 78, 76, 178, 180) - 17.8
+      const dPrism = distSegment(cx, cy, 114, 114, 142, 143) - 13.5
+      const inCenter = cx >= 108 && cx <= 148 && cy >= 104 && cy <= 152
+      const prism = dPrism <= 0 && inCenter
+      const left = (dLp <= 0 || (dDiag <= 0 && cx <= 136)) && !(dRp <= 0)
+      const right = dRp <= 0 || (dDiag <= 0 && cx >= 120)
+      const ty = Math.min(1, Math.max(0, (cy - 50) / 156))
+      const rad = Math.hypot(cx - 128, cy - 128) / 115
+      const dot: Dot = { x: round(cx), y: round(cy), r: 0, halo: 0, fill: '#CBD5E1', opacity: 1 }
+
+      if (prism) {
+        const depth = Math.max(0, -dPrism / 13.5)
+        const tx = Math.min(1, Math.max(0, (cx - 106) / 44))
+        dot.r = round(dense ? 3.5 + depth * 1.4 : 6.3 + depth * 0.6)
+        dot.halo = round(dot.r + (dense ? 1.8 : 2.2))
+        dot.fill = mix('#E0F2FE', '#38BDF8', tx)
+      } else if (left) {
+        const depth = Math.min(1, Math.max(0, -Math.min(dLp, cx <= 136 ? dDiag : 999) / 17.5))
+        dot.r = round(dense ? 3.25 + depth * 1.45 + (1 - ty) * 0.45 : 6.1 + depth * 0.9)
+        dot.fill = mix('#FFFFFF', dense ? '#D4DFEE' : '#E2EBF8', ty)
+      } else if (right) {
+        const depth = Math.min(1, Math.max(0, -Math.min(dRp, cx >= 120 ? dDiag : 999) / 17.5))
+        dot.r = round(dense ? 2.95 + depth * 1.35 + (1 - ty) * 0.35 : 5.8 + depth * 0.8)
+        dot.fill = mix(dense ? '#DCE6F5' : '#E2EBF8', dense ? '#869BB8' : '#9CB1CE', ty)
+      } else {
+        dot.r = round(dense ? Math.max(0.9, 1.85 - rad * 0.8) : 2.6)
+        dot.opacity = dense ? 0.09 : 0.06
+      }
+      dots.push(dot)
+    }
+  }
+  return { haloOpacity: dense ? 0.28 : 0.34, dots }
+}
+
+/** 小尺寸（≤28px）：11×11 光学抽稀，保证通透锐利。 */
+const SPARSE_DOTS = buildLayer(11, 34, 18.8, 22, false)
+/** 大尺寸展示：19×19 变径光学半调。 */
+const DENSE_DOTS = buildLayer(19, 26, 204 / 18, 18, true)
+
+const dotNode = (dot: Dot): JSX.Element => (
+  <circle
+    key={`${dot.x}:${dot.y}`}
+    cx={dot.x}
+    cy={dot.y}
+    r={dot.r}
+    fill={dot.fill}
+    fillOpacity={dot.opacity}
+  />
+)
+
+const haloNode = (dot: Dot): JSX.Element => (
+  <circle key={`halo-${dot.x}:${dot.y}`} cx={dot.x} cy={dot.y} r={dot.halo} />
+)
+
+/** StudyNext · 9B 工业微孔渐变半调 (Obsidian Titanium Halftone N). */
 export function BrandMark({ size = 22, className }: BrandMarkProps): JSX.Element {
   const id = `brand-mark-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
-  const fragment = (part: string): string => `#${id}-${part}`
-  const url = (part: string): string => `url(${fragment(part)})`
+  const url = (part: string): string => `url(#${id}-${part})`
+  const layer = size <= 28 ? SPARSE_DOTS : DENSE_DOTS
 
   return (
     <svg
@@ -27,193 +141,60 @@ export function BrandMark({ size = 22, className }: BrandMarkProps): JSX.Element
     >
       <defs>
         <clipPath id={`${id}-base-shape`}>
-          <rect x="8" y="8" width="240" height="240" rx="58" />
+          <path d={BASE_PATH} />
         </clipPath>
         <linearGradient
           id={`${id}-base`}
           gradientUnits="userSpaceOnUse"
-          x1="16"
+          x1="128"
           y1="8"
-          x2="240"
+          x2="128"
           y2="248"
         >
-          <stop offset="0" stopColor="#EEF4FF" />
-          <stop offset="0.52" stopColor="#D4E2FA" />
-          <stop offset="1" stopColor="#B5CCF5" />
+          <stop offset="0" stopColor="#272A32" />
+          <stop offset="0.46" stopColor="#14161C" />
+          <stop offset="1" stopColor="#090A0E" />
+        </linearGradient>
+        <linearGradient
+          id={`${id}-bevel`}
+          gradientUnits="userSpaceOnUse"
+          x1="128"
+          y1="10"
+          x2="128"
+          y2="246"
+        >
+          <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.52" />
+          <stop offset="0.35" stopColor="#FFFFFF" stopOpacity="0.16" />
+          <stop offset="1" stopColor="#FFFFFF" stopOpacity="0.06" />
         </linearGradient>
         <radialGradient
           id={`${id}-skylight`}
           gradientUnits="userSpaceOnUse"
-          cx="61.44"
-          cy="35.84"
-          r="174.08"
+          cx="128"
+          cy="18"
+          r="192"
         >
-          <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.92" />
-          <stop offset="0.25" stopColor="#F4F8FE" stopOpacity="0.77625" />
-          <stop offset="0.50" stopColor="#EAF1FD" stopOpacity="0.46" />
-          <stop offset="0.75" stopColor="#DFE9FB" stopOpacity="0.14375" />
-          <stop offset="1" stopColor="#D4E2FA" stopOpacity="0" />
+          <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.17" />
+          <stop offset="0.55" stopColor="#94A3B8" stopOpacity="0.04" />
+          <stop offset="1" stopColor="#000000" stopOpacity="0" />
         </radialGradient>
-        <linearGradient
-          id={`${id}-bevel`}
-          gradientUnits="userSpaceOnUse"
-          x1="16"
-          y1="12"
-          x2="240"
-          y2="244"
-        >
-          <stop offset="0" stopColor="#FFFFFF" />
-          <stop offset="0.5" stopColor="#C2D5F4" stopOpacity="0.65" />
-          <stop offset="1" stopColor="#96B2E4" stopOpacity="0.80" />
-        </linearGradient>
-
-        <rect id={`${id}-post`} x="58" y="54" width="38" height="148" rx="19" />
-        <path id={`${id}-fold`} d={RIBBON_PATH} />
-        <clipPath id={`${id}-posts-shape`}>
-          <use href={fragment('post')} />
-          <use href={fragment('post')} transform="translate(102 0)" />
-        </clipPath>
-        <clipPath id={`${id}-fold-shape`}>
-          <use href={fragment('fold')} />
-        </clipPath>
-        <filter
-          id={`${id}-cast`}
-          filterUnits="userSpaceOnUse"
-          x="32"
-          y="28"
-          width="192"
-          height="208"
-        >
-          <feGaussianBlur stdDeviation="6" />
-        </filter>
-        <filter
-          id={`${id}-contact`}
-          filterUnits="userSpaceOnUse"
-          x="44"
-          y="42"
-          width="168"
-          height="176"
-        >
-          <feGaussianBlur stdDeviation="3" />
-        </filter>
-        <filter
-          id={`${id}-shine`}
-          filterUnits="userSpaceOnUse"
-          x="68"
-          y="62"
-          width="118"
-          height="126"
-        >
-          <feGaussianBlur stdDeviation="1.35" />
-        </filter>
-        <linearGradient
-          id={`${id}-posts`}
-          gradientUnits="userSpaceOnUse"
-          x1="58"
-          y1="54"
-          x2="96"
-          y2="202"
-        >
-          <stop offset="0" stopColor="#FFFFFF" stopOpacity="0.93" />
-          <stop offset="1" stopColor="#E6EFFF" stopOpacity="0.70" />
-        </linearGradient>
-        <linearGradient
-          id={`${id}-crystal`}
-          gradientUnits="userSpaceOnUse"
-          x1="64"
-          y1="58"
-          x2="196"
-          y2="198"
-        >
-          <stop offset="0" stopColor="#FFFFFF" />
-          <stop offset="0.55" stopColor="#F6F9FF" stopOpacity="0.96" />
-          <stop offset="1" stopColor="#DCE9FF" stopOpacity="0.90" />
-        </linearGradient>
-        <linearGradient
-          id={`${id}-sheen`}
-          gradientUnits="userSpaceOnUse"
-          x1="78"
-          y1="72"
-          x2="176"
-          y2="178"
-        >
-          <stop offset="0" stopColor="#FFFFFF" stopOpacity="0" />
-          <stop offset="0.30" stopColor="#FFFFFF" stopOpacity="0.72" />
-          <stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
-        </linearGradient>
+        <radialGradient id={`${id}-glow`} gradientUnits="userSpaceOnUse" cx="128" cy="128" r="76">
+          <stop offset="0" stopColor="#38BDF8" stopOpacity="0.18" />
+          <stop offset="1" stopColor="#090A0E" stopOpacity="0" />
+        </radialGradient>
       </defs>
 
       <g clipPath={url('base-shape')}>
-        <rect width="256" height="256" fill={url('base')} />
+        <path d={BASE_PATH} fill={url('base')} />
         <rect width="256" height="256" fill={url('skylight')} />
-        <rect
-          x="9.5"
-          y="9.5"
-          width="237"
-          height="237"
-          rx="56.5"
-          fill="none"
-          stroke={url('bevel')}
-          strokeWidth="3"
-        />
-        <rect
-          x="8.6"
-          y="8.6"
-          width="238.8"
-          height="238.8"
-          rx="57.4"
-          fill="none"
-          stroke="#5E7DB8"
-          strokeOpacity="0.24"
-          strokeWidth="1.2"
-        />
+        <rect width="256" height="256" fill={url('glow')} />
+        <path d={BEVEL_PATH} fill="none" stroke={url('bevel')} strokeWidth="2.5" />
       </g>
 
-      <g transform="translate(0 7)" filter={url('cast')} fill="#2A468A" opacity="0.24">
-        <use href={fragment('post')} />
-        <use href={fragment('post')} transform="translate(102 0)" />
-        <use href={fragment('fold')} />
+      <g fill="#38BDF8" fillOpacity={layer.haloOpacity}>
+        {layer.dots.filter((dot) => dot.halo > 0).map(haloNode)}
       </g>
-      <g fill={url('posts')} stroke="#6F94DC" strokeOpacity="0.30" strokeWidth="2">
-        <use href={fragment('post')} />
-        <use href={fragment('post')} transform="translate(102 0)" />
-      </g>
-
-      <g clipPath={url('posts-shape')}>
-        <use
-          href={fragment('fold')}
-          transform="translate(0 2)"
-          filter={url('contact')}
-          fill="#2A468A"
-          opacity="0.14"
-        />
-      </g>
-      <use href={fragment('fold')} fill={url('crystal')} />
-      <use
-        href={fragment('fold')}
-        clipPath={url('fold-shape')}
-        fill="none"
-        stroke="#FFFFFF"
-        strokeOpacity="0.95"
-        strokeWidth="5.2"
-      />
-      <use
-        href={fragment('fold')}
-        fill="none"
-        stroke="#3662C8"
-        strokeOpacity="0.24"
-        strokeWidth="1.5"
-      />
-      <line
-        x1="78"
-        y1="72"
-        x2="176"
-        y2="178"
-        stroke={url('sheen')}
-        strokeWidth="3.5"
-        strokeLinecap="round"
-        filter={url('shine')}
-      />
+      <g>{layer.dots.map(dotNode)}</g>
     </svg>
   )
 }

@@ -1,16 +1,17 @@
-"""Render StudyNext's Pearl Mist Glass N and publish the Windows icon assets.
+"""Render StudyNext's Obsidian Titanium Halftone N and publish the Windows icon assets.
 
 Usage:
     python scripts/generate-icons.py            # redraw the artwork, refresh every asset
     python scripts/generate-icons.py --reuse    # only rebuild build/ from resources/icon.png
 
 Requires Pillow and NumPy. The 256-unit artwork matches the renderer's BrandMark.
-Analytic signed distances are sampled on a 2048×2048 grid and reduced by
+Analytic signed distances are sampled on a 2048x2048 grid and reduced by
 exact area filtering in premultiplied alpha to retain halo-free edges.
 """
 
 from __future__ import annotations
 
+import math
 import struct
 import sys
 from io import BytesIO
@@ -28,29 +29,21 @@ ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 CANVAS = 256
 MASTER = 2048
-LEFT_TOP, LEFT_BOTTOM = (77, 73), (77, 183)
-RIGHT_TOP, RIGHT_BOTTOM = (179, 73), (179, 183)
-RIBBON_RADIUS = 19.2
+SQUIRCLE_HALF = 120.0
+SQUIRCLE_POWER = 4.4
 
 
-def rounded_rect(x, y, half_size, radius):
-    """Distance to a rounded square centered on the canvas."""
-    u = np.abs(x - CANVAS / 2) - (half_size - radius)
-    v = np.abs(y - CANVAS / 2) - (half_size - radius)
-    return np.hypot(np.maximum(u, 0), np.maximum(v, 0)) + np.minimum(np.maximum(u, v), 0) - radius
+def clamp(value, low=0.0, high=1.0):
+    return max(low, min(high, value))
 
 
-def projection(x, y, start, end):
-    dx, dy = end[0] - start[0], end[1] - start[1]
-    return np.clip(((x - start[0]) * dx + (y - start[1]) * dy) / (dx * dx + dy * dy), 0, 1)
+def rgb(hex_color):
+    return tuple(int(hex_color[index:index + 2], 16) / 255 for index in (0, 2, 4))
 
 
-def capsule(x, y, start, end, radius):
-    t = projection(x, y, start, end)
-    return np.hypot(
-        x - start[0] - t * (end[0] - start[0]),
-        y - start[1] - t * (end[1] - start[1]),
-    ) - radius
+def mix_rgb(first, second, t):
+    t = clamp(t)
+    return tuple(a + (b - a) * t for a, b in zip(first, second))
 
 
 def coverage(distance):
@@ -63,13 +56,10 @@ def soft_edge(distance, sigma):
     return 0.5 - 0.5 * np.tanh(0.8 * distance / sigma)
 
 
-def rgb(hex_color):
-    return tuple(int(hex_color[index:index + 2], 16) / 255 for index in (0, 2, 4))
-
-
 def paint(dst, color, alpha):
-    """Composite a flat RGB layer over the opaque glass interior."""
-    for channel, value in enumerate(rgb(color)):
+    """Composite a flat RGB layer over the opaque interior."""
+    values = rgb(color) if isinstance(color, str) else color
+    for channel, value in enumerate(values):
         plane = dst[..., channel]
         plane += (value - plane) * alpha
 
@@ -84,82 +74,173 @@ def gradient(dst, t, stops, mask=1):
         plane += (src - plane) * alpha
 
 
+def squircle_distance(x, y):
+    """Signed distance in canvas units to the 240x240 continuous squircle."""
+    ux = np.abs(x - CANVAS / 2) / SQUIRCLE_HALF
+    uy = np.abs(y - CANVAS / 2) / SQUIRCLE_HALF
+    power = SQUIRCLE_POWER
+    q = np.power(ux, power) + np.power(uy, power)
+    s = np.power(q, 1.0 / power)
+    del q
+    factor = np.power(np.maximum(s, 1e-9), 1.0 - power)
+    gux = np.sign(x - CANVAS / 2) * np.power(ux, power - 1.0) * factor
+    guy = np.sign(y - CANVAS / 2) * np.power(uy, power - 1.0) * factor
+    del ux, uy, factor
+    grad = np.maximum(np.hypot(gux, guy), 1e-6)
+    del gux, guy
+    distance = (s - 1.0) * (SQUIRCLE_HALF / grad)
+    del s, grad
+    return distance
+
+
+def dist_segment(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    length_sq = dx * dx + dy * dy
+    if length_sq == 0:
+        return math.hypot(px - ax, py - ay)
+    t = clamp(((px - ax) * dx + (py - ay) * dy) / length_sq)
+    return math.hypot(px - ax - t * dx, py - ay - t * dy)
+
+
+def classify_blade(cx, cy):
+    """Classify one halftone grid point into the prism, left, right, or bg field."""
+    d_lp = dist_segment(cx, cy, 78.0, 76.0, 78.0, 182.0) - 17.5
+    d_rp = dist_segment(cx, cy, 178.0, 74.0, 178.0, 180.0) - 17.5
+    d_diag = dist_segment(cx, cy, 78.0, 76.0, 178.0, 180.0) - 17.8
+    d_prism = dist_segment(cx, cy, 114.0, 114.0, 142.0, 143.0) - 13.5
+    in_center_band = 108.0 <= cx <= 148.0 and 104.0 <= cy <= 152.0
+    if d_prism <= 0 and in_center_band:
+        return "prism", max(0.0, -d_prism / 13.5)
+    if (d_lp <= 0 or (d_diag <= 0 and cx <= 136.0)) and not (d_rp <= 0):
+        depth = clamp(-min(d_lp, d_diag if cx <= 136.0 else 999.0) / 17.5)
+        return "left", depth
+    if d_rp <= 0 or (d_diag <= 0 and cx >= 120.0):
+        depth = clamp(-min(d_rp, d_diag if cx >= 120.0 else 999.0) / 17.5)
+        return "right", depth
+    return "bg", 0.0
+
+
+def draw_dot(color, axis, cx, cy, radius, dot_rgb, opacity, halo=None):
+    """Composite one antialiased dot using only its local bounding box."""
+    extent = radius + 1.5
+    if halo is not None:
+        halo_offset, halo_sigma, _, _ = halo
+        extent = radius + halo_offset + halo_sigma * 4.0
+    scale = MASTER / CANVAS
+    i0 = max(0, int(math.floor((cx - extent) * scale - 0.5)))
+    i1 = min(MASTER, int(math.ceil((cx + extent) * scale - 0.5)) + 1)
+    j0 = max(0, int(math.floor((cy - extent) * scale - 0.5)))
+    j1 = min(MASTER, int(math.ceil((cy + extent) * scale - 0.5)) + 1)
+    if i0 >= i1 or j0 >= j1:
+        return
+    xs = axis[i0:i1]
+    ys = axis[j0:j1]
+    d_dot = np.hypot(
+        xs[None, :] - np.float32(cx),
+        ys[:, None] - np.float32(cy),
+    )
+    region = color[j0:j1, i0:i1]
+    if halo is not None:
+        halo_offset, halo_sigma, halo_rgb, halo_opacity = halo
+        paint(
+            region,
+            halo_rgb,
+            halo_opacity * soft_edge(d_dot - (radius + halo_offset), halo_sigma),
+        )
+    paint(region, dot_rgb, opacity * coverage(d_dot - radius))
+
+
 def render(*, small: bool = False) -> np.ndarray:
     """Render the canonical or small-size optical variant to premultiplied RGBA."""
     axis = (np.arange(MASTER, dtype=np.float32) + 0.5) * (CANVAS / MASTER)
     x, y = axis[None, :], axis[:, None]
     image = np.zeros((MASTER, MASTER, 4), dtype=np.float32)
     color = image[..., :3]
-    base = rounded_rect(x, y, 120, 58)
+    base = squircle_distance(x, y)
     alpha = coverage(base)
 
-    # The glass surface is opaque within a single silhouette mask. Interior
-    # layers cannot accumulate extra alpha at the antialiased outer edge.
-    base_colors = ("E4EFFF", "C3D7F8", "9DBAE9") if small else ("EEF4FF", "D4E2FA", "B5CCF5")
+    # Obsidian titanium base: vertical body gradient, top skylight, sapphire core glow.
     gradient(
-        color, projection(x, y, (16, 8), (240, 248)),
-        list(zip((0, 0.52, 1), base_colors, (1, 1, 1))),
+        color,
+        np.clip((y - 8.0) / 240.0, 0.0, 1.0),
+        [(0.0, "272A32", 1.0), (0.46, "14161C", 1.0), (1.0, "090A0E", 1.0)],
     )
     gradient(
-        color, np.hypot(x - 61.44, y - 35.84) / 174.08,
-        [
-            (0, "FFFFFF", 0.92),
-            (0.25, "F4F8FE", 0.77625),
-            (0.50, "EAF1FD", 0.46),
-            (0.75, "DFE9FB", 0.14375),
-            (1, "D4E2FA", 0),
-        ],
+        color,
+        np.clip(np.hypot(x - 128.0, y - 18.0) / 192.0, 0.0, 1.0),
+        [(0.0, "FFFFFF", 0.17), (0.55, "94A3B8", 0.04), (1.0, "000000", 0.0)],
     )
-    # The bevel centerline is exactly 1.5 units inside the outer SDF.
     gradient(
-        color, projection(x, y, (16, 12), (240, 244)),
-        [(0, "FFFFFF", 1), (0.5, "C2D5F4", 0.65), (1, "96B2E4", 0.80)],
-        coverage(-base - 3),
+        color,
+        np.clip(np.hypot(x - 128.0, y - 128.0) / 76.0, 0.0, 1.0),
+        [(0.0, "38BDF8", 0.18), (1.0, "090A0E", 0.0)],
     )
-    paint(color, "5A7AB8" if small else "5E7DB8", (0.35 if small else 0.22) * coverage(-base - 1.2))
 
-    # One shadow for the entire union, avoiding extra darkening at the joints.
-    shadow_y = y - (5 if small else 7)
-    shadow = np.minimum(
-        np.minimum(
-            capsule(x, shadow_y, LEFT_TOP, LEFT_BOTTOM, 19),
-            capsule(x, shadow_y, RIGHT_TOP, RIGHT_BOTTOM, 19),
-        ),
-        capsule(x, shadow_y, LEFT_TOP, RIGHT_BOTTOM, RIBBON_RADIUS),
-    )
-    paint(color, "254082" if small else "2A468A", (0.36 if small else 0.24) * soft_edge(shadow, 5 if small else 6))
-    del shadow
+    if small:
+        margin, count, pad = 34.0, 11, 22.0
+    else:
+        margin, count, pad = 26.0, 19, 18.0
+    step = (CANVAS - 2.0 * margin) / (count - 1)
+    half_extent = CANVAS / 2 - pad
 
-    pillars = np.full((MASTER, MASTER), np.inf, dtype=np.float32)
-    for top, bottom in ((LEFT_TOP, LEFT_BOTTOM), (RIGHT_TOP, RIGHT_BOTTOM)):
-        distance = capsule(x, y, top, bottom, 19)
-        gradient(
-            color, projection(x, y, (top[0] - 19, 54), (top[0] + 19, 202)),
-            [(0, "FFFFFF", 0.93), (1, "E6EFFF", 0.70)], coverage(distance),
-        )
-        paint(color, "5D83D1" if small else "6F94DC", (0.36 if small else 0.30) * coverage(np.abs(distance) - (1.2 if small else 1)))
-        np.minimum(pillars, distance, out=pillars)
+    for row in range(count):
+        cy = margin + row * step
+        for col in range(count):
+            cx = margin + col * step
+            ux = abs(cx - CANVAS / 2) / half_extent
+            uy = abs(cy - CANVAS / 2) / half_extent
+            if ux ** SQUIRCLE_POWER + uy ** SQUIRCLE_POWER > 1.0:
+                continue
+            kind, depth = classify_blade(cx, cy)
+            ty = clamp((cy - 50.0) / 156.0)
+            if kind == "prism":
+                radius = (6.3 + depth * 0.6) if small else (3.5 + depth * 1.4)
+                dot_rgb = mix_rgb(rgb("E0F2FE"), rgb("38BDF8"), clamp((cx - 106.0) / 44.0))
+                halo = (
+                    2.2 if small else 1.8,
+                    1.6,
+                    rgb("38BDF8"),
+                    0.34 if small else 0.28,
+                )
+                opacity = 1.0
+            elif kind == "left":
+                if small:
+                    radius = 6.1 + depth * 0.9
+                    dot_rgb = mix_rgb(rgb("FFFFFF"), rgb("E2EBF8"), ty)
+                else:
+                    radius = 3.25 + depth * 1.45 + (1.0 - ty) * 0.45
+                    dot_rgb = mix_rgb(rgb("FFFFFF"), rgb("D4DFEE"), ty)
+                halo = None
+                opacity = 1.0
+            elif kind == "right":
+                if small:
+                    radius = 5.8 + depth * 0.8
+                    dot_rgb = mix_rgb(rgb("E2EBF8"), rgb("9CB1CE"), ty)
+                else:
+                    radius = 2.95 + depth * 1.35 + (1.0 - ty) * 0.35
+                    dot_rgb = mix_rgb(rgb("DCE6F5"), rgb("869BB8"), ty)
+                halo = None
+                opacity = 1.0
+            else:
+                if small:
+                    radius = 2.6
+                    opacity = 0.06
+                else:
+                    rad = math.hypot(cx - CANVAS / 2, cy - CANVAS / 2) / 115.0
+                    radius = max(0.9, 1.85 - rad * 0.8)
+                    opacity = 0.09
+                dot_rgb = rgb("CBD5E1")
+                halo = None
+            draw_dot(color, axis, cx, cy, radius, dot_rgb, opacity, halo)
 
-    # Clip the offset contact shadow to the two pillars before adding the fold.
-    contact = capsule(x, y - 2, LEFT_TOP, RIGHT_BOTTOM, RIBBON_RADIUS)
-    paint(color, "2A468A", 0.14 * coverage(pillars) * soft_edge(contact, 3))
-    del contact, pillars
-
-    ribbon = capsule(x, y, LEFT_TOP, RIGHT_BOTTOM, RIBBON_RADIUS)
-    gradient(
-        color, projection(x, y, (64, 58), (196, 198)),
-        [(0, "FFFFFF", 1), (0.55, "F6F9FF", 0.96), (1, "DCE9FF", 0.90)],
-        coverage(ribbon),
-    )
-    paint(color, "FFFFFF", 0.95 * coverage(np.abs(ribbon + 1.3) - 1.3))
-    paint(color, "3662C8", 0.24 * coverage(np.abs(ribbon) - 0.75))
-
-    start, end = (78, 72), (176, 178)
-    gradient(
-        color, projection(x, y, start, end),
-        [(0, "FFFFFF", 0), (0.30, "FFFFFF", 0.72), (1, "FFFFFF", 0)],
-        soft_edge(capsule(x, y, start, end, 1.75), 1.35),
-    )
+    # Top-lit metallic bevel: 2.5u stroke centered 1.5u inside the outer contour.
+    bevel_mask = coverage(np.abs(base + 1.5) - 1.25)
+    bevel_opacity = np.interp(
+        np.clip((y - 8.0) / 240.0, 0.0, 1.0),
+        (0.0, 0.35, 1.0),
+        (0.52, 0.16, 0.06),
+    ).astype(np.float32)
+    paint(color, "FFFFFF", bevel_mask * bevel_opacity)
 
     color *= alpha[..., None]
     image[..., 3] = alpha
@@ -197,8 +278,8 @@ def to_premultiplied(image: Image.Image) -> np.ndarray:
 def to_image(premultiplied: np.ndarray, size: int) -> Image.Image:
     reduced = downsample_box(premultiplied, size)
     alpha = reduced[..., 3:]
-    rgb = reduced[..., :3]
-    rgb /= np.maximum(alpha, 1e-6)
+    rgb_planes = reduced[..., :3]
+    rgb_planes /= np.maximum(alpha, 1e-6)
     pixels = np.round(np.clip(reduced, 0, 1) * 255).astype(np.uint8)
     pixels[..., :3][pixels[..., 3] == 0] = 0
     return Image.fromarray(pixels)
