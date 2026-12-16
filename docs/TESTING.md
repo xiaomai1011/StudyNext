@@ -8,9 +8,9 @@
 
 ## 当前版本基线与演进方向
 
-`package.json` 的版本为 **0.7.1**。实现范围见[架构与功能](ARCHITECTURE.md)，实际通过的批次见[验证记录](#当前验证基线与近期记录)。历史打包、自动化及部分真号验证不等于完整发布验收。
+`package.json` 的版本为 **0.8.0**。实现范围见[架构与功能](ARCHITECTURE.md)，实际通过的批次见[验证记录](#当前验证基线与近期记录)。历史打包、自动化及部分真号验证不等于完整发布验收。
 
-优先补齐[手工验收清单](#真机与真实账号手工验收清单)：干净 Windows 安装与卸载、应用内覆盖升级和通知/计划任务；学习通真实提交回读与异常恢复；U校园官方登录、续期和教材端到端。记录代码签名状态，不把未签名包或静默安装结果当作已验证 SmartScreen/交互安装体验。
+优先补齐[手工验收清单](#真机与真实账号手工验收清单)：干净 Windows 安装与卸载、应用内覆盖升级和通知/计划任务；学习通真实提交回读与异常恢复；U校园官方登录、续期和教材端到端；正方新教务真机 6 模块与扩展平台（雨课堂 / Canvas / MOOC / 智慧树 / `.ics`）实号只读验收。记录代码签名状态，不把未签名包或静默安装结果当作已验证 SmartScreen/交互安装体验。
 
 后续方向按需求与实测调整，不承诺固定顺序或发布日期：
 
@@ -21,14 +21,15 @@
 
 ## 测试策略、命令与隔离环境
 
-| 层           | 验证目标                                             | 入口                                                                                  |
-| ------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| 单元/集成    | 纯函数、SQLite、平台解析、错误/权限契约、调度        | `npm test`                                                                            |
-| Electron E2E | 真实应用进程、导航、CRUD、持久化、Portal、安全与截图 | `npm run test:e2e`，或构建后运行 `npx playwright test`                                |
-| Go 伴侣      | 无头候选、工作区、投递租约和重试                     | 在 `companion/reminder-go/` 执行 `go test -count=1 ./...`、`go vet ./...`             |
-| Agent        | 独立打包产物、CLI、SQLite/WAL、stdio 与回环 Bridge   | `npm run build:mcp` 后执行 `node out/mcp/studynext-mcp.cjs --list-tools`（16 个工具） |
-| 发布         | 标签、构建与安装包、manifest、blockmap、发行说明     | 见[发布前检查](#发布前检查)                                                           |
-| 手工         | 模拟夹具不可替代的官方平台和真实 Windows 行为        | 见[手工验收清单](#真机与真实账号手工验收清单)                                         |
+| 层           | 验证目标                                                | 入口                                                                                  |
+| ------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| 单元/集成    | 纯函数、SQLite、平台解析、错误/权限契约、调度           | `npm test`                                                                            |
+| Electron E2E | 真实应用进程、导航、CRUD、持久化、Portal、安全与截图    | `npm run test:e2e`，或构建后运行 `npx playwright test`                                |
+| 架构守卫     | TS/TSX 与 CSS 行数上限、存量棘轮、CSS 分层与禁裸 import | `npm run check:arch`                                                                  |
+| Go 伴侣      | 无头候选、工作区、投递租约和重试                        | 在 `companion/reminder-go/` 执行 `go test -count=1 ./...`、`go vet ./...`             |
+| Agent        | 独立打包产物、CLI、SQLite/WAL、stdio 与回环 Bridge      | `npm run build:mcp` 后执行 `node out/mcp/studynext-mcp.cjs --list-tools`（17 个工具） |
+| 发布         | 标签、构建与安装包、manifest、blockmap、发行说明        | 见[发布前检查](#发布前检查)                                                           |
+| 手工         | 模拟夹具不可替代的官方平台和真实 Windows 行为           | 见[手工验收清单](#真机与真实账号手工验收清单)                                         |
 
 ### 环境与命令
 
@@ -38,6 +39,7 @@ Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 npm run format:check
 npm run lint
 npm run typecheck
+npm run check:arch
 npm test
 $env:STUDYNEXT_TEST_BACKGROUND = '1'
 npm run test:e2e
@@ -69,6 +71,7 @@ Vitest 配置位于 `vitest.config.mts`。覆盖的主要模块：
 - v0.7.1 新增回归：`chapter-resource-preview.test.ts`（预览回退、请求合并与过时结果抑制）、`course-notebook-drafts.test.ts`（失败草稿、修订号与导出合并）、`external-link.test.ts`（外链打开失败反馈）、`portal-service.test.ts`（下载接管、文件所有权、并发与上传跟踪）、`unipus-course-routes.test.ts`（双壳校验与教材入口回退）。
 
 - 跨引擎提醒回归：Vitest 与 Go 覆盖投递租约恢复和并发去重；Vitest 同时覆盖领取前任务变更、失败事务回滚、异步通知失败和应用内事件隔离。
+- v0.8.0 新增回归：`jwxt-family-adapters.test.ts`、`jwxt-adapters-service.test.ts`、`jwxt-login-autosync.test.ts`、`jwxt-portal.test.ts`、`jwxt-storage-merge.test.ts` 覆盖四家教务适配器、只读端点、课程链接合并、登录自动同步与脱敏骨架；`external-adapters.test.ts`、`external-connector-service.test.ts`、`platform-connector.test.ts`、`platform-sync.test.ts` 覆盖 5 个扩展平台适配器、隔离分区、Token 加密、来源筛选与多平台同步聚合；`login-session-watcher.test.ts`、`feedback.test.ts`、`notice-format.test.ts` 与 `architecture-guard.test.ts` 覆盖登录闭环、反馈脱敏、通知格式与架构守卫。
 
 ### Electron E2E 矩阵（`tests/e2e/`）
 
@@ -83,6 +86,8 @@ Vitest 配置位于 `vitest.config.mts`。覆盖的主要模块：
 - `portal.spec.ts` 与 `chaoxing-ui.spec.ts` 覆盖 Portal 隔离、官方登录入口和设置页会话操作。
 - `account-workspace.spec.ts` 使用官方页夹具覆盖账号间的 Cookie 持久化、清理与 SQLite 任务隔离，也验证作业页跳转登录时保留当前账号工作区。`account-restart.spec.ts` 验证退出触发真实进程重启，`legacy-readonly.spec.ts` 验证只读历史库与 Bridge 健康查询。
 - `unipus-portal.spec.ts`：模拟直达 SSO、自动登录与首轮同步、教材弹窗及被动观察、有效 Cookie 与缺失 Cookie 的重启恢复、会话清理。
+- `jwxt-readonly.spec.ts`：教务系统只读适配（正方 6 模块与强智 / 青果 / 树维实验性适配）、通用抓页、课程链接合并、成绩隐私遮罩、登录自动关窗与脱敏 DOM 骨架导出。
+- `external-connectors.spec.ts`：统一 6 平台设置入口、雨课堂 / Canvas LMS / 中国大学MOOC / 智慧树 / `.ics` 订阅接入、隔离登录窗、Token 加密存储、来源筛选与多平台同步/取消。
 - `task-activation.spec.ts`：`studynext://task/<id>` 深链激活。
 - `download-init-failure.spec.ts`、`checkpoint4d-download-fix.spec.ts`：下载失败与修复。
 - `checkpoint4a/4b/4c/4d/4e-*`：历史 checkpoint 回归。
@@ -94,6 +99,13 @@ Vitest 配置位于 `vitest.config.mts`。覆盖的主要模块：
 ## 当前验证基线与近期记录
 
 以下为已有验证记录，不是对本次文档改动重跑的结果。更早版本变更见 [CHANGELOG.md](CHANGELOG.md)；旧测试流水见 Git 历史。哈希和计数仅对应当时的批次及产物。
+
+### v0.8.0 当前基线与门禁（2026-12-16）
+
+- 架构守卫：`npm run check:arch` 已纳入本地与 CI 门禁，检查新增 TS/TSX ≤800 行、CSS ≤1050 行、存量超限文件棘轮、CSS `@layer legacy, redesigned` 分层、禁止裸 CSS import 与禁止特异度前缀。
+- 单测基线：Vitest 共 **131 个文件 / 2,228+ 项**（以实际运行 `npm test` 结果为准）。
+- Electron E2E 矩阵包含新增的 `jwxt-readonly.spec.ts` 与 `external-connectors.spec.ts`，以及既有的账号、课程、作业、资料、通知、提醒、Portal 与多平台回归规格。
+- 独立 MCP / CLI 工具数为 **17 个**，新增默认关闭、需显式授权的 `studynext_get_academic_summary`。
 
 ### 2026-12-14（v0.7.1 发版前全量验证）
 
@@ -156,15 +168,27 @@ Vitest 配置位于 `vitest.config.mts`。覆盖的主要模块：
 - [ ] 验证重启后有效 Cookie、官方刷新凭证轮换及失效、官方页面续期、正常跨子域换票、踢下线/退出/安全验证、临时网络失败和内嵌页重新登录；核对不接受其他账号且不清空缓存。
 - [ ] 打开 5.0 与旧版教材，核对小节、单元进度、官方直达链接、仅观察到进度时的入口更新以及后续同步保留；验证弹窗与子框架，核对官方资源页回退、主观题草稿和下载接管。
 
+### 学校教务系统（只读）
+
+- [ ] 正方新教务：配置校内地址与登录入口，验证直连 / 统一认证登录自动关窗、6 模块同步、课表与调休合并、成绩与加权 GPA、考场座位、培养方案、通知与学籍概览。
+- [ ] 强智 / 青果 / 树维：验证标准路径自动读取、登录失效识别与失败中止；未适配或魔改页面使用「抓取当前页」，确认不覆盖已有完整数据。
+- [ ] 验证成绩隐私遮罩切换、导出脱敏 DOM 骨架（确认不含姓名、学号、分数、域名、Cookie/Token 与真实表格值）、以及默认关闭的 MCP 学业汇总授权开关。
+
+### 扩展学习平台（只读）
+
+- [ ] 统一 6 平台入口：验证 U校园 + 5 个扩展平台可同时接入、独立分区隔离、顶栏一键聚合同步 / 取消与按来源筛选。
+- [ ] 雨课堂（长江 / 荷塘 / 标准版 / 私有域）：微信扫码或网页登录自动关窗、课程 / 作业 / 考试 / 通知 / 课件只读同步；Canvas：REST API v1 Token 与 SSO 登录、Token 经 OS 加密存储且加密不可用时拒绝保存；MOOC / 智慧树：官方登录窗与低频只读同步；`.ics` 订阅：仅 GET 订阅地址并解析 DDL。
+- [ ] 核对扩展平台不触发学习通 / U校园域名请求、不自动下载、不提交作业、不播放视频或刷课；退出连接器后仅清理该来源缓存。
+
 ### 发布前检查
 
-- [ ] 格式、零警告 lint、类型检查、单测、全量 Electron E2E、Go 检查、生产构建及 MCP 16 工具冒烟均有记录。
-- [ ] `node scripts/verify-release-tag.cjs v0.7.1` 校验待发布标签；`npm run build:win` 后运行 `npm run verify:release` 核对大小、SHA-256、清单和 blockmap；`node scripts/verify-packaged.cjs` 验证打包启动。
+- [ ] 格式、零警告 lint、类型检查、`npm run check:arch`、单测、全量 Electron E2E、Go 检查、生产构建及 MCP 17 工具冒烟均有记录。
+- [ ] `node scripts/verify-release-tag.cjs v0.8.0` 校验待发布标签；`npm run build:win` 后运行 `npm run verify:release` 核对大小、SHA-256、清单和 blockmap；`node scripts/verify-packaged.cjs` 验证打包启动。
 - [ ] 发行说明干跑核对安装包名/链接、变更记录链接、亮点、产物 SHA-256 与 UTF-8 无 BOM；记录签名和更新策略及本节各项真机/真号结果，不用模拟结果代替。
 
 ## 已知问题与工程避坑参考
 
-仍待验证的兼容性问题已列入[手工验收](#真机与真实账号手工验收清单)。平台结构改变可能导致只读解析部分失败；部分作业没有可回读的精确提交时间，需以官方页为准。工程记录中的旧编号用于检索，不是新增规则或待办列表。
+仍待验证的兼容性问题已列入[手工验收](#真机与真实账号手工验收清单)。平台结构改变可能导致只读解析部分失败；强智 / 青果 / 树维、雨课堂、中国大学MOOC、智慧树与 Canvas 等实验性适配依赖学校或平台页面结构，遇到改版可通过内置脱敏 DOM 骨架反馈。部分作业没有可回读的精确提交时间，需以官方页为准。工程记录中的旧编号用于检索，不是新增规则或待办列表。
 
 ### 环境、编码与发布
 

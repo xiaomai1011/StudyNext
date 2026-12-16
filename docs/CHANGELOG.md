@@ -2,6 +2,37 @@
 
 > 本文件记录版本级变更。历史条目中的测试数字是当时基线；当前基线与测试命令见 [TESTING.md](TESTING.md)。
 
+## v0.8.0 — 2026-12-16
+
+### 多校教务系统（只读）与脱敏 DOM 骨架
+
+- **四大教务厂商只读接入**：新增教务适配器注册表（`src/main/integrations/jwxt/registry.ts`）与统一 `JwxtModulePayload` 契约。正方新教务（ZFSoft）为真机实测稳定适配，自动只读同步课表、成绩与加权 GPA、考场座位、培养方案学分进度、教务通知与学籍概览 6 模块；强智（QZData）、青果（Kingosoft）、树维（EAMS）提供实验性只读自动读取；未命中厂商或页面魔改时降级到通用教务网页「抓取当前页」手动只读抓取。
+- **只读端点与表单白名单**：教务请求受只读端点白名单、受控表单字段与 HTTP 方法约束，沿用隔离分区 `persist:studynext-jwxt`、工作区归属标记与显式信任的校园 SSO / WebVPN 域名；支持直连与统一认证入口、登录后自动关窗并触发首次只读同步。
+- **官方数据合并与隐私遮罩**：官方课表与成绩按稳定 ID 与课程链接（自动 / 手动 / 未关联）并入本地工作区，不覆盖非教务来源的课表；考场信息补充校区、教室与座位号；成绩单支持加权 GPA、培养方案进度与**成绩 / 绩点隐私遮罩**（`jwxtHideGrades`），同步合并使用并集语义，不用分页抓取覆盖完整缓存。
+- **脱敏 DOM 骨架导出**：新增 `src/main/integrations/jwxt/skeleton-redactor.ts`，将当前教务页面剥离为仅含表单字段名、表头、导航路径与形状占位符的骨架 JSON 及 Issue Markdown；姓名、学号、分数、学校域名、Cookie/Token 与表格数据值全部擦除，配套 `.github/ISSUE_TEMPLATE/` 下的教务适配与平台接入模板，方便外校同学零隐私泄露提交适配请求。
+
+### 扩展学习平台与统一 6 平台设置入口
+
+- **五大扩展平台只读连接器**：新增 `src/main/integrations/external/`，接入雨课堂（长江 / 荷塘专业版 / 标准版 / 校内私有域）、Canvas LMS（官方 REST API v1 + Personal Access Token / 隔离窗 SSO）、中国大学MOOC、智慧树与在线 `.ics` 日历订阅。所有适配器使用独立只读端点白名单与低频限流，严禁刷课、代签、代答或自动提交。
+- **统一 6 平台入口**：在「设置 → 账号与同步」将学习通与学校教务确立为核心双底座，把 U校园 AI 版 5.0、雨课堂、Canvas LMS、中国大学MOOC、智慧树、在线 `.ics` 订阅统一收敛到单一第三方平台目录；支持多平台同时接入与独立隔离分区，未接入平台保持零界面打扰。
+- **Token 加密与多平台同步聚合**：Canvas Token 使用 Electron `safeStorage`（OS 加密）以密文存入工作区元数据，系统加密不可用时拒绝保存；扩展平台数据按 11 种 `DataSource` 来源隔离汇总与筛选。`src/shared/platform-sync.ts` 统一多平台同步进度汇流，顶栏支持一键聚合同步与取消。
+
+### 视觉与交互升级
+
+- **Morning / Midnight Opal 视觉与 9B 图标**：上线 9B 钛金微孔半调图标（重绘 `resources/icon.png` 与全尺寸 `build/icon.ico` / `icon.png`），并修复 Windows 11 任务栏 AUMID 显示（打包版与开发版分别使用稳定 AppUserModelID）。
+- **双栏精读通知中心**：重写通知中心为列表 + 阅读区双栏工作台，支持搜索、未读 / 类型筛选、同名教学班消歧、持久化已读状态与一键转任务 / 笔记。
+- **全宽课程画廊与可折叠侧栏**：课程空间升级为全宽课程画廊、可折叠分组侧栏与课程总览 Bento；新增午夜 00:00 前夜截止提醒，在「今天」、课表、作业与任务详情中区分今晚与明晚截止。
+- **冷启动实景交互剧场**：5 幕《快速开始》升级为无框悬浮交互剧场，包含连接星座、今天、课程、作业与快捷场景，并增加教务 / 第三方平台直达引导；支持键盘、焦点管理、`prefers-reduced-motion` 与嵌入 / 弹窗两种形态。
+- **一键脱敏反馈中心**：新增全应用「问题反馈与提 Issue」弹窗（`FeedbackModal`），提供 4 类场景预设、零隐私环境胶囊、诊断 / 脱敏骨架导出入口与一键跳转 GitHub Issue 模板，表单内容始终留在本机。
+
+### 架构减负与安全加固
+
+- **CSS 两层零翻转架构**：全仓样式统一经 `src/renderer/src/ui/layers.css` 的 `@layer legacy, redesigned;` 引入，禁止组件裸 import `.css`；新重构样式表进入 `redesigned` 层，移除 `html[data-theme]` / `.app-shell.studio-shell` 等抢权重写法。
+- **机械化架构守卫**：新增 `scripts/check-architecture.cjs` 与 `npm run check:arch`，校验新增 TS/TSX ≤800 行、CSS ≤1050 行、存量超限文件棘轮只减不增、CSS 分层与禁止裸 import，并接入测试与 CI 门禁。
+- **拆分巨型单文件**：继续拆解 `src/main/ipc.ts` → `src/main/ipc/`、`src/main/portal/download-manager.ts`、`src/renderer/src/pages/dashboard/`、`src/renderer/src/hooks/useAppNavigation.ts` 与 `src/shared/command-search/`，降低单文件复杂度并便于并行维护。
+- **依赖与登录闭环加固**：升级 `zod` 至 4.3.5 消除高危依赖告警；新增 `src/main/portal/login-session-watcher.ts` 统一登录门检测、多框架登录页识别、登录成功后自动关窗与首次同步闭环，覆盖教务与扩展平台的隔离登录窗。
+- **MCP 新增显式授权学业汇总工具**：独立 stdio MCP / CLI 增至 17 个工具，新增 `studynext_get_academic_summary` 读取缓存中的教务成绩、加权 GPA 与培养方案学分进度；默认关闭，仅在「设置 → 教务系统」显式开启 `jwxtAllowAgentAcademicRead` 后可用，只读工作区与未授权状态一律拒绝。
+
 ## v0.7.1 — 2026-12-14
 
 - **今天工作台与课程空间升级**：「今天」页新增近 7 天学习节拍卡片（`TodayRhythmCard`）、桌台问候与清零微语、未来负载预告与近期出分回声；「课程空间」新增带建筑／纸艺几何底纹的课程画廊和课程总览 Bento 面板，自动去重合并平台重复排课（`deduplicateCourseSchedule`）。精修全站排版，统一只读工作区的能力判断（`workspace-capabilities`）。

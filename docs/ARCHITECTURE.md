@@ -1,11 +1,12 @@
 # StudyNext 架构设计
 
-本文描述 v0.7.1 的实现与信任边界。测试覆盖和实机验收见 [测试指南](TESTING.md)。
+本文描述 v0.8.0 的实现与信任边界。测试覆盖和实机验收见 [测试指南](TESTING.md)。
 
 - [系统架构与目录职责](#系统架构与目录职责)
 - [数据模型、账号隔离与安全边界](#数据模型账号隔离与安全边界)
 - [平台集成与功能能力](#平台集成与功能能力)
   - [学习通 Web Session](#学习通-web-session) · [学习通能力矩阵](#学习通能力矩阵) · [作业页面协议](#作业页面协议) · [资料下载与预览](#资料下载与预览) · [U校园 AI 版 5.0](#u校园-ai-版-50)
+  - [学校教务系统](#学校教务系统4-厂商只读与脱敏-dom-骨架) · [扩展学习平台连接器](#扩展学习平台连接器5-平台与-os-safestorage-加密)
 - [IPC 契约、本机 Agent Bridge 与独立 MCP / CLI](#ipc-契约本机-agent-bridge-与独立-mcp--cli)
 - [应用内版本更新与 Windows 桌面同步](#应用内版本更新与-windows-桌面同步)
 - [提醒调度与 Windows 系统级 DDL 提醒](#提醒调度与-windows-系统级-ddl-提醒)
@@ -32,22 +33,26 @@ Electron 45.3.0 + electron-vite 6 / Vite 8 构建主进程与 preload（CommonJS
 └──────────────────────────────────────┘   └──────────────────────────────────┘
 ```
 
-Renderer 只能通过 preload 的 `window.studynext` 请求主进程能力，不直接访问平台接口。两个平台各有独立持久分区，远程 `WebContentsView` 无 preload、启用沙箱和上下文隔离，关闭 Node 集成（含 Worker、子框架）与 `webviewTag`；打包版关闭远程视图的 DevTools。
+Renderer 只能通过 preload 的 `window.studynext` 请求主进程能力，不直接访问平台接口。各平台各有独立持久分区，远程 `WebContentsView` 无 preload、启用沙箱和上下文隔离，关闭 Node 集成（含 Worker、子框架）与 `webviewTag`；打包版关闭远程视图的 DevTools。
 
-| 目录                          | 职责                                                           |
-| ----------------------------- | -------------------------------------------------------------- |
-| `src/main/`                   | 生命周期、窗口、托盘、IPC 路由、启动及登出时的工作区切换       |
-| `src/main/storage/`           | AppStore 门面、schema/迁移、领域仓储、工作区注册表             |
-| `src/main/integrations/`      | CSV/ICS/JSON 导入、同步状态、学习通与 U校园适配器              |
-| `src/main/portal/`            | 视图生命周期、导航与会话守卫、页面探测、作业暂存与读回校验     |
-| `src/main/materials/`         | 下载来源、批量编排、本地文件核验与 PDF 预览                    |
-| `src/main/notifications/`     | 调度、退避、无头检查和 Windows 计划任务管理                    |
-| `src/main/lib/`               | 数据目录、应用更新、时间和错误处理                             |
-| `src/preload/`、`src/shared/` | 类型化桥接；IPC 合约、Zod 校验及课表、导入导出和诊断等共享规则 |
-| `src/renderer/src/`           | 应用壳、Hooks、页面、组件与 Studio CSS                         |
-| `src/mcp/`                    | 独立 stdio MCP / CLI；共享工具注册表和工作区读模型             |
-| `companion/reminder-go/`      | Windows 无头提醒伴侣                                           |
-| `tests/unit/`、`tests/e2e/`   | Vitest 与 Playwright Electron                                  |
+| 目录                                                              | 职责                                                                               |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `src/main/`                                                       | 生命周期、窗口、托盘、IPC 路由、启动及登出时的工作区切换                           |
+| `src/main/storage/`                                               | AppStore 门面、schema/迁移、领域仓储、工作区注册表                                 |
+| `src/main/integrations/`                                          | CSV/ICS/JSON 导入、同步状态、学习通与 U校园适配器                                  |
+| `src/main/integrations/jwxt/`                                     | 多校教务只读适配器注册表、模块合并与脱敏 DOM 骨架                                  |
+| `src/main/integrations/external/`                                 | 雨课堂 / Canvas LMS / 中国大学MOOC / 智慧树 / `.ics` 订阅连接器                    |
+| `src/main/portal/`                                                | 视图生命周期、导航与会话守卫、页面探测、登录闭环、作业暂存与读回校验               |
+| `src/main/materials/`                                             | 下载来源、批量编排、本地文件核验与 PDF 预览                                        |
+| `src/main/notifications/`                                         | 调度、退避、无头检查和 Windows 计划任务管理                                        |
+| `src/main/lib/`                                                   | 数据目录、应用更新、时间和错误处理                                                 |
+| `src/preload/`、`src/shared/`                                     | 类型化桥接；IPC 合约、Zod 校验、平台清单与统一同步、课表、导入导出和诊断等共享规则 |
+| `src/shared/platform-connector.ts`、`src/shared/platform-sync.ts` | 平台清单、能力声明、扩展连接器契约与多平台统一同步模型                             |
+| `src/renderer/src/`                                               | 应用壳、Hooks、页面、组件与 Studio CSS                                             |
+| `scripts/check-architecture.cjs`                                  | 架构守卫：TS/TSX 800 行、CSS 1050 行、存量棘轮、CSS 分层与禁止裸 import            |
+| `src/mcp/`                                                        | 独立 stdio MCP / CLI；共享工具注册表和工作区读模型                                 |
+| `companion/reminder-go/`                                          | Windows 无头提醒伴侣                                                               |
+| `tests/unit/`、`tests/e2e/`                                       | Vitest 与 Playwright Electron                                                      |
 
 ## 数据模型、账号隔离与安全边界
 
@@ -55,29 +60,30 @@ Renderer 只能通过 preload 的 `window.studynext` 请求主进程能力，不
 
 SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `foreign_keys = ON`。核心表：
 
-| 表                               | 用途                                                                        |
-| -------------------------------- | --------------------------------------------------------------------------- |
-| `courses`                        | 课程、学期、教学班、教师、颜色、收藏                                        |
-| `course_score_overviews`         | 按课程持久化成绩权重、总评及学情摘要，暂不可用结果保留可用缓存              |
-| `course_chapters`                | 章节与小节、平台 chapter id、任务点统计                                     |
-| `study_points`                   | 学习点/任务点、完成状态、来源                                               |
-| `tasks`                          | 作业/本地任务、平台六态、截止、成绩、批语、附件及题干摘要                   |
-| `exams`                          | 考试安排                                                                    |
-| `materials`                      | 课程资料、类型、大小、来源 URL、`object_id`、文件夹层级（`folder_path` 等） |
-| `study_notes`                    | 课程 Markdown 学习笔记、复习状态、标签与上下文关联                          |
-| `downloads`                      | 下载记录、状态、进度、保存路径、附件身份、持久化 `failure_reason`           |
-| `material_local_files`           | 本地文件核验表                                                              |
-| `app_notices`                    | 学校/课程通知                                                               |
-| `course_activities`              | 只读课堂活动缓存（签到/测验/问卷/选人/讨论等状态快照）                      |
-| `course_activity_scans`          | 按课程课堂活动扫描健康度与不完整告警状态                                    |
-| `course_activity_ignored`        | 用户按课程设置的课堂活动忽略名单                                            |
-| `task_change_log`                | 任务字段变更审计                                                            |
-| `task_reminders`                 | 提醒规则与偏移量                                                            |
-| `notification_deliveries`        | 通知投递 claim 与幂等去重                                                   |
-| `notification_delivery_failures` | 失败重试队列与 `last_error`                                                 |
-| `settings`                       | 应用设置                                                                    |
-| `official_entries`               | 课程官方入口 URL                                                            |
-| `app_meta`                       | schema 版本、迁移标记等                                                     |
+| 表                               | 用途                                                                                                                                                                       |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `courses`                        | 课程、学期、教学班、教师、颜色、收藏                                                                                                                                       |
+| `course_score_overviews`         | 按课程持久化成绩权重、总评及学情摘要，暂不可用结果保留可用缓存                                                                                                             |
+| `course_chapters`                | 章节与小节、平台 chapter id、任务点统计                                                                                                                                    |
+| `study_points`                   | 学习点/任务点、完成状态、来源                                                                                                                                              |
+| `tasks`                          | 作业/本地任务、平台六态、截止、成绩、批语、附件及题干摘要                                                                                                                  |
+| `exams`                          | 考试安排                                                                                                                                                                   |
+| `materials`                      | 课程资料、类型、大小、来源 URL、`object_id`、文件夹层级（`folder_path` 等）                                                                                                |
+| `study_notes`                    | 课程 Markdown 学习笔记、复习状态、标签与上下文关联                                                                                                                         |
+| `downloads`                      | 下载记录、状态、进度、保存路径、附件身份、持久化 `failure_reason`                                                                                                          |
+| `material_local_files`           | 本地文件核验表                                                                                                                                                             |
+| `app_notices`                    | 学校/课程通知                                                                                                                                                              |
+| `course_activities`              | 只读课堂活动缓存（签到/测验/问卷/选人/讨论等状态快照）                                                                                                                     |
+| `course_activity_scans`          | 按课程课堂活动扫描健康度与不完整告警状态                                                                                                                                   |
+| `course_activity_ignored`        | 用户按课程设置的课堂活动忽略名单                                                                                                                                           |
+| `task_change_log`                | 任务字段变更审计                                                                                                                                                           |
+| `task_reminders`                 | 提醒规则与偏移量                                                                                                                                                           |
+| `notification_deliveries`        | 通知投递 claim 与幂等去重                                                                                                                                                  |
+| `notification_delivery_failures` | 失败重试队列与 `last_error`                                                                                                                                                |
+| `settings`                       | 应用设置                                                                                                                                                                   |
+| `official_entries`               | 课程官方入口 URL                                                                                                                                                           |
+| `jwxt_*`                         | `jwxt_profile`、`jwxt_courses`、`jwxt_course_links`、`jwxt_grades`、`jwxt_academic_progress`、`jwxt_exams`、`jwxt_notices`、`jwxt_schedule_adjustments` 教务缓存与课程链接 |
+| `app_meta`                       | schema 版本、迁移标记、会话状态与扩展平台连接器配置（`external_connector:<id>`，Token 仅密文）                                                                             |
 
 可写 SQLite 连接在 WAL 切换遇忙时重试；启动时在 `BEGIN IMMEDIATE` 事务内修复缺失的表、列和索引，并通过 `PRAGMA user_version` 控制数据迁移，避免重复执行旧版修复或重建未变索引。`src/main/storage/sqlite-errors.ts` 的 `isSqliteBusyError` 统一识别 BUSY/LOCKED（含扩展错误码），用于提醒调度重试；启动时 WAL 切换单独重试 `SQLITE_BUSY`，迁移事务受连接的 `busy_timeout` 约束。
 
@@ -90,6 +96,8 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 - 课程、任务、成绩、批语、附件使用“未读取 / 有效值 / 平台明确为空”三态更新，不完整详情不得清空历史值。
 - 导入缺少外部 ID 时按内容哈希去重；`manualFields`、`fieldSources`、`completionSource` 保留手动修改和完成状态，`task_change_log` / `deadlineChanges` 记录变更。快照标为 `import`，不计入实时同步；旧 `questions` / `ai_config` 表仅用于历史兼容。
 - `lastCompleteSyncAt` 仅完整成功更新；partial/failure 保留上一次完整成功时间。打开官方页面不计为同步成功。
+- 数据来源扩展为 11 种 `DataSource`（演示、手动、导入、学习通、U校园、教务系统、雨课堂、Canvas LMS、中国大学MOOC、智慧树、日历订阅）；各来源独立汇总与筛选，互不覆盖。
+- 教务课表通过 `jwxt_course_links` 与本地课程关联，不覆盖非教务来源的课表；通用抓页与单页抓取按并集合并，不用分页或筛选结果覆盖完整缓存。
 
 ### 工作区与账号边界
 
@@ -105,22 +113,27 @@ SQLite 使用 Electron 内置 `node:sqlite` 的 `DatabaseSync`，连接开启 `f
 - `will-navigate`、`setWindowOpenHandler` 和请求重定向守卫拦截未知域及 `javascript:`、`file:`、`data:`。不把未经校验的跳转留在应用视图中。
 - 只访问用户有权访问的数据；不调用未授权接口，不绕过权限、验证码、MFA、反爬或监考，也不伪造签到、成绩或学习记录。参考外部实现需遵守相应许可证；第三方实现的可用性不代表平台许可。
 - 密码仅在官方页输入、不由应用保存。平台凭据不进入 SQLite、默认 Session、Renderer、日志、测试夹具、诊断或备份。脱敏显示使用 `safeDisplayUrl()`，仅保留 origin 和 pathname，不记录 query、hash、userinfo 或表单内容。
+- 教务系统使用独立分区 `persist:studynext-jwxt`；扩展平台按 manifest 使用 `persist:studynext-<id>` 分区（`.ics` 订阅无登录分区），且扩展平台分区拒绝放行 `chaoxing.com` / `unipus.cn` 域名，避免串用主平台登录态。
+- Canvas Personal Access Token 使用 Electron `safeStorage`（OS 加密）以 `enc:v1:` 密文存入 `app_meta`；系统加密不可用时拒绝保存，明文不进入 SQLite、日志、诊断或备份。
+- 登录窗由 `src/main/portal/login-session-watcher.ts` 统一探测多框架登录门、识别登录成功、自动关窗并触发首次只读同步，覆盖教务与扩展平台。
 - `electron-builder.yml` 的 fuses 禁用 `runAsNode`、`enableNodeOptionsEnvironmentVariable`，启用 `enableCookieEncryption`、`onlyLoadAppFromAsar`。保留打包版 Playwright 校验所需的 Node 检查器参数和应用渲染器需要的 `file://` 支持。
 
 ## 平台集成与功能能力
 
-学习通是主平台，U校园 AI 版 5.0 从设置按需接入。平台同步结果按来源汇入本地工作区，离线时可查看最近有效的数据。
+学习通与学校教务系统是核心双底座；U校园 AI 版 5.0、雨课堂、Canvas LMS、中国大学MOOC、智慧树与在线 `.ics` 日历订阅在「设置 → 账号与同步」统一接入。平台同步结果按来源汇入本地工作区，离线时可查看最近有效的数据。
 
-| 功能             | 实现与边界                                                                                                                                                                       |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 学习通、U校园    | 按用户的官方 Web Session 读取；作业暂存复用官方页面，最终提交由用户确认                                                                                                          |
-| 今天与课表       | 本地聚合日程、截止与待复习；周课表/日视图/月视图、分段单双周、停课/调休、按学期导出 RFC 5545 `.ics`；课程总览用 `deduplicateCourseSchedule` 合并平台重复排课                     |
-| 课程与笔记       | 汇总章节、学习点、资料、课堂活动和成绩；Markdown 笔记含待办、复习/置顶、专注模式、章节/作业/考试/课件关联及单篇或全科导出；草稿在工作区内切换标签时保留（正文上限 100,000 字符） |
-| 作业、考试与通知 | 作业列表按本地与平台状态分组；已截止未交可归档、恢复而不伪造完成；考试可生成复习清单、教师批语可复盘、通知可转本地任务或笔记                                                     |
-| 资料             | 文件夹面包屑、跨子目录检索、只读预览和共用下载队列；详见[资料下载与预览](#资料下载与预览)                                                                                        |
-| 检索与定位       | `Ctrl+K` 检索本地索引，支持资料目录、考试、通知、活动一次性滚动高亮，及导出课表/刷新活动快捷操作                                                                                 |
-| 个人备份与导入   | `studynext-backup-v1` 导出笔记、手动任务、归档标记、可移植设置；按稳定 ID 非破坏合并，不迁移学号、学校、本机绝对路径或 Agent 写入权限；另支持 CSV/ICS/JSON 快照                  |
-| 设置与诊断       | 外观、行为、课表规则、账号/同步、提醒、导入、关于和固定错误码脱敏诊断；官方快捷入口含学习通个人云盘                                                                              |
+| 功能             | 实现与边界                                                                                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 学习通、U校园    | 按用户的官方 Web Session 读取；作业暂存复用官方页面，最终提交由用户确认                                                                                                               |
+| 教务系统（只读） | 正方新教务自动 6 模块；强智 / 青果 / 树维实验性只读适配与通用抓页；官方课表、成绩与加权 GPA、考场座位、培养方案、通知与学籍汇总，支持成绩隐私遮罩与脱敏 DOM 骨架                      |
+| 扩展学习平台     | 雨课堂、Canvas LMS、中国大学MOOC、智慧树与 `.ics` 订阅；独立隔离分区、只读端点白名单、OS 加密 Token、多平台同时接入与顶栏统一同步/取消                                                |
+| 今天与课表       | 本地聚合日程、截止与待复习；午夜 00:00 前夜截止提醒；周课表/日视图/月视图、分段单双周、停课/调休、按学期导出 RFC 5545 `.ics`；课程总览用 `deduplicateCourseSchedule` 合并平台重复排课 |
+| 课程与笔记       | 汇总章节、学习点、资料、课堂活动和成绩；Markdown 笔记含待办、复习/置顶、专注模式、章节/作业/考试/课件关联及单篇或全科导出；草稿在工作区内切换标签时保留（正文上限 100,000 字符）      |
+| 作业、考试与通知 | 作业列表按本地与平台状态分组；已截止未交可归档、恢复而不伪造完成；考试可生成复习清单、教师批语可复盘、通知可转本地任务或笔记                                                          |
+| 资料             | 文件夹面包屑、跨子目录检索、只读预览和共用下载队列；详见[资料下载与预览](#资料下载与预览)                                                                                             |
+| 检索与定位       | `Ctrl+K` 检索本地索引，支持资料目录、考试、通知、活动一次性滚动高亮，及导出课表/刷新活动快捷操作                                                                                      |
+| 个人备份与导入   | `studynext-backup-v1` 导出笔记、手动任务、归档标记、可移植设置；按稳定 ID 非破坏合并，不迁移学号、学校、本机绝对路径或 Agent 写入权限；另支持 CSV/ICS/JSON 快照                       |
+| 设置与诊断       | 外观、行为、课表规则、账号与同步（核心双底座 + 统一 6 平台入口）、提醒、导入、关于、问题反馈和固定错误码脱敏诊断；官方快捷入口含学习通个人云盘                                        |
 
 ### 学习通 Web Session
 
@@ -213,6 +226,27 @@ U校园后台自动同步默认关闭（`unipusAutoSyncEnabled: false`）。用�
 
 工作区在 `app_meta` 存储账号标识的 SHA-256 摘要、脱敏状态和用于复验的数字学校代码。退出登录清除学校代码和浏览会话。JWT、Cookie 和个人身份明文由 Chromium 会话和主进程内存处理。`BootstrapData.scoreOverviews` 在桌面启动和刷新时按本地课程 ID 预载已缓存的成绩。资料与任务按来源和外部 ID 消除冲突。同步结果一并提交至 SQLite，主动清理数据时仅删除当前来源的缓存和账号绑定。
 
+### 学校教务系统（4 厂商只读与脱敏 DOM 骨架）
+
+`src/main/integrations/jwxt/` 将教务能力统一为「对外同一 `JwxtModulePayload` 契约，对内多厂商适配器注册表」：
+
+- **适配器与成熟度**：`registry.ts` 注册 `zfsoft`（正方新教务，真机实测稳定，自动 6 模块）、`qzdata`（强智 `/jsxsd`）、`kingosoft`（青果 `/jwweb`）、`eams`（树维 `/eams`）与 `generic`（通用教务网页，手动抓取当前页）。三家实验性适配器（强智 / 青果 / 树维）与通用抓页均不虚构能力，页面不匹配时如实返回空态或不可用。
+- **六模块合并**：`schedule`（官方课表与调休 / 停课调整）、`grades`（官方成绩、学分、绩点与加权 GPA）、`academicProgress`（培养方案学分进度）、`exams`（考试时间、校区、教室与座位号）、`notices`（教务通知）与 `profile`（脱敏学籍概览）分别落库到 `jwxt_*` 表；`merge.ts` 与 `jwxt_course_links` 负责课程关联，不覆盖非教务来源的课表，通用抓页按并集合并。
+- **只读与登录边界**：`endpoints.ts` 为四家厂商维护严格只读端点与受控表单字段白名单，`adapter.ts` 校验响应并识别登录失效；`JwxtPortalController` 管理独立 `persist:studynext-jwxt` 分区、工作区归属标记、显式信任的校园 SSO / WebVPN 域名与直连 / 统一认证双入口，登录窗由 `LoginSessionWatcher` 识别登录门、自动关窗并触发首次只读同步。
+- **成绩隐私遮罩**：设置项 `jwxtHideGrades` 在渲染层对成绩与绩点应用模糊遮罩，不改变数据库中的官方值；考场信息随考试缓存合并展示。
+- **脱敏 DOM 骨架**：`skeleton-redactor.ts` 仅保留表单字段名与类型、表头列名、导航路径、查询参数名与单元格形状占位符（如 `<DATE>`、`<NUM>`、`<TEXT:short>`），擦除学号、姓名、分数、邮箱、手机号、证件号、学校域名、Cookie/Token、脚本与输入值；导出内容包含 `skeletonJson` 与 `issueMarkdown`，可直接配合 `.github/ISSUE_TEMPLATE/` 提交适配请求。
+- **Agent 学业汇总授权**：`studynext_get_academic_summary`（Bridge `GET /v1/academic-summary`）仅在设置中显式开启 `jwxtAllowAgentAcademicRead` 后返回缓存中的成绩、加权 GPA 与培养方案学分进度；默认关闭，未授权或只读历史工作区返回无权限结果。
+
+### 扩展学习平台连接器（5 平台与 OS safeStorage 加密）
+
+`src/main/integrations/external/` 与 `src/shared/platform-connector.ts` 为雨课堂、Canvas LMS、中国大学MOOC、智慧树和在线 `.ics` 日历订阅提供统一只读连接器：
+
+- **平台清单与能力声明**：`BUILT_IN_PLATFORM_MANIFESTS`（学习通、U校园、教务）与 `EXTERNAL_CONNECTOR_MANIFESTS`（5 个扩展平台）声明认证方式、成熟度、独立分区与能力位；雨课堂支持长江 / 荷塘专业版 / 标准版 / 校内私有域预设与微信扫码 / 网页登录，Canvas 使用官方 REST API v1（Personal Access Token 或隔离窗 SSO），MOOC / 智慧树使用官方隔离登录窗，`.ics` 订阅仅 GET 配置的订阅地址。
+- **统一入口与多平台同步**：设置页「账号与同步」以学习通与教务为核心双底座，第三方区域统一收敛 U校园与 5 个扩展平台共 6 个入口；`platform-sync.ts` 将学习通、U校园、教务与扩展平台通道汇流为统一进度与取消模型，顶栏支持一键聚合同步 / 取消。
+- **隔离与只读安全边界**：`ExternalPlatformPortal` 为每个平台使用 manifest 指定的独立持久分区（`cache: false`），拒绝跨分区放行学习通 / U校园域名，按适配器 origin、路径与只读请求白名单校验（全部扩展平台仅允许 GET），阻止下载与权限申请；登录窗通过 `LoginSessionWatcher` 自动探测登录态、关闭窗口并触发首次同步。适配器遇到 401/403、登录页或风控页立即中止并保留已同步数据。
+- **Token 加密**：Canvas Token 在配置入口即时使用 Electron `safeStorage` 加密为 `enc:v1:<base64>` 密文，状态保存在 `app_meta` 的 `external_connector:<id>`；`isEncryptionAvailable()` 为假时以 `CONNECTOR_ENCRYPTION_UNAVAILABLE` 拒绝保存。明文 Token 不写入 SQLite、日志、诊断、备份或渲染进程持久状态。
+- **来源隔离与清理**：扩展平台数据经 `external-connectors` 领域仓储按 `source` 写入课程、任务、考试、通知与资料，支持按来源筛选；退出连接器时清理当前来源缓存与账号绑定，`.ics` 订阅不保存令牌或 Cookie。
+
 ## IPC 契约、本机 Agent Bridge 与独立 MCP / CLI
 
 IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，preload 只暴露白名单方法。主要分组：
@@ -229,6 +263,8 @@ IPC 合约集中在 `src/shared/ipc.ts`，类型在 `src/shared/types.ts`，prel
 - sync：状态、全量/手动同步、取消；
 - chaoxing 支持登录检查、官方登录确认、退出登录、同步、重试、进度、头像、cookie-only 课程成绩构成与 PDF 预览解析。
 - unipus 支持会话查询、官方登录、手动确认、同步和退出。主进程通过 `event:unipus-login-detected` 向主窗口发送核验结果，不传递凭证。
+- jwxt 支持配置、打开/关闭登录窗、会话检查、同步/取消、抓取当前页、导出与保存脱敏 DOM 骨架、信任域名管理与退出。
+- external 支持扩展平台列表、配置（含 Token 加密）、隔离登录窗、会话检查、同步/取消、退出与脱敏骨架导出。
 - portal 支持打开、隐藏、关闭、前进后退、刷新、安全状态与下载、上传、提交事件。
 - materials：单文件下载、可见/目录批量下载（`materials:download-batch`，只读拦截）、本地文件核验、PDF 预览（`materials:fetch-pdf-preview` / `materials:read-local-pdf`）；
 - backup：个人数据备份导出与非破坏合并导入（`backup:export` / `backup:import`，`studynext-backup-v1`，只读工作区在 `READ_ONLY_BLOCKED_CHANNELS` 中禁止导入）；
@@ -262,33 +298,35 @@ IPC 合约、preload 接口和主进程 handler 一一对应；单元测试覆�
 - `--data-dir` 优先于 `STUDYNEXT_DATA_DIR`，其后使用平台默认目录。每次工具调用只读注册表，先选择已验证的待切换工作区，再查活动账号或只读历史工作区。无匹配工作区时按本机提醒伴侣的顺序回退。待切换账号身份冲突时返回错误。
 - 每次读取新建 `DatabaseSync` 只读连接，使用 `busy_timeout=5000`、`query_only=ON` 和 `trusted_schema=OFF`，并在短读事务结束后关闭。在线读取可见已提交的 WAL 更新，已正常关闭的 WAL 缓存无需重新生成日志文件。只有 WAL 且缺少共享内存文件的异常缓存由桌面端恢复。
 - 实时工具从发现文件取得临时凭据，通过回环 Bridge 交给桌面端执行，只在工作区匹配时发送刷新、下载、索引或笔记写入请求。CLI 和 MCP 共用同一个工具注册表及 Zod 入参校验，stdio 使用 JSON-RPC 2.0 换行分帧，输入帧上限 1 MiB，并发请求上限 16；输出流施加背压时等待排空再继续写入。
-- 查询默认合并学习通、U校园、手动和导入的数据。支持 `source` 的工具可精确筛选 `chaoxing` 或 `unipus`；演示数据只在 `source: "all"` 且 `includeDemo: true` 时返回。`freshness` 包含工作区、Bridge 状态和两平台的同步时间、登录态与警告。未确认截止时间返回 `dueAt: null`，隐藏成绩沿用平台设置，草稿只返回数量和时间。返回前移除 URL 查询串、片段和凭据，校验本地下载路径。
-- `studynext_refresh_data` 默认刷新学习通和已登录或已绑定的 U校园。U校园作业详情读取本地摘要，成绩从 SQLite 缓存读取。
+- 查询默认合并学习通、U校园、教务系统、扩展平台、手动和导入的数据。支持 `source` 的工具可按来源精确筛选（`chaoxing`、`unipus`、`jwxt`、`yuketang`、`canvas`、`mooc`、`zhihuishu`、`ics_subscription`、`manual`、`import`）；演示数据只在 `source: "all"` 且 `includeDemo: true` 时返回。`freshness` 包含工作区、Bridge 状态和已接入平台的同步时间、登录态与警告。未确认截止时间返回 `dueAt: null`，隐藏成绩沿用平台设置，草稿只返回数量和时间。返回前移除 URL 查询串、片段和凭据，校验本地下载路径。
+- `studynext_refresh_data` 默认刷新学习通和已登录或已绑定的 U校园；教务与扩展平台的刷新由桌面端连接器管理。U校园作业详情读取本地摘要，成绩从 SQLite 缓存读取。
+- `studynext_get_academic_summary` 只读取本地缓存的教务成绩、加权 GPA 与培养方案学分进度，默认拒绝；需用户在「设置 → 教务系统」显式开启 `jwxtAllowAgentAcademicRead`。
 
-| 工具                                  | 用途                                              |
-| ------------------------------------- | ------------------------------------------------- |
-| `studynext_get_briefing`              | 今日概览：日程、优先任务与提醒摘要                |
-| `studynext_get_schedule`              | 查询本地课表                                      |
-| `studynext_list_tasks`                | 筛选本地任务列表                                  |
-| `studynext_get_task_detail`           | 查询单项任务、附件与题干，可请求桌面端补读        |
-| `studynext_list_courses`              | 列出课程，亦可查询课程概览或资料                  |
-| `studynext_get_course_scores`         | 查询成绩缓存，可请求桌面端刷新学习通成绩          |
-| `studynext_list_exams_and_notices`    | 查询考试与通知                                    |
-| `studynext_search`                    | 搜索本地工作区记录                                |
-| `studynext_list_notes`                | 列出课程笔记                                      |
-| `studynext_get_activities`            | 查看只读活动缓存，可请求刷新                      |
-| `studynext_refresh_data`              | 查询同步状态，或触发桌面端刷新                    |
-| `studynext_download_file`             | 查找已核验文件或请求下载单项资料/附件             |
-| `studynext_download_course_materials` | 请求桌面端按范围批量下载课程资料                  |
-| `studynext_read_material_content`     | 分页提取已下载的 PDF、PPTX、DOCX 或文本，不做 OCR |
-| `studynext_search_material_text`      | 查询脱敏全文索引，可请求桌面端补建                |
-| `studynext_upsert_study_note`         | 经用户授权，通过桌面端创建或更新 Agent 管理的笔记 |
+| 工具                                  | 用途                                                      |
+| ------------------------------------- | --------------------------------------------------------- |
+| `studynext_get_briefing`              | 今日概览：日程、优先任务与提醒摘要                        |
+| `studynext_get_schedule`              | 查询本地课表                                              |
+| `studynext_list_tasks`                | 筛选本地任务列表                                          |
+| `studynext_get_task_detail`           | 查询单项任务、附件与题干，可请求桌面端补读                |
+| `studynext_list_courses`              | 列出课程，亦可查询课程概览或资料                          |
+| `studynext_get_course_scores`         | 查询成绩缓存，可请求桌面端刷新学习通成绩                  |
+| `studynext_list_exams_and_notices`    | 查询考试与通知                                            |
+| `studynext_search`                    | 搜索本地工作区记录                                        |
+| `studynext_list_notes`                | 列出课程笔记                                              |
+| `studynext_get_activities`            | 查看只读活动缓存，可请求刷新                              |
+| `studynext_refresh_data`              | 查询同步状态，或触发桌面端刷新                            |
+| `studynext_download_file`             | 查找已核验文件或请求下载单项资料/附件                     |
+| `studynext_download_course_materials` | 请求桌面端按范围批量下载课程资料                          |
+| `studynext_read_material_content`     | 分页提取已下载的 PDF、PPTX、DOCX 或文本，不做 OCR         |
+| `studynext_search_material_text`      | 查询脱敏全文索引，可请求桌面端补建                        |
+| `studynext_upsert_study_note`         | 经用户授权，通过桌面端创建或更新 Agent 管理的笔记         |
+| `studynext_get_academic_summary`      | 经显式开启授权后读取缓存中的教务成绩、加权 GPA 与学分进度 |
 
-`studynext_download_course_materials` 用 `sourceScope: "chapter_resources"`（或 `"all"`）纳入章节附件，可按 `objectIds` 过滤；`studynext_read_material_content` 用 `kind: "chapter_resource"` 和 `objectId` 指定章节附件。`studynext_download_file` 和 `studynext_download_course_materials` 在需要 Bridge 而桌面端离线时返回 `bridge_offline`（`isError: true`）。`studynext_upsert_study_note` 更新已有笔记时支持 `expectedRevision` 乐观锁。
+`studynext_download_course_materials` 用 `sourceScope: "chapter_resources"`（或 `"all"`）纳入章节附件，可按 `objectIds` 过滤；`studynext_read_material_content` 用 `kind: "chapter_resource"` 和 `objectId` 指定章节附件。`studynext_download_file` 和 `studynext_download_course_materials` 在需要 Bridge 而桌面端离线时返回 `bridge_offline`（`isError: true`）。`studynext_upsert_study_note` 更新已有笔记时支持 `expectedRevision` 乐观锁。`studynext_get_academic_summary` 在未显式授权时返回无权限错误，不泄露成绩或学籍信息。
 
 `studynext_read_material_content` 从 `pageStart`（从 1 开始）与 `charOffset`（页内 UTF-16 偏移，从 0 开始）继续读取；若 `hasMore` 为真，将 `nextPageStart` 和 `nextCharOffset` 作为下次的游标。`studynext_search_material_text` 的 `indexMissing` 每次最多尝试 10 个未处理文件；已记录终态的未变更文件不占用下一批配额。
 
-`studynext_list_courses` 的 `type: "overview"` 和 `type: "materials"` 可读取课程概览和资料列表，`studynext_refresh_data` 的 `scope: "status"` 可读取两平台状态。调用也接受 `studynext_get_today_brief`、`studynext_get_course_overview`、`studynext_list_exams`、`studynext_list_notices`、`studynext_list_materials` 和 `studynext_get_sync_status`。
+`studynext_list_courses` 的 `type: "overview"` 和 `type: "materials"` 可读取课程概览和资料列表，`studynext_refresh_data` 的 `scope: "status"` 可读取平台同步状态。调用也接受 `studynext_get_today_brief`、`studynext_get_course_overview`、`studynext_list_exams`、`studynext_list_notices`、`studynext_list_materials`、`studynext_get_sync_status` 与 `get_academic_summary` 等兼容别名。全部 17 个工具共享同一 Zod 入参校验与脱敏输出管道。
 
 ## 应用内版本更新与 Windows 桌面同步
 
@@ -378,8 +416,10 @@ Windows 本地开发副本通过 `npm run sync:desktop` 镜像 `win-unpacked` �
 
 - 顶层导航为 Studio 三标签：`今天`、`课程`、`作业`；标题栏同时提供全局搜索、缩放、通知、账号、设置与窗口控制。
 - 路由映射：`dashboard`/`calendar` → Dashboard/Calendar；`courses`/`study`/`materials` → CourseWorkspace；`tasks`/`records`/`exams` → Tasks；`notices` → Notices；`settings` → Settings。
-- 当前跨页状态集中在 `src/renderer/src/App.tsx`，页面通过 props 传递；返回栈保留课程、子标签与内容滚动位置。
+- 当前跨页状态集中在 `src/renderer/src/App.tsx`，并拆出 `hooks/useAppNavigation.ts`、`hooks/useExternalConnectors.ts`、`hooks/useUnipus.ts`、`pages/dashboard/` 与 `shared/command-search/` 等子模块；页面通过 props 传递，返回栈保留课程、子标签与内容滚动位置。
 - 渲染器由 `WorkspaceCapabilities` 统一下传写权限；主进程 IPC 仍是授权边界。Portal 打开与资料异步完成以当前请求归属为准，过期结果不得改变可见页面。
-- 组件：`CommandPalette`（Ctrl+K）、`TaskDetail`、`TaskEditor`、`DownloadQueue`、`LoginDialog`、`Modal`、`ToastStack`、`PdfPreviewModal`、`QuickStartGuide`（5 步动画引导）、`TodayRhythmCard`（近 7 天学习节拍）、`CourseGallery`（课程画廊）和 `CourseOverviewBento`（课程总览）。
-- 设计 token 与 Studio 基础样式位于 `src/renderer/src/ui/tokens.css`（含 `--ds-*`、legacy 别名桥与 `--craft-*` 调色板）和 `src/renderer/src/ui/studio.css`；页面样式按模块拆分，如 `src/renderer/src/ui/course-studio.css`、`src/renderer/src/ui/pages.css` 和 `src/renderer/src/ui/morning-opal.css`。支持浅色/深色、75%–135% 界面缩放与 `prefers-reduced-motion`。
+- 组件：`CommandPalette`（Ctrl+K）、`TaskDetail`、`TaskEditor`、`DownloadQueue`、`LoginDialog`、`Modal`、`ToastStack`、`PdfPreviewModal`、`QuickStartGuide`（无框悬浮 5 幕实景交互剧场）、`TodayRhythmCard`（近 7 天学习节拍）、`CourseGallery`（全宽课程画廊）、`CourseOverviewBento`（课程总览）、`Notices`（双栏精读通知中心）、`FeedbackModal`（问题反馈与提 Issue）、`ThirdPartyConnectorsSection` / `ExternalConnectorsList`（统一 6 平台入口）与 `JwxtConnectorCard`（教务连接器、成绩遮罩与脱敏骨架导出）。
+- **CSS 两层零翻转架构**：全仓样式只能经 `src/renderer/src/ui/layers.css` 的 `@layer legacy, redesigned;` 引入，组件禁止裸 import `.css`。16 张存量样式表保持在 `legacy` 层以维持原有裁决顺序；重构后的 `tasks-v2.css`、`notices-v2.css`、`quick-start-v2.css`、`feedback-v2.css`、`settings-v2.css` 进入 `redesigned` 层，禁止使用 `html[data-theme]` 或 `.app-shell.studio-shell` 抢权重，主题选择器应显式写 `html[data-theme='dark']` / `html[data-theme='light']`。
+- **架构守卫**：`scripts/check-architecture.cjs` 与 `npm run check:arch` 机械化校验新增 TS/TSX ≤800 行、CSS ≤1050 行、存量超限文件棘轮只减不增、禁止裸 CSS import、`layers.css` 必须声明 `@layer legacy, redesigned;` 且每条 `@import` 显式带层。
+- 设计 token 与 Studio 基础样式位于 `src/renderer/src/ui/tokens.css`（含 `--ds-*`、legacy 别名桥与 `--craft-*` 调色板）和 `src/renderer/src/ui/studio.css`；页面样式按模块拆分，如 `src/renderer/src/ui/course-studio.css`、`src/renderer/src/ui/pages.css` 和 `src/renderer/src/ui/morning-opal.css`。支持浅色 / 深色（Morning / Midnight Opal）、75%–135% 界面缩放与 `prefers-reduced-motion`。
 - 课表提供周课表、日视图与月视图；设置每周起始日不改变教学周次；按课程关联排课与截止事项。作业筛选在本次运行中按工作区保留；到期时间线只显示未来 24 小时的待交任务。宽窗口的命令面板从已加载数据预览作业、成绩、批语、排课和笔记。

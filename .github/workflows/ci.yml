@@ -48,6 +48,9 @@ jobs:
       - name: Check formatting
         run: npm run format:check
 
+      - name: Architecture guardrail
+        run: npm run check:arch
+
       - name: Lint
         run: npm run lint
 
@@ -70,4 +73,5 @@ jobs:
           npx playwright test tests/e2e/app.spec.ts tests/e2e/overdue-archive.spec.ts
           tests/e2e/checkpoint4b-fix.spec.ts tests/e2e/ux-improvements.spec.ts
           tests/e2e/unipus-portal.spec.ts tests/e2e/account-workspace.spec.ts
-          tests/e2e/legacy-readonly.spec.ts
+          tests/e2e/legacy-readonly.spec.ts tests/e2e/jwxt-readonly.spec.ts
+          tests/e2e/external-connectors.spec.ts
