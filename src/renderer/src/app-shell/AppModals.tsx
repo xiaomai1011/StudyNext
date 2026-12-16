@@ -1,6 +1,7 @@
 import type { ComponentProps, JSX } from 'react'
 import { FolderOpen } from 'lucide-react'
 import type { NoticeTaskDraft } from '@shared/notes'
+import type { FeedbackEnvironmentContext } from '@shared/feedback'
 import type { ManualSyncResult } from '@shared/sync-controller'
 import type {
   AppNotice,
@@ -17,6 +18,7 @@ import type {
 import { CommandPalette } from '../components/CommandPalette'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DownloadQueue } from '../components/DownloadQueue'
+import { FeedbackModal } from '../components/FeedbackModal'
 import { HomeworkSubmissionModal } from '../components/HomeworkSubmissionModal'
 import { JwxtModals, type JwxtModalsProps } from '../components/JwxtModals'
 import { LoginDialog } from '../components/LoginDialog'
@@ -58,6 +60,8 @@ export interface AppPanels {
   setCommandOpen: (open: boolean) => void
   quickStartOpen: boolean
   setQuickStartOpen: (open: boolean) => void
+  feedbackOpen: boolean
+  setFeedbackOpen: (open: boolean) => void
   shortcutsOpen: boolean
   setShortcutsOpen: (open: boolean) => void
   materialDownloadsOpen: boolean
@@ -188,6 +192,8 @@ interface AppModalsProps {
   unipusLogout: UnipusLogoutDialogState
   /** 教务系统（只读）的三个确认弹窗；三个弹窗都未打开时不渲染任何 DOM。 */
   jwxtModals: JwxtModalsProps
+  /** 未配置教务时，从反馈弹窗跳到设置页并聚焦教务连接器卡片。 */
+  onOpenJwxtSettings?: (() => void) | undefined
   notify: (kind: ToastKind, message: string) => void
 }
 
@@ -235,6 +241,8 @@ export function AppModals({
     setCommandOpen,
     quickStartOpen,
     setQuickStartOpen,
+    feedbackOpen,
+    setFeedbackOpen,
     shortcutsOpen,
     setShortcutsOpen,
     pdfPreviewTarget,
@@ -291,6 +299,7 @@ export function AppModals({
   unipusLogin,
   unipusLogout,
   jwxtModals,
+  onOpenJwxtSettings,
   notify
 }: AppModalsProps): JSX.Element {
   const selectedCourse = selectedTask?.courseId
@@ -326,6 +335,27 @@ export function AppModals({
       return
     }
     setGlobalDownloadsOpen(true)
+  }
+
+  // ── 问题反馈与提 Issue：实时脱敏环境（零隐私枚举）───────────────────────
+  const jwxtConfigured = Boolean(data.jwxt?.status.configured)
+  const feedbackEnv: FeedbackEnvironmentContext = {
+    appVersion: data.appInfo.version,
+    platform: data.appInfo.platform,
+    theme: data.settings.theme,
+    uiZoom: data.settings.uiZoom,
+    workspaceMode: data.appInfo.workspace.mode,
+    chaoxingConnected,
+    unipusConnected,
+    jwxtAdapterKind: jwxtConfigured ? (data.jwxt?.status.adapterKind ?? 'none') : 'none'
+  }
+  const openFeedbackJwxtSkeleton = (): void => {
+    if (jwxtConfigured) {
+      jwxtModals.onOpenSkeleton()
+      return
+    }
+    navigate('settings')
+    onOpenJwxtSettings?.()
   }
 
   return (
@@ -371,6 +401,7 @@ export function AppModals({
         onExportIcs={() => void handleExportScheduleIcs()}
         onRefreshActivities={() => void handleRefreshActivities()}
         onOpenQuickStart={() => setQuickStartOpen(true)}
+        onOpenFeedback={() => setFeedbackOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onToggleTheme={handlePaletteTheme}
         onZoomIn={onZoomIn}
@@ -609,6 +640,16 @@ export function AppModals({
       ) : null}
 
       {shortcutsOpen ? <ShortcutsModal onClose={() => setShortcutsOpen(false)} /> : null}
+
+      {feedbackOpen ? (
+        <FeedbackModal
+          env={feedbackEnv}
+          onClose={() => setFeedbackOpen(false)}
+          notify={notify}
+          jwxtConfigured={jwxtConfigured}
+          onOpenJwxtSkeleton={openFeedbackJwxtSkeleton}
+        />
+      ) : null}
 
       <JwxtModals {...jwxtModals} />
     </>

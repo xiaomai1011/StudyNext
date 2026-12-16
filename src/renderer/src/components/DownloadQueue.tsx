@@ -130,8 +130,15 @@ export function DownloadQueue({
             className="btn subtle"
             onClick={onClear}
             disabled={readOnly || finished === 0}
-            title="清除全部课程的已结束下载记录，不删除已下载文件"
+            title={
+              effectiveCourseFilter
+                ? '当前列表仅显示本课程，但此按钮会清除全部课程的已结束下载记录，不删除已下载文件'
+                : '清除全部课程的已结束下载记录，不删除已下载文件'
+            }
           >
+            {effectiveCourseFilter ? (
+              <span className="download-clear-scope">跨全部课程</span>
+            ) : null}
             清除全部已结束记录（{finished}）
           </button>
         </div>

@@ -37,6 +37,28 @@ export const AUTH_STATE_LABEL: Record<ChaoxingSessionStatus['authState'], string
   expired: '登录已过期'
 }
 
+export function chaoxingAuthStateTone(
+  state: ChaoxingSessionStatus['authState']
+): 'is-ok' | 'is-warn' | 'is-idle' {
+  if (state === 'authenticated') return 'is-ok'
+  if (state === 'expired') return 'is-warn'
+  return 'is-idle'
+}
+
+let pendingSettingsSectionId: string | null = null
+
+/** 预约进入设置页后自动滚动聚焦到指定区块 ID（一次性消费）。 */
+export function requestSettingsSectionFocus(sectionId: string): void {
+  pendingSettingsSectionId = sectionId
+}
+
+/** 取出并清空待聚焦的设置区块 ID。 */
+export function consumeSettingsSectionFocus(): string | null {
+  const next = pendingSettingsSectionId
+  pendingSettingsSectionId = null
+  return next
+}
+
 export const SCHEDULE_WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'] as const
 
 export const SCHEDULE_WEEKDAY_OPTIONS: Array<{ value: ScheduleWeekday; label: string }> = [

@@ -395,6 +395,10 @@ test('正方教务六模块只读同步、离线重启、隐私授权与退出�
       await expect(view.progress.getByText('专业必修', { exact: true })).toBeVisible()
       await expect(view.progress.getByText('公共必修', { exact: true })).toBeVisible()
 
+      // 全宽画廊模式下左侧 .course-rail 刻意收起，先点画廊右上角返回按钮回到工作台。
+      await page.locator('.course-gallery-back').click()
+      await expect(view.courseRail).toBeVisible()
+
       const mathRow = view.courseRows(math)
       const peRow = view.courseRows(pe)
       await expect(mathRow).toHaveCount(1)
@@ -549,6 +553,8 @@ test('正方教务六模块只读同步、离线重启、隐私授权与退出�
       await view.openCourses()
       await view.openCourseGallery()
       await expect(view.progress).toHaveCount(0)
+      await page.locator('.course-gallery-back').click()
+      await expect(view.courseRail).toBeVisible()
       await expect(view.courseRows(pe)).toHaveCount(0)
       await expect(view.courseRows(math)).toHaveAttribute('data-course-id', courseId)
       await expectChaoxingSchedule(originalSchedule)

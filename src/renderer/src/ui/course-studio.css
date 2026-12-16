@@ -1732,3 +1732,370 @@
     animation: none;
   }
 }
+
+/* ==========================================================================
+   11. 空间级解耦：全宽课程画廊 + 一键可折叠纯净侧栏
+   ========================================================================== */
+
+/* 画廊模式 / 侧栏折叠：主画布独占 100% 视口宽度，彻底消除左右重复罗列。 */
+.studio-course-shell.is-gallery-mode,
+.studio-course-shell.is-rail-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.studio-course-shell.is-gallery-mode .course-rail,
+.studio-course-shell.is-rail-collapsed .course-rail {
+  display: none;
+}
+
+.studio-course-shell.is-gallery-mode .course-stage {
+  padding-left: 40px;
+  padding-right: 40px;
+}
+
+/* 画廊模式下 4 列建筑感卡片网格（宽屏自动落到 4 列）。 */
+.studio-course-shell.is-gallery-mode .course-gallery-grid {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 18px;
+}
+
+/* --- 侧栏顶部：紧凑两层 ------------------------------------------------- */
+
+.studio-course-shell .course-rail .course-rail-top {
+  padding: 10px 10px 8px;
+  gap: 7px;
+}
+
+.course-rail-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.course-rail-head .course-rail-gallery-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.course-rail-collapse-btn {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ds-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast);
+}
+
+.course-rail-collapse-btn:hover {
+  color: var(--ds-text);
+  background: var(--craft-surface-hover);
+}
+
+.course-rail-collapse-btn:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+/* 轻量无边框感搜索框：只在聚焦时显形，不再像重型工具盒。 */
+.studio-course-shell .course-rail .course-rail-search {
+  height: 28px;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ds-text) 5%, transparent);
+}
+
+.studio-course-shell .course-rail .course-rail-search:focus-within {
+  border-color: var(--ds-accent);
+  background: var(--ds-surface);
+}
+
+.studio-course-shell .course-rail .course-rail-filters {
+  gap: 5px;
+}
+
+.studio-course-shell .course-rail .course-rail-select {
+  height: 24px;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ds-text) 5%, transparent);
+}
+
+.studio-course-shell .course-rail .course-rail-source-filter {
+  margin-top: 0;
+  align-self: stretch;
+}
+
+/* 「继续上次」：极简浅钴色单行轻提示条。 */
+.studio-course-shell .course-rail .course-rail-resume {
+  padding: 5px 8px;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--ds-accent) 9%, transparent);
+}
+
+/* --- 侧栏列表：安静语义分组 + 右侧微标签 -------------------------------- */
+
+.course-rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.course-rail-group + .course-rail-group {
+  margin-top: 8px;
+}
+
+.course-rail-group-label {
+  padding: 6px 9px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ds-text-muted);
+}
+
+/* 分组包裹后，滑动高亮与激活项不再是兄弟节点：补齐同构的透明化规则。 */
+.course-rail-slider.is-ready ~ .course-rail-group .course-rail-item.active {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.studio-course-shell .course-rail .course-rail-item {
+  padding: 7px 9px;
+  gap: 8px;
+}
+
+.course-rail-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.course-rail-pct {
+  font-family: var(--ds-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ds-text-muted);
+}
+
+/* U校园 行内标识：极细微圆点，替代每行重复的蓝框胶囊噪音。 */
+.course-rail-source-mark {
+  width: 5px;
+  height: 5px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ds-info) 55%, transparent);
+}
+
+.studio-course-shell .course-rail .course-rail-foot {
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--craft-divider);
+}
+
+.studio-course-shell .course-rail .rail-downloads-btn {
+  height: 28px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.studio-course-shell .course-rail .rail-downloads-btn:hover,
+.studio-course-shell .course-rail .rail-downloads-btn.active {
+  background: var(--craft-surface-hover);
+}
+
+/* --- 侧栏折叠后的浮动课程切换胶囊 --------------------------------------- */
+
+.course-stage-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin-bottom: 12px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  box-shadow: var(--craft-card-shadow);
+}
+
+.course-stage-capsule-toggle {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast);
+}
+
+.course-stage-capsule-toggle:hover {
+  color: var(--ds-text);
+  background: var(--craft-surface-hover);
+}
+
+.course-stage-capsule-name {
+  min-width: 0;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 580;
+  color: var(--ds-text);
+}
+
+.course-stage-capsule-hub {
+  height: 26px;
+  padding: 0 10px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid var(--craft-border-strong);
+  background: var(--craft-surface-soft);
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+  font-weight: 540;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition:
+    color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast);
+}
+
+.course-stage-capsule-hub:hover {
+  color: var(--ds-text);
+  background: var(--craft-surface-hover);
+}
+
+.course-stage-capsule-toggle:focus-visible,
+.course-stage-capsule-hub:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+/* --- 画廊内置控件栏：画廊本身即独立的课程枢纽 --------------------------- */
+
+.course-gallery-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.course-gallery-search {
+  flex: 1 1 220px;
+  max-width: 320px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface-soft);
+  color: var(--ds-text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.course-gallery-search:focus-within {
+  border-color: var(--ds-accent);
+  background: var(--craft-surface);
+  box-shadow: 0 0 0 3px var(--ds-accent-soft);
+}
+
+.course-gallery-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ds-text);
+  font-size: 12.5px;
+  outline: 0;
+}
+
+.course-gallery-select {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid var(--craft-border);
+  background: var(--craft-surface);
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+}
+
+.course-gallery-select:focus-visible,
+.course-gallery-reset:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.course-gallery-reset {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ds-accent);
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.course-gallery-reset:hover {
+  background: var(--craft-surface-hover);
+}
+
+/* 零章节说明条：安静克制的单行状态提示，不再重复 Hero 右侧的操作按钮。 */
+.course-chapters-notice.is-quiet {
+  padding: 8px 12px;
+  border-color: var(--craft-divider);
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (max-width: 1024px) {
+  .studio-course-shell.is-gallery-mode .course-gallery-grid {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  }
+
+  .studio-course-shell.is-gallery-mode .course-stage {
+    padding-left: 28px;
+    padding-right: 28px;
+  }
+}
+
+@media (max-width: 900px) {
+  .studio-course-shell.is-gallery-mode .course-gallery-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .studio-course-shell.is-gallery-mode .course-stage {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .course-rail-collapse-btn,
+  .course-gallery-search,
+  .course-gallery-select,
+  .course-gallery-reset,
+  .course-stage-capsule-toggle,
+  .course-stage-capsule-hub {
+    transition: none;
+  }
+}

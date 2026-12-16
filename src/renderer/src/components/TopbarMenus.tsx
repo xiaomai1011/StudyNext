@@ -5,6 +5,7 @@ import {
   ExternalLink,
   LogIn,
   LogOut,
+  MessageSquarePlus,
   Minus,
   Moon,
   Plus,
@@ -162,6 +163,8 @@ export interface TopbarAccountMenuProps {
   onLogout: () => void
   onOpenDownloads: () => void
   onOpenQuickStart?: (() => void) | undefined
+  /** 打开「问题反馈与提 Issue」弹窗。 */
+  onOpenFeedback?: (() => void) | undefined
   onToggleTheme: () => void
   onOpenExternalHome: () => void
   /** 已接入的第三方平台（仅在已接入时传入），渲染在账号菜单底部。 */
@@ -233,6 +236,7 @@ export function TopbarAccountMenu({
   onLogout,
   onOpenDownloads,
   onOpenQuickStart,
+  onOpenFeedback,
   onToggleTheme,
   onOpenExternalHome,
   secondary,
@@ -290,6 +294,12 @@ export function TopbarAccountMenu({
               <button type="button" className="studio-popover-item" onClick={onOpenQuickStart}>
                 <Compass size={13} />
                 <span>快速开始指南</span>
+              </button>
+            ) : null}
+            {onOpenFeedback ? (
+              <button type="button" className="studio-popover-item" onClick={onOpenFeedback}>
+                <MessageSquarePlus size={13} />
+                <span>反馈问题 / 提 Issue</span>
               </button>
             ) : null}
             <button type="button" className="studio-popover-item" onClick={onToggleTheme}>

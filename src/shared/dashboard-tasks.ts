@@ -1,11 +1,19 @@
 import type { Task, TaskPriority } from './types'
-import { dueBucket, isDueAtUnknown, sortTasksByDue } from './domain'
+import { dueBucket, isDueAtUnknown } from './domain'
 import { isTaskActionable } from './task-state'
+import { compareActionableTasksByUrgency } from './task-workflow'
 
 const PRIORITY_WEIGHT: Record<TaskPriority, number> = {
   high: 0,
   medium: 1,
   low: 2
+}
+
+/** Stable tie-breaker for equal due time and priority: natural title order, then id. */
+function compareTitlesThenIds(a: Task, b: Task): number {
+  const titleDiff = a.title.localeCompare(b.title, 'zh-Hans-CN', { numeric: true })
+  if (titleDiff !== 0) return titleDiff
+  return a.id.localeCompare(b.id)
 }
 
 export function dashboardVisibleTasks(tasks: Task[], now: Date): Task[] {
@@ -48,15 +56,21 @@ export function dashboardPreviewTasks(tasks: Task[], now: Date, limit = 6): Task
     }
   }
 
-  const sortedUpcoming = sortTasksByDue(upcoming)
+  // Reuse the shared urgency comparator so the Dashboard preview and the Tasks
+  // page Hero/list can never disagree on which task comes first.
+  const sortedUpcoming = [...upcoming].sort(compareActionableTasksByUrgency)
   const sortedOverdue = [...overdue].sort((a, b) => {
     const dueDiff = Date.parse(b.dueAt) - Date.parse(a.dueAt)
     if (dueDiff !== 0) return dueDiff
-    return PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority]
+    const priorityDiff = PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority]
+    if (priorityDiff !== 0) return priorityDiff
+    return compareTitlesThenIds(a, b)
   })
-  const sortedUnknown = [...unknownDue].sort(
-    (a, b) => PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority]
-  )
+  const sortedUnknown = [...unknownDue].sort((a, b) => {
+    const priorityDiff = PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority]
+    if (priorityDiff !== 0) return priorityDiff
+    return compareTitlesThenIds(a, b)
+  })
 
   return [...sortedUpcoming, ...sortedOverdue, ...sortedUnknown].slice(0, limit)
 }

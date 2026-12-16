@@ -336,7 +336,7 @@ test('从作业清单直达成绩与批语，支持仅看已出分、仅看有�
   await page.setViewportSize({ width: 1024, height: 900 })
   await openTasksList()
 
-  await page.getByRole('button', { name: /查看成绩与批语/ }).click()
+  await page.getByRole('tab', { name: '成绩与批语' }).click()
   await expect(page.locator('.b2-records-table')).toBeVisible()
   await expect(page.locator('.b2-records-table thead th')).toHaveCount(9)
 

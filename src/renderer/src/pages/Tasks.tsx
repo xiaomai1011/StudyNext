@@ -14,6 +14,7 @@ import {
   ArchiveRestore,
   Bell,
   CalendarDays,
+  Check,
   Clock3,
   Download,
   ExternalLink,
@@ -41,7 +42,7 @@ import type {
   Task,
   TaskPriority
 } from '@shared/types'
-import { formatRemainingCompact } from '@shared/domain'
+import { formatRemainingCompact, isDueAtUnknown } from '@shared/domain'
 import { TASK_KIND_LABEL } from '@shared/constants'
 import { getCourseClassLabel } from '@shared/course-identity'
 import {
@@ -64,13 +65,18 @@ import {
   buildTaskDeadlineGroups,
   filterAndSortWorkflowTasks,
   formatTaskRowDueCaption,
+  formatUnknownDueLabel,
   isTaskActionableOverdue,
   isTaskCompleted,
+  matchesTaskDeadlineFilter,
+  parseNormalizedScore,
+  pickNextUrgentTask,
   summarizeTaskWorkflow,
   type TaskDeadlineFilter,
   type TaskSortMode,
   type TaskStatusFilter
 } from '@shared/task-workflow'
+import { formatMidnightBoundaryHint } from '@shared/today-schedule'
 import { useMinuteClock } from '../hooks/useMinuteClock'
 import {
   ddlBurnDown,
@@ -408,7 +414,6 @@ export function Tasks({
       ? `${course.name}（${course.className?.trim() || getCourseClassLabel(course)}）`
       : course.name
 
-  const workflowSummary = useMemo(() => summarizeTaskWorkflow(tasks, now), [tasks, now])
   const showSourceFilter = useMemo(
     () => shouldShowSourceFilter(tasks, sourceFilter),
     [tasks, sourceFilter]
@@ -416,6 +421,21 @@ export function Tasks({
   const sourceScopedTasks = useMemo(
     () => filterBySource(tasks, sourceFilter),
     [tasks, sourceFilter]
+  )
+  /**
+   * 统计范围与列表范围完全对齐（M04 / M05）：先按来源 + 课程收窄，再统计状态计数、
+   * 截止胶囊与 Hero 推荐，筛选某课程或某平台时三者永远指向同一个集合。
+   */
+  const scopedSummaryTasks = useMemo(
+    () =>
+      courseId === 'all'
+        ? sourceScopedTasks
+        : sourceScopedTasks.filter((task) => task.courseId === courseId),
+    [sourceScopedTasks, courseId]
+  )
+  const workflowSummary = useMemo(
+    () => summarizeTaskWorkflow(scopedSummaryTasks, now),
+    [scopedSummaryTasks, now]
   )
   const counts = useMemo(
     () => ({
@@ -430,11 +450,37 @@ export function Tasks({
     [workflowSummary]
   )
   const overdueCount = workflowSummary.overdueActionable
-  const nextTask = deadlineFilter === 'overdue' ? null : workflowSummary.nextUrgentTask
+  /** 历史终态页签下不再推荐任何任务，让视野直达目标列表。 */
+  const isHistoricalStatus = status === 'done' || status === 'reviewed' || status === 'archived'
+  /** 截止快筛激活时，Hero 只在匹配该截止桶的任务中挑选，绝不指向列表之外的任务。 */
+  const heroPool = useMemo(
+    () =>
+      deadlineFilter === 'all'
+        ? scopedSummaryTasks
+        : scopedSummaryTasks.filter((task) => matchesTaskDeadlineFilter(task, deadlineFilter, now)),
+    [scopedSummaryTasks, deadlineFilter, now]
+  )
+  const nextTask = useMemo(
+    () => (isHistoricalStatus ? null : pickNextUrgentTask(heroPool, now)),
+    [heroPool, isHistoricalStatus, now]
+  )
   const nextCourse = nextTask?.courseId ? courseById.get(nextTask.courseId) : null
   const nextOverdue = nextTask ? isTaskActionableOverdue(nextTask, now) : false
   const nextDueLabel = nextTask ? formatDueAt(nextTask.dueAt) : ''
+  const nextMidnightHint = nextTask ? formatMidnightBoundaryHint(nextTask.dueAt) : null
   const nextPortal = nextTask ? getTaskPortalAction(nextTask, nextCourse) : null
+  /** 同截止时刻的并行紧迫任务数：在 Hero 右侧轻声标注，避免「只看到一项」的误判。 */
+  const sameDuePeers = useMemo(() => {
+    if (!nextTask || isDueAtUnknown(nextTask.dueAt)) return 0
+    const dueAt = nextTask.dueAt
+    return heroPool.filter(
+      (task) =>
+        task.id !== nextTask.id &&
+        isTaskActionable(task) &&
+        !isDueAtUnknown(task.dueAt) &&
+        task.dueAt === dueAt
+    ).length
+  }, [heroPool, nextTask])
 
   const selectStatusFilter = (next: TaskFilter): void => {
     setStatus(next)
@@ -512,8 +558,35 @@ export function Tasks({
       platformLabel || closedOrArchived || (showLocalPill && platform) || draftSummary
     )
     const scoreView = getTaskScoreView(task)
+    const scoreMetric =
+      scoreView.state === 'graded' ? parseNormalizedScore(task.score, task.fullScore) : null
+    const scoreTier =
+      scoreMetric === null
+        ? 'neutral'
+        : scoreMetric.percent >= 85
+          ? 'emerald'
+          : scoreMetric.percent >= 70
+            ? 'cobalt'
+            : 'amber'
     const feedbackPreview = task.teacherFeedback?.trim() ?? ''
     const burn = ddlBurnDown(task, now)
+    /** 仅可执行待交任务的提醒才有意义：已提交/已批阅/已归档不再渲染提醒噪点。 */
+    const enabledReminderCount = actionable
+      ? task.reminders.filter((rule) => rule.enabled).length
+      : 0
+    const midnightHint = actionable ? formatMidnightBoundaryHint(task.dueAt) : null
+    /** 平台任务状态槽语义化：彻底告别像「坏掉的复选框」的灰空心圆。 */
+    const slotKind: 'archived' | 'review' | 'done' | 'submitted' | 'todo' = closedOrArchived
+      ? 'archived'
+      : pendingReview
+        ? 'review'
+        : task.platformStatusKind === 'submitted'
+          ? 'submitted'
+          : completed ||
+              task.platformStatusKind === 'reviewed' ||
+              task.platformStatusKind === 'done'
+            ? 'done'
+            : 'todo'
     return (
       <div
         className={[
@@ -552,20 +625,15 @@ export function Tasks({
           </button>
         ) : (
           <span
-            className={[
-              'task-status-slot',
-              pendingReview ? 'review' : '',
-              actionableOverdue ? 'overdue' : '',
-              closedOrArchived ? 'archived' : '',
-              task.status === 'todo' && !closedOrArchived ? 'open' : ''
-            ]
+            className={['task-status-slot', `is-${slotKind}`, actionableOverdue ? 'is-overdue' : '']
               .filter(Boolean)
               .join(' ')}
             aria-hidden="true"
           >
-            {pendingReview || actionableOverdue || (task.status === 'todo' && !closedOrArchived) ? (
-              <span className="task-status-dot" />
-            ) : null}
+            {slotKind === 'todo' ? <span className="task-status-dot is-ring" /> : null}
+            {slotKind === 'review' ? <Clock3 size={13} /> : null}
+            {slotKind === 'done' || slotKind === 'submitted' ? <Check size={13} /> : null}
+            {slotKind === 'archived' ? <Archive size={13} /> : null}
           </span>
         )}
         <button type="button" className="task-row-main b2-task-main" onClick={() => onOpen(task)}>
@@ -592,8 +660,9 @@ export function Tasks({
             <SourcePill source={task.source} />
             {scoreView.state === 'graded' ? (
               <span
-                className="n7-row-score"
+                className={`n7-row-score is-${scoreTier}`}
                 data-score-state={scoreView.state}
+                data-score-tier={scoreTier}
                 title={`平台成绩：${scoreView.text}`}
               >
                 {scoreView.text}
@@ -610,9 +679,13 @@ export function Tasks({
                 <Paperclip size={11} aria-hidden="true" /> {task.attachments.length}
               </span>
             ) : null}
-            {task.reminders.filter((rule) => rule.enabled).length > 0 ? (
-              <span className="reminder-count">
-                <Bell /> {task.reminders.filter((rule) => rule.enabled).length}
+            {enabledReminderCount > 0 ? (
+              <span
+                className="reminder-count is-tag"
+                aria-label={`已设置 ${enabledReminderCount} 条提醒`}
+                title={`已设置 ${enabledReminderCount} 条截止提醒`}
+              >
+                <Bell aria-hidden="true" /> {enabledReminderCount} 条提醒
               </span>
             ) : null}
           </span>
@@ -629,9 +702,14 @@ export function Tasks({
                   {dueCaption}
                 </span>
               ) : null}
+              {midnightHint ? (
+                <span className="b2-due-midnight" title={midnightHint.fullHint}>
+                  {midnightHint.shortHint}
+                </span>
+              ) : null}
             </>
           ) : (
-            <span className="b2-due-caption">无截止时间</span>
+            <span className="b2-due-caption is-unknown">{formatUnknownDueLabel(task)}</span>
           )}
         </span>
         <span className="b2-task-status">
@@ -733,18 +811,19 @@ export function Tasks({
           >
             <Pencil />
           </button>
-          <button
-            type="button"
-            className="task-row-action danger"
-            onClick={() => onDelete(task)}
-            disabled={readOnly || isPlatformTask(task)}
-            title={
-              isPlatformTask(task) ? '平台任务不能本地删除，请在平台处理或保留记录' : '删除任务'
-            }
-            aria-label={isPlatformTask(task) ? '平台任务不能本地删除' : '删除任务'}
-          >
-            <Trash2 />
-          </button>
+          {/* 平台任务不可本地删除：不再渲染永久禁用的灰色垃圾桶，避免 40+ 处无效视觉噪音。 */}
+          {platform ? null : (
+            <button
+              type="button"
+              className="task-row-action danger"
+              onClick={() => onDelete(task)}
+              disabled={readOnly}
+              title="删除任务"
+              aria-label="删除任务"
+            >
+              <Trash2 />
+            </button>
+          )}
         </div>
       </div>
     )
@@ -759,6 +838,37 @@ export function Tasks({
     { value: 'done', label: '已完成', count: counts.done },
     ...(counts.archived > 0 || status === 'archived'
       ? [{ value: 'archived' as const, label: '已截止归档', count: counts.archived }]
+      : [])
+  ]
+
+  /** 紧凑内联截止快筛：计数与当前统计范围（来源 + 课程）完全对齐，0 计数胶囊低调弱化。 */
+  const deadlinePills: Array<{
+    value: TaskDeadlineFilter
+    label: string
+    count: number
+    tone?: 'tone-danger' | 'tone-warning' | 'tone-accent'
+  }> = [
+    {
+      value: 'overdue',
+      label: '已逾期',
+      count: workflowSummary.overdueActionable,
+      tone: 'tone-danger'
+    },
+    {
+      value: 'today',
+      label: '今天截止',
+      count: workflowSummary.dueTodayActionable,
+      tone: 'tone-warning'
+    },
+    {
+      value: 'three_days',
+      label: '3 天内',
+      count: workflowSummary.dueThreeDaysActionable,
+      tone: 'tone-accent'
+    },
+    { value: 'week', label: '7 天内', count: workflowSummary.dueWeekActionable },
+    ...(workflowSummary.noDueActionable > 0 || deadlineFilter === 'no_due'
+      ? [{ value: 'no_due' as const, label: '无截止', count: workflowSummary.noDueActionable }]
       : [])
   ]
 
@@ -1119,10 +1229,29 @@ export function Tasks({
                   </button>
                 </div>
               </div>
-              <span className="n7-ddl-next-countdown" title={nextDueLabel || undefined}>
-                <DdlBurnLine burn={ddlBurnDown(nextTask, now)} />
-                {nextDueLabel ? formatRemainingCompact(nextTask.dueAt, now) : '无截止时间'}
-              </span>
+              <div className="n7-ddl-next-when">
+                <span className="n7-ddl-next-countdown" title={nextDueLabel || undefined}>
+                  <DdlBurnLine burn={ddlBurnDown(nextTask, now)} />
+                  {nextDueLabel ? formatRemainingCompact(nextTask.dueAt, now) : '无截止时间'}
+                </span>
+                {nextDueLabel ? (
+                  <span className="n7-ddl-next-due">
+                    {nextDueLabel}
+                    {nextMidnightHint ? (
+                      <span className="n7-ddl-next-midnight" title={nextMidnightHint.fullHint}>
+                        {nextMidnightHint.shortHint}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : (
+                  <span className="n7-ddl-next-due is-unknown">
+                    {formatUnknownDueLabel(nextTask)}
+                  </span>
+                )}
+                {sameDuePeers > 0 ? (
+                  <span className="n7-ddl-next-peers">另有 {sameDuePeers} 项同期截止</span>
+                ) : null}
+              </div>
               <div className="n7-ddl-next-actions">
                 <Button variant="primary" size="sm" onClick={() => onOpen(nextTask)}>
                   详情
@@ -1144,114 +1273,8 @@ export function Tasks({
           ) : null}
 
           <div className="task-filter-dock tasks-control-dock">
-            {tasks.length > 0 ? (
-              <section className="n7-ddl-strip" aria-label="截止时间规划">
-                <div className="n7-ddl-top">
-                  <div className="n7-ddl-pills" role="group" aria-label="按截止时间筛选">
-                    <button
-                      type="button"
-                      className={[
-                        'n7-ddl-pill',
-                        'tone-danger',
-                        deadlineFilter === 'overdue' ? 'active' : '',
-                        workflowSummary.overdueActionable === 0 && deadlineFilter !== 'overdue'
-                          ? 'is-zero'
-                          : ''
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      aria-pressed={deadlineFilter === 'overdue'}
-                      onClick={() => toggleDeadlineFilter('overdue')}
-                    >
-                      <span>已逾期</span>
-                      <strong>{workflowSummary.overdueActionable}</strong>
-                    </button>
-                    <button
-                      type="button"
-                      className={[
-                        'n7-ddl-pill',
-                        'tone-warning',
-                        deadlineFilter === 'today' ? 'active' : '',
-                        workflowSummary.dueTodayActionable === 0 && deadlineFilter !== 'today'
-                          ? 'is-zero'
-                          : ''
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      aria-pressed={deadlineFilter === 'today'}
-                      onClick={() => toggleDeadlineFilter('today')}
-                    >
-                      <span>今天截止</span>
-                      <strong>{workflowSummary.dueTodayActionable}</strong>
-                    </button>
-                    <button
-                      type="button"
-                      className={[
-                        'n7-ddl-pill',
-                        'tone-accent',
-                        deadlineFilter === 'three_days' ? 'active' : '',
-                        workflowSummary.dueThreeDaysActionable === 0 &&
-                        deadlineFilter !== 'three_days'
-                          ? 'is-zero'
-                          : ''
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      aria-pressed={deadlineFilter === 'three_days'}
-                      onClick={() => toggleDeadlineFilter('three_days')}
-                    >
-                      <span>3 天内</span>
-                      <strong>{workflowSummary.dueThreeDaysActionable}</strong>
-                    </button>
-                    <button
-                      type="button"
-                      className={[
-                        'n7-ddl-pill',
-                        deadlineFilter === 'week' ? 'active' : '',
-                        workflowSummary.dueWeekActionable === 0 && deadlineFilter !== 'week'
-                          ? 'is-zero'
-                          : ''
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      aria-pressed={deadlineFilter === 'week'}
-                      onClick={() => toggleDeadlineFilter('week')}
-                    >
-                      <span>7 天内</span>
-                      <strong>{workflowSummary.dueWeekActionable}</strong>
-                    </button>
-                    {workflowSummary.noDueActionable > 0 ? (
-                      <button
-                        type="button"
-                        className={
-                          deadlineFilter === 'no_due' ? 'n7-ddl-pill active' : 'n7-ddl-pill'
-                        }
-                        aria-pressed={deadlineFilter === 'no_due'}
-                        onClick={() => toggleDeadlineFilter('no_due')}
-                      >
-                        <span>无截止</span>
-                        <strong>{workflowSummary.noDueActionable}</strong>
-                      </button>
-                    ) : null}
-                  </div>
-                  {workflowSummary.gradedCount > 0 || workflowSummary.withFeedbackCount > 0 ? (
-                    <button
-                      type="button"
-                      className="n7-ddl-shortcut"
-                      onClick={() => setHubView('records')}
-                    >
-                      查看成绩与批语（{workflowSummary.gradedCount} 已出分
-                      {workflowSummary.withFeedbackCount > 0
-                        ? ` · ${workflowSummary.withFeedbackCount} 批语`
-                        : ''}
-                      ）
-                    </button>
-                  ) : null}
-                </div>
-              </section>
-            ) : null}
-
-            <section className="b2-task-toolbar" aria-label="任务筛选">
+            {/* 上层主带：状态分段器 + 紧凑内联截止快筛，两层筛选坞瘦身为一条无缝控件带。 */}
+            <div className="tasks-dock-primary">
               <div
                 className={`b2-status-tabs${statusSlider ? ' is-slider-ready' : ''}`}
                 role="group"
@@ -1287,6 +1310,33 @@ export function Tasks({
                   />
                 ) : null}
               </div>
+              {tasks.length > 0 ? (
+                <div className="n7-ddl-pills" role="group" aria-label="按截止时间筛选">
+                  {deadlinePills.map((pill) => (
+                    <button
+                      key={pill.value}
+                      type="button"
+                      className={[
+                        'n7-ddl-pill',
+                        pill.tone ?? '',
+                        deadlineFilter === pill.value ? 'active' : '',
+                        pill.count === 0 && deadlineFilter !== pill.value ? 'is-zero' : ''
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      aria-pressed={deadlineFilter === pill.value}
+                      onClick={() => toggleDeadlineFilter(pill.value)}
+                    >
+                      <span>{pill.label}</span>
+                      <strong>{pill.count}</strong>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            {/* 下层轻搜索带：透明浅融合栏位，不再套白卡片。 */}
+            <section className="b2-task-toolbar tasks-dock-secondary" aria-label="任务筛选">
               <div className="b2-task-filters">
                 <label className="search-box">
                   <Search />

@@ -66,12 +66,17 @@ describe('defaults', () => {
     expect(platformFilter.DEFAULT_SOURCE_FILTER).toBe('all')
   })
 
-  it('exposes 全部 / 学习通 / U校园 / 教务 / 本地与导入 in a stable order', () => {
+  it('exposes 全部 / 学习通 / U校园 / 教务 / 扩展平台 / 本地与导入 in a stable order', () => {
     expect(platformFilter.SOURCE_FILTER_OPTIONS.map((option) => option.value)).toEqual([
       'all',
       'chaoxing',
       'unipus',
       'jwxt',
+      'yuketang',
+      'canvas',
+      'mooc',
+      'zhihuishu',
+      'ics_subscription',
       'local'
     ])
     expect(platformFilter.SOURCE_FILTER_OPTIONS.map((option) => option.label)).toEqual([
@@ -79,6 +84,11 @@ describe('defaults', () => {
       '学习通',
       'U校园',
       '教务',
+      '雨课堂',
+      'Canvas',
+      '中国大学MOOC',
+      '智慧树',
+      '日历订阅',
       '本地与导入'
     ])
   })
@@ -171,6 +181,39 @@ describe('shouldShowSourceFilter', () => {
     }
   })
 
+  it('keeps external connector sources out of the local group', () => {
+    for (const source of ['yuketang', 'canvas', 'mooc', 'zhihuishu', 'ics_subscription'] as const) {
+      expect(platformFilter.sourceGroup(source)).toBe(source)
+    }
+    for (const source of ['manual', 'import', 'demo', null, undefined] as const) {
+      expect(platformFilter.sourceGroup(source)).toBe('local')
+    }
+  })
+
+  it('hides every external connector pill until that source has data', () => {
+    const yuketangOnly = [{ source: 'yuketang' }] as const
+    const mixed = [...chaoxingOnlyCourses, ...yuketangOnly]
+    expect(platformFilter.shouldShowSourceFilter(yuketangOnly)).toBe(false)
+    expect(platformFilter.shouldShowSourceFilter(mixed)).toBe(true)
+    expect(platformFilter.sourceFilterOptions(mixed, 'all').map(({ value }) => value)).toEqual([
+      'all',
+      'chaoxing',
+      'yuketang'
+    ])
+    expect(
+      platformFilter.sourceFilterOptions(chaoxingOnlyCourses, 'all').map(({ value }) => value)
+    ).toEqual(['all', 'chaoxing'])
+    for (const active of ['yuketang', 'canvas', 'mooc', 'zhihuishu', 'ics_subscription'] as const) {
+      expect(
+        platformFilter.sourceFilterOptions(chaoxingOnlyCourses, active).map(({ value }) => value)
+      ).toEqual(['all', 'chaoxing'])
+    }
+    expect(platformFilter.sourceFilterOptions(yuketangOnly, 'yuketang')).toEqual([
+      { value: 'all', label: '全部' },
+      { value: 'yuketang', label: '雨课堂' }
+    ])
+  })
+
   it('hides the filter when only unipus data exists', () => {
     expect(
       platformFilter.shouldShowSourceFilter([
@@ -212,6 +255,19 @@ describe('matchesSourceFilter', () => {
       undefined
     ] as const) {
       expect(platformFilter.matchesSourceFilter(source, 'jwxt')).toBe(false)
+    }
+  })
+
+  it('keeps external connector sources separate from jwxt, chaoxing and local', () => {
+    for (const source of ['yuketang', 'canvas', 'mooc', 'zhihuishu', 'ics_subscription'] as const) {
+      expect(platformFilter.matchesSourceFilter(source, source)).toBe(true)
+      for (const filter of ['chaoxing', 'unipus', 'jwxt', 'local'] as const) {
+        expect(platformFilter.matchesSourceFilter(source, filter)).toBe(false)
+      }
+    }
+    for (const source of ['chaoxing', 'jwxt', 'manual', 'demo', null, undefined] as const) {
+      expect(platformFilter.matchesSourceFilter(source, 'yuketang')).toBe(false)
+      expect(platformFilter.matchesSourceFilter(source, 'ics_subscription')).toBe(false)
     }
   })
 
@@ -264,6 +320,40 @@ describe('filterBySource', () => {
     ])
     expect(platformFilter.filterBySource(tasks, 'unipus').map((item) => item.id)).toEqual([
       'up-task'
+    ])
+  })
+
+  it('filters external connector rows without leaking them into any other group', () => {
+    const items = [
+      course({ id: 'yk-course', source: 'yuketang' }),
+      course({ id: 'cv-course', source: 'canvas' }),
+      course({ id: 'mooc-course', source: 'mooc' }),
+      course({ id: 'zhs-course', source: 'zhihuishu' }),
+      course({ id: 'ics-course', source: 'ics_subscription' }),
+      ...mixedCourses
+    ]
+    expect(platformFilter.filterBySource(items, 'yuketang').map(({ id }) => id)).toEqual([
+      'yk-course'
+    ])
+    expect(platformFilter.filterBySource(items, 'canvas').map(({ id }) => id)).toEqual([
+      'cv-course'
+    ])
+    expect(platformFilter.filterBySource(items, 'mooc').map(({ id }) => id)).toEqual([
+      'mooc-course'
+    ])
+    expect(platformFilter.filterBySource(items, 'zhihuishu').map(({ id }) => id)).toEqual([
+      'zhs-course'
+    ])
+    expect(platformFilter.filterBySource(items, 'ics_subscription').map(({ id }) => id)).toEqual([
+      'ics-course'
+    ])
+    expect(platformFilter.filterBySource(items, 'local').map(({ id }) => id)).toEqual([
+      'manual-course',
+      'import-course',
+      'demo-course'
+    ])
+    expect(platformFilter.filterBySource(items, 'jwxt').map(({ id }) => id)).toEqual([
+      'jwxt-course'
     ])
   })
 

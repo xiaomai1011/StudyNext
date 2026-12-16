@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { JwxtAuthExpiredError } from '../../src/main/integrations/jwxt/adapter'
+import { MULTI_FRAME_LOGIN_GATE_SCRIPT } from '../../src/main/portal/login-session-watcher'
 import { JwxtPortalController } from '../../src/main/portal/jwxt-portal'
 
 const mock = vi.hoisted(() => {
@@ -250,7 +251,9 @@ it('detects login landings and captures the focused or latest alive popup', asyn
     loginPage,
     baseUrl + '/sso/lyiotlogin',
     'http://campus.example.edu/sso/lyiotlogin',
+    'http://campus.example.edu/other/page',
     baseUrl + '-other/page',
+    'https://other.example.edu/jwglxt/xtgl/index_initMenu.html',
     'http://campus.example.edu:8080/jwglxt/xtgl/index_initMenu.html'
   ]) {
     child.webContents.getURL.mockReturnValue(url)
@@ -267,7 +270,11 @@ it('detects login landings and captures the focused or latest alive popup', asyn
   child.webContents.getURL.mockReturnValue(mainMenu + '#tab')
   child.webContents.emit('did-navigate-in-page', {}, mainMenu + '#tab', true)
   await Promise.resolve()
-  expect(onLoginDetected.mock.calls).toEqual([[mainMenu], [mainMenu], [mainMenu + '#tab']])
+  expect(onLoginDetected.mock.calls).toEqual([
+    [mainMenu, undefined],
+    [mainMenu, undefined],
+    [mainMenu + '#tab', undefined]
+  ])
 
   await expect(portal.captureActivePageHtml()).resolves.toMatchObject({ url: mainMenu })
   window.isFocused.mockReturnValue(true)
@@ -291,7 +298,7 @@ it('waits for a loaded generic portal page without a password input before detec
   webContents.emit('did-finish-load')
   await Promise.resolve()
   expect(webContents.executeJavaScript).toHaveBeenCalledExactlyOnceWith(
-    "Boolean(document.querySelector('input[type=password]'))"
+    MULTI_FRAME_LOGIN_GATE_SCRIPT
   )
   expect(onLoginDetected).not.toHaveBeenCalled()
 
@@ -299,7 +306,7 @@ it('waits for a loaded generic portal page without a password input before detec
   webContents.getURL.mockReturnValue(homeUrl)
   webContents.emit('did-finish-load')
   await Promise.resolve()
-  expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith(homeUrl)
+  expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith(homeUrl, undefined)
 })
 
 it('ignores failed or stale DOM checks after navigation or window closure', async () => {
@@ -556,7 +563,7 @@ it('never detects a login on a configured entry page inside the portal base', as
   webContents.getURL.mockReturnValue(mainMenu)
   webContents.emit('did-finish-load')
   await Promise.resolve()
-  expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith(mainMenu)
+  expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith(mainMenu, undefined)
 })
 
 it('reports every auth gate category and keeps onLoginDetected at one argument', async () => {
@@ -591,8 +598,8 @@ it('reports every auth gate category and keeps onLoginDetected at one argument',
   webContents.executeJavaScript.mockResolvedValueOnce(false)
   webContents.emit('did-finish-load')
   await Promise.resolve()
-  expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith(mainMenu)
-  for (const call of onLoginDetected.mock.calls) expect(call).toHaveLength(1)
+  expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith(mainMenu, undefined)
+  for (const call of onLoginDetected.mock.calls) expect(call).toHaveLength(2)
 })
 
 it('clears isolated portal storage before any requests from a different workspace', async () => {
@@ -609,4 +616,117 @@ it('clears isolated portal storage before any requests from a different workspac
   logout()
   await expect(second.fetchInSession(term)).rejects.toBeInstanceOf(JwxtAuthExpiredError)
   expect(mock.partition.clearStorageData).toHaveBeenCalledTimes(2)
+})
+
+it('detects a password field inside same-origin frames and framesets in the gate script', () => {
+  const origin = 'http://campus.example.edu'
+  const frameDocument = {
+    body: { innerText: '请输入学号与密码' },
+    documentElement: { outerHTML: '<html><body>frame login</body></html>' },
+    querySelector: (selector: string) =>
+      selector === 'input[type=password]' ? { name: 'password' } : null,
+    querySelectorAll: () => []
+  }
+  const topDocument = {
+    body: { innerText: '教务系统' },
+    documentElement: { outerHTML: '<html><frameset></frameset></html>' },
+    querySelector: () => null,
+    querySelectorAll: (selector: string) =>
+      selector === 'iframe, frame'
+        ? [
+            {
+              get contentWindow(): unknown {
+                throw new Error('cross-origin frame')
+              }
+            },
+            {
+              contentWindow: {
+                location: { origin },
+                document: frameDocument
+              }
+            }
+          ]
+        : []
+  }
+  const result = runInNewContext(MULTI_FRAME_LOGIN_GATE_SCRIPT, {
+    document: topDocument,
+    location: { origin }
+  }) as { isLoginGate: boolean }
+  expect(result.isLoginGate).toBe(true)
+})
+
+it('blocks a multi-frame login gate result and forwards the html snippet on real landings', async () => {
+  const { portal, onAuthGateSeen, onLoginDetected } = controller()
+  const window = simulatedWindow()
+  await portal.openLogin()
+
+  window.webContents.getURL.mockReturnValue(mainMenu)
+  window.webContents.executeJavaScript.mockResolvedValueOnce({
+    isLoginGate: true,
+    htmlSnippet: '<html><body><iframe>password</iframe></body></html>'
+  })
+  window.webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(onAuthGateSeen).toHaveBeenCalledOnce()
+  expect(onLoginDetected).not.toHaveBeenCalled()
+
+  window.webContents.getURL.mockReturnValue(mainMenu)
+  window.webContents.executeJavaScript.mockResolvedValueOnce({
+    isLoginGate: false,
+    htmlSnippet: '<html><body><table id="kbtable"></table></body></html>'
+  })
+  window.webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(onLoginDetected).toHaveBeenCalledExactlyOnceWith(
+    mainMenu,
+    '<html><body><table id="kbtable"></table></body></html>'
+  )
+})
+
+it('detects portal home URLs on WebVPN rewritten paths and trusted school domains', async () => {
+  const webvpnBase =
+    'https://webvpn.school.edu.cn/https/77726476706e69737468656265737421f3f6/jwglxt'
+  const webvpn = controller('first', '', webvpnBase)
+  const webvpnWindow = simulatedWindow()
+  await webvpn.portal.openLogin()
+  const webvpnHome = webvpnBase + '/xtgl/index_initMenu.html'
+  webvpnWindow.webContents.getURL.mockReturnValue(webvpnHome)
+  webvpnWindow.webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(webvpn.onLoginDetected).toHaveBeenCalledExactlyOnceWith(webvpnHome, undefined)
+
+  const trusted = controller()
+  trusted.trustedDomains.push('school.edu.cn')
+  const trustedWindow = simulatedWindow()
+  await trusted.portal.openLogin()
+  const trustedHome = 'https://jw.school.edu.cn/jwglxt/xtgl/index_initMenu.html'
+  trustedWindow.webContents.getURL.mockReturnValue(trustedHome)
+  trustedWindow.webContents.emit('did-finish-load')
+  await Promise.resolve()
+  expect(trusted.onLoginDetected).toHaveBeenCalledExactlyOnceWith(trustedHome, undefined)
+})
+
+it.each([
+  [
+    Object.assign(new Error('net::ERR_CERT_AUTHORITY_INVALID'), {
+      code: 'ERR_CERT_AUTHORITY_INVALID'
+    }),
+    '教务网站 HTTPS 证书不受信任或已过期，请检查校园网或尝试通过校内统一认证入口访问。'
+  ],
+  [
+    Object.assign(new Error('net::ERR_NAME_NOT_RESOLVED'), { code: 'ERR_NAME_NOT_RESOLVED' }),
+    '无法连接教务系统，请确认已连接校园网或校内 VPN，并核对教务地址。'
+  ],
+  [
+    Object.assign(new Error('net::ERR_CONNECTION_REFUSED'), { code: 'ERR_CONNECTION_REFUSED' }),
+    '无法连接教务系统，请确认已连接校园网或校内 VPN，并核对教务地址。'
+  ]
+])('reports friendly load failures for %s', async (error, message) => {
+  const { portal } = controller()
+  const window = simulatedWindow()
+  window.loadURL.mockRejectedValueOnce(error)
+  await expect(portal.openLogin()).rejects.toMatchObject({
+    code: 'JWXT_PORTAL_LOAD_FAILED',
+    message
+  })
 })

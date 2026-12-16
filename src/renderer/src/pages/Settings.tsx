@@ -23,8 +23,10 @@ import { DataAboutSection } from './settings/DataAboutSection'
 import { ImportSection } from './settings/ImportSection'
 import { PortalSyncSection } from './settings/PortalSyncSection'
 import { RemindersSection } from './settings/RemindersSection'
+import { consumeSettingsSectionFocus } from './settings/helpers'
 import type { SettingsUnipusActions } from './settings/ThirdPartyConnectorsSection'
 import type { JwxtConnectorActions } from './settings/JwxtConnectorCard'
+import type { ExternalConnectorsActions } from '../hooks/useExternalConnectors'
 import {
   READ_ONLY_WORKSPACE_HINT,
   workspaceCapabilities,
@@ -49,6 +51,8 @@ interface SettingsProps {
   jwxt?: JwxtSnapshot | undefined
   courses?: readonly Course[] | undefined
   jwxtActions?: JwxtConnectorActions | undefined
+  /** 扩展平台连接器（雨课堂 / Canvas / MOOC / 智慧树 / 日历订阅）操作；缺省时不渲染目录。 */
+  externalConnectors?: ExternalConnectorsActions | undefined
   appInfo: AppInfo
   reminderRuntime: BootstrapData['reminderRuntime']
   updateState: AppUpdateState | null
@@ -68,6 +72,8 @@ interface SettingsProps {
   onOpenChaoxingHome: () => void
   onImported: () => Promise<void>
   onOpenQuickStart?: (() => void) | undefined
+  /** 打开「问题反馈与提 Issue」弹窗。 */
+  onOpenFeedback?: (() => void) | undefined
   notify: (kind: ToastKind, message: string) => void
 }
 
@@ -110,6 +116,7 @@ export function Settings({
   jwxt,
   courses,
   jwxtActions,
+  externalConnectors,
   appInfo,
   reminderRuntime,
   updateState,
@@ -129,6 +136,7 @@ export function Settings({
   onOpenChaoxingHome,
   onImported,
   onOpenQuickStart,
+  onOpenFeedback,
   notify
 }: SettingsProps) {
   const permissions = capabilities ?? workspaceCapabilities(appInfo.workspace.mode)
@@ -151,6 +159,23 @@ export function Settings({
     observer.observe(nav)
     return () => observer.disconnect()
   }, [activeId])
+
+  useEffect(() => {
+    const targetId = consumeSettingsSectionFocus()
+    if (!targetId) return
+    let revealFrame: number | null = null
+    const frame = requestAnimationFrame(() => {
+      revealFrame = requestAnimationFrame(() => {
+        const section = document.getElementById(targetId)
+        section?.focus({ preventScroll: true })
+        section?.scrollIntoView({ block: 'start' })
+      })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      if (revealFrame !== null) cancelAnimationFrame(revealFrame)
+    }
+  }, [])
 
   useEffect(() => {
     if (!focusUnipus) return
@@ -202,7 +227,7 @@ export function Settings({
     <div className="page settings-page ds-settings-page">
       <PageHeader
         title="偏好与数据"
-        subtitle="控制外观、通知、提醒规则、学习通账号与本地数据。所有设置保存在本机。"
+        subtitle="控制外观、提醒规则、多平台连接、同步隐私与本地数据。所有设置仅保存在本机。"
       />
 
       {permissions.readOnly ? <p role="status">{READ_ONLY_WORKSPACE_HINT}</p> : null}
@@ -258,6 +283,7 @@ export function Settings({
             jwxt={jwxt}
             courses={courses}
             jwxtActions={jwxtActions}
+            externalConnectors={externalConnectors}
             appInfo={appInfo}
             accountBusy={accountBusy}
             update={update}
@@ -285,6 +311,7 @@ export function Settings({
             onInstallUpdate={onInstallUpdate}
             onOpenUpdateRelease={onOpenUpdateRelease}
             onOpenQuickStart={onOpenQuickStart}
+            onOpenFeedback={onOpenFeedback}
             onImported={onImported}
           />
         </div>

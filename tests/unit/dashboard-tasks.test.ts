@@ -10,6 +10,7 @@ import {
   dashboardReviewTasks,
   dashboardVisibleTasks
 } from '@shared/dashboard-tasks'
+import { pickNextUrgentTask } from '@shared/task-workflow'
 
 function task(overrides: Partial<Task> = {}): Task {
   return {
@@ -164,5 +165,84 @@ describe('dashboard task time selection', () => {
     expect(dashboardOpenCandidates(tasks, now).map((item) => item.id)).toEqual(['ov-open'])
     expect(dashboardPreviewTasks(tasks, now, 6).map((item) => item.id)).toEqual(['ov-open'])
     expect(dashboardOverdueCount(tasks, now)).toBe(1)
+  })
+})
+
+describe('dashboard 预览与作业页优先级契约一致', () => {
+  const NOW = new Date('2026-12-01T10:00:00.000Z')
+  const SHARED_DUE_AT = '2026-12-17T16:00:00.000Z'
+
+  function sameDuePair(): [Task, Task] {
+    return [
+      task({
+        id: 'task-lab-8',
+        title: '实验8',
+        dueAt: SHARED_DUE_AT,
+        priority: 'medium'
+      }),
+      task({
+        id: 'task-lab-7',
+        title: '实验7',
+        dueAt: SHARED_DUE_AT,
+        priority: 'medium'
+      })
+    ]
+  }
+
+  it('同截止时间同优先级时无论输入顺序如何都返回 实验7 在 实验8 之前', () => {
+    const [lab8, lab7] = sameDuePair()
+
+    for (const input of [
+      [lab8, lab7],
+      [lab7, lab8]
+    ]) {
+      expect(dashboardPreviewTasks(input, NOW, 6).map((item) => item.title)).toEqual([
+        '实验7',
+        '实验8'
+      ])
+      expect(pickNextUrgentTask(input, NOW)?.title).toBe('实验7')
+    }
+  })
+
+  it('预览首项与 pickNextUrgentTask 指向同一任务', () => {
+    const tasks = [
+      ...sameDuePair(),
+      task({
+        id: 'task-later',
+        title: '实验9',
+        dueAt: '2026-12-20T16:00:00.000Z',
+        priority: 'high'
+      })
+    ]
+
+    const preview = dashboardPreviewTasks(tasks, NOW, 6)
+    expect(preview.map((item) => item.title)).toEqual(['实验7', '实验8', '实验9'])
+    expect(pickNextUrgentTask(tasks, NOW)?.title).toBe(preview[0]?.title)
+  })
+
+  it('逾期任务在相同逾期时间与优先级时同样使用稳定排序', () => {
+    const overdueDueAt = '2026-11-30T16:00:00.000Z'
+    const tasks = [
+      task({ id: 'ov-lab-8', title: '实验8', dueAt: overdueDueAt, priority: 'low' }),
+      task({ id: 'ov-lab-7', title: '实验7', dueAt: overdueDueAt, priority: 'low' })
+    ]
+
+    expect(dashboardPreviewTasks(tasks, NOW, 6).map((item) => item.title)).toEqual([
+      '实验7',
+      '实验8'
+    ])
+    expect(pickNextUrgentTask(tasks, NOW)?.title).toBe('实验7')
+  })
+
+  it('未知截止时间在相同优先级时同样使用稳定排序', () => {
+    const tasks = [
+      task({ id: 'unknown-lab-8', title: '实验8', dueAt: UNKNOWN_DUE_AT, priority: 'high' }),
+      task({ id: 'unknown-lab-7', title: '实验7', dueAt: UNKNOWN_DUE_AT, priority: 'high' })
+    ]
+
+    expect(dashboardPreviewTasks(tasks, NOW, 6).map((item) => item.title)).toEqual([
+      '实验7',
+      '实验8'
+    ])
   })
 })

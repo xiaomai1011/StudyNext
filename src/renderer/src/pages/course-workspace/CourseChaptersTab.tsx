@@ -8,7 +8,6 @@ import {
   Lock,
   NotebookPen,
   Paperclip,
-  RefreshCw,
   Search,
   X
 } from 'lucide-react'
@@ -67,11 +66,7 @@ export function CourseChaptersTab({
   onOpenResource,
   onRecordStudyActivity,
   overviewSlot,
-  pulseSlot,
-  officialUrl,
-  refreshing = false,
-  onRefreshCourse,
-  onOpenOfficial
+  pulseSlot
 }: CourseChaptersTabProps): JSX.Element {
   const chapterSummaryMap = useMemo(() => {
     const map = new Map<string, ChapterWorkflowSummary>()
@@ -226,7 +221,7 @@ export function CourseChaptersTab({
 
       {chapters.length === 0 ? (
         <>
-          <div className="course-chapters-notice" role="status">
+          <div className="course-chapters-notice is-quiet" role="status">
             <span className="course-chapters-notice-icon" aria-hidden="true">
               <BookMarked size={14} />
             </span>
@@ -237,29 +232,6 @@ export function CourseChaptersTab({
                   ? '同步后 U校园 数字教材的单元、必修/选修要求与学习期限会集中显示在这里。'
                   : '章节目录尚未同步到本机；下方的课程总览已汇总本课已有的作业、课件、笔记与排课。'}
               </span>
-            </div>
-            <div className="course-chapters-notice-actions">
-              {onRefreshCourse ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={onRefreshCourse}
-                  disabled={refreshing}
-                >
-                  <RefreshCw size={12} className={refreshing ? 'spin' : undefined} />
-                  {refreshing ? '同步中…' : '刷新本课'}
-                </Button>
-              ) : null}
-              {onOpenOfficial ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={onOpenOfficial}
-                  disabled={!officialUrl}
-                >
-                  <ExternalLink size={12} /> 进入官方课堂
-                </Button>
-              ) : null}
             </div>
           </div>
           {overviewSlot}

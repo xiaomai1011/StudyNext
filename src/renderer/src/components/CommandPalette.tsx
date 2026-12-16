@@ -22,6 +22,7 @@ import {
   Keyboard,
   LayoutDashboard,
   ListChecks,
+  MessageSquarePlus,
   Moon,
   NotebookPen,
   Plus,
@@ -56,7 +57,7 @@ import { STUDY_NOTE_KIND_LABEL, STUDY_NOTE_REVIEW_LABEL } from '@shared/notes'
 import { normalizePortalTargetUrl } from '@shared/portal-url'
 import type { ScheduleAdjustment } from '@shared/schedule-rules'
 import { getCourseSemester } from '@shared/semesters'
-import { findNextUpcomingClass } from '@shared/today-schedule'
+import { findNextUpcomingClass, buildCourseDisplayMap } from '@shared/today-schedule'
 import {
   formatDraftSummaryLabel,
   getTaskPortalAction,
@@ -66,7 +67,7 @@ import {
   isTaskActionable
 } from '@shared/task-state'
 import { getCourseProgress } from '@shared/study-progress'
-import { isPlaceholderTaskDescription } from '@shared/task-workflow'
+import { formatUnknownDueLabel, isPlaceholderTaskDescription } from '@shared/task-workflow'
 import {
   PALETTE_SCOPES,
   searchCommandPalette,
@@ -114,6 +115,7 @@ interface CommandPaletteProps {
   onExportIcs?: (() => void) | undefined
   onRefreshActivities?: (() => void) | undefined
   onOpenQuickStart?: (() => void) | undefined
+  onOpenFeedback?: (() => void) | undefined
   onOpenShortcuts?: (() => void) | undefined
   onToggleTheme: () => void
   onZoomIn?: () => void
@@ -219,6 +221,8 @@ function getItemIcon(item: PaletteResultItem): typeof Search {
           return RefreshCw
         case 'open-quick-start':
           return Compass
+        case 'open-feedback':
+          return MessageSquarePlus
         case 'open-shortcuts':
           return Keyboard
       }
@@ -329,6 +333,7 @@ function CommandPeekDetails({
   homeworkDraftSummaries: Readonly<Record<string, HomeworkDraftSummary>>
 }) {
   const { target } = item
+  const courseDisplayMap = useMemo(() => buildCourseDisplayMap(courses), [courses])
   switch (target.kind) {
     case 'task': {
       const { task } = target
@@ -352,7 +357,7 @@ function CommandPeekDetails({
                     style={{ background: course.color }}
                     aria-hidden="true"
                   />
-                  <span>{course.name}</span>
+                  <span>{courseDisplayMap.get(course.id)?.fullLabel ?? course.name}</span>
                 </span>
               </PeekRow>
             ) : null}
@@ -360,7 +365,7 @@ function CommandPeekDetails({
             <PeekRow label="状态">
               {status.closedLabel ?? status.platformLabel ?? status.localLabel}
             </PeekRow>
-            <PeekRow label="截止">{due || '时间待确认'}</PeekRow>
+            <PeekRow label="截止">{due || formatUnknownDueLabel(task)}</PeekRow>
             {due && isTaskActionable(task) ? (
               <PeekRow label="倒计时">{formatRemainingCompact(task.dueAt, now)}</PeekRow>
             ) : null}
@@ -590,6 +595,7 @@ export function CommandPalette({
   onExportIcs,
   onRefreshActivities,
   onOpenQuickStart,
+  onOpenFeedback,
   onOpenShortcuts,
   onToggleTheme,
   onZoomIn,
@@ -635,11 +641,13 @@ export function CommandPalette({
       'export-ics': Boolean(onExportIcs),
       'refresh-activities': Boolean(onRefreshActivities),
       'open-quick-start': Boolean(onOpenQuickStart),
+      'open-feedback': Boolean(onOpenFeedback),
       'open-shortcuts': Boolean(onOpenShortcuts)
     }),
     [
       onCreateNote,
       onExportIcs,
+      onOpenFeedback,
       onOpenQuickStart,
       onOpenShortcuts,
       onRefreshActivities,
@@ -683,6 +691,8 @@ export function CommandPalette({
     ]
   )
 
+  const courseDisplayMap = useMemo(() => buildCourseDisplayMap(courses), [courses])
+
   const recentItems = useMemo<PaletteResultItem[]>(() => {
     if (searchResult.tokens.length > 0 || scope !== 'all' || searchResult.commandMode) return []
     const existingTargetKeys = new Set<string>()
@@ -706,7 +716,10 @@ export function CommandPalette({
           groupLabel: '最近访问',
           scope: 'task',
           title: task.title,
-          subtitle: [course?.name ?? '本地任务', formatDueAt(task.dueAt) || '时间待确认']
+          subtitle: [
+            course ? (courseDisplayMap.get(course.id)?.fullLabel ?? course.name) : '本地任务',
+            formatDueAt(task.dueAt) || formatUnknownDueLabel(task)
+          ]
             .filter(Boolean)
             .join(' · '),
           actionHint: '查看详情',
@@ -723,7 +736,13 @@ export function CommandPalette({
           groupLabel: '最近访问',
           scope: 'course',
           title: course.name,
-          subtitle: [course.teacher, getCourseSemester(course)].filter(Boolean).join(' · '),
+          subtitle: [
+            courseDisplayMap.get(course.id)?.classTag,
+            course.teacher,
+            getCourseSemester(course)
+          ]
+            .filter(Boolean)
+            .join(' · '),
           actionHint: '进入课程',
           accentColor: course.color,
           target: { kind: 'course', course },
@@ -749,6 +768,7 @@ export function CommandPalette({
     }
     return out
   }, [
+    courseDisplayMap,
     courses,
     notes,
     recentVisits,
@@ -816,6 +836,7 @@ export function CommandPalette({
           else if (target.actionId === 'export-ics') onExportIcs?.()
           else if (target.actionId === 'refresh-activities') onRefreshActivities?.()
           else if (target.actionId === 'open-quick-start') onOpenQuickStart?.()
+          else if (target.actionId === 'open-feedback') onOpenFeedback?.()
           else if (target.actionId === 'open-shortcuts') onOpenShortcuts?.()
           break
         case 'course':
@@ -868,6 +889,7 @@ export function CommandPalette({
       onRefresh,
       onExportIcs,
       onRefreshActivities,
+      onOpenFeedback,
       onOpenQuickStart,
       onOpenShortcuts,
       onToggleTheme,

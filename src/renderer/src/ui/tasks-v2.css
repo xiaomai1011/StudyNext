@@ -1,0 +1,439 @@
+/* ==========================================================================
+   StudyNext — Tasks v2（作业中心高阶重构视觉层）
+
+   由 `craft-delight.css` 第 21 节整体迁出，挂载在 `layers.css` 的
+   `@layer redesigned`（层叠顺序最高）。因此不再需要
+   `html[data-theme] .app-shell.studio-shell …` 这类仅用于抢权重的特异度前缀；
+   真正区分明暗主题的 `html[data-theme='dark'] / html[data-theme='light']` 规则全部保留。
+   ========================================================================== */
+
+/* ==========================================================================
+   21. Package 2C — 作业页旗舰质感重塑（Morning Opal / Midnight Opal）
+       Two-band control dock · focus spotlight with concrete due clock ·
+       semantic platform status glyphs · graded score stamps ·
+       honest reminder micro-tags · unified unknown-due & midnight wording.
+       Rule: quieter chrome, richer meaning — never boxy, never noisy.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   21.1 Unified two-band control dock (P04) — one seamless band, zero stacked bricks
+   -------------------------------------------------------------------------- */
+
+.studio-shell .task-filter-dock.tasks-control-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0 16px;
+  border: 1px solid var(--craft-border);
+  border-radius: var(--craft-radius-outer);
+  background: color-mix(in srgb, var(--craft-surface) 74%, transparent);
+  box-shadow: none;
+  overflow: visible;
+}
+
+/* 上层主带：状态分段器在左，紧凑截止快筛紧邻其右。 */
+.studio-shell .task-filter-dock.tasks-control-dock .tasks-dock-primary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 下层轻搜索带：透明浅融合栏位，与上层只隔一道发丝线。 */
+.studio-shell .task-filter-dock.tasks-control-dock .tasks-dock-secondary {
+  margin: 0;
+  padding: 10px 0 12px;
+  border: 0;
+  border-top: 1px solid var(--craft-divider);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  gap: 0;
+}
+
+.studio-shell .task-filter-dock.tasks-control-dock .tasks-dock-secondary .b2-task-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.studio-shell .task-filter-dock.tasks-control-dock .tasks-dock-secondary :is(.search-box, .select) {
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--craft-surface-soft) 78%, transparent);
+  box-shadow: none;
+  transition:
+    border-color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast);
+}
+
+.studio-shell
+  .task-filter-dock.tasks-control-dock
+  .tasks-dock-secondary
+  :is(.search-box, .select):hover {
+  border-color: var(--craft-border);
+  background: var(--craft-surface);
+}
+
+.studio-shell
+  .task-filter-dock.tasks-control-dock
+  .tasks-dock-secondary
+  :is(.search-box, .select):focus-within,
+.studio-shell .task-filter-dock.tasks-control-dock .tasks-dock-secondary .select:focus-visible {
+  border-color: var(--ds-accent-border);
+  background: var(--craft-surface);
+}
+
+/* 状态分段器：0 计数次要状态柔化降低存在感，非零计数保持清晰。 */
+.studio-shell .task-filter-dock.tasks-control-dock .b2-status-tabs button.is-zero {
+  color: var(--ds-text-muted);
+  opacity: 0.62;
+}
+
+.studio-shell .task-filter-dock.tasks-control-dock .b2-status-tabs button.is-zero:hover {
+  opacity: 0.9;
+}
+
+.studio-shell .task-filter-dock.tasks-control-dock .b2-status-tabs button.is-zero .b2-tab-count {
+  background: transparent;
+  color: inherit;
+}
+
+/* 紧凑内联截止快筛：无独立阴影，0 计数低调弱化、非零语义高亮。 */
+.studio-shell .tasks-control-dock .n7-ddl-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill {
+  height: 26px;
+  padding: 0 9px;
+  gap: 5px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 540;
+  transition:
+    border-color var(--craft-motion-fast),
+    background-color var(--craft-motion-fast),
+    color var(--craft-motion-fast);
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill strong {
+  font-family: var(--ds-font-mono);
+  font-size: 11.5px;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.is-zero {
+  color: var(--ds-text-muted);
+  opacity: 0.55;
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.is-zero:hover {
+  opacity: 0.85;
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill:hover {
+  border-color: var(--craft-border);
+  background: color-mix(in srgb, var(--craft-surface) 62%, transparent);
+  color: var(--ds-text);
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.tone-danger:not(.is-zero) {
+  border-color: color-mix(in srgb, var(--ds-danger) 22%, transparent);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.tone-warning:not(.is-zero) {
+  border-color: color-mix(in srgb, var(--ds-warning) 26%, transparent);
+  background: var(--ds-warning-soft);
+  color: var(--craft-amber-ink);
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.tone-accent:not(.is-zero) {
+  border-color: color-mix(in srgb, var(--ds-accent) 24%, transparent);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.active {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  opacity: 1;
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.tone-danger.active {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-soft);
+  color: var(--ds-danger);
+}
+
+.studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill.tone-warning.active {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--craft-amber-ink);
+}
+
+/* --------------------------------------------------------------------------
+   21.2 Focus spotlight — concrete due clock, midnight whisper, peer note (M03)
+   -------------------------------------------------------------------------- */
+
+.studio-shell .tasks-hub-panel .n7-ddl-next {
+  align-items: center;
+  gap: 20px;
+  padding: 20px 22px;
+  border-top: 0;
+  border-radius: var(--craft-radius-outer);
+  background:
+    radial-gradient(
+      ellipse 62% 150% at 0% 0%,
+      color-mix(in srgb, var(--craft-focus-tone) var(--craft-focus-wash-pct), transparent),
+      transparent 74%
+    ),
+    radial-gradient(
+      ellipse 46% 120% at 100% 100%,
+      color-mix(in srgb, var(--craft-focus-tone) 5%, transparent),
+      transparent 70%
+    ),
+    var(--craft-surface);
+}
+
+.studio-shell .tasks-hub-panel .n7-ddl-next-icon {
+  flex-basis: 42px;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+}
+
+.studio-shell .tasks-hub-panel .n7-ddl-next-copy {
+  gap: 6px;
+}
+
+.studio-shell .tasks-hub-panel .n7-ddl-next-title {
+  font-size: 17px;
+  font-weight: 660;
+  line-height: 1.34;
+  letter-spacing: 0;
+}
+
+.studio-shell .tasks-hub-panel .n7-ddl-next-when {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.studio-shell .tasks-hub-panel .n7-ddl-next-due {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--ds-text-secondary);
+  font-size: 12px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.studio-shell .tasks-hub-panel .n7-ddl-next-due.is-unknown {
+  color: var(--ds-text-muted);
+  font-weight: 500;
+}
+
+.studio-shell .tasks-hub-panel .n7-ddl-next-midnight {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--craft-focus-tone) 10%, transparent);
+  color: color-mix(in oklab, var(--craft-focus-tone) 52%, var(--ds-text));
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.studio-shell .tasks-hub-panel .n7-ddl-next-peers {
+  color: var(--ds-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   21.3 Task rows — semantic status glyphs, graded stamps, honest reminders (P05 / P06)
+   -------------------------------------------------------------------------- */
+
+/* 待提交：柔和钴蓝环形点（实心点 + 光晕），绝不再呈现「坏掉的复选框」空心圆。 */
+.studio-shell .b2-task-row .task-status-slot.is-todo .task-status-dot.is-ring {
+  width: 7px;
+  height: 7px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ds-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-accent) 16%, transparent);
+}
+
+.studio-shell .b2-task-row .task-status-slot.is-todo.is-overdue .task-status-dot.is-ring {
+  background: var(--ds-danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-danger) 18%, transparent);
+}
+
+/* 待审核：琥珀时钟；已提交：钴蓝勾；已批阅/已完成：翡翠勾；已截止归档：中性归档。 */
+.studio-shell .b2-task-row .task-status-slot.is-review {
+  color: var(--craft-amber-ink);
+}
+
+.studio-shell .b2-task-row .task-status-slot.is-submitted {
+  color: var(--ds-accent);
+}
+
+.studio-shell .b2-task-row .task-status-slot.is-done {
+  color: var(--craft-green-ink);
+}
+
+.studio-shell .b2-task-row .task-status-slot.is-archived {
+  color: var(--ds-text-muted);
+}
+
+/* 成绩印章：分级色阶，让已批阅/已完成组拥有高级质感而非苍白平铺。 */
+.studio-shell .b2-task-row .n7-row-score {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-weight: 660;
+  letter-spacing: 0;
+}
+
+.studio-shell .b2-task-row .n7-row-score.is-emerald {
+  border-color: var(--ds-success-border);
+  background: var(--ds-success-soft);
+  color: var(--craft-green-ink);
+}
+
+.studio-shell .b2-task-row .n7-row-score.is-cobalt {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.studio-shell .b2-task-row .n7-row-score.is-amber {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--craft-amber-ink);
+}
+
+.studio-shell .b2-task-row .n7-row-score.is-neutral {
+  border-color: var(--craft-border);
+  background: color-mix(in srgb, var(--craft-surface-soft) 80%, transparent);
+  color: var(--ds-text-secondary);
+}
+
+/* 提醒微标签：仅可执行待交任务渲染，文案清晰可读。 */
+.studio-shell .b2-task-row .reminder-count.is-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ds-accent) 18%, transparent);
+  background: color-mix(in srgb, var(--ds-accent) 7%, transparent);
+  color: var(--ds-text-secondary);
+  font-size: 11px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.studio-shell .b2-task-row .reminder-count.is-tag svg {
+  width: 11px;
+  height: 11px;
+  color: var(--ds-accent);
+}
+
+/* 午夜边界微提示与统一未知截止文案。 */
+.studio-shell .b2-task-row .b2-due-midnight {
+  color: var(--ds-text-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.studio-shell .b2-task-row .b2-due-caption.is-unknown {
+  color: var(--ds-text-muted);
+  font-weight: 500;
+}
+
+/* 行材质：瓷白悬停微光 + 更从容的行距与分组头节奏。 */
+.studio-shell .b2-task-row {
+  transition:
+    background-color var(--craft-motion-fast),
+    box-shadow var(--craft-motion-fast);
+}
+
+.studio-shell .b2-task-row:hover {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ds-accent) 3.5%, transparent),
+    color-mix(in srgb, var(--craft-surface-hover) 92%, transparent) 42%
+  );
+}
+
+.studio-shell .b2-task-group .b2-group-title {
+  padding: 9px 16px;
+  background: color-mix(in srgb, var(--craft-surface-soft) 62%, transparent);
+  font-size: 11.5px;
+  font-weight: 640;
+  letter-spacing: 0.02em;
+}
+
+/* --------------------------------------------------------------------------
+   21.4 Cross-page micro-surfaces (TaskDetail midnight hint · DownloadQueue scope)
+   -------------------------------------------------------------------------- */
+
+.b2-detail-body .b2-fact-midnight {
+  margin-top: 3px;
+  color: var(--ds-text-muted);
+  font-size: 11.5px;
+}
+
+.download-queue .download-clear-scope {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--craft-border);
+  background: color-mix(in srgb, var(--craft-surface-soft) 80%, transparent);
+  color: var(--ds-text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   21.5 Reduced motion — 收敛新增加的所有过渡
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-shell .tasks-control-dock .n7-ddl-pills .n7-ddl-pill,
+  .studio-shell
+    .task-filter-dock.tasks-control-dock
+    .tasks-dock-secondary
+    :is(.search-box, .select),
+  .studio-shell .b2-task-row,
+  .studio-shell .tasks-hub-panel .n7-ddl-next {
+    transition: none;
+  }
+}

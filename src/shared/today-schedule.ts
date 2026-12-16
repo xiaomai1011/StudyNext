@@ -142,6 +142,58 @@ export function formatLocalDateKey(date: Date): string {
   return `${y}-${m}-${d}`
 }
 
+export interface ScheduleDayHeading {
+  title: string
+  ariaLabel: string
+  isToday: boolean
+}
+
+export function formatScheduleDayHeading(selectedDate: Date, now = new Date()): ScheduleDayHeading {
+  const todayStart = startOfLocalDay(now)
+  const selectedKey = formatLocalDateKey(selectedDate)
+  if (isSameLocalDay(selectedDate, now)) {
+    return { title: '今日课表', ariaLabel: '今日排课', isToday: true }
+  }
+  if (
+    isSameLocalDay(selectedDate, addLocalDays(todayStart, 1)) ||
+    selectedKey === formatLocalDateKey(addLocalDays(todayStart, 1))
+  ) {
+    return { title: '明日课表', ariaLabel: '明日排课', isToday: false }
+  }
+  if (isSameLocalDay(selectedDate, addLocalDays(todayStart, -1))) {
+    return { title: '昨日课表', ariaLabel: '昨日排课', isToday: false }
+  }
+  const month = selectedDate.getMonth() + 1
+  const day = selectedDate.getDate()
+  const weekday = selectedDate.getDay() === 0 ? 7 : selectedDate.getDay()
+  return {
+    title: `${month}月${day}日 · ${WEEKDAY_SHORT[weekday] ?? ''}课表`,
+    ariaLabel: `${month}月${day}日排课`,
+    isToday: false
+  }
+}
+
+export interface MidnightDeadlineHint {
+  isMidnight: boolean
+  shortHint: string
+  fullHint: string
+}
+
+export function formatMidnightBoundaryHint(dueAt: string): MidnightDeadlineHint | null {
+  if (isDueAtUnknown(dueAt)) return null
+  const due = new Date(dueAt)
+  if (!Number.isFinite(due.getTime())) return null
+  if (due.getHours() !== 0 || due.getMinutes() !== 0) return null
+  const previousDay = addLocalDays(due, -1)
+  const month = previousDay.getMonth() + 1
+  const day = previousDay.getDate()
+  return {
+    isMidnight: true,
+    shortHint: `${month}月${day}日晚截止`,
+    fullHint: `请在 ${month}月${day}日 24:00 前提交`
+  }
+}
+
 export function formatMinutesSpan(minutes: number): string {
   const safe = Math.max(1, Math.round(minutes))
   if (safe < 60) return `${safe} 分钟`

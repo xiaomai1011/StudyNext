@@ -12,6 +12,7 @@ import type {
 import type {
   JwxtCaptureKind,
   JwxtPagePreview,
+  JwxtRedactedSkeletonReport,
   JwxtSyncProgress,
   JwxtUntrustedDomain
 } from '@shared/jwxt-contract'
@@ -46,6 +47,13 @@ export interface UseJwxtResult {
   captureError: string | null
   logoutOpen: boolean
   setLogoutOpen: (open: boolean) => void
+  /** 脱敏 DOM 骨架审计弹窗：打开即采集，报告内不含任何学号 / 姓名 / 真实数据。 */
+  skeletonModalOpen: boolean
+  setSkeletonModalOpen: (open: boolean) => void
+  skeletonReport: JwxtRedactedSkeletonReport | null
+  skeletonLoading: boolean
+  skeletonSaving: boolean
+  skeletonError: string | null
   handleConfigure: (baseUrl: string, loginEntryUrl?: string) => Promise<void>
   handleOpenLogin: (options?: JwxtOpenLoginOptions) => Promise<void>
   handleCheck: () => Promise<void>
@@ -63,6 +71,10 @@ export interface UseJwxtResult {
   ) => Promise<void>
   handleLogout: (options: { clearLocalData: boolean }) => Promise<void>
   handleToggleHideGrades: (hidden: boolean) => void
+  handleOpenSkeleton: () => void
+  handleRunSkeletonCapture: () => Promise<void>
+  handleSaveSkeletonFile: (format: 'json' | 'markdown') => Promise<void>
+  handleCopySkeletonIssue: () => Promise<void>
 }
 
 /**
@@ -95,6 +107,11 @@ export function useJwxt({
   const [captureCommitting, setCaptureCommitting] = useState(false)
   const [captureError, setCaptureError] = useState<string | null>(null)
   const [logoutOpen, setLogoutOpen] = useState(false)
+  const [skeletonModalOpen, setSkeletonModalOpen] = useState(false)
+  const [skeletonReport, setSkeletonReport] = useState<JwxtRedactedSkeletonReport | null>(null)
+  const [skeletonLoading, setSkeletonLoading] = useState(false)
+  const [skeletonSaving, setSkeletonSaving] = useState(false)
+  const [skeletonError, setSkeletonError] = useState<string | null>(null)
 
   const onJwxtSnapshotRef = useRef(onJwxtSnapshot)
   onJwxtSnapshotRef.current = onJwxtSnapshot
@@ -302,6 +319,68 @@ export function useJwxt({
     }
   }, [api, captureKind, notify, refresh])
 
+  const handleRunSkeletonCapture = useCallback(async (): Promise<void> => {
+    setSkeletonLoading(true)
+    setSkeletonError(null)
+    try {
+      const report = await api.jwxt?.exportSkeleton()
+      if (!report) {
+        setSkeletonReport(null)
+        setSkeletonError('当前版本不支持导出脱敏 DOM 骨架')
+        return
+      }
+      setSkeletonReport(report)
+    } catch (error) {
+      setSkeletonReport(null)
+      setSkeletonError(errorMessage(error))
+    } finally {
+      setSkeletonLoading(false)
+    }
+  }, [api])
+
+  const handleOpenSkeleton = useCallback((): void => {
+    setSkeletonModalOpen(true)
+    void handleRunSkeletonCapture()
+  }, [handleRunSkeletonCapture])
+
+  const handleSaveSkeletonFile = useCallback(
+    async (format: 'json' | 'markdown'): Promise<void> => {
+      setSkeletonSaving(true)
+      try {
+        const result = await api.jwxt?.saveSkeletonFile(format)
+        if (!result) {
+          setSkeletonError('当前版本不支持保存脱敏 DOM 骨架')
+          return
+        }
+        if (result.saved) {
+          notify('success', `已保存脱敏骨架文件${result.filePath ? `：${result.filePath}` : ''}`)
+        } else {
+          notify('info', '已取消保存脱敏骨架文件')
+        }
+      } catch (error) {
+        setSkeletonError(errorMessage(error))
+        notify('error', errorMessage(error))
+      } finally {
+        setSkeletonSaving(false)
+      }
+    },
+    [api, notify]
+  )
+
+  const handleCopySkeletonIssue = useCallback(async (): Promise<void> => {
+    const markdown = skeletonReport?.issueMarkdown
+    if (!markdown) {
+      notify('info', '请先采集脱敏 DOM 骨架后再复制 Issue 模板')
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(markdown)
+      notify('success', '已复制脱敏 GitHub Issue 反馈模板')
+    } catch (error) {
+      notify('error', `复制失败，可改用「保存 JSON」手动提交：${errorMessage(error)}`)
+    }
+  }, [notify, skeletonReport])
+
   const handleTrustDomain = useCallback(
     async (hostname: string): Promise<void> => {
       const jwxt = api.jwxt
@@ -393,7 +472,14 @@ export function useJwxt({
     [notify, updateSettings]
   )
 
-  const busy = syncing || cancelling || opBusy || captureLoading || captureCommitting
+  const busy =
+    syncing ||
+    cancelling ||
+    opBusy ||
+    captureLoading ||
+    captureCommitting ||
+    skeletonLoading ||
+    skeletonSaving
 
   return {
     syncing,
@@ -423,6 +509,16 @@ export function useJwxt({
     handleRemoveTrustedDomain,
     handleSetCourseLink,
     handleLogout,
-    handleToggleHideGrades
+    handleToggleHideGrades,
+    skeletonModalOpen,
+    setSkeletonModalOpen,
+    skeletonReport,
+    skeletonLoading,
+    skeletonSaving,
+    skeletonError,
+    handleOpenSkeleton,
+    handleRunSkeletonCapture,
+    handleSaveSkeletonFile,
+    handleCopySkeletonIssue
   }
 }

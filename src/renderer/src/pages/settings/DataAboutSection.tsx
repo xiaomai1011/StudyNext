@@ -5,10 +5,12 @@ import {
   Database,
   Download,
   ExternalLink,
+  MessageSquarePlus,
   RefreshCw,
   ShieldCheck,
   Upload
 } from 'lucide-react'
+import { GITHUB_REPO_ISSUES_URL } from '@shared/feedback'
 import type {
   AppInfo,
   AppSettings,
@@ -19,7 +21,7 @@ import type {
 import { UpdateDownloadProgress } from '../../components/AppUpdateBanner'
 import type { ToastKind } from '../../components/ToastStack'
 import { errorMessage } from '../../lib/format'
-import { AUTH_STATE_LABEL, type SettingsUpdater } from './helpers'
+import type { SettingsUpdater } from './helpers'
 
 export interface DataAboutSectionProps {
   settings: AppSettings
@@ -34,6 +36,8 @@ export interface DataAboutSectionProps {
   onInstallUpdate: () => void
   onOpenUpdateRelease: () => void
   onOpenQuickStart?: (() => void) | undefined
+  /** 打开「问题反馈与提 Issue」弹窗（零隐私预填，一键直达 GitHub）。 */
+  onOpenFeedback?: (() => void) | undefined
   onImported: () => Promise<void>
 }
 
@@ -41,7 +45,6 @@ export interface DataAboutSectionProps {
 export function DataAboutSection({
   settings,
   appInfo,
-  chaoxing,
   updateState,
   update,
   notify,
@@ -51,6 +54,7 @@ export function DataAboutSection({
   onInstallUpdate,
   onOpenUpdateRelease,
   onOpenQuickStart,
+  onOpenFeedback,
   onImported
 }: DataAboutSectionProps): JSX.Element {
   const [exportingDiagnostics, setExportingDiagnostics] = useState(false)
@@ -170,7 +174,8 @@ export function DataAboutSection({
             <div className="setting-copy">
               <div className="setting-label">快速开始与功能指南</div>
               <div className="setting-desc">
-                重新打开 5 步快速上手导览，回顾学习通同步、课程空间、作业暂存工作台与快捷键。
+                重新打开 5
+                步实景交互导览，回顾多平台连接、今日工作台、课程空间、作业成绩与隐私边界。
               </div>
             </div>
             <button type="button" className="btn small" onClick={onOpenQuickStart}>
@@ -361,13 +366,29 @@ export function DataAboutSection({
         </div>
         <div className="setting-row">
           <div className="setting-copy">
-            <div className="setting-label">学习通数据接入</div>
+            <div className="setting-label">问题反馈与社区支持</div>
             <div className="setting-desc">
-              使用你在 Portal 中本人登录后建立的 Web Session
-              读取课程与作业。登录状态以受保护页面的实际请求结果为准。
+              遇到异常、新学校教务不兼容或想接入雨课堂/Canvas 等新平台？一键带脱敏环境提 Issue。
             </div>
           </div>
-          <span className="portal-status">{AUTH_STATE_LABEL[chaoxing.authState]}</span>
+          <div className="setting-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {onOpenFeedback ? (
+              <button type="button" className="btn small" onClick={onOpenFeedback}>
+                <MessageSquarePlus size={13} /> 反馈问题 / 提 Issue
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn small ghost"
+              onClick={() => {
+                void window.studynext.app
+                  .openExternal(GITHUB_REPO_ISSUES_URL)
+                  .catch((error: unknown) => notify('error', errorMessage(error)))
+              }}
+            >
+              <ExternalLink size={13} /> 浏览 GitHub Issues
+            </button>
+          </div>
         </div>
       </div>
     </section>

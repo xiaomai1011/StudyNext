@@ -53,7 +53,7 @@ function fixtureJwt(claims: object): string {
   return `${encode({ alg: 'HS256' })}.${encode(claims)}.fixture-signature`
 }
 
-function windowFixture() {
+function windowFixture(getTrustedSsoDomains?: () => readonly string[]) {
   createBrowserWindow.mockClear()
   fromPartition.mockClear()
   const cookies = {
@@ -130,7 +130,8 @@ function windowFixture() {
   Object.assign(contents, { loadURL: window.loadURL })
   createBrowserWindow.mockReturnValue(window)
   const controller = new UnipusPortalController(
-    () => ({ isDestroyed: () => false }) as Electron.BrowserWindow
+    () => ({ isDestroyed: () => false }) as Electron.BrowserWindow,
+    getTrustedSsoDomains
   )
   return {
     controller,
@@ -705,6 +706,64 @@ describe('Unipus portal security', () => {
     await vi.advanceTimersByTimeAsync(2_500)
     expect(interrupted).not.toHaveBeenCalled()
     window.destroy()
+  })
+
+  it('allows configured campus HTTPS SSO only in the Unipus login window', () => {
+    const trusted = ['school.edu.cn', 'chaoxing.com']
+    const { controller, contents } = windowFixture(() => trusted)
+    const blocked = vi.fn()
+    const subframeBlocked = vi.fn()
+    controller.guardNavigation(
+      contents as unknown as Electron.WebContents,
+      'login',
+      blocked,
+      subframeBlocked
+    )
+    for (const url of [
+      'https://cas.school.edu.cn/login?service=https%3A%2F%2Fucloud.unipus.cn',
+      'https://sso.school.edu.cn/auth/login'
+    ]) {
+      const preventDefault = vi.fn()
+      contents.emit('will-frame-navigate', { url, isMainFrame: true, preventDefault })
+      expect(preventDefault).not.toHaveBeenCalled()
+    }
+    for (const url of [
+      'http://cas.school.edu.cn/login',
+      'https://mooc1.chaoxing.com/',
+      'https://chaoxing.com/'
+    ]) {
+      const preventDefault = vi.fn()
+      contents.emit('will-frame-navigate', { url, isMainFrame: true, preventDefault })
+      expect(preventDefault).toHaveBeenCalledOnce()
+    }
+    expect(blocked).toHaveBeenCalledTimes(3)
+    const subframePrevent = vi.fn()
+    contents.emit('will-frame-navigate', {
+      url: 'https://cas.school.edu.cn/login',
+      isMainFrame: false,
+      preventDefault: subframePrevent
+    })
+    expect(subframePrevent).toHaveBeenCalledOnce()
+    expect(subframeBlocked).toHaveBeenCalledOnce()
+
+    const view = windowFixture(() => trusted)
+    const viewBlocked = vi.fn()
+    view.controller.guardNavigation(
+      view.contents as unknown as Electron.WebContents,
+      'view',
+      viewBlocked
+    )
+    const viewPrevent = vi.fn()
+    view.contents.emit('will-frame-navigate', {
+      url: 'https://cas.school.edu.cn/login',
+      isMainFrame: true,
+      preventDefault: viewPrevent
+    })
+    expect(viewPrevent).toHaveBeenCalledOnce()
+    expect(viewBlocked).toHaveBeenCalledOnce()
+    expect(isPortalNavigationAllowed('https://cas.school.edu.cn/login', trusted, 'unipus')).toBe(
+      false
+    )
   })
 
   it('does not use a cookie as proof of the embedded view identity', async () => {

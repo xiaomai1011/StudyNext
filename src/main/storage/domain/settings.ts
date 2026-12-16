@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { DEFAULT_SETTINGS } from '@shared/constants'
 import { normalizeJwxtTrustedDomains } from '@shared/jwxt-url'
 import {
+  jwxtAdapterOverrideSchema,
   jwxtBaseUrlSchema,
   jwxtLoginEntryUrlSchema,
   jwxtTrustedDomainsSchema
@@ -32,6 +33,7 @@ export function getSettings(db: DatabaseSync): AppSettings {
   const jwxtBaseUrl = jwxtBaseUrlSchema.safeParse(read('jwxtBaseUrl'))
   const jwxtLoginEntryUrl = jwxtLoginEntryUrlSchema.safeParse(read('jwxtLoginEntryUrl'))
   const jwxtTrustedDomains = read('jwxtTrustedDomains')
+  const jwxtAdapterOverride = jwxtAdapterOverrideSchema.safeParse(read('jwxtAdapterOverride'))
   const rawZoom = read('uiZoom')
   const uiZoom =
     typeof rawZoom === 'number' && Number.isFinite(rawZoom)
@@ -69,6 +71,7 @@ export function getSettings(db: DatabaseSync): AppSettings {
     jwxtTrustedDomains: Array.isArray(jwxtTrustedDomains)
       ? normalizeJwxtTrustedDomains(jwxtTrustedDomains)
       : [],
+    jwxtAdapterOverride: jwxtAdapterOverride.success ? jwxtAdapterOverride.data : null,
     jwxtAllowAgentAcademicRead: read('jwxtAllowAgentAcademicRead') === true,
     jwxtHideGrades: read('jwxtHideGrades') === true,
     uiZoom,
@@ -95,7 +98,9 @@ export function updateSettings(
             ? jwxtLoginEntryUrlSchema.parse(value)
             : key === 'jwxtTrustedDomains'
               ? jwxtTrustedDomainsSchema.parse(value)
-              : value
+              : key === 'jwxtAdapterOverride'
+                ? jwxtAdapterOverrideSchema.parse(value)
+                : value
       statement.run(key, JSON.stringify(normalized))
     }
   })

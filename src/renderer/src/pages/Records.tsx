@@ -11,6 +11,7 @@ import {
 import {
   filterAndSortRecords,
   isRecordTask,
+  parseNormalizedScore,
   summarizeRecordQuickCounts,
   type RecordFilter,
   type RecordSortMode
@@ -33,18 +34,6 @@ interface RecordsProps {
   onToggleHideGrades?: ((hidden: boolean) => void) | undefined
   onOpenTask: (task: Task) => void
   onOpenInPortal: (task: Task) => void
-}
-
-const SCORE_NUMBER_RE = /-?\d+(?:\.\d+)?/
-
-/** 仅在能解析出 0–100 百分比时返回；「优秀」「—」等占位不参与均分。 */
-function recordScorePercent(score: string | null, fullScore: string | null): number | null {
-  const value = Number(SCORE_NUMBER_RE.exec(score ?? '')?.[0] ?? Number.NaN)
-  if (!Number.isFinite(value) || value < 0) return null
-  const full = Number(SCORE_NUMBER_RE.exec(fullScore ?? '')?.[0] ?? Number.NaN)
-  const percent = Number.isFinite(full) && full > 0 ? (value / full) * 100 : value
-  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return null
-  return percent
 }
 
 interface GradeAtelierSummary {
@@ -124,14 +113,14 @@ export function Records({
       if (task.teacherFeedback && task.teacherFeedback.trim().length > 0) withFeedbackCount += 1
       if (getTaskScoreView(task).state !== 'graded') continue
       gradedCount += 1
-      const percent = recordScorePercent(task.score, task.fullScore)
-      if (percent === null) continue
-      const full = Number(SCORE_NUMBER_RE.exec(task.fullScore ?? '')?.[0] ?? Number.NaN)
-      if (Number.isFinite(full) && full > 0 && full !== 100) normalized = true
+      // 统一走 Wave 1 的 parseNormalizedScore：`8/10` 准确折算为 80%，不再被当成 8 分。
+      const metric = parseNormalizedScore(task.score, task.fullScore)
+      if (!metric) continue
+      if (metric.isNormalized) normalized = true
       numericCount += 1
-      percentSum += percent
-      if (percent >= 85) high += 1
-      else if (percent >= 70) good += 1
+      percentSum += metric.percent
+      if (metric.percent >= 85) high += 1
+      else if (metric.percent >= 70) good += 1
       else lift += 1
     }
     return {

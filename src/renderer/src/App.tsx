@@ -9,32 +9,31 @@ import {
 } from 'react'
 import { X } from 'lucide-react'
 import type {
-  AppNotice,
   AppSettings,
   AppUpdateState,
   BootstrapData,
   ChaoxingSessionStatus,
   Course,
   CourseScoreOverviewDto,
-  Exam,
   HomeworkDraftSummary,
   HomeworkStageResult,
   JwxtAuthState,
   JwxtOpenLoginOptions,
   JwxtSnapshot,
   JwxtStatus,
-  Material,
-  NavigateTarget,
   StudyPoint,
-  SyncProgressEvent,
   SyncStatus,
   Task,
-  TaskUpsertInput,
-  UnipusSessionStatus
+  TaskUpsertInput
 } from '@shared/types'
 import { UI_ZOOM_MAX, UI_ZOOM_MIN, UI_ZOOM_STEP } from '@shared/constants'
+import { isJwxtAutoSyncAdapterKind } from '@shared/jwxt-contract'
 import { addLocalDays, startOfLocalDay } from '@shared/domain'
-import { hasIpcErrorCode } from '@shared/ipc-error'
+import {
+  isJwxtEligibleForTopbarSync,
+  resolveTopbarSyncButtonMeta,
+  resolveUnifiedSyncOverlay
+} from '@shared/platform-sync'
 import { isPlatformTask, isTaskActionable } from '@shared/task-state'
 import { formatTaskCompletionWhisper, isDueBefore } from '@shared/today-delight'
 import type { NoticeTaskDraft } from '@shared/notes'
@@ -47,10 +46,13 @@ import {
 } from '@shared/sync-controller'
 import { useAccountMenu } from './hooks/useAccountMenu'
 import { useActivitiesAndScores } from './hooks/useActivitiesAndScores'
+import { useAppNavigation } from './hooks/useAppNavigation'
 import { usePortalAndDownloads } from './hooks/usePortalAndDownloads'
 import { useStudyNotesWorkflow } from './hooks/useStudyNotesWorkflow'
 import { useSyncScheduler } from './hooks/useSyncScheduler'
 import { useJwxt } from './hooks/useJwxt'
+import { useUnipus } from './hooks/useUnipus'
+import { useExternalConnectors } from './hooks/useExternalConnectors'
 import { AppMainView } from './app-shell/AppMainView'
 import {
   AppModals,
@@ -64,44 +66,15 @@ import type { PdfPreviewTarget } from './components/PdfPreviewModal'
 import type { JwxtModalsProps } from './components/JwxtModals'
 import type { JwxtConnectorActions } from './pages/settings/JwxtConnectorCard'
 import type { ToastItem, ToastKind } from './components/ToastStack'
-import {
-  createBootstrapRefreshQueue,
-  type IncrementalRefreshResult
-} from '@shared/bootstrap-refresh'
+import type { IncrementalRefreshResult } from '@shared/bootstrap-refresh'
 import { errorMessage, relativeTime, reminderOffsetLabel } from './lib/format'
 import { workspaceCapabilities, READ_ONLY_WORKSPACE_HINT } from './lib/workspace-capabilities'
-import type { TasksHubView } from './pages/Tasks'
-import type { CourseWorkspaceTab } from './pages/CourseWorkspace'
-
-const ROUTE_TITLE: Record<NavigateTarget, string> = {
-  dashboard: '今天',
-  study: '课程',
-  courses: '课程',
-  tasks: '作业',
-  exams: '作业',
-  materials: '课程',
-  records: '作业',
-  notices: '通知',
-  calendar: '今天',
-  settings: '设置'
-}
-
-const UNIPUS_BUSY_WAIT_MESSAGE = '正在自动识别 U校园 登录，请稍候，无需重复点击。'
 
 /** 教务会话态 → 账号菜单胶囊：已配置但从未登录时是平静的「未登录」，而不是「已过期」。 */
 function jwxtSecondaryStatus(authState: JwxtAuthState): 'connected' | 'expired' | 'idle' {
   if (authState === 'authenticated') return 'connected'
   if (authState === 'expired') return 'expired'
   return 'idle'
-}
-
-interface FocusableActivityLike {
-  id?: string | undefined
-  externalId?: string | undefined
-  activeId?: string | undefined
-  courseKey: string
-  title?: string | undefined
-  startAt?: string | null | undefined
 }
 
 function snapshotIdentity(snapshot: BootstrapData | null): string | null {
@@ -122,7 +95,6 @@ export default function App(): JSX.Element {
   }, [])
   const [loading, setLoading] = useState(true)
   const [fatal, setFatal] = useState<string | null>(null)
-  const [route, setRoute] = useState<NavigateTarget>('dashboard')
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   const [submissionModal, setSubmissionModal] = useState<HomeworkSubmissionSelection | null>(null)
   const [portalStagedBanner, setPortalStagedBanner] = useState<PortalStagedBanner | null>(null)
@@ -142,71 +114,19 @@ export default function App(): JSX.Element {
   const [maximized, setMaximized] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
   const [quickStartOpen, setQuickStartOpen] = useState(false)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [pdfPreviewTarget, setPdfPreviewTarget] = useState<PdfPreviewTarget | null>(null)
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false)
-  const [courseFocusId, setCourseFocusId] = useState<string | null>(null)
-  const [courseFocusTab, setCourseFocusTab] = useState<CourseWorkspaceTab | null>(null)
-  const [courseFocusNoteId, setCourseFocusNoteId] = useState<string | null>(null)
-  const [courseFocusMaterialId, setCourseFocusMaterialId] = useState<string | null>(null)
-  const [courseFocusActivityId, setCourseFocusActivityId] = useState<string | null>(null)
-  const [materialFocusCourseId, setMaterialFocusCourseId] = useState<string | null>(null)
   const [materialDownloadsOpen, setMaterialDownloadsOpen] = useState(false)
   // 统一下载管理：全局弹窗（任何页面可用）与 Portal 内置抽屉（原生视图下不被遮挡）。
   const [globalDownloadsOpen, setGlobalDownloadsOpen] = useState(false)
   const [portalDownloadsOpen, setPortalDownloadsOpen] = useState(false)
-  const [taskFocusCourseId, setTaskFocusCourseId] = useState<string | null>(null)
-  const [focusedExamId, setFocusedExamId] = useState<string | null>(null)
-  const [focusedNoticeId, setFocusedNoticeId] = useState<string | null>(null)
-  const [studyCourseId, setStudyCourseId] = useState<string | null>(null)
-  const [studyFocusCourseId, setStudyFocusCourseId] = useState<string | null>(null)
-  const [studyFocusChapterId, setStudyFocusChapterId] = useState<string | null>(null)
-  const [noticeFocusCourseName, setNoticeFocusCourseName] = useState<string | null>(null)
-  const [canGoBack, setCanGoBack] = useState(false)
-  const [unipusProgress, setUnipusProgress] = useState<SyncProgressEvent | null>(null)
-  const [unipusSyncing, setUnipusSyncing] = useState(false)
-  const [unipusCancelling, setUnipusCancelling] = useState(false)
-  const [unipusLoginOpen, setUnipusLoginOpen] = useState(false)
-  const [unipusLoginOpening, setUnipusLoginOpening] = useState(false)
-  const [unipusLoginBusy, setUnipusLoginBusy] = useState(false)
-  const [unipusLoginError, setUnipusLoginError] = useState<string | null>(null)
-  const [unipusLogoutOpen, setUnipusLogoutOpen] = useState(false)
-  const [unipusLogoutBusy, setUnipusLogoutBusy] = useState(false)
-  // 低噪：U校园 过期提示只在「今天」页出现一次，用户可本次会话内忽略。
-  const [unipusExpiredDismissed, setUnipusExpiredDismissed] = useState(false)
-  const unipusBusyRef = useRef(false)
-  const unipusLoginOpenRef = useRef(unipusLoginOpen)
-
-  const courseViewRef = useRef<{ courseId: string | null; tab: CourseWorkspaceTab }>({
-    courseId: null,
-    tab: 'chapters'
-  })
-  const taskViewRef = useRef<TasksHubView>('list')
-  const [restoredTaskView, setRestoredTaskView] = useState<TasksHubView | null>(null)
-  const [focusUnipusSettings, setFocusUnipusSettings] = useState(false)
-  const [focusJwxtSettings, setFocusJwxtSettings] = useState(false)
-  const onCourseViewChange = useCallback((courseId: string | null, tab: CourseWorkspaceTab) => {
-    courseViewRef.current = { courseId, tab }
-  }, [])
-  const onTaskViewChange = useCallback((view: TasksHubView) => {
-    taskViewRef.current = view
-  }, [])
-  const routeHistoryRef = useRef<
-    Array<{
-      route: NavigateTarget
-      scrollTop: number
-      course: typeof courseViewRef.current
-      taskView: TasksHubView
-    }>
-  >([])
-  const mainScrollRef = useRef<HTMLDivElement | null>(null)
-  const scrollPositionsRef = useRef<Partial<Record<NavigateTarget, number>>>({})
   const zoomMenuRef = useRef<HTMLDivElement | null>(null)
   const toastSeq = useRef(0)
   const toastTimers = useRef<number[]>([])
   const dataRef = useRef<BootstrapData | null>(null)
   const commandOpenRef = useRef(commandOpen)
-  const routeRef = useRef<NavigateTarget>(route)
   const syncSuspendUntilRef = useRef(0)
   const pendingMissingFocusRef = useRef<string | null>(null)
   const verificationTimers = useRef<number[]>([])
@@ -222,17 +142,6 @@ export default function App(): JSX.Element {
   useEffect(() => {
     commandOpenRef.current = commandOpen
   }, [commandOpen])
-
-  useEffect(() => {
-    unipusLoginOpenRef.current = unipusLoginOpen
-  }, [unipusLoginOpen])
-
-  // 会话恢复有效后重置忽略状态：下一次过期仍会提醒一次。
-  const unipusAuthState = data?.unipus.authState
-  useEffect(() => {
-    if (unipusAuthState !== 'authenticated') return
-    setUnipusExpiredDismissed(false)
-  }, [unipusAuthState])
 
   const dismissToast = useCallback((id: number): void => {
     setToasts((current) => current.filter((toast) => toast.id !== id))
@@ -360,10 +269,6 @@ export default function App(): JSX.Element {
   useEffect(() => {
     invalidateChapterResourceIntentRef.current = portal.invalidateChapterResourceIntent
   }, [portal.invalidateChapterResourceIntent])
-  // 离开当前路由时同样作废在途的章节附件预览请求。
-  useEffect(() => {
-    invalidateChapterResourceIntentRef.current()
-  }, [route])
   const {
     setPortalLaunch,
     portalOverlayOpen,
@@ -413,6 +318,22 @@ export default function App(): JSX.Element {
     handleStartLogin
   } = account
 
+  const nav = useAppNavigation({
+    api,
+    closePortal,
+    portalOverlayOpenRef,
+    setPortalLaunch,
+    setAccountMenuOpen,
+    dataRef,
+    notify,
+    onFocusTask: (taskId) => {
+      setSelectedTaskId(taskId)
+      pendingMissingFocusRef.current = taskId
+    },
+    onRouteChange: () => invalidateChapterResourceIntentRef.current()
+  })
+  const { navigate } = nav
+
   const applyCourseScore = useCallback(
     (courseId: string, overview: CourseScoreOverviewDto): void => {
       setData((current) => {
@@ -437,258 +358,20 @@ export default function App(): JSX.Element {
     initialScoreOverviews: data?.scoreOverviews
   })
 
-  const applyUnipusStatus = useCallback(
-    (status: UnipusSessionStatus): void => {
-      setData((previous) => (previous ? { ...previous, unipus: status } : previous))
-    },
-    [setData]
-  )
-
-  const handleUnipusSync = useCallback(
-    async (force = true): Promise<void> => {
-      if (unipusBusyRef.current) return
-      unipusBusyRef.current = true
-      setUnipusSyncing(true)
-      try {
-        const status = await api.unipus.sync({ force })
-        applyUnipusStatus(status)
-        await refreshBootstrap()
-        if (status.authState !== 'authenticated') {
-          notify('info', status.message || 'U校园 登录已失效，请重新登录')
-        } else if (status.lastOutcome === 'failure') {
-          notify('error', status.warnings[0] ?? status.message)
-        } else if (status.lastOutcome === 'partial') {
-          notify('info', status.warnings[0] ?? status.message)
-        } else {
-          notify('success', status.message)
-        }
-      } catch (error) {
-        notify('error', errorMessage(error))
-      } finally {
-        unipusBusyRef.current = false
-        setUnipusSyncing(false)
-        setUnipusProgress(null)
-      }
-    },
-    [api, applyUnipusStatus, notify, refreshBootstrap]
-  )
-
-  const handleUnipusCancel = useCallback((): void => {
-    setUnipusCancelling(true)
-    void api.unipus
-      .cancel()
-      .then((status) => {
-        applyUnipusStatus(status)
-      })
-      .catch((error: unknown) => notify('error', errorMessage(error)))
-      .finally(() => setUnipusCancelling(false))
-  }, [api, applyUnipusStatus, notify])
-
-  const handleUnipusCheck = useCallback(async (): Promise<void> => {
-    try {
-      const status = await api.unipus.check()
-      applyUnipusStatus(status)
-      notify(
-        status.authState === 'authenticated' ? 'success' : 'info',
-        status.authState === 'authenticated'
-          ? `已确认 U校园 登录态${status.displayName ? `：${status.displayName}` : ''}`
-          : status.message
-      )
-    } catch (error) {
-      notify('error', errorMessage(error))
-    }
-  }, [api, applyUnipusStatus, notify])
-
-  const openUnipusLoginWindow = useCallback((): void => {
-    setUnipusLoginOpening(true)
-    setUnipusLoginError(null)
-    void api.unipus
-      .openLogin()
-      .catch((error: unknown) => setUnipusLoginError(errorMessage(error)))
-      .finally(() => setUnipusLoginOpening(false))
-  }, [api])
-
-  const handleStartUnipusLogin = useCallback((): void => {
-    setAccountMenuOpen(false)
-    setUnipusLoginError(null)
-    setUnipusLoginOpen(true)
-    openUnipusLoginWindow()
-  }, [openUnipusLoginWindow, setAccountMenuOpen])
-
-  const finishUnipusLogin = useCallback(
-    (status: UnipusSessionStatus): void => {
-      setUnipusLoginOpen(false)
-      setUnipusLoginError(null)
-      void refreshBootstrap().catch((error: unknown) => notify('error', errorMessage(error)))
-      if (status.syncState === 'success') {
-        notify('success', 'U校园 登录成功，已完成首次同步')
-      } else {
-        const kind =
-          status.syncState === 'failure' && status.lastOutcome !== 'cancelled' ? 'error' : 'info'
-        notify(kind, `U校园 登录成功。${status.message}`)
-      }
-    },
-    [notify, refreshBootstrap]
-  )
-
-  const handleUnipusCompleteLogin = useCallback(async (): Promise<void> => {
-    if (unipusLoginBusy) return
-    setUnipusLoginBusy(true)
-    setUnipusLoginError(null)
-    try {
-      const result = await api.unipus.completeWebLogin()
-      applyUnipusStatus(result.status)
-      if (!result.accountBound || result.status.authState !== 'authenticated') {
-        setUnipusLoginError(result.status.message || '未能确认 U校园 账号身份，请重试。')
-        return
-      }
-      finishUnipusLogin(result.status)
-    } catch (error) {
-      // 自动识别进行中（或刚完成）时主进程返回忙碌态：给出等待提示，由登录识别事件收尾。
-      if (hasIpcErrorCode(error, 'UNIPUS_BUSY')) {
-        notify('info', UNIPUS_BUSY_WAIT_MESSAGE)
-        return
-      }
-      setUnipusLoginError(errorMessage(error))
-    } finally {
-      setUnipusLoginBusy(false)
-    }
-  }, [api, applyUnipusStatus, finishUnipusLogin, notify, unipusLoginBusy])
-
-  useEffect(() => {
-    return api.unipus?.onLoginDetected?.((event) => {
-      applyUnipusStatus(event.status)
-      if (event.source === 'view') {
-        setUnipusExpiredDismissed(false)
-        return
-      }
-      if (event.outcome === 'authenticated') {
-        setUnipusLoginOpen(false)
-        setUnipusLoginError(null)
-        setUnipusExpiredDismissed(false)
-        void refreshBootstrap().catch(() => undefined)
-        notify(
-          'success',
-          event.status.lastOutcome === 'success'
-            ? '已自动识别 U校园 登录并完成同步'
-            : '已自动识别 U校园 登录'
-        )
-        return
-      }
-      const message = event.error || event.status.message || 'U校园 登录识别失败'
-      if (unipusLoginOpenRef.current) setUnipusLoginError(message)
-      notify('error', message)
-    })
-  }, [api, applyUnipusStatus, notify, refreshBootstrap])
-
-  const handleUnipusLogoutConfirm = useCallback(
-    async (options: { clearLocalData: boolean }): Promise<void> => {
-      setUnipusLogoutBusy(true)
-      try {
-        const result = await api.unipus.logout({ clearLocalData: options.clearLocalData })
-        applyUnipusStatus(result.status)
-        setUnipusLogoutOpen(false)
-        await refreshBootstrap()
-        notify(
-          'success',
-          result.clearedLocalData ? '已退出 U校园 登录并清理本地缓存' : '已退出 U校园 登录'
-        )
-      } catch (error) {
-        notify('error', errorMessage(error))
-      } finally {
-        setUnipusLogoutBusy(false)
-      }
-    },
-    [api, applyUnipusStatus, notify, refreshBootstrap]
-  )
-
-  const handleOpenUnipusLogout = useCallback((): void => {
-    setAccountMenuOpen(false)
-    setUnipusLogoutOpen(true)
-  }, [setAccountMenuOpen])
-
-  const handleOpenUnipusPortal = useCallback((): void => {
-    setAccountMenuOpen(false)
-    openPortal('entry-unipus-home')
-  }, [openPortal, setAccountMenuOpen])
-
-  useEffect(() => {
-    return api.unipus.onSyncProgress((event) => {
-      setUnipusProgress(event.phase === 'done' || event.phase === 'failed' ? null : event)
-    })
-  }, [api])
-
-  useEffect(() => {
-    const refresh = createBootstrapRefreshQueue(refreshBootstrapIncremental, () =>
-      snapshotIdentity(dataRef.current)
-    )
-    const unsubscribe = api.unipus.onSyncDataUpdated(refresh.request)
-    const unsubscribeNotes = api.notes.onUpdated(refresh.request)
-    return () => {
-      refresh.dispose()
-      unsubscribe()
-      unsubscribeNotes()
-    }
-  }, [api, refreshBootstrapIncremental])
-
-  useEffect(() => {
-    routeRef.current = route
-    setAccountMenuOpen(false)
-    const frame = window.requestAnimationFrame(() => {
-      if (!mainScrollRef.current) return
-      mainScrollRef.current.scrollTop = scrollPositionsRef.current[route] ?? 0
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [route, setAccountMenuOpen])
-
-  const navigate = useCallback(
-    (target: NavigateTarget): void => {
-      closePortal()
-      const current = routeRef.current
-      if (current && current !== target) {
-        scrollPositionsRef.current[current] = mainScrollRef.current?.scrollTop ?? 0
-        routeHistoryRef.current = [
-          ...routeHistoryRef.current.slice(-19),
-          {
-            route: current,
-            scrollTop: scrollPositionsRef.current[current] ?? 0,
-            course: courseViewRef.current,
-            taskView: taskViewRef.current
-          }
-        ]
-        setCanGoBack(true)
-      }
-      routeRef.current = target
-      setRoute(target)
-      setPortalLaunch(null)
-      setRestoredTaskView(null)
-    },
-    [closePortal, setPortalLaunch]
-  )
-
-  const goBack = useCallback((): void => {
-    if (portalOverlayOpenRef.current) {
-      closePortal()
-      return
-    }
-    const previous = routeHistoryRef.current.pop()
-    if (!previous) return
-    scrollPositionsRef.current[routeRef.current] = mainScrollRef.current?.scrollTop ?? 0
-    routeRef.current = previous.route
-    scrollPositionsRef.current[previous.route] = previous.scrollTop
-    setRoute(previous.route)
-    setCanGoBack(routeHistoryRef.current.length > 0)
-    setPortalLaunch(null)
-    if (
-      previous.route === 'courses' ||
-      previous.route === 'study' ||
-      previous.route === 'materials'
-    ) {
-      setStudyCourseId(previous.course.courseId)
-      setCourseFocusTab(previous.course.tab)
-    }
-    setRestoredTaskView(previous.taskView)
-  }, [closePortal, portalOverlayOpenRef, setPortalLaunch])
+  const unipus = useUnipus({
+    api,
+    data,
+    dataRef,
+    setData,
+    refreshBootstrap,
+    refreshBootstrapIncremental,
+    getSnapshotIdentity: snapshotIdentity,
+    notify,
+    setAccountMenuOpen,
+    openPortal,
+    navigate
+  })
+  const recoverPendingSession = unipus.recoverPendingSession
 
   const zoomTargetRef = useRef<number | null>(null)
   const zoomWriteRef = useRef(Promise.resolve())
@@ -918,52 +601,6 @@ export default function App(): JSX.Element {
     run: runAutoSync
   })
 
-  // U校园 后台自动刷新：与学习通完全独立，不受当前平台视图影响；
-  // 会话过期或被踢下线后立即停止，直到用户重新登录。
-  useSyncScheduler({
-    enabled:
-      Boolean(data) &&
-      (data?.settings.unipusAutoSyncEnabled ?? false) &&
-      (data?.settings.autoRefreshMinutes ?? 0) > 0 &&
-      data?.appInfo.workspace.mode !== 'readonly' &&
-      data?.unipus.authState === 'authenticated' &&
-      !(data?.unipus.userDisconnected ?? true),
-    intervalMinutes: data?.settings.autoRefreshMinutes ?? 0,
-    getLastSyncAt: () => dataRef.current?.unipus.lastSyncAt ?? null,
-    canRun: () => {
-      const snapshot = dataRef.current
-      return (
-        snapshot?.settings.unipusAutoSyncEnabled === true &&
-        !unipusBusyRef.current &&
-        !unipusLoginOpenRef.current &&
-        snapshot?.unipus.authState === 'authenticated' &&
-        !snapshot?.unipus.userDisconnected &&
-        document.visibilityState === 'visible'
-      )
-    },
-    run: async (): Promise<boolean> => {
-      const snapshot = dataRef.current
-      if (
-        !snapshot ||
-        snapshot.unipus.authState !== 'authenticated' ||
-        snapshot.unipus.userDisconnected
-      ) {
-        return false
-      }
-      unipusBusyRef.current = true
-      try {
-        const status = await api.unipus.sync({ reason: 'auto' })
-        applyUnipusStatus(status)
-        void refreshBootstrapIncremental().catch(() => undefined)
-        return status.authState === 'authenticated'
-      } catch {
-        return false
-      } finally {
-        unipusBusyRef.current = false
-      }
-    }
-  })
-
   useEffect(() => {
     let alive = true
     void api
@@ -975,21 +612,7 @@ export default function App(): JSX.Element {
         // 启动竞态：主进程在窗口就绪后异步恢复 U校园 持久会话（unipus.checkAuth()），
         // bootstrap() 可能先返回待检查状态。复用主进程的会话检查，
         // 以便顶栏、设置页和自动同步调度及时收到验证结果。
-        if (
-          next.unipus.accountBound &&
-          !next.unipus.userDisconnected &&
-          next.unipus.authState !== 'authenticated'
-        ) {
-          const pending = api.unipus?.check?.()
-          if (pending) {
-            void pending
-              .then((status) => {
-                if (!alive) return
-                applyUnipusStatus(status)
-              })
-              .catch(() => undefined)
-          }
-        }
+        recoverPendingSession(next, () => alive)
       })
       .catch((error: unknown) => {
         if (!alive) return
@@ -999,7 +622,7 @@ export default function App(): JSX.Element {
     return () => {
       alive = false
     }
-  }, [api, applyUnipusStatus, setData])
+  }, [api, recoverPendingSession, setData])
 
   useEffect(() => {
     let useInitialState = true
@@ -1020,17 +643,8 @@ export default function App(): JSX.Element {
   }, [api])
 
   useEffect(() => {
-    const unsubNavigate = api.app.onNavigate((target) => {
-      setRoute(target)
-      setPortalLaunch(null)
-    })
     const unsubReminder = api.app.onReminder((event) => {
       notify('info', `DDL 提醒：${event.taskTitle}（${reminderOffsetLabel(event.offsetMinutes)}）`)
-    })
-    const unsubFocus = api.app.onFocusTask((taskId) => {
-      setRoute('tasks')
-      setSelectedTaskId(taskId)
-      pendingMissingFocusRef.current = taskId
     })
     const unsubMaximized = api.window.onMaximized((event) => setMaximized(event.maximized))
     void api.window
@@ -1042,12 +656,10 @@ export default function App(): JSX.Element {
     // until this handshake instead of sending it into the void.
     api.app.rendererReady()
     return () => {
-      unsubNavigate()
       unsubReminder()
-      unsubFocus()
       unsubMaximized()
     }
-  }, [api, notify, setPortalLaunch])
+  }, [api, notify])
 
   useEffect(() => {
     const taskId = pendingMissingFocusRef.current
@@ -1116,15 +728,15 @@ export default function App(): JSX.Element {
     api,
     dataRef,
     setData,
-    studyCourseId,
+    studyCourseId: nav.studyCourseId,
     notify,
     onFocusNote: (targetCourseId, noteId) => {
       if (targetCourseId) {
-        setStudyCourseId(targetCourseId)
-        setCourseFocusId(targetCourseId)
+        nav.setStudyCourseId(targetCourseId)
+        nav.setCourseFocusId(targetCourseId)
       }
-      setCourseFocusTab('notes')
-      setCourseFocusNoteId(noteId)
+      nav.setCourseFocusTab('notes')
+      nav.setCourseFocusNoteId(noteId)
       setSelectedTaskId(null)
       navigate('courses')
     },
@@ -1383,7 +995,7 @@ export default function App(): JSX.Element {
     onJwxtSnapshot: applyJwxtSnapshot,
     onJwxtStatus: applyJwxtStatus
   })
-
+  const externalConnectors = useExternalConnectors({ api, refreshBootstrap, notify })
   const handleSyncRun = async (options?: { silent?: boolean }): Promise<SyncRunResult> => {
     return syncControllerRef.current!.runSyncRun(
       (operationId) => api.sync.run(operationId),
@@ -1403,31 +1015,6 @@ export default function App(): JSX.Element {
 
   const handleChaoxingRetryCourse = async (course: Course): Promise<void> => {
     await syncControllerRef.current!.runCourseRetry(course)
-  }
-
-  const handlePaletteCourse = (course: Course): void => {
-    setStudyCourseId(course.id)
-    setCourseFocusId(course.id)
-    setCourseFocusTab('chapters')
-    navigate('courses')
-  }
-
-  const handlePaletteMaterial = (material: Material): void => {
-    setStudyCourseId(material.courseId)
-    setCourseFocusId(material.courseId)
-    setCourseFocusTab('materials')
-    setCourseFocusMaterialId(material.id)
-    navigate('courses')
-  }
-
-  const handlePaletteExam = (exam: Exam): void => {
-    setFocusedExamId(exam.id)
-    navigate('exams')
-  }
-
-  const handlePaletteNotice = (notice: AppNotice): void => {
-    setFocusedNoticeId(notice.id)
-    navigate('notices')
   }
 
   // 通知已读状态由主进程持久化（同步后仍保持已读）；这里只负责即时回写本地快照，
@@ -1454,47 +1041,6 @@ export default function App(): JSX.Element {
     } catch (error) {
       notify('error', errorMessage(error))
     }
-  }
-
-  const resolveCourseByActivityKey = (courseKey: string): Course | null => {
-    const courses = dataRef.current?.courses ?? []
-    return (
-      courses.find((course) => {
-        if (course.externalId === courseKey) return true
-        const [courseId, clazzId] = courseKey.split(':')
-        return (
-          course.externalId?.split(':')[0] === courseId &&
-          (course.clazzId === clazzId || course.externalId?.split(':')[1] === clazzId)
-        )
-      }) ?? null
-    )
-  }
-
-  const handleOpenCourseByActivityKey = (courseKey: string): void => {
-    const target = resolveCourseByActivityKey(courseKey)
-    if (!target) {
-      notify('info', '当前工作区没有这门活动课程')
-      return
-    }
-    setStudyCourseId(target.id)
-    setCourseFocusId(target.id)
-    setCourseFocusTab('activities')
-    navigate('courses')
-  }
-
-  const handleOpenActivity = (activity: FocusableActivityLike): void => {
-    const target = resolveCourseByActivityKey(activity.courseKey)
-    const activityKey =
-      activity.id ??
-      activity.externalId ??
-      `${activity.courseKey}:${activity.activeId ?? activity.title ?? ''}:${activity.startAt ?? ''}`
-    if (target) {
-      setStudyCourseId(target.id)
-      setCourseFocusId(target.id)
-      setCourseFocusTab('activities')
-      setCourseFocusActivityId(activityKey)
-    }
-    navigate('courses')
   }
 
   const handlePaletteTheme = (): void => {
@@ -1550,11 +1096,7 @@ export default function App(): JSX.Element {
     : null
   const accountAuthenticated = data.chaoxing.authState === 'authenticated'
   const chaoxingConnected = accountAuthenticated
-  const unipusAuthenticated = data.unipus.authState === 'authenticated'
-  const unipusConnected =
-    unipusAuthenticated || data.unipus.authState === 'expired' || Boolean(data.unipus.accountBound)
-  // 顶栏「立即同步」同时驱动学习通与已接入的 U校园（仅在会话有效且未在同步时）。
-  const unipusSyncEligible = unipusAuthenticated && !data.unipus.userDisconnected && !unipusSyncing
+  const jwxtStatus = data.jwxt?.status
   const syncProgress = syncSnapshot.progress
   const isSyncingNow = syncSnapshot.isSyncing || data.syncStatus.state === 'syncing'
   const effectiveSyncStatus: SyncStatus = isSyncingNow
@@ -1573,9 +1115,35 @@ export default function App(): JSX.Element {
     syncProgress,
     lastCompleteLabel: lastCompleteSyncAt ? relativeTime(lastCompleteSyncAt) : null
   })
-
-  const isCourseRoute = route === 'courses' || route === 'study' || route === 'materials'
-  const isTasksRoute = route === 'tasks' || route === 'records' || route === 'exams'
+  const jwxtSyncEligible = isJwxtEligibleForTopbarSync(jwxtStatus, jwxt.busy, jwxt.syncing)
+  const syncOverlay = resolveUnifiedSyncOverlay({
+    chaoxing: {
+      syncing: isSyncingNow,
+      cancelling: syncSnapshot.cancelling,
+      progress: syncProgress
+    },
+    unipus: {
+      syncing: unipus.syncing,
+      cancelling: unipus.cancelling,
+      progress: unipus.progress
+    },
+    jwxt: {
+      syncing: jwxt.syncing,
+      cancelling: jwxt.cancelling,
+      liveModuleStates: jwxt.liveModuleStates,
+      status: jwxtStatus ?? null
+    },
+    external: externalConnectors.syncChannels
+  })
+  const topbarSyncMeta = resolveTopbarSyncButtonMeta({
+    baseIndicator: topbarSyncIndicator,
+    overlay: syncOverlay,
+    unipusAuthenticated: unipus.authenticated,
+    unipusConnected: unipus.connected,
+    jwxtAuthenticated: jwxtStatus?.authState === 'authenticated',
+    jwxtAutoSyncSupported: isJwxtAutoSyncAdapterKind(jwxtStatus?.adapterKind),
+    extraSyncedLabels: externalConnectors.eligibleLabels
+  })
   const downloadCounts = {
     activeDownloadCount: portal.downloads.filter((item) => item.state === 'progressing').length,
     failedDownloadCount: portal.downloads.filter(
@@ -1589,6 +1157,7 @@ export default function App(): JSX.Element {
     commandOpen ||
     shortcutsOpen ||
     quickStartOpen ||
+    feedbackOpen ||
     accountMenuOpen ||
     zoomMenuOpen ||
     Boolean(pdfPreviewTarget) ||
@@ -1598,9 +1167,10 @@ export default function App(): JSX.Element {
     Boolean(submissionModal) ||
     Boolean(confirmTask) ||
     loginDialogOpen ||
-    unipusLoginOpen ||
-    unipusLogoutOpen ||
+    unipus.loginOpen ||
+    unipus.logoutOpen ||
     jwxt.captureModalOpen ||
+    jwxt.skeletonModalOpen ||
     jwxt.logoutOpen ||
     jwxt.untrustedDomain !== null
   const handleTopSync = (): void => {
@@ -1610,27 +1180,21 @@ export default function App(): JSX.Element {
       void handleStartLogin()
     }
     // 低噪：U校园 未登录/已过期时顶栏刷新只同步学习通，不触发 U校园 同步，也不弹任何 U校园 错误提示。
-    if (unipusSyncEligible) {
-      void handleUnipusSync(true)
+    if (unipus.syncEligible) {
+      void unipus.handleSync(true)
     }
+    if (jwxtSyncEligible) {
+      void jwxt.handleSync()
+    }
+    externalConnectors.syncEligible()
   }
   const handleTopCancelSync = (): void => {
     if (syncSnapshot.isSyncing) void handleCancelSync()
-    if (unipusSyncing) handleUnipusCancel()
+    if (unipus.syncing) unipus.handleCancel()
+    if (jwxt.syncing) void jwxt.handleCancel()
+    externalConnectors.cancelAll()
   }
-  const unipusTopbar = {
-    status: data.unipus,
-    syncing: unipusSyncing,
-    cancelling: unipusCancelling,
-    progress: unipusProgress,
-    handleCancelSync: handleUnipusCancel,
-    handleStartLogin: handleStartUnipusLogin,
-    handleOpenPortal: handleOpenUnipusPortal,
-    handleOpenSettings: () => {
-      setAccountMenuOpen(false)
-      navigate('settings')
-    }
-  }
+  const unipusTopbar = unipus.buildTopbar(data.unipus)
 
   const updateActions = {
     handleDownloadUpdate,
@@ -1640,7 +1204,6 @@ export default function App(): JSX.Element {
   }
 
   // 教务系统：仅在已配置时出现在账号菜单；未接入时零痕迹。
-  const jwxtStatus = data.jwxt?.status
   const jwxtProfile = data.jwxt?.profile ?? null
   const jwxtSecondary = jwxtStatus?.configured
     ? {
@@ -1662,7 +1225,7 @@ export default function App(): JSX.Element {
         onOpenSettings: () => {
           setAccountMenuOpen(false)
           navigate('settings')
-          setFocusJwxtSettings(true)
+          nav.setFocusJwxtSettings(true)
         },
         openLabel: '打开教务',
         reloginLabel: '重新登录',
@@ -1681,6 +1244,7 @@ export default function App(): JSX.Element {
     handleSync: () => void jwxt.handleSync(),
     handleCancel: () => void jwxt.handleCancel(),
     handleOpenCapture: () => jwxt.handleOpenCapture(),
+    handleOpenSkeleton: () => jwxt.handleOpenSkeleton(),
     handleOpenLogout: () => jwxt.setLogoutOpen(true),
     handleTrustDomain: (hostname) => void jwxt.handleTrustDomain(hostname),
     handleRemoveTrustedDomain: (hostname) => void jwxt.handleRemoveTrustedDomain(hostname),
@@ -1707,30 +1271,19 @@ export default function App(): JSX.Element {
     logoutOpen: jwxt.logoutOpen,
     logoutBusy: jwxt.busy,
     onCloseLogout: () => jwxt.setLogoutOpen(false),
-    onConfirmLogout: (options) => void jwxt.handleLogout(options)
+    onConfirmLogout: (options) => void jwxt.handleLogout(options),
+    skeletonOpen: jwxt.skeletonModalOpen,
+    skeletonReport: jwxt.skeletonReport,
+    skeletonLoading: jwxt.skeletonLoading,
+    skeletonSaving: jwxt.skeletonSaving,
+    skeletonError: jwxt.skeletonError,
+    onCloseSkeleton: () => jwxt.setSkeletonModalOpen(false),
+    onOpenSkeleton: () => jwxt.handleOpenSkeleton(),
+    onRerunSkeleton: () => void jwxt.handleRunSkeletonCapture(),
+    onSaveSkeletonFile: (format) => void jwxt.handleSaveSkeletonFile(format),
+    onCopySkeletonIssue: () => void jwxt.handleCopySkeletonIssue()
   }
-  const courseFocus = {
-    studyCourseId,
-    setStudyCourseId,
-    courseFocusId,
-    setCourseFocusId,
-    studyFocusCourseId,
-    setStudyFocusCourseId,
-    materialFocusCourseId,
-    setMaterialFocusCourseId,
-    studyFocusChapterId,
-    setStudyFocusChapterId,
-    courseFocusTab,
-    setCourseFocusTab,
-    courseFocusNoteId,
-    setCourseFocusNoteId,
-    courseFocusMaterialId,
-    setCourseFocusMaterialId,
-    courseFocusActivityId,
-    setCourseFocusActivityId
-  }
-
-  const navigation = { route, navigate, goBack, canGoBack, isCourseRoute, isTasksRoute }
+  const navigation = nav.navigation
   const sync = {
     effectiveSyncStatus,
     lastCompleteSyncAt,
@@ -1738,6 +1291,8 @@ export default function App(): JSX.Element {
     isSyncingNow,
     syncSnapshot,
     topbarSyncIndicator,
+    syncOverlay,
+    topbarSyncMeta,
     handleTopSync,
     handleSyncRun,
     handleChaoxingCheck,
@@ -1750,6 +1305,8 @@ export default function App(): JSX.Element {
     setCommandOpen,
     quickStartOpen,
     setQuickStartOpen,
+    feedbackOpen,
+    setFeedbackOpen,
     shortcutsOpen,
     setShortcutsOpen,
     materialDownloadsOpen,
@@ -1768,7 +1325,7 @@ export default function App(): JSX.Element {
   }
 
   return (
-    <div className="app-shell c3-shell studio-shell" data-route={route}>
+    <div className="app-shell c3-shell studio-shell" data-route={nav.route}>
       <AppTopbar
         data={viewData}
         api={api}
@@ -1795,35 +1352,26 @@ export default function App(): JSX.Element {
         setDismissedUpdateVersion={setDismissedUpdateVersion}
       />
 
-      <main className="main-scroll studio-main" ref={mainScrollRef} aria-label={ROUTE_TITLE[route]}>
+      <main className="main-scroll studio-main" ref={nav.mainScrollRef} aria-label={nav.routeTitle}>
         <AppMainView
           key={viewData.appInfo.workspace.id}
           data={viewData}
           navigation={navigation}
           capabilities={capabilities}
-          onCourseViewChange={onCourseViewChange}
-          onTaskViewChange={onTaskViewChange}
-          restoredTaskView={restoredTaskView}
-          focusUnipusSettings={focusUnipusSettings}
-          onUnipusSettingsFocused={() => setFocusUnipusSettings(false)}
-          focusJwxtSettings={focusJwxtSettings}
-          onJwxtSettingsFocused={() => setFocusJwxtSettings(false)}
+          onCourseViewChange={nav.onCourseViewChange}
+          onTaskViewChange={nav.onTaskViewChange}
+          restoredTaskView={nav.restoredTaskView}
+          focusUnipusSettings={unipus.focusUnipusSettings}
+          onUnipusSettingsFocused={() => unipus.setFocusUnipusSettings(false)}
+          focusJwxtSettings={nav.focusJwxtSettings}
+          onJwxtSettingsFocused={() => nav.setFocusJwxtSettings(false)}
           jwxtActions={jwxtConnectorActions}
-          handleOpenExam={handlePaletteExam}
+          externalConnectors={externalConnectors}
+          handleOpenExam={nav.handlePaletteExam}
           unipus={data.unipus}
-          unipusExpiredDismissed={unipusExpiredDismissed}
-          onDismissUnipusExpired={() => setUnipusExpiredDismissed(true)}
-          unipusActions={{
-            handleStartLogin: handleStartUnipusLogin,
-            handleOpenPortal: handleOpenUnipusPortal,
-            handleSync: handleUnipusSync,
-            handleCancel: handleUnipusCancel,
-            handleCheck: handleUnipusCheck,
-            handleOpenLogout: handleOpenUnipusLogout,
-            handleLogout: handleUnipusLogoutConfirm,
-            syncing: unipusSyncing,
-            cancelling: unipusCancelling
-          }}
+          unipusExpiredDismissed={unipus.expiredDismissed}
+          onDismissUnipusExpired={() => unipus.setExpiredDismissed(true)}
+          unipusActions={unipus.actions}
           sync={sync}
           activities={activities}
           notes={notes}
@@ -1833,20 +1381,20 @@ export default function App(): JSX.Element {
           updateActions={updateActions}
           handleCheckUpdate={handleCheckUpdate}
           updateState={updateState}
-          courseFocus={courseFocus}
+          courseFocus={nav.courseFocus}
           panels={panels}
-          taskFocusCourseId={taskFocusCourseId}
-          setTaskFocusCourseId={setTaskFocusCourseId}
-          focusedExamId={focusedExamId}
-          setFocusedExamId={setFocusedExamId}
-          noticeFocusCourseName={noticeFocusCourseName}
-          setNoticeFocusCourseName={setNoticeFocusCourseName}
-          focusedNoticeId={focusedNoticeId}
-          setFocusedNoticeId={setFocusedNoticeId}
+          taskFocusCourseId={nav.taskFocusCourseId}
+          setTaskFocusCourseId={nav.setTaskFocusCourseId}
+          focusedExamId={nav.focusedExamId}
+          setFocusedExamId={nav.setFocusedExamId}
+          noticeFocusCourseName={nav.noticeFocusCourseName}
+          setNoticeFocusCourseName={nav.setNoticeFocusCourseName}
+          focusedNoticeId={nav.focusedNoticeId}
+          setFocusedNoticeId={nav.setFocusedNoticeId}
           taskActions={taskActions}
-          handlePaletteCourse={handlePaletteCourse}
-          handleOpenCourseByActivityKey={handleOpenCourseByActivityKey}
-          handleOpenActivity={handleOpenActivity}
+          handlePaletteCourse={nav.handlePaletteCourse}
+          handleOpenCourseByActivityKey={nav.handleOpenCourseByActivityKey}
+          handleOpenActivity={nav.handleOpenActivity}
           handleToggleFavorite={handleToggleFavorite}
           handleChaoxingRetryCourse={handleChaoxingRetryCourse}
           handleTogglePoint={handleTogglePoint}
@@ -1876,10 +1424,10 @@ export default function App(): JSX.Element {
         capabilities={capabilities}
         onOpenAccountSettings={() => {
           navigate('settings')
-          setFocusUnipusSettings(true)
+          unipus.setFocusUnipusSettings(true)
         }}
         chaoxingConnected={chaoxingConnected}
-        unipusConnected={unipusConnected}
+        unipusConnected={unipus.connected}
         isWorkspaceReadOnly={isWorkspaceReadOnly}
         toasts={toasts}
         dismissToast={dismissToast}
@@ -1890,13 +1438,13 @@ export default function App(): JSX.Element {
         setConfirmTask={setConfirmTask}
         deleting={deleting}
         taskActions={taskActions}
-        courseFocus={courseFocus}
+        courseFocus={nav.courseFocus}
         navigation={navigation}
-        handlePaletteCourse={handlePaletteCourse}
-        handlePaletteMaterial={handlePaletteMaterial}
-        handlePaletteNotice={handlePaletteNotice}
-        handlePaletteExam={handlePaletteExam}
-        handleOpenActivity={handleOpenActivity}
+        handlePaletteCourse={nav.handlePaletteCourse}
+        handlePaletteMaterial={nav.handlePaletteMaterial}
+        handlePaletteNotice={nav.handlePaletteNotice}
+        handlePaletteExam={nav.handlePaletteExam}
+        handleOpenActivity={nav.handleOpenActivity}
         handlePaletteTheme={handlePaletteTheme}
         onZoomIn={() => applyUiZoom((current) => current + UI_ZOOM_STEP)}
         onZoomOut={() => applyUiZoom((current) => current - UI_ZOOM_STEP)}
@@ -1908,22 +1456,10 @@ export default function App(): JSX.Element {
         handleSubmissionStaged={handleSubmissionStaged}
         refreshBootstrap={refreshBootstrap}
         confirmDelete={confirmDelete}
-        unipusLogin={{
-          open: unipusLoginOpen,
-          opening: unipusLoginOpening,
-          busy: unipusLoginBusy,
-          error: unipusLoginError,
-          onClose: () => setUnipusLoginOpen(false),
-          onReopenLoginWindow: openUnipusLoginWindow,
-          onComplete: () => void handleUnipusCompleteLogin()
-        }}
-        unipusLogout={{
-          open: unipusLogoutOpen,
-          busy: unipusLogoutBusy,
-          onClose: () => setUnipusLogoutOpen(false),
-          onConfirm: (options) => void handleUnipusLogoutConfirm(options)
-        }}
+        unipusLogin={unipus.loginDialog}
+        unipusLogout={unipus.logoutDialog}
         jwxtModals={jwxtModals}
+        onOpenJwxtSettings={() => nav.setFocusJwxtSettings(true)}
         notify={notify}
       />
     </div>

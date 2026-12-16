@@ -15,6 +15,7 @@ import {
   LayoutGrid,
   LogIn,
   MapPin,
+  PanelLeftOpen,
   Play,
   RefreshCw,
   Star,
@@ -47,9 +48,11 @@ import {
 import { countFailedDownloads, filterCourseMaterials } from '@shared/materials'
 import { formatRemainingCompact } from '@shared/domain'
 import { resolveUnipusPortalTargetUrl } from '@shared/portal-url'
+import { dataSourceLabel } from '@shared/platform-connector'
 import { getCourseSemester } from '@shared/semesters'
 import { getCourseProgress } from '@shared/study-progress'
-import { isTaskActionable, platformStatusLabel } from '@shared/task-state'
+import { isTaskActionable, isTaskClosedOrArchived } from '@shared/task-state'
+import { isTaskCompleted } from '@shared/task-workflow'
 import { CourseNotebook } from '../components/CourseNotebook'
 import { CourseActivitiesPanel } from '../components/CourseActivitiesPanel'
 import { SourcePill } from '../components/SourceBadges'
@@ -227,6 +230,7 @@ export function CourseWorkspace({
   const [attentionOnly, setAttentionOnly] = useState(false)
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>(DEFAULT_SOURCE_FILTER)
   const [galleryOpen, setGalleryOpen] = useState(false)
+  const [railCollapsed, setRailCollapsed] = useState(false)
   const [overviewOpen, setOverviewOpen] = useState(false)
   const [bentoNoteFocusId, setBentoNoteFocusId] = useState<string | null>(null)
   const [panelMotion, setPanelMotion] = useState<{
@@ -528,6 +532,21 @@ export function CourseWorkspace({
     return sortCourseWorkspaceTasks(tasks.filter((task) => task.courseId === activeCourse.id))
   }, [activeCourse, tasks])
 
+  /** 本课真正仍可作答的作业：已完成 / 待审核 / 已关闭 / 已归档一律不进入「本课待交」。 */
+  const actionableCourseTasks = useMemo(
+    () => courseTasks.filter((task) => isTaskActionable(task)),
+    [courseTasks]
+  )
+
+  const reviewingCourseTaskCount = useMemo(
+    () =>
+      courseTasks.filter(
+        (task) =>
+          task.platformStatusKind === 'pending_review' || task.platformStatusKind === 'submitted'
+      ).length,
+    [courseTasks]
+  )
+
   const nextUrgentTask = useMemo(
     () => courseTasks.find((task) => isTaskActionable(task)) ?? null,
     [courseTasks]
@@ -605,8 +624,13 @@ export function CourseWorkspace({
       buildCourseHeroDial({
         progress: activeProgress,
         totalTasks: courseTasks.length,
-        completedTasks: courseTasks.filter((task) => !isTaskActionable(task)).length,
+        completedTasks: courseTasks.filter((task) => isTaskCompleted(task)).length,
         pendingTasks: courseTasks.filter((task) => isTaskActionable(task)).length,
+        reviewingTasks: courseTasks.filter(
+          (task) =>
+            task.platformStatusKind === 'pending_review' || task.platformStatusKind === 'submitted'
+        ).length,
+        archivedTasks: courseTasks.filter((task) => isTaskClosedOrArchived(task)).length,
         materialCount: allCourseMaterials.length,
         activityCount: activeCourseActivities.length
       }),
@@ -628,7 +652,9 @@ export function CourseWorkspace({
   const textbookProgress = isUnipusCourse ? (activeCourse?.learningProgress ?? null) : null
   const textbookPointsLabel =
     textbookProgress && textbookProgress.totalPoints !== null
-      ? `${textbookProgress.finishedPoints ?? 0} / ${textbookProgress.totalPoints} 任务点`
+      ? textbookProgress.finishedPoints === null
+        ? `共 ${textbookProgress.totalPoints} 任务点（进度待同步）`
+        : `${textbookProgress.finishedPoints} / ${textbookProgress.totalPoints} 任务点`
       : null
 
   const handleLocateDownloadedMaterial = (courseId: string, materialId: string): void => {
@@ -732,7 +758,7 @@ export function CourseWorkspace({
     const persistedSection = destination.kind === 'section' ? destination.section : null
     recordStudyActivity(course.id, chapter.id, persistedSection)
     if (onOpenPortalUrl) {
-      const platformName = course.source === 'unipus' ? 'U校园' : '学习通'
+      const platformName = dataSourceLabel(course.source)
       let message: string
       if (destination.kind === 'section' && destination.section) {
         const label = `${destination.section.number} ${destination.section.title}`.trim()
@@ -887,18 +913,19 @@ export function CourseWorkspace({
     <div className="course-pulse">
       <section className="course-pulse-card">
         <h2 className="course-pulse-title">本课待交</h2>
-        {courseTasks.length === 0 ? (
-          <p className="course-pulse-hint">本课暂无作业记录。</p>
+        {actionableCourseTasks.length === 0 ? (
+          <p className="course-pulse-hint">
+            本课暂无待交作业
+            {reviewingCourseTaskCount > 0 ? `（另有 ${reviewingCourseTaskCount} 项待审核）` : ''}
+          </p>
         ) : (
           <ul className="course-pulse-list">
-            {courseTasks.slice(0, 3).map((task) => (
+            {actionableCourseTasks.slice(0, 3).map((task) => (
               <li key={task.id}>
                 <button type="button" className="course-pulse-row" onClick={() => onOpenTask(task)}>
                   <span className="course-pulse-row-title">{task.title}</span>
                   <span className="course-pulse-row-meta">
-                    {isTaskActionable(task)
-                      ? formatRemainingCompact(task.dueAt)
-                      : platformStatusLabel(task.platformStatusKind)}
+                    {formatRemainingCompact(task.dueAt)}
                   </span>
                 </button>
               </li>
@@ -988,7 +1015,13 @@ export function CourseWorkspace({
 
   return (
     <div
-      className="studio-course-shell"
+      className={[
+        'studio-course-shell',
+        galleryOpen ? 'is-gallery-mode' : '',
+        railCollapsed && !galleryOpen ? 'is-rail-collapsed' : ''
+      ]
+        .filter(Boolean)
+        .join(' ')}
       style={{ '--course-accent': activeCourse?.color || 'var(--ds-accent)' } as CSSProperties}
     >
       <CourseRail
@@ -1022,6 +1055,8 @@ export function CourseWorkspace({
           setShowDownloads(false)
           setGalleryOpen((open) => !open)
         }}
+        railCollapsed={railCollapsed}
+        onToggleRailCollapsed={() => setRailCollapsed((collapsed) => !collapsed)}
       />
 
       <section
@@ -1053,6 +1088,7 @@ export function CourseWorkspace({
         ) : galleryOpen ? (
           <CourseGallery
             courses={galleryCourses}
+            allCourses={courses}
             activeCourseId={activeCourse?.id ?? null}
             activeCourseName={activeCourse?.name ?? null}
             chapters={chapters}
@@ -1063,6 +1099,16 @@ export function CourseWorkspace({
             academicProgress={academicProgress}
             readOnly={readOnly}
             hasActiveFilters={hasActiveFilters}
+            query={courseQuery}
+            onQueryChange={setCourseQuery}
+            semester={semester}
+            onSemesterChange={setSemester}
+            favoritesOnly={favoritesOnly}
+            onToggleFavoritesOnly={() => setFavoritesOnly((value) => !value)}
+            attentionOnly={attentionOnly}
+            onToggleAttentionOnly={() => setAttentionOnly((value) => !value)}
+            sourceFilter={sourceFilter}
+            onSourceFilterChange={setSourceFilter}
             onSelectCourse={handleSelectCourse}
             onToggleFavorite={(course) => void onToggleFavorite(course)}
             onBackToCourse={() => setGalleryOpen(false)}
@@ -1099,6 +1145,31 @@ export function CourseWorkspace({
           </div>
         ) : (
           <>
+            {railCollapsed ? (
+              <div className="course-stage-capsule">
+                <button
+                  type="button"
+                  className="course-stage-capsule-toggle"
+                  aria-label="展开侧栏"
+                  title="展开侧栏"
+                  onClick={() => setRailCollapsed(false)}
+                >
+                  <PanelLeftOpen size={14} aria-hidden="true" />
+                </button>
+                <span className="course-stage-capsule-name">{activeCourse.name}</span>
+                <button
+                  type="button"
+                  className="course-stage-capsule-hub"
+                  onClick={() => {
+                    setShowDownloads(false)
+                    setGalleryOpen(true)
+                  }}
+                >
+                  <LayoutGrid size={13} aria-hidden="true" />
+                  <span>全部课程</span>
+                </button>
+              </div>
+            ) : null}
             <header className={heroCompact ? 'course-hero is-compact' : 'course-hero'}>
               <CourseCoverPatternArt
                 pattern={pickCourseCoverPattern(activeCourse.id)}

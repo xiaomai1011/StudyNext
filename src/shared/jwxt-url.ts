@@ -1,4 +1,5 @@
 import { MAX_JWXT_TRUSTED_DOMAINS } from './constants'
+import { JWXT_ADAPTER_CATALOG } from './jwxt-contract'
 import { jwxtSemesterKey } from './jwxt-semester'
 import type {
   JwxtAdapterKind,
@@ -12,6 +13,24 @@ const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
 const IPV4 = /^\d+\.\d+\.\d+\.\d+$/
 const ZFSOFT_ROUTE =
   /\/(?:xtgl|kbcx|cjcx|kwgl|xsxy|xsxxxggl)(?=\/|$)|\/(?:index_initMenu|login_slogin)\.html(?=\/|$)/i
+const QZDATA_ROUTE =
+  /\/(?:framework|xskb|kscj|xsks|pyfa|ggly|grxx|xsmain|xk|jxzl)(?=\/|$)|\/xsmain\.jsp(?=\/|$)/i
+const KINGOSOFT_ROUTE =
+  /\/(?:znpk|xscj|kssw|xsxj|wsxk|_data|sys)(?=\/|$)|\/(?:mainfrm|default|login_home)\.aspx(?=\/|$)/i
+const EAMS_ROUTE =
+  /\/(?:homeExt|home|loginExt|login|courseTableForStd|stdExamTable|stdDetail|myPlanCompl)(?:![^/]+)?\.action(?=\/|$)|\/teach(?=\/|$)/i
+const WEBVPN_PATH_PREFIX = /^(\/https?\/[a-z0-9_-]+)(?=\/|$)/i
+const WEBVPN_PROXY_PATH = /^\/https?\/[a-z0-9_-]+(?:\/|$)/i
+const JWXT_ADAPTER_KINDS: ReadonlySet<string> = new Set(Object.keys(JWXT_ADAPTER_CATALOG))
+const JWXT_HTML_SCAN_LIMIT = 400_000
+const ZFSOFT_HTML_SIGNATURE =
+  /\/jwglxt\/|xskbcx_cxXsgrkb|cjcx_cxXsgrcj|gnmkdm=N\d+|xtgl\/index_initMenu/i
+const QZDATA_HTML_SIGNATURE =
+  /\/jsxsd\/|id=["']kbtable["']|xnxq01id|Nsb_r_list|framework\/xsMain\.jsp/i
+const KINGOSOFT_HTML_SIGNATURE =
+  /\/jwweb\/|Pri_StuSel_rpt|Stu_MyScore_rpt|MAINFRM\.aspx|KINGOSOFT|青果软件/i
+const EAMS_HTML_SIGNATURE =
+  /new\s+TaskActivity\s*\(|courseTableForStd|\/eams\/|historyCourseGrade\.action|homeExt\.action/i
 
 function validHostname(hostname: string): boolean {
   return hostname.length <= 253 && hostname.split('.').every((label) => HOST_LABEL.test(label))
@@ -49,15 +68,63 @@ export type JwxtBaseUrlResult =
       adapterHint: JwxtAdapterKind
     }
 
+function splitWebVpnPath(path: string): { prefix: string; innerPath: string } {
+  const prefix = WEBVPN_PATH_PREFIX.exec(path)?.[1]
+  if (!prefix) return { prefix: '', innerPath: path }
+  return { prefix, innerPath: path.slice(prefix.length) || '/' }
+}
+
+function detectJwxtAdapterHintInPath(path: string): JwxtAdapterKind {
+  if (/\/jwglxt(?:\/|$)|\/(?:index_initMenu|login_slogin)\.html(?:\/|$)/i.test(path)) {
+    return 'zfsoft'
+  }
+  if (/\/jsxsd(?:\/|$)/i.test(path)) {
+    return 'qzdata'
+  }
+  if (
+    /\/jwweb(?:\/|$)|\/(?:_data\/login_home|mainfrm|znpk\/Pri_StuSel_rpt|xscj\/Stu_MyScore_rpt)\.aspx(?:\/|$)/i.test(
+      path
+    )
+  ) {
+    return 'kingosoft'
+  }
+  if (
+    /\/eams(?:\/|$)|\/(?:homeExt|courseTableForStd|stdExamTable|myPlanCompl)(?:![^/]+)?\.action(?:\/|$)/i.test(
+      path
+    )
+  ) {
+    return 'eams'
+  }
+  return 'generic'
+}
+
+export function detectJwxtAdapterHintFromPath(path: string): JwxtAdapterKind {
+  const { innerPath } = splitWebVpnPath(path)
+  const hint = detectJwxtAdapterHintInPath(innerPath)
+  if (hint !== 'generic' || innerPath === path) return hint
+  return detectJwxtAdapterHintInPath(path)
+}
+
 export function normalizeJwxtBaseUrl(raw: string): JwxtBaseUrlResult {
   const url = parseHttpUrl(raw)
   if (!url) return { ok: false, error: '请输入有效的教务系统 HTTP 或 HTTPS 地址' }
   const path = url.pathname
-  const adapterHint = /\/jwglxt(?:\/|$)|\/(?:index_initMenu|login_slogin)\.html(?:\/|$)/i.test(path)
-    ? 'zfsoft'
-    : 'generic'
-  const routeIndex = path.search(ZFSOFT_ROUTE)
-  const context = (routeIndex === -1 ? path : path.slice(0, routeIndex)).replace(/\/+$/, '')
+  const { prefix, innerPath } = splitWebVpnPath(path)
+  const adapterHint = detectJwxtAdapterHintFromPath(path)
+  const routePattern =
+    adapterHint === 'qzdata'
+      ? QZDATA_ROUTE
+      : adapterHint === 'kingosoft'
+        ? KINGOSOFT_ROUTE
+        : adapterHint === 'eams'
+          ? EAMS_ROUTE
+          : ZFSOFT_ROUTE
+  const routeIndex = innerPath.search(routePattern)
+  const innerContext = (routeIndex === -1 ? innerPath : innerPath.slice(0, routeIndex)).replace(
+    /\/+$/,
+    ''
+  )
+  const context = prefix ? `${prefix}${innerContext}`.replace(/\/+$/, '') : innerContext
   return {
     ok: true,
     baseUrl: url.origin + context,
@@ -66,6 +133,92 @@ export function normalizeJwxtBaseUrl(raw: string): JwxtBaseUrlResult {
     isHttp: url.protocol === 'http:',
     adapterHint
   }
+}
+
+function jwxtPagePath(pageUrl: string): string {
+  const parsed = parseHttpUrl(pageUrl)
+  if (parsed) return parsed.pathname
+  const trimmed = pageUrl.trim()
+  if (!trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return '/'
+  return trimmed.replace(/[?#].*$/, '') || '/'
+}
+
+export function detectJwxtAdapterHintFromHtml(
+  pageUrl: string,
+  rawHtml: string
+): { vendor: JwxtAdapterKind; signatures: string[] } {
+  const signatures: string[] = []
+  const pathHint = detectJwxtAdapterHintFromPath(jwxtPagePath(pageUrl))
+  if (pathHint !== 'generic') signatures.push(`url:${pathHint}`)
+  const scores: Record<Exclude<JwxtAdapterKind, 'generic'>, number> = {
+    zfsoft: pathHint === 'zfsoft' ? 4 : 0,
+    qzdata: pathHint === 'qzdata' ? 4 : 0,
+    kingosoft: pathHint === 'kingosoft' ? 4 : 0,
+    eams: pathHint === 'eams' ? 4 : 0
+  }
+  const html = rawHtml.slice(0, JWXT_HTML_SCAN_LIMIT)
+  if (ZFSOFT_HTML_SIGNATURE.test(html)) {
+    scores.zfsoft += 3
+    signatures.push('html:zfsoft-route')
+  }
+  if (QZDATA_HTML_SIGNATURE.test(html)) {
+    scores.qzdata += 3
+    signatures.push('html:qzdata-jsxsd')
+  }
+  if (KINGOSOFT_HTML_SIGNATURE.test(html)) {
+    scores.kingosoft += 3
+    signatures.push('html:kingosoft-aspx')
+  }
+  if (EAMS_HTML_SIGNATURE.test(html)) {
+    scores.eams += 3
+    signatures.push('html:eams-action')
+  }
+  const best = (
+    Object.entries(scores) as Array<[Exclude<JwxtAdapterKind, 'generic'>, number]>
+  ).reduce<[Exclude<JwxtAdapterKind, 'generic'>, number] | null>((current, entry) => {
+    if (!current || entry[1] > current[1]) return entry
+    return current
+  }, null)
+  if (best && best[1] > 0) {
+    return { vendor: best[0], signatures: [...new Set(signatures)] }
+  }
+  return { vendor: 'generic', signatures: [...new Set(signatures)] }
+}
+
+function isJwxtAdapterKind(value: unknown): value is JwxtAdapterKind {
+  return typeof value === 'string' && JWXT_ADAPTER_KINDS.has(value)
+}
+
+export function resolveEffectiveJwxtAdapterKind(
+  baseUrl: string | null | undefined,
+  override?: JwxtAdapterKind | null,
+  detectedKind?: JwxtAdapterKind | null
+): JwxtAdapterKind {
+  if (isJwxtAdapterKind(override)) return override
+  if (baseUrl) {
+    const normalized = normalizeJwxtBaseUrl(baseUrl)
+    if (normalized.ok && normalized.adapterHint !== 'generic') return normalized.adapterHint
+  }
+  if (isJwxtAdapterKind(detectedKind) && detectedKind !== 'generic') return detectedKind
+  return 'generic'
+}
+
+export function isJwxtSamePortalOriginOrTrustedWebVpn(
+  candidateUrl: string,
+  baseUrl: string,
+  trustedDomains: readonly string[]
+): boolean {
+  const candidate = parseHttpUrl(candidateUrl)
+  if (!candidate || candidate.username || candidate.password) return false
+  if (candidate.hostname.startsWith('169.254.')) return false
+  const base = parseHttpUrl(baseUrl)
+  if (base && base.hostname === candidate.hostname && base.port === candidate.port) return true
+  const trusted = normalizeJwxtTrustedDomains(trustedDomains).some(
+    (domain) => candidate.hostname === domain || candidate.hostname.endsWith(`.${domain}`)
+  )
+  if (!trusted) return false
+  const path = candidate.pathname
+  return WEBVPN_PROXY_PATH.test(path) || detectJwxtAdapterHintFromPath(path) !== 'generic'
 }
 
 export function normalizeJwxtLoginEntryUrl(

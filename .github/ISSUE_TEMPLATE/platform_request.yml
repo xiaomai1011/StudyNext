@@ -1,0 +1,82 @@
+name: 新学习平台接入建议
+description: 希望 StudyNext 接入的新学习平台，以及最需要聚合的功能
+title: '[平台建议] '
+labels: ['platform', 'enhancement']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提出平台建议！请说明你所在课程场景与最需要的功能，方便社区按需求热度安排适配优先级。
+        **请勿填写真实学号、姓名、密码、Cookie 或课程内网完整链接。**
+  - type: checkboxes
+    id: platform
+    attributes:
+      label: 希望接入的学习平台（可多选）
+      description: 如果平台不在列表中，请在下方「补充信息」中写明平台名称。
+      options:
+        - label: 雨课堂（长江 / 荷塘 / 专业版）
+          required: false
+        - label: 智慧树
+          required: false
+        - label: 中国大学MOOC
+          required: false
+        - label: 学堂在线
+          required: false
+        - label: Canvas
+          required: false
+        - label: 其他
+          required: false
+  - type: checkboxes
+    id: features
+    attributes:
+      label: 最需要的功能（可多选）
+      options:
+        - label: 课表
+          required: false
+        - label: DDL / 截止提醒
+          required: false
+        - label: 课件资料（下载 / 预览）
+          required: false
+        - label: 作业与测验
+          required: false
+        - label: 通知公告
+          required: false
+        - label: 考试安排 / 成绩
+          required: false
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景与诉求
+      description: 你的课程主要依赖这个平台的哪些页面或老师发布的什么内容？目前是怎么使用的？
+      placeholder: 例如：本学期 2 门专业课用雨课堂发布课件与 DDL，需要每天在「今天」看到截止提醒。
+    validations:
+      required: true
+  - type: dropdown
+    id: access-method
+    attributes:
+      label: 你平时如何访问该平台
+      options:
+        - 浏览器网页版
+        - 手机 App
+        - 两者都用
+        - 学校统一入口 / 校内门户跳转
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息（可选）
+      description: 登录方式、是否需要 WebVPN 或统一认证、页面是否有大量自定义改版等（无需提供完整内网链接）。
+      placeholder: 其他有助于评估适配方式的信息（提交前请先脱敏）。
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy-check
+    attributes:
+      label: 隐私自检（必选）
+      options:
+        - label: 我已确认本 Issue 内容不含真实学号、姓名、密码、Cookie 或完整内网链接
+          required: true

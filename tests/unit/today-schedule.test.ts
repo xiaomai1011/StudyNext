@@ -7,6 +7,8 @@ import {
   buildDaySessions,
   classifyExamBucket,
   findNextUpcomingClass,
+  formatMidnightBoundaryHint,
+  formatScheduleDayHeading,
   getSessionsForDate,
   getUpcomingDashboardExams,
   groupExamsByLocalDay,
@@ -982,5 +984,65 @@ describe('today-schedule', () => {
       'provider-fall',
       'spring'
     ])
+  })
+})
+
+describe('formatScheduleDayHeading', () => {
+  const now = new Date(2026, 10, 25, 9, 30, 0)
+
+  it('标识今日、明日与昨日课表标题', () => {
+    expect(formatScheduleDayHeading(new Date(2026, 10, 25, 0, 0, 0), now)).toEqual({
+      title: '今日课表',
+      ariaLabel: '今日排课',
+      isToday: true
+    })
+    expect(formatScheduleDayHeading(new Date(2026, 10, 26, 23, 0, 0), now)).toEqual({
+      title: '明日课表',
+      ariaLabel: '明日排课',
+      isToday: false
+    })
+    expect(formatScheduleDayHeading(new Date(2026, 10, 24, 8, 0, 0), now)).toEqual({
+      title: '昨日课表',
+      ariaLabel: '昨日排课',
+      isToday: false
+    })
+  })
+
+  it('其它日期显示月日与星期课表', () => {
+    expect(formatScheduleDayHeading(new Date(2026, 10, 27, 10, 0, 0), now)).toEqual({
+      title: '11月27日 · 周五课表',
+      ariaLabel: '11月27日排课',
+      isToday: false
+    })
+    expect(formatScheduleDayHeading(new Date(2026, 10, 29, 10, 0, 0), now).title).toBe(
+      '11月29日 · 周日课表'
+    )
+  })
+})
+
+describe('formatMidnightBoundaryHint', () => {
+  it('把本地 00:00 截止提示为前一日晚 24:00', () => {
+    const dueAt = new Date(2026, 10, 26, 0, 0, 0).toISOString()
+    expect(formatMidnightBoundaryHint(dueAt)).toEqual({
+      isMidnight: true,
+      shortHint: '11月25日晚截止',
+      fullHint: '请在 11月25日 24:00 前提交'
+    })
+  })
+
+  it('跨年 1 月 1 日 00:00 正确回退到 12 月 31 日', () => {
+    const dueAt = new Date(2027, 0, 1, 0, 0, 0).toISOString()
+    expect(formatMidnightBoundaryHint(dueAt)).toEqual({
+      isMidnight: true,
+      shortHint: '12月31日晚截止',
+      fullHint: '请在 12月31日 24:00 前提交'
+    })
+  })
+
+  it('非 00:00、无效时间与未知截止时间返回 null', () => {
+    expect(formatMidnightBoundaryHint(new Date(2026, 10, 25, 23, 59, 0).toISOString())).toBeNull()
+    expect(formatMidnightBoundaryHint(new Date(2026, 10, 25, 0, 1, 0).toISOString())).toBeNull()
+    expect(formatMidnightBoundaryHint(UNKNOWN_DUE_AT)).toBeNull()
+    expect(formatMidnightBoundaryHint('not-a-date')).toBeNull()
   })
 })

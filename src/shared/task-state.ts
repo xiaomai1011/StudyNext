@@ -30,6 +30,17 @@ export function isPlatformTask(task: Pick<Task, 'source'>): boolean {
   return task.source === 'chaoxing' || task.source === 'unipus'
 }
 
+/** 任务是否来自扩展平台连接器（雨课堂 / Canvas / MOOC / 智慧树 / .ics 订阅）。 */
+export function isExternalSyncedTask(task: Pick<Task, 'source'>): boolean {
+  return (
+    task.source === 'yuketang' ||
+    task.source === 'canvas' ||
+    task.source === 'mooc' ||
+    task.source === 'zhihuishu' ||
+    task.source === 'ics_subscription'
+  )
+}
+
 export function isHttpUrl(value: string | null | undefined): value is string {
   if (!value || !value.trim()) return false
   try {

@@ -2,24 +2,32 @@ import type {
   JwxtCaptureKind,
   JwxtModulePayload,
   JwxtPagePreview,
+  JwxtRedactedSkeletonReport,
   JwxtSyncProgress
 } from '@shared/jwxt-contract'
-import { normalizeJwxtBaseUrl, normalizeJwxtTrustedDomains } from '@shared/jwxt-url'
+import {
+  detectJwxtAdapterHintFromHtml,
+  normalizeJwxtBaseUrl,
+  normalizeJwxtTrustedDomains,
+  resolveEffectiveJwxtAdapterKind
+} from '@shared/jwxt-url'
 import type {
   AppSettings,
+  JwxtAdapterKind,
   JwxtCourseLink,
   JwxtOpenLoginOptions,
   JwxtSnapshot,
   JwxtStatus
 } from '@shared/types'
-import { jwxtLoginEntryUrlSchema } from '@shared/validation'
+import { jwxtAdapterOverrideSchema, jwxtLoginEntryUrlSchema } from '@shared/validation'
 import { UserFacingError } from '../../lib/errors'
 import type { JwxtPortalController } from '../../portal/jwxt-portal'
 import { createEmptyJwxtStatus } from '../../storage/domain/jwxt'
 import type { StudyNextStore } from '../../storage/store'
 import { JwxtAuthExpiredError } from './adapter'
 import { parseGenericJwxtPageHtml } from './adapters/generic-page'
-import { zfsoftAdapter } from './adapters/zfsoft'
+import { resolveAutoSyncJwxtAdapter, supportsJwxtAutoSync } from './registry'
+import { buildRedactedJwxtSkeleton } from './skeleton-redactor'
 
 interface ServiceOptions {
   store: Pick<
@@ -103,6 +111,8 @@ export class JwxtSessionService {
   private verifiedInRuntime = false
   private autoSyncOnNextLogin = false
   private pendingPostLoginSync = false
+  private postLoginProbe: AbortController | null = null
+  private lastRedactedSkeleton: JwxtRedactedSkeletonReport | null = null
 
   constructor(private readonly options: ServiceOptions) {}
 
@@ -115,6 +125,7 @@ export class JwxtSessionService {
   private cancelPendingPostLoginSync(): void {
     this.pendingPostLoginSync = false
     this.clearLoginSyncTimer()
+    this.postLoginProbe?.abort(new Error('JWXT post-login sync cancelled'))
   }
 
   private now(): string {
@@ -159,7 +170,11 @@ export class JwxtSessionService {
     return snapshot
   }
 
-  configure(rawBaseUrl: string, rawLoginEntryUrl?: string): JwxtSnapshot {
+  configure(
+    rawBaseUrl: string,
+    rawLoginEntryUrl?: string,
+    rawAdapterOverride?: JwxtAdapterKind | null
+  ): JwxtSnapshot {
     const value = rawBaseUrl.trim()
     const url = value ? normalizeJwxtBaseUrl(value) : null
     if (url && !url.ok) throw new UserFacingError('JWXT_INVALID_URL', url.error)
@@ -175,6 +190,12 @@ export class JwxtSessionService {
     } else if (!value) {
       patch.jwxtLoginEntryUrl = ''
     }
+    if (rawAdapterOverride !== undefined) {
+      const override = jwxtAdapterOverrideSchema.safeParse(rawAdapterOverride)
+      if (!override.success)
+        throw new UserFacingError('JWXT_INVALID_ADAPTER', '请选择有效的教务适配器类型。')
+      patch.jwxtAdapterOverride = override.data
+    }
     this.updateSettings(patch)
     return this.getSnapshot()
   }
@@ -188,6 +209,9 @@ export class JwxtSessionService {
     const loginEntryChanged =
       patch.jwxtLoginEntryUrl !== undefined &&
       patch.jwxtLoginEntryUrl !== (prior.jwxtLoginEntryUrl ?? '')
+    const adapterOverrideChanged =
+      patch.jwxtAdapterOverride !== undefined &&
+      (patch.jwxtAdapterOverride ?? null) !== (prior.jwxtAdapterOverride ?? null)
     if (changed || loginEntryChanged || patch.jwxtTrustedDomains !== undefined) this.closeLogin()
     // Domain approvals belong to the configured portal, not to any future host.
     const settings = this.options.store.updateSettings(
@@ -196,6 +220,18 @@ export class JwxtSessionService {
     if (changed) {
       this.verifiedInRuntime = false
       this.setStatus(createEmptyJwxtStatus(settings))
+    } else if (adapterOverrideChanged) {
+      this.verifiedInRuntime = false
+      this.cancelPendingPostLoginSync()
+      const current = this.getSnapshot()
+      this.setStatus({
+        ...current.status,
+        adapterKind: resolveEffectiveJwxtAdapterKind(
+          settings.jwxtBaseUrl,
+          settings.jwxtAdapterOverride
+        )
+      })
+      this.options.onDataUpdated?.(this.getSnapshot())
     }
     return settings
   }
@@ -246,7 +282,7 @@ export class JwxtSessionService {
       const forceLogin = Boolean(options?.forceLogin)
       const isLiveSession =
         !forceLogin && this.verifiedInRuntime && status.authState === 'authenticated'
-      if (!isLiveSession && status.adapterKind === 'zfsoft') {
+      if (!isLiveSession && supportsJwxtAutoSync(status.adapterKind)) {
         this.autoSyncOnNextLogin = true
         armed = true
       }
@@ -270,7 +306,7 @@ export class JwxtSessionService {
 
   handleAuthGateSeen(): void {
     if (this.suspended || this.options.store.readOnly) return
-    if (this.getSnapshot().status.adapterKind !== 'zfsoft') return
+    if (!supportsJwxtAutoSync(this.getSnapshot().status.adapterKind)) return
     this.autoSyncOnNextLogin = true
   }
 
@@ -280,15 +316,27 @@ export class JwxtSessionService {
     this.autoSyncOnNextLogin = false
   }
 
-  handleLoginDetected(): void {
+  handleLoginDetected(landedUrl?: string, htmlSnippet?: string): void {
     if (this.suspended || this.options.store.readOnly || this.activeSync) return
-    const { status } = this.getSnapshot()
+    let { status } = this.getSnapshot()
     if (!status.configured) return
+    const settings = this.options.store.getSettings()
+    let upgraded = false
+    if (!settings.jwxtAdapterOverride && status.adapterKind === 'generic' && htmlSnippet) {
+      const detected = detectJwxtAdapterHintFromHtml(landedUrl ?? status.baseUrl ?? '', htmlSnippet)
+      if (detected.vendor !== 'generic') {
+        status = { ...status, adapterKind: detected.vendor }
+        upgraded = true
+      }
+    }
     const shouldSync = status.authState !== 'authenticated' || this.autoSyncOnNextLogin
-    if (!shouldSync) return
+    if (!shouldSync) {
+      if (upgraded) this.setStatus(status)
+      return
+    }
     this.autoSyncOnNextLogin = false
     this.verifiedInRuntime = true
-    if (status.adapterKind !== 'zfsoft') {
+    if (!supportsJwxtAutoSync(status.adapterKind)) {
       this.setStatus({
         ...status,
         authState: 'authenticated',
@@ -320,23 +368,65 @@ export class JwxtSessionService {
       this.options.store.readOnly ||
       this.activeSync ||
       this.operation ||
-      this.loginSyncTimer
+      this.loginSyncTimer ||
+      this.postLoginProbe
     )
       return
-    // Closing the portal directly avoids clearing the pending flag via closeLogin().
-    this.options.portal.closeLogin()
-    this.options.onFocusMainWindow?.()
-    void this.syncNow().catch(() => undefined)
+    const { status } = this.getSnapshot()
+    const baseUrl = status.baseUrl
+    const adapter = resolveAutoSyncJwxtAdapter(status.adapterKind)
+    if (!baseUrl || !adapter) {
+      this.pendingPostLoginSync = false
+      return
+    }
+    this.pendingPostLoginSync = false
+    const operation = new AbortController()
+    this.operation = operation
+    this.postLoginProbe = operation
+    void (async () => {
+      try {
+        await adapter.probeSession(baseUrl, this.options.portal.fetchInSession, {
+          signal: operation.signal
+        })
+        operation.signal.throwIfAborted()
+        if (this.suspended || this.operation !== operation) return
+        this.operation = null
+        this.postLoginProbe = null
+        this.options.portal.closeLogin()
+        this.options.onFocusMainWindow?.()
+        void this.syncNow().catch(() => undefined)
+      } catch (error) {
+        if (operation.signal.aborted || this.suspended || this.operation !== operation) return
+        this.operation = null
+        this.postLoginProbe = null
+        this.verifiedInRuntime = false
+        this.autoSyncOnNextLogin = true
+        const current = this.getSnapshot().status
+        const expired = error instanceof JwxtAuthExpiredError
+        this.setStatus({
+          ...current,
+          authState: 'unknown',
+          checkedAt: this.now(),
+          message: expired
+            ? '请继续在教务窗口完成登录验证…'
+            : '无法确认教务会话，请继续在教务窗口完成登录验证…'
+        })
+      } finally {
+        if (this.operation === operation) this.operation = null
+        if (this.postLoginProbe === operation) this.postLoginProbe = null
+        if (!this.suspended) this.tryRunPendingPostLoginSync()
+      }
+    })()
   }
 
   async checkSession(): Promise<JwxtStatus> {
     const status = this.getSnapshot().status
     if (!status.baseUrl) return status
-    if (status.adapterKind !== 'zfsoft')
-      return { ...status, message: '请手动登录，并在教务页面使用当前页读取。' }
+    const adapter = resolveAutoSyncJwxtAdapter(status.adapterKind)
+    if (!adapter) return { ...status, message: '请手动登录，并在教务页面使用当前页读取。' }
     const operation = this.begin()
     try {
-      await zfsoftAdapter.probeSession(status.baseUrl, this.options.portal.fetchInSession, {
+      await adapter.probeSession(status.baseUrl, this.options.portal.fetchInSession, {
         signal: operation.signal
       })
       operation.signal.throwIfAborted()
@@ -373,8 +463,8 @@ export class JwxtSessionService {
     this.clearLoginSyncTimer()
     const { status } = this.getSnapshot()
     if (!status.baseUrl) throw new UserFacingError('JWXT_NOT_CONFIGURED', '请先配置教务系统地址。')
-    if (status.adapterKind !== 'zfsoft')
-      throw new UserFacingError('JWXT_CAPTURE_REQUIRED', '此教务系统请使用当前页读取。')
+    const adapter = resolveAutoSyncJwxtAdapter(status.adapterKind)
+    if (!adapter) throw new UserFacingError('JWXT_CAPTURE_REQUIRED', '此教务系统请使用当前页读取。')
     const operation = this.begin()
     this.pendingPostLoginSync = false
     this.autoSyncOnNextLogin = false
@@ -385,19 +475,15 @@ export class JwxtSessionService {
         syncState: 'syncing',
         message: '正在读取教务数据…'
       })
-      const payload = await zfsoftAdapter.pullAll(
-        status.baseUrl,
-        this.options.portal.fetchInSession,
-        {
-          nowIso: this.now(),
-          signal: operation.signal,
-          ...(this.options.delayMs === undefined ? {} : { delayMs: this.options.delayMs }),
-          onModule: (module, moduleState) => {
-            if (!operation.signal.aborted)
-              this.options.onProgress?.({ status: syncing, module, moduleState })
-          }
+      const payload = await adapter.pullAll(status.baseUrl, this.options.portal.fetchInSession, {
+        nowIso: this.now(),
+        signal: operation.signal,
+        ...(this.options.delayMs === undefined ? {} : { delayMs: this.options.delayMs }),
+        onModule: (module, moduleState) => {
+          if (!operation.signal.aborted)
+            this.options.onProgress?.({ status: syncing, module, moduleState })
         }
-      )
+      })
       operation.signal.throwIfAborted()
       const results = Object.values(payload)
       const count = results.filter(({ state }) => state === 'valid' || state === 'empty').length
@@ -515,6 +601,42 @@ export class JwxtSessionService {
     }
   }
 
+  getLastRedactedSkeleton(): JwxtRedactedSkeletonReport | null {
+    return this.lastRedactedSkeleton
+  }
+
+  async exportRedactedSkeleton(): Promise<JwxtRedactedSkeletonReport> {
+    const operation = this.begin(false)
+    const snapshot = this.getSnapshot()
+    try {
+      const page = await this.options.portal.captureActivePageHtml()
+      operation.signal.throwIfAborted()
+      const settings = this.options.store.getSettings()
+      const knownSecrets: string[] = []
+      if (snapshot.profile?.studentName) knownSecrets.push(snapshot.profile.studentName)
+      for (const candidateUrl of [settings.jwxtBaseUrl, settings.jwxtLoginEntryUrl]) {
+        const normalized = normalizeJwxtBaseUrl(candidateUrl ?? '')
+        if (normalized.ok) knownSecrets.push(normalized.hostname)
+      }
+      const report = buildRedactedJwxtSkeleton(page.html, page.url, {
+        nowIso: this.now(),
+        knownSecrets
+      })
+      this.lastRedactedSkeleton = report
+      return report
+    } catch (error) {
+      if (error instanceof JwxtAuthExpiredError) {
+        throw new UserFacingError('JWXT_AUTH_EXPIRED', error.message)
+      }
+      throw error
+    } finally {
+      if (this.operation === operation) {
+        this.operation = null
+        this.tryRunPendingPostLoginSync()
+      }
+    }
+  }
+
   setCourseLink(
     jwxtCourseKey: string,
     targetCourseId: string | null,
@@ -562,6 +684,7 @@ export class JwxtSessionService {
     this.operation = null
     this.activeSync = false
     this.options.portal.suspend()
+    this.lastRedactedSkeleton = null
   }
 
   resume(): void {

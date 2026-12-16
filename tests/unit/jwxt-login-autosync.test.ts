@@ -93,14 +93,16 @@ function portalMock() {
 function serviceFixture(store = openStore()) {
   const portal = portalMock()
   const onFocusMainWindow = vi.fn()
+  const onDataUpdated = vi.fn()
   const service = new JwxtSessionService({
     store,
     portal,
     onFocusMainWindow,
+    onDataUpdated,
     now: () => NOW,
     loginSettleMs: 0
   })
-  return { store, portal, service, onFocusMainWindow }
+  return { store, portal, service, onFocusMainWindow, onDataUpdated }
 }
 
 async function settleAutoSync(): Promise<void> {
@@ -311,9 +313,39 @@ it('cancels the pending post-login auto sync when the session turns out expired'
   expect(mock.pullAll).not.toHaveBeenCalled()
 })
 
+it('keeps the login window open when the adapter turns generic during post-login settle', async () => {
+  const store = openStore()
+  const portal = portalMock()
+  const onFocusMainWindow = vi.fn()
+  const service = new JwxtSessionService({
+    store,
+    portal,
+    onFocusMainWindow,
+    now: () => NOW,
+    loginSettleMs: 800
+  })
+  service.configure(BASE, ENTRY)
+  await service.checkSession()
+  portal.openLogin.mockClear()
+  portal.closeLogin.mockClear()
+  onFocusMainWindow.mockClear()
+  mock.pullAll.mockClear()
+
+  await service.openLogin({ forceLogin: true })
+  service.handleLoginDetected()
+  // An external settings update switches the workspace to generic during settle.
+  store.updateSettings({ jwxtAdapterOverride: 'generic' })
+  expect(store.getJwxtSnapshot().status.adapterKind).toBe('generic')
+  await vi.advanceTimersByTimeAsync(800)
+  await settleAutoSync()
+  expect(portal.closeLogin).not.toHaveBeenCalled()
+  expect(onFocusMainWindow).not.toHaveBeenCalled()
+  expect(mock.pullAll).not.toHaveBeenCalled()
+})
+
 it('updates generic logins without closing the window or auto syncing', async () => {
   const { store, portal, service, onFocusMainWindow } = serviceFixture()
-  const genericBase = 'http://jw.example.edu/jsxsd'
+  const genericBase = 'http://jw.example.edu/custom-jw'
   service.configure(genericBase)
   portal.closeLogin.mockClear()
 
@@ -375,6 +407,84 @@ it('validates jwxtOpenLogin options and blocks read-only workspaces', async () =
     code: 'WORKSPACE_READ_ONLY'
   })
   expect(readOnly.jwxt.openLogin).not.toHaveBeenCalled()
+})
+
+it('keeps the login window open and re-arms verification when probeSession expires', async () => {
+  const { store, portal, service, onFocusMainWindow } = serviceFixture()
+  service.configure(BASE, ENTRY)
+  portal.closeLogin.mockClear()
+  onFocusMainWindow.mockClear()
+  mock.pullAll.mockClear()
+  mock.probeSession.mockRejectedValueOnce(new JwxtAuthExpiredError())
+
+  service.handleLoginDetected()
+  await settleAutoSync()
+  expect(mock.probeSession).toHaveBeenCalledWith(
+    BASE,
+    portal.fetchInSession,
+    expect.objectContaining({ signal: expect.any(AbortSignal) })
+  )
+  expect(portal.closeLogin).not.toHaveBeenCalled()
+  expect(onFocusMainWindow).not.toHaveBeenCalled()
+  expect(mock.pullAll).not.toHaveBeenCalled()
+  expect(store.getJwxtSnapshot().status).toMatchObject({
+    authState: 'unknown',
+    message: '请继续在教务窗口完成登录验证…'
+  })
+
+  service.handleLoginDetected()
+  await settleAutoSync()
+  expect(portal.closeLogin).toHaveBeenCalledOnce()
+  expect(onFocusMainWindow).toHaveBeenCalledOnce()
+  expect(mock.pullAll).toHaveBeenCalledOnce()
+  expect(store.getJwxtSnapshot().status).toMatchObject({
+    authState: 'authenticated',
+    lastOutcome: 'success'
+  })
+})
+
+it.each([
+  ['zfsoft', '<a href="xtgl/index_initMenu.html">首页</a>'],
+  ['qzdata', '<table id="kbtable"></table><form action="framework/xsMain.jsp"></form>']
+] as const)(
+  'upgrades a root generic login to %s from the detected html fingerprint',
+  (kind, htmlSnippet) => {
+    const { store, service } = serviceFixture()
+    const genericBase = 'http://jw.example.edu/custom-jw'
+    service.configure(genericBase)
+    expect(store.getJwxtSnapshot().status.adapterKind).toBe('generic')
+
+    service.handleLoginDetected(genericBase, htmlSnippet)
+    expect(store.getSettings().jwxtAdapterOverride).toBeNull()
+    expect(store.getJwxtSnapshot().status.adapterKind).toBe(kind)
+    expect(store.getJwxtSnapshot().status.authState).toBe('authenticated')
+    service.closeLogin()
+  }
+)
+
+it('recomputes adapter kind on jwxtAdapterOverride changes without clearing cached data', () => {
+  const { store, service, onDataUpdated } = serviceFixture()
+  const genericBase = 'http://jw.example.edu/custom-jw'
+  service.configure(genericBase, '', 'zfsoft')
+  expect(store.getSettings().jwxtAdapterOverride).toBe('zfsoft')
+  expect(store.getJwxtSnapshot().status.adapterKind).toBe('zfsoft')
+  expect(() => service.configure(genericBase, '', 'invalid' as never)).toThrowError(
+    expect.objectContaining({ code: 'JWXT_INVALID_ADAPTER' })
+  )
+  onDataUpdated.mockClear()
+  const before = store.getJwxtSnapshot()
+
+  service.updateSettings({ jwxtAdapterOverride: 'qzdata' })
+  expect(store.getSettings().jwxtAdapterOverride).toBe('qzdata')
+  expect(store.getJwxtSnapshot().status.adapterKind).toBe('qzdata')
+  expect(store.getJwxtSnapshot().courses).toEqual(before.courses)
+  expect(store.getJwxtSnapshot().grades).toEqual(before.grades)
+  expect(onDataUpdated).toHaveBeenCalledOnce()
+
+  service.updateSettings({ jwxtAdapterOverride: null })
+  expect(store.getSettings().jwxtAdapterOverride).toBeNull()
+  expect(store.getJwxtSnapshot().status.adapterKind).toBe('generic')
+  expect(onDataUpdated).toHaveBeenCalledTimes(2)
 })
 
 function installIpc(store: StudyNextStore, syncStore: StudyNextStore = store) {

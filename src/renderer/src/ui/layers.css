@@ -1,0 +1,58 @@
+/* ==========================================================================
+   StudyNext — CSS Cascade Layers 入口
+
+   全仓**唯一**的样式表入口（由 `main.tsx` 引入）。全仓严禁任何组件内裸 import
+   `.css`：未声明 `@layer` 的规则在 CSS 规范中优先级**高于所有层**，会反向压过
+   本文件里挂载的高层规则（例如 `Calendar.tsx` / `TodayActivitiesCard.tsx` /
+   `CourseActivitiesPanel.tsx` 里的 `calendar.css` / `activities.css`）。
+
+   ── 为什么是两层，而不是按文件拆成多层 ──────────────────────────────────
+   把存量样式表拆进多个 `@layer` 会改变跨文件裁决：层优先级**先于**特异度生效，
+   于是原本「同特异度、靠源码顺序后者胜」的覆盖会被更高层的低特异度规则反向压过
+   （R3 实测：拆成 7 层产生 59 处胜者翻转，例如 `pages.css` 的深色主题
+   `.command-palette` 被更高层的 `craft-delight.css` 浅色规则压过）。
+
+   因此本文件只声明两层：
+
+     @layer legacy, redesigned;
+
+   - `legacy`：全部 16 张存量样式表同处一层。同一层内仍按「特异度 → 源码顺序」
+     裁决，与未分层时**完全等价**；本文件的 @import 顺序严格复刻原 Vite 产物顺序
+     （`activities.css` / `calendar.css` 在产物中最先输出，随后是原 `main.tsx`
+     的 14 张表），因此跨文件顺序零重排、视觉零回归。
+   - `redesigned`：所有重构后的新样式表。新页面进入此层后自动高于全部历史表，
+     彻底告别 `html[data-theme] .app-shell.studio-shell …` 这类仅用于抢权重的
+     特异度前缀。
+
+   ── 维护纪律 ────────────────────────────────────────────────────────────
+   1. 新增存量/历史样式表 → 追加到 `legacy` 末尾（保持相对顺序不变）；
+   2. 新增重构样式表 → 追加到 `redesigned`；
+   3. 任何 `.css` 只能在本文件出现一次 `@import`，产物必须零重复。
+   ========================================================================== */
+
+@layer legacy, redesigned;
+
+/* ── legacy：与原 Vite 产物完全一致的先后顺序 ─────────────────────────── */
+@import './activities.css' layer(legacy);
+@import './calendar.css' layer(legacy);
+@import '../styles.css' layer(legacy);
+@import './tokens.css' layer(legacy);
+@import './primitives.css' layer(legacy);
+@import './pages.css' layer(legacy);
+@import './unipus.css' layer(legacy);
+@import './settings.css' layer(legacy);
+@import './studio.css' layer(legacy);
+@import './notebook.css' layer(legacy);
+@import './score-panel.css' layer(legacy);
+@import './homework-submission.css' layer(legacy);
+@import './quick-start.css' layer(legacy);
+@import './craft-delight.css' layer(legacy);
+@import './course-studio.css' layer(legacy);
+@import './morning-opal.css' layer(legacy);
+
+/* ── redesigned：重构后的新样式表（层叠顺序最高） ─────────────────────── */
+@import './tasks-v2.css' layer(redesigned);
+@import './notices-v2.css' layer(redesigned);
+@import './quick-start-v2.css' layer(redesigned);
+@import './feedback-v2.css' layer(redesigned);
+@import './settings-v2.css' layer(redesigned);

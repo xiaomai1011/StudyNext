@@ -7,6 +7,7 @@ import {
   normalizeExamScore,
   type ExamScheduleBucket
 } from '@shared/today-schedule'
+import { parseNormalizedScore } from '@shared/task-workflow'
 import { useMinuteClock } from '../hooks/useMinuteClock'
 import { formatDateTime, formatOptionalDateTime, formatTime, type DdlBurnDown } from '../lib/format'
 import { Button, DdlBurnLine } from '../ui/primitives'
@@ -37,7 +38,6 @@ const BUCKET_LABEL: Record<ExamBucket, string> = {
 const DAY_MS = 24 * 60 * 60 * 1000
 const HOUR_MS = 60 * 60 * 1000
 const MINUTE_MS = 60 * 1000
-const EXAM_SCORE_RE = /^(\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?$/
 
 type ExamBadgeTone = 'live' | 'soon' | 'calm'
 
@@ -90,19 +90,6 @@ export function examCountdown(exam: Exam, bucket: ExamBucket, now: number): Exam
   }
   if (dayDiff === 1) return { text: '明天', burn: null, tone: 'calm' }
   return { text: `${dayDiff} 天后`, burn: null, tone: 'calm' }
-}
-
-/** 只接受可解析的数值成绩；「优秀」「—」等占位不渲染成绩印章。 */
-function examScorePercent(raw: string | null | undefined): number | null {
-  const normalized = normalizeExamScore(raw)
-  if (!normalized) return null
-  const match = EXAM_SCORE_RE.exec(normalized)
-  if (!match) return null
-  const value = Number(match[1])
-  const full = match[2] === undefined ? 100 : Number(match[2])
-  if (!Number.isFinite(value) || !Number.isFinite(full) || full <= 0 || value < 0) return null
-  const percent = (value / full) * 100
-  return percent <= 100 ? percent : null
 }
 
 function examScoreTier(percent: number): ExamScoreTier {
@@ -370,7 +357,8 @@ export function Exams({
             const isHighlighted = highlightedExamId === exam.id
             const course = findUniqueCourseByName(courses, exam.courseName)
             const countdown = examCountdown(exam, bucket, now)
-            const scorePercent = bucket === 'past' ? examScorePercent(exam.score) : null
+            // 统一走 Wave 1 的 parseNormalizedScore：`8/10` 保留原始分率，绝不误显示为「80 分」。
+            const scoreMetric = bucket === 'past' ? parseNormalizedScore(exam.score) : null
             const noteCount = noteCountByExamId?.get(exam.id) ?? 0
             return (
               <article
@@ -395,13 +383,22 @@ export function Exams({
                       {countdown.text}
                     </span>
                   ) : null}
-                  {scorePercent !== null ? (
+                  {scoreMetric ? (
                     <span
-                      className={`exam-score-stamp is-${examScoreTier(scorePercent)}`}
+                      className={`exam-score-stamp is-${examScoreTier(scoreMetric.percent)}`}
                       title={`成绩 ${normalizeExamScore(exam.score) ?? ''}`}
                     >
-                      <strong>{Math.round(scorePercent)}</strong>
-                      <span>分</span>
+                      {scoreMetric.hasExplicitFull && scoreMetric.full !== 100 ? (
+                        <>
+                          <strong>{scoreMetric.rawText}</strong>
+                          <span>{Math.round(scoreMetric.percent)}%</span>
+                        </>
+                      ) : (
+                        <>
+                          <strong>{Math.round(scoreMetric.percent)}</strong>
+                          <span>分</span>
+                        </>
+                      )}
                     </span>
                   ) : null}
                 </div>

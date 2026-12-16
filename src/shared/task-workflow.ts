@@ -1,11 +1,5 @@
 import type { Course, PlatformStatusKind, Task, TaskPriority } from './types'
-import {
-  dueBucket,
-  filterTasks,
-  formatRemainingCompact,
-  isDueAtUnknown,
-  sortTasksByDue
-} from './domain'
+import { dueBucket, filterTasks, formatRemainingCompact, isDueAtUnknown } from './domain'
 import {
   getTaskScoreView,
   isTaskActionable,
@@ -147,6 +141,28 @@ function comparePriorityAndTitle(a: Task, b: Task): number {
   return a.title.localeCompare(b.title, 'zh-CN')
 }
 
+/**
+ * Single urgency comparator shared by the Hero (`pickNextUrgentTask`) and the
+ * default due-sorted task list so both always point at the same first row.
+ */
+export function compareActionableTasksByUrgency(a: Task, b: Task): number {
+  const aDue = dueTimeMs(a.dueAt)
+  const bDue = dueTimeMs(b.dueAt)
+  if (aDue !== bDue) return aDue - bDue
+  const priorityDiff = PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority]
+  if (priorityDiff !== 0) return priorityDiff
+  const titleDiff = a.title.localeCompare(b.title, 'zh-CN', { numeric: true })
+  if (titleDiff !== 0) return titleDiff
+  return a.id.localeCompare(b.id)
+}
+
+const PLATFORM_DUE_SOURCES: ReadonlySet<string> = new Set(['chaoxing', 'unipus', 'jwxt'])
+
+/** Unified unknown-due wording: platform tasks await confirmation, local tasks are unset. */
+export function formatUnknownDueLabel(task: Pick<Task, 'source'>): string {
+  return PLATFORM_DUE_SOURCES.has(task.source) ? '截止时间待确认' : '未设置截止时间'
+}
+
 export function matchesTaskDeadlineFilter(
   task: Task,
   deadline: TaskDeadlineFilter,
@@ -179,10 +195,7 @@ export function pickNextUrgentTask(tasks: Task[], now = new Date()): Task | null
   const nowMs = now.getTime()
   const upcoming = actionable
     .filter((task) => !isDueAtUnknown(task.dueAt) && dueTimeMs(task.dueAt) >= nowMs)
-    .sort((a, b) => {
-      const dueDiff = dueTimeMs(a.dueAt) - dueTimeMs(b.dueAt)
-      return dueDiff !== 0 ? dueDiff : comparePriorityAndTitle(a, b)
-    })
+    .sort(compareActionableTasksByUrgency)
   if (upcoming.length > 0) return upcoming[0] ?? null
 
   const overdue = actionable
@@ -323,7 +336,7 @@ export function filterAndSortWorkflowTasks(
       return dueDiff !== 0 ? dueDiff : comparePriorityAndTitle(a, b)
     })
   }
-  return sortTasksByDue(scoped)
+  return [...scoped].sort(compareActionableTasksByUrgency)
 }
 
 export function buildTaskDeadlineGroups(
@@ -537,6 +550,93 @@ export function getTaskDetailReminderLine(
     totalCount: enabled.length,
     upcomingCount: upcomingMs.length,
     nextTriggerAt: nextDate.toISOString()
+  }
+}
+
+const SCORE_PLACEHOLDER_RE =
+  /^(?:[-–—−‐‑~～/\\]+|暂无(?:成绩|分数)?|未(?:评分|出分|批阅|公布|开始|考)|无(?:成绩|分数)?|null|none|n\/?a)$/i
+
+export interface ParsedScoreMetric {
+  rawText: string
+  value: number
+  full: number
+  percent: number
+  isNormalized: boolean
+  hasExplicitFull: boolean
+}
+
+function parseScoreNumber(raw: string | null | undefined): number | null {
+  const trimmed = raw?.trim() ?? ''
+  if (!trimmed) return null
+  if (SCORE_PLACEHOLDER_RE.test(trimmed)) return null
+  const match = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(?:分)?$/.exec(trimmed)
+  if (!match) return null
+  const value = Number(match[1])
+  return Number.isFinite(value) ? value : null
+}
+
+function formatScoreNumber(value: number): string {
+  if (!Number.isFinite(value)) return ''
+  return String(Math.round(value * 1e6) / 1e6)
+}
+
+/**
+ * Parses a platform score into a normalized 0–100 metric. Fractions such as
+ * `8/10` keep their explicit denominator and are never misread as `8/100`;
+ * pure values above 100 require an explicit positive full score.
+ */
+export function parseNormalizedScore(
+  score: string | null | undefined,
+  fullScore?: string | null | undefined
+): ParsedScoreMetric | null {
+  const trimmed = score?.trim() ?? ''
+  if (!trimmed) return null
+  if (SCORE_PLACEHOLDER_RE.test(trimmed)) return null
+
+  let value: number
+  let full: number
+  let hasExplicitFull: boolean
+
+  const fractionMatch =
+    /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*[/／]\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(?:分)?$/.exec(
+      trimmed
+    )
+  if (fractionMatch) {
+    const numerator = Number(fractionMatch[1])
+    const denominator = Number(fractionMatch[2])
+    if (!Number.isFinite(numerator) || !Number.isFinite(denominator)) return null
+    if (numerator < 0 || denominator <= 0) return null
+    value = numerator
+    full = denominator
+    hasExplicitFull = true
+  } else {
+    const parsedValue = parseScoreNumber(trimmed)
+    if (parsedValue === null || parsedValue < 0) return null
+    value = parsedValue
+    const parsedFull = parseScoreNumber(fullScore)
+    if (parsedFull !== null && parsedFull > 0) {
+      full = parsedFull
+      hasExplicitFull = true
+    } else {
+      if (value > 100) return null
+      full = 100
+      hasExplicitFull = false
+    }
+  }
+
+  const percent = (value / full) * 100
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return null
+  const rawText = hasExplicitFull
+    ? `${formatScoreNumber(value)} / ${formatScoreNumber(full)}`
+    : formatScoreNumber(value)
+
+  return {
+    rawText,
+    value,
+    full,
+    percent,
+    isNormalized: full !== 100,
+    hasExplicitFull
   }
 }
 

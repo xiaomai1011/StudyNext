@@ -1,0 +1,1005 @@
+/* ==========================================================================
+   StudyNext — Notices v2（通知中心双栏精读工作台 / 「今天」当日截止面板 /
+   日历午夜提示 / 右下角同步进度浮层）
+
+   由 `morning-opal.css` 第 14 节整体迁出，挂载在 `layers.css` 的
+   `@layer redesigned`（层叠顺序最高）。因此不再需要
+   `html[data-theme] .app-shell.studio-shell …` 这类仅用于抢权重的特异度前缀；
+   真正区分明暗主题的 `html[data-theme='dark'] / html[data-theme='light']` 规则全部保留。
+   ========================================================================== */
+
+/* ==========================================================================
+   14. Package 2A —— 通知中心双栏精读工作台 / 「今天」当日截止面板 /
+       日历计数口径 / 全局同步浮层不再遮挡右上角操作区
+   纪律：
+   - 列表是「瓷白表面 + 极细 hairline 行」，不再是灰底盒里套白底投影卡片；
+   - 选中态只用柔和蓝宝石淡洗底色，绝不画左侧粗色条；
+   - 滚动区域（`.notice-reader-body`）内禁止 backdrop-filter；
+   - 数字全部 tabular-nums，正文对比度 ≥ 4.5:1；
+   - 全部走 `--ds-*` 语义 token，浅色 / 深色天然同构；
+   - `prefers-reduced-motion` / `prefers-reduced-transparency` 均有收敛分支。
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   14.1 页头：h1 + 紧邻的轻量内联计数（不放 AI 风格 eyebrow）
+   -------------------------------------------------------------------------- */
+
+.notices-heading-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.notices-heading-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.notices-heading-count.is-unread {
+  padding: 1px 8px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.notices-heading-count.is-clear {
+  color: var(--ds-text-faint);
+}
+
+/* --------------------------------------------------------------------------
+   14.2 工具栏：类型过滤胶囊（与来源胶囊同一套低视觉干扰语言）
+   -------------------------------------------------------------------------- */
+
+.notices-toolbar .notices-kind-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--ds-control-md);
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-muted);
+  flex-shrink: 0;
+}
+
+.notices-toolbar .notices-kind-pill {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--ds-radius-xs);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-family: var(--ds-font-ui);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-ease-standard),
+    color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.notices-toolbar .notices-kind-pill:hover:not(.active) {
+  color: var(--ds-text);
+  background: var(--ds-surface-hover);
+}
+
+.notices-toolbar .notices-kind-pill.active {
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-semibold);
+  box-shadow:
+    inset 0 0 0 1px var(--ds-accent-border),
+    var(--ds-shadow-xs);
+}
+
+.notices-toolbar .notices-kind-pill:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+/* --------------------------------------------------------------------------
+   14.3 双栏主从工作台
+   -------------------------------------------------------------------------- */
+
+.notices-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+
+@media (min-width: 1060px) {
+  .notices-workbench.has-reader {
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+  }
+}
+
+/* 列表：瓷白表面 + hairline 行；`overflow: visible` 保证日期分组标题可以吸顶。 */
+.notices-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  border-radius: 14px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+  box-shadow: none;
+  overflow: visible;
+  min-width: 0;
+}
+
+.notices-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.notices-group + .notices-group {
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.notices-group-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 16px;
+  background: var(--ds-surface);
+  border-bottom: 1px solid var(--ds-border-subtle);
+}
+
+.notices-group-label {
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+  letter-spacing: 0.04em;
+}
+
+.notices-group-count {
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 行：透明底 + 底部 hairline；无卡片边框 / 无投影 / 无圆角盒。 */
+.notices-list .notice-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--ds-border-subtle);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+  scroll-margin: 72px;
+  transition: background-color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.notices-list .notice-row:last-child {
+  border-bottom: 0;
+}
+
+.notices-list .notice-row:hover {
+  background: var(--ds-surface-hover);
+}
+
+.notices-list .notice-row.is-read {
+  background: transparent;
+}
+
+.notices-list .notice-row:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+  z-index: 1;
+}
+
+/* 选中态：柔和蓝宝石淡洗底色（无左侧色条）。 */
+.notices-list .notice-row.is-selected,
+.notices-list .notice-row.is-selected:hover {
+  background: color-mix(in srgb, var(--ds-accent) 7%, var(--ds-surface));
+}
+
+/* 深链定位脉冲：同样是淡洗底色 + 细描边，不画粗色条。 */
+.notices-list .notice-row.is-focused,
+.notices-list .notice-row[data-focused='true'] {
+  background: color-mix(in srgb, var(--ds-accent) 11%, var(--ds-surface));
+  box-shadow: inset 0 0 0 1px var(--ds-accent-border);
+  outline: 0;
+}
+
+/* 双栏工作台需要比旧版单列列表更宽的画布。 */
+.page.notices-page {
+  max-width: 1320px;
+}
+
+.notice-row-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.notice-unread-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ds-accent);
+}
+
+.notice-unread-dot.is-read {
+  background: transparent;
+}
+
+.notice-kind-tag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+  white-space: nowrap;
+}
+
+.notice-kind-tag.is-exam {
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+.notice-kind-tag.is-homework {
+  background: var(--ds-info-soft);
+  color: var(--ds-info);
+}
+
+.notice-kind-tag.is-announcement {
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+}
+
+.notices-list .notice-row .notice-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: var(--ds-weight-semibold);
+  color: var(--ds-text);
+}
+
+.notices-list .notice-row.is-read .notice-row-title {
+  color: var(--ds-text-secondary);
+  font-weight: var(--ds-weight-medium);
+}
+
+.notice-row-top .source-pill {
+  flex: 0 0 auto;
+}
+
+.notice-row-time {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.notice-row-summary {
+  margin: 0;
+  padding-left: 15px;
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-sm);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.notice-row-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  padding-left: 15px;
+}
+
+.notice-course-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--notice-accent, var(--ds-accent));
+}
+
+.notice-course-name {
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40%;
+}
+
+.notice-sender {
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 34%;
+}
+
+.notice-row-expand {
+  display: none;
+  margin-left: auto;
+  color: var(--ds-text-faint);
+  transition: transform var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.notice-row.is-expanded .notice-row-expand {
+  transform: rotate(180deg);
+}
+
+/* 行内操作：常驻可见（低视觉干扰），不再依赖悬停。 */
+.notices-list .notice-row .notice-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+  opacity: 1;
+  transform: none;
+}
+
+.notices-list .notice-row .notice-actions .btn {
+  height: 22px;
+  padding: 0 8px;
+  gap: 4px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+}
+
+.notices-list .notice-row .notice-actions .btn:hover:not(:disabled) {
+  border-color: var(--ds-border-strong);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text);
+}
+
+.notices-list .notice-row .notice-actions .btn:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: 2px;
+}
+
+.notices-list .notice-row .notice-actions .notice-mark-read-btn {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+  font-weight: var(--ds-weight-semibold);
+}
+
+/* 宽屏：行内操作降噪为无外框微操作；未选中 / 未悬停 / 未聚焦时仅用 opacity 隐去。
+   严禁 display:none / visibility:hidden / pointer-events:none：Playwright 直接点击与键盘 Tab 遍历
+   必须 100% 不受阻。选中行与右侧 `.notice-reader-actions` 始终常驻可见。 */
+@media (min-width: 1060px) {
+  .notices-list .notice-row .notice-actions .btn:not(.notice-mark-read-btn) {
+    border-color: transparent;
+    background: transparent;
+    color: var(--ds-text-muted);
+  }
+
+  .notices-list .notice-row .notice-actions .btn:not(.notice-mark-read-btn):hover:not(:disabled) {
+    border-color: var(--ds-border-subtle);
+    background: var(--ds-surface-muted);
+    color: var(--ds-text);
+  }
+
+  .notices-list .notice-row .notice-actions {
+    transition: opacity var(--ds-duration-fast) var(--ds-ease-standard);
+  }
+
+  .notices-list .notice-row:not(.is-selected):not(:hover):not(:focus-within) .notice-actions {
+    opacity: 0;
+  }
+}
+
+/* 窄屏行内展开：仅在单栏模式下出现，宽屏由右侧精读面板承担。 */
+.notice-row-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0 2px 15px;
+}
+
+.notice-row-detail-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (min-width: 1060px) {
+  .notice-row-detail,
+  .notice-row-expand {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   14.4 结构化事实网格 + 完整正文（保留换行）
+   -------------------------------------------------------------------------- */
+
+.notice-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  border-radius: 10px;
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-border-subtle);
+  overflow: hidden;
+}
+
+.notice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--ds-surface);
+}
+
+.notice-field dt {
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+}
+
+.notice-field dd {
+  margin: 0;
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-medium);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* 奇数项字段：末项横跨两列，避免 2 列网格在右下角留一块空白灰格。 */
+.notice-field:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 560px) {
+  .notice-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.notice-detail-body {
+  margin: 0;
+  color: var(--ds-text);
+  font-size: var(--ds-text-base);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.notice-detail-body.is-empty {
+  color: var(--ds-text-faint);
+}
+
+/* --------------------------------------------------------------------------
+   14.5 右侧独立精读与处理面板
+   -------------------------------------------------------------------------- */
+
+.notice-reader {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-height: calc(100vh - 32px);
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+}
+
+.notice-reader-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.notice-reader-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+}
+
+.notice-reader-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.notice-reader-course,
+.notice-reader-sender {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notice-reader-title {
+  display: block;
+  margin: 0;
+  color: var(--ds-text);
+  font-size: 16px;
+  font-weight: var(--ds-weight-semibold);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.notice-reader-title .notice-kind-tag {
+  display: inline-flex;
+  vertical-align: 2px;
+  margin-right: 8px;
+}
+
+.notice-reader-raw {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.notice-reader-raw-label {
+  margin-right: 6px;
+  color: var(--ds-text-faint);
+}
+
+.notice-reader-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.notice-reader-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+/* 同名课程消歧：候选教学班列表。 */
+.notice-course-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ds-border-subtle);
+  background: var(--ds-surface-muted);
+}
+
+.notice-course-picker-label {
+  margin: 0;
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.notice-course-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notice-course-picker-list > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.notice-course-option {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--ds-duration-fast) var(--ds-ease-standard),
+    background-color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.notice-course-option:hover {
+  border-color: var(--ds-border-strong);
+}
+
+.notice-course-option.is-picked {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+}
+
+.notice-course-option:focus-visible,
+.notice-course-option-go:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.notice-course-option-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.notice-course-option-name {
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notice-course-option-sub {
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notice-course-option-go {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+  color: var(--ds-text-secondary);
+  font-family: inherit;
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+  cursor: pointer;
+}
+
+.notice-course-option-go:hover {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+@media (max-width: 1059.98px) {
+  /* 单栏模式：行内展开区已承担完整阅读体验，隐藏底部精读面板避免同一条通知重复展示。 */
+  .notice-reader {
+    display: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   14.6 「今天」当日待交截止：独立伴随面板（不再混进课表时间轴）
+   -------------------------------------------------------------------------- */
+
+.studio-shell .opal-count-pill.is-ddl {
+  background: color-mix(in srgb, #e07b56 13%, transparent);
+  color: #a2431f;
+}
+
+html[data-theme='dark'] .studio-shell .opal-count-pill.is-ddl {
+  background: rgba(255, 160, 128, 0.18);
+  color: #ffc2a8;
+}
+
+.studio-shell .opal-day-deadlines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(224, 123, 86, 0.24);
+  background: linear-gradient(146deg, #fff9f5 0%, #fff2ea 100%);
+}
+
+html[data-theme='dark'] .studio-shell .opal-day-deadlines {
+  border-color: rgba(255, 160, 128, 0.24);
+  background: linear-gradient(146deg, rgba(64, 36, 32, 0.62) 0%, rgba(44, 28, 30, 0.52) 100%);
+}
+
+.studio-shell .opal-day-deadlines-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: #b44423;
+}
+
+html[data-theme='dark'] .studio-shell .opal-day-deadlines-head {
+  color: #ffc2a8;
+}
+
+.studio-shell .opal-day-deadlines-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.studio-shell .opal-day-deadlines-count {
+  padding: 1.5px 8px;
+  border-radius: 999px;
+  background: rgba(224, 123, 86, 0.16);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.studio-shell .opal-day-deadlines-link {
+  -webkit-appearance: none;
+  appearance: none;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.studio-shell .opal-day-deadlines-link:focus-visible,
+.studio-shell .opal-day-deadlines-more:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.studio-shell .opal-day-deadlines-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.studio-shell .opal-day-deadline-row {
+  -webkit-appearance: none;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(224, 123, 86, 0.2);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-xs);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--ds-duration-fast) var(--ds-ease-standard),
+    transform var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+html[data-theme='dark'] .studio-shell .opal-day-deadline-row {
+  border-color: rgba(255, 160, 128, 0.2);
+  background: rgba(24, 20, 26, 0.72);
+}
+
+.studio-shell .opal-day-deadline-row:hover {
+  border-color: rgba(224, 123, 86, 0.44);
+}
+
+.studio-shell .opal-day-deadline-row:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.studio-shell .opal-day-deadline-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.studio-shell .opal-day-deadline-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.studio-shell .opal-day-deadline-title {
+  color: var(--ds-text);
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-shell .opal-day-deadline-course {
+  color: var(--ds-text-muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-shell .opal-day-deadline-time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex: 0 0 auto;
+  line-height: 1.18;
+  color: #b44423;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-theme='dark'] .studio-shell .opal-day-deadline-time {
+  color: #ffc2a8;
+}
+
+.studio-shell .opal-day-deadline-time strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.studio-shell .opal-day-deadline-time span {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ds-text-muted);
+}
+
+.studio-shell .opal-day-deadline-boundary {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(224, 123, 86, 0.34);
+  background: rgba(224, 123, 86, 0.12);
+  color: #a2431f;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+html[data-theme='dark'] .studio-shell .opal-day-deadline-boundary {
+  border-color: rgba(255, 160, 128, 0.34);
+  background: rgba(255, 160, 128, 0.16);
+  color: #ffc2a8;
+}
+
+.studio-shell .opal-day-deadlines-more {
+  -webkit-appearance: none;
+  appearance: none;
+  align-self: flex-start;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: #a2431f;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+html[data-theme='dark'] .studio-shell .opal-day-deadlines-more {
+  color: #ffc2a8;
+}
+
+/* --------------------------------------------------------------------------
+   14.7 日历日视图：午夜边界提示胶囊（计数口径由 Calendar.tsx 负责）
+   -------------------------------------------------------------------------- */
+
+.studio-day-task-meta .studio-day-midnight-hint {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+  font-size: 11px;
+  font-weight: var(--ds-weight-semibold);
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   14.8 全局同步进度：右下角精致悬浮玻璃胶囊，彻底离开顶栏与页面右上角操作区
+   -------------------------------------------------------------------------- */
+
+.studio-topbar .studio-sync-progress-bar {
+  position: fixed;
+  inset: auto 20px 20px auto;
+  z-index: var(--ds-z-toast, 80);
+  width: min(390px, calc(100vw - 40px));
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--ds-border-strong);
+  background: color-mix(in srgb, var(--ds-surface) 82%, transparent);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: var(--ds-shadow-popover);
+  overflow-wrap: anywhere;
+  -webkit-app-region: no-drag;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .studio-topbar .studio-sync-progress-bar {
+    background: var(--ds-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   14.9 动效收敛
+   -------------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .notices-list .notice-row,
+  .notice-row-expand,
+  .notice-course-option,
+  .studio-shell .opal-day-deadline-row {
+    transition: none;
+  }
+
+  .notices-list .notice-row .notice-actions {
+    transition: none;
+  }
+}

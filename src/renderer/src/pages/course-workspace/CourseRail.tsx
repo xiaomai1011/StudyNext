@@ -7,12 +7,12 @@ import {
   type CSSProperties,
   type JSX
 } from 'react'
-import { Download, History, LayoutGrid, Search, Star, X } from 'lucide-react'
-import { getCourseClassLabel } from '@shared/course-identity'
+import { Download, History, LayoutGrid, PanelLeftClose, Search, Star, X } from 'lucide-react'
 import { resolveGlobalLastStudiedCourse } from '@shared/course-workflow'
 import { listSemesterOptions } from '@shared/semesters'
 import { isTaskActionable } from '@shared/task-state'
 import { getCourseProgress } from '@shared/study-progress'
+import type { Course } from '@shared/types'
 import { SourceFilterPills, SourcePill } from '../../components/SourceBadges'
 import {
   DEFAULT_SOURCE_FILTER,
@@ -20,7 +20,13 @@ import {
   shouldShowSourceFilter,
   type SourceFilter
 } from '../../lib/platform-filter'
-import type { CourseRailProps, CourseRailStats } from './types'
+import {
+  buildCourseSubtitleIndex,
+  resolveCourseFullTitle,
+  resolveCourseSubtitle,
+  type CourseRailProps,
+  type CourseRailStats
+} from './types'
 
 /** SSR（单元测试的 renderToStaticMarkup）下 useLayoutEffect 只会告警，退回 useEffect。 */
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
@@ -33,6 +39,12 @@ interface CourseRailSliderState {
 }
 
 const IDLE_SLIDER: CourseRailSliderState = { top: 0, height: 0, ready: false, animated: false }
+
+interface CourseRailGroup {
+  key: string
+  label: string
+  courses: Course[]
+}
 
 export function CourseRail({
   courses,
@@ -61,7 +73,9 @@ export function CourseRail({
   sourceFilter: controlledSourceFilter,
   onSourceFilterChange,
   galleryOpen = false,
-  onToggleGallery
+  onToggleGallery,
+  railCollapsed = false,
+  onToggleRailCollapsed
 }: CourseRailProps): JSX.Element {
   // 未传入受控值时保留内部状态，保证组件单独使用（含 SSR 快照测试）依然完整可用。
   const [internalSourceFilter, setInternalSourceFilter] =
@@ -88,6 +102,9 @@ export function CourseRail({
     [filteredCourses, sourceFilter]
   )
 
+  /** 重名消歧索引：始终基于全量课程，避免筛选后「重名课」被误判为唯一课名。 */
+  const subtitleIndex = useMemo(() => buildCourseSubtitleIndex(courses), [courses])
+
   const courseStatsMap = useMemo(() => {
     const map = new Map<string, CourseRailStats>()
     for (const course of courses) {
@@ -107,6 +124,31 @@ export function CourseRail({
     }
     return map
   }, [chapters, courses, materials, points, tasks])
+
+  /**
+   * 安静的语义分组：最需要触达的课程（待交 / 收藏）置顶，其余按平台归拢。
+   * 只有真正出现 ≥ 2 个分组、且未处于单滤镜视图时才显示 11px 分组小标。
+   */
+  const groups = useMemo<CourseRailGroup[]>(() => {
+    const attention: Course[] = []
+    const chaoxing: Course[] = []
+    const unipus: Course[] = []
+    for (const course of visibleCourses) {
+      const stats = courseStatsMap.get(course.id)
+      const needsAttention = course.favorite || (stats?.pendingTasks ?? 0) > 0
+      if (needsAttention) attention.push(course)
+      else if (course.source === 'unipus') unipus.push(course)
+      else chaoxing.push(course)
+    }
+    const list: CourseRailGroup[] = []
+    if (attention.length > 0)
+      list.push({ key: 'attention', label: '待处理 / 置顶', courses: attention })
+    if (chaoxing.length > 0) list.push({ key: 'chaoxing', label: '学习通课程', courses: chaoxing })
+    if (unipus.length > 0) list.push({ key: 'unipus', label: 'U校园课程', courses: unipus })
+    return list
+  }, [courseStatsMap, visibleCourses])
+
+  const showGroupLabels = groups.length >= 2 && !favoritesOnly && !attentionOnly
 
   const hasFilters =
     Boolean(query.trim()) ||
@@ -154,26 +196,39 @@ export function CourseRail({
       .querySelectorAll<HTMLElement>('.course-rail-item')
       .forEach((item) => observer.observe(item))
     return () => observer.disconnect()
-  }, [activeCourseId, visibleCourses])
+  }, [activeCourseId, groups])
 
   return (
-    <aside className="course-rail" aria-label="课程列表">
+    <aside className="course-rail" aria-label="课程列表" data-collapsed={railCollapsed}>
       <div className="course-rail-top">
-        {onToggleGallery ? (
-          <button
-            type="button"
-            className={galleryOpen ? 'course-rail-gallery-btn active' : 'course-rail-gallery-btn'}
-            aria-pressed={galleryOpen}
-            title="以书架形式浏览全部课程"
-            onClick={onToggleGallery}
-          >
-            <LayoutGrid size={13} aria-hidden="true" />
-            <span className="course-rail-gallery-label">全部课程</span>
-            <span className="course-rail-gallery-count">{visibleCourses.length}</span>
-          </button>
-        ) : null}
+        <div className="course-rail-head">
+          {onToggleGallery ? (
+            <button
+              type="button"
+              className={galleryOpen ? 'course-rail-gallery-btn active' : 'course-rail-gallery-btn'}
+              aria-pressed={galleryOpen}
+              title="以书架形式浏览全部课程"
+              onClick={onToggleGallery}
+            >
+              <LayoutGrid size={13} aria-hidden="true" />
+              <span className="course-rail-gallery-label">全部课程</span>
+              <span className="course-rail-gallery-count">{visibleCourses.length}</span>
+            </button>
+          ) : null}
+          {onToggleRailCollapsed ? (
+            <button
+              type="button"
+              className="course-rail-collapse-btn"
+              aria-label="收起侧栏"
+              title="收起侧栏，专注当前课程"
+              onClick={onToggleRailCollapsed}
+            >
+              <PanelLeftClose size={14} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
         <label className="course-rail-search">
-          <Search size={13} />
+          <Search size={13} aria-hidden="true" />
           <input
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
@@ -187,7 +242,7 @@ export function CourseRail({
               aria-label="清除搜索"
               onClick={() => onQueryChange('')}
             >
-              <X size={12} />
+              <X size={12} aria-hidden="true" />
             </button>
           ) : null}
         </label>
@@ -215,7 +270,7 @@ export function CourseRail({
             aria-pressed={favoritesOnly}
             onClick={onToggleFavoritesOnly}
           >
-            <Star size={11} fill={favoritesOnly ? 'currentColor' : 'none'} />
+            <Star size={11} fill={favoritesOnly ? 'currentColor' : 'none'} aria-hidden="true" />
             收藏
           </button>
           <button
@@ -283,62 +338,85 @@ export function CourseRail({
             ) : null}
           </div>
         ) : (
-          visibleCourses.map((course) => {
-            const stats = courseStatsMap.get(course.id)
-            const isSelected = activeCourseId === course.id
-            const isLastStudied = lastStudiedCourse?.course.id === course.id
-            return (
-              <button
-                key={course.id}
-                type="button"
-                data-course-id={course.id}
-                className={isSelected ? 'course-rail-item active' : 'course-rail-item'}
-                style={{ '--course-accent': course.color || 'var(--ds-accent)' } as CSSProperties}
-                onClick={() => onSelectCourse(course.id)}
-              >
-                <span className="course-rail-dot" aria-hidden="true" />
-                <span className="course-rail-info">
-                  <span className="course-rail-name">
-                    <span className="course-rail-title-text">{course.name}</span>
-                  </span>
-                  <span className="course-rail-sub">
-                    <span className="course-rail-sub-text">
-                      {course.className
-                        ? getCourseClassLabel(course)
-                        : course.teacher || '未标注教师'}
-                      {stats && stats.progress !== null
-                        ? ` · ${stats.progress}%${
-                            stats.progressTotal > 0
-                              ? ` · ${stats.progressDone}/${stats.progressTotal}`
-                              : ''
-                          }`
-                        : ''}
-                      {isLastStudied ? (
-                        <span className="course-rail-recent-tag"> · 上次学习</span>
+          groups.map((group) => (
+            <div className="course-rail-group" key={group.key}>
+              {showGroupLabels ? (
+                <div className="course-rail-group-label" aria-hidden="true">
+                  {group.label}
+                </div>
+              ) : null}
+              {group.courses.map((course) => {
+                const stats = courseStatsMap.get(course.id)
+                const isSelected = activeCourseId === course.id
+                const isLastStudied = lastStudiedCourse?.course.id === course.id
+                const progress = stats?.progress ?? null
+                const pendingTasks = stats?.pendingTasks ?? 0
+                return (
+                  <button
+                    key={course.id}
+                    type="button"
+                    data-course-id={course.id}
+                    className={isSelected ? 'course-rail-item active' : 'course-rail-item'}
+                    title={resolveCourseFullTitle(course)}
+                    style={
+                      { '--course-accent': course.color || 'var(--ds-accent)' } as CSSProperties
+                    }
+                    onClick={() => onSelectCourse(course.id)}
+                  >
+                    <span className="course-rail-dot" aria-hidden="true" />
+                    <span className="course-rail-info">
+                      <span className="course-rail-name">
+                        <span className="course-rail-title-text">{course.name}</span>
+                      </span>
+                      <span className="course-rail-sub">
+                        <span className="course-rail-sub-text">
+                          {resolveCourseSubtitle(course, subtitleIndex)}
+                          {isLastStudied ? (
+                            <span className="course-rail-recent-tag"> · 上次学习</span>
+                          ) : null}
+                        </span>
+                        {course.source === 'unipus' ? (
+                          <span
+                            className="course-rail-source-mark"
+                            title="U校园 课程"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <SourcePill source={course.source} className="course-rail-source" />
+                        )}
+                        {course.favorite ? (
+                          <Star
+                            size={10}
+                            className="course-rail-star"
+                            fill="currentColor"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                      </span>
+                      {progress !== null ? (
+                        <span className="course-rail-progress" aria-hidden="true">
+                          <span
+                            className="course-rail-progress-fill"
+                            style={{ width: `${progress}%` }}
+                          />
+                        </span>
                       ) : null}
                     </span>
-                    <SourcePill source={course.source} className="course-rail-source" />
-                    {course.favorite ? (
-                      <Star size={10} className="course-rail-star" fill="currentColor" />
-                    ) : null}
-                  </span>
-                  {stats && stats.progress !== null ? (
-                    <span className="course-rail-progress" aria-hidden="true">
-                      <span
-                        className="course-rail-progress-fill"
-                        style={{ width: `${stats.progress}%` }}
-                      />
+                    <span className="course-rail-meta">
+                      {progress !== null ? (
+                        <span className="course-rail-pct">{progress}%</span>
+                      ) : null}
+                      {pendingTasks > 0 ? (
+                        <span className="course-rail-badge" title={`${pendingTasks} 项待交作业`}>
+                          {pendingTasks}
+                        </span>
+                      ) : null}
                     </span>
-                  ) : null}
-                </span>
-                {stats && stats.pendingTasks > 0 ? (
-                  <span className="course-rail-badge" title={`${stats.pendingTasks} 项待交作业`}>
-                    {stats.pendingTasks}
-                  </span>
-                ) : null}
-              </button>
-            )
-          })
+                  </button>
+                )
+              })}
+            </div>
+          ))
         )}
       </div>
 
@@ -348,7 +426,7 @@ export function CourseRail({
           className={showDownloads ? 'rail-downloads-btn active' : 'rail-downloads-btn'}
           onClick={onToggleDownloads}
         >
-          <Download size={13} />
+          <Download size={13} aria-hidden="true" />
           <span>下载管理</span>
           {activeDownloads > 0 ? (
             <span className="course-rail-badge" title={`${activeDownloads} 项正在下载`}>

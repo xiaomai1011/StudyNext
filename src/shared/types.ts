@@ -1,9 +1,12 @@
 import type {
   JwxtCaptureKind,
   JwxtPagePreview,
+  JwxtRedactedSkeletonReport,
+  JwxtSkeletonSaveResult,
   JwxtSyncProgress,
   JwxtUntrustedDomain
 } from './jwxt-contract'
+import type { ExternalConnectorId, ExternalConnectorsApi } from './platform-connector'
 import type { ScheduleAdjustment } from './schedule-rules'
 import type {
   PersonalBackupExportResult,
@@ -41,7 +44,8 @@ export type TaskField =
   | 'status'
   | 'dueAt'
   | 'reminders'
-export type DataSource = 'demo' | 'manual' | 'import' | 'chaoxing' | 'unipus' | 'jwxt'
+type BuiltInDataSource = 'demo' | 'manual' | 'import' | 'chaoxing' | 'unipus' | 'jwxt'
+export type DataSource = BuiltInDataSource | ExternalConnectorId
 export type PlatformId = 'chaoxing' | 'unipus'
 export type SyncState = 'not_configured' | 'syncing' | 'success' | 'partial' | 'failure'
 
@@ -206,7 +210,7 @@ export interface JwxtOpenLoginOptions {
 }
 
 export type JwxtAuthState = 'unknown' | 'logged_out' | 'authenticated' | 'expired'
-export type JwxtAdapterKind = 'zfsoft' | 'generic'
+export type JwxtAdapterKind = 'zfsoft' | 'qzdata' | 'kingosoft' | 'eams' | 'generic'
 export type JwxtModuleName =
   | 'schedule'
   | 'grades'
@@ -687,6 +691,7 @@ export interface AppSettings {
   /** Explicit opt-in to agent access to academic data. */
   jwxtAllowAgentAcademicRead?: boolean
   jwxtHideGrades?: boolean
+  jwxtAdapterOverride?: JwxtAdapterKind | null
   agentNoteWriteEnabled: boolean
   /** 界面缩放比例（0.75–1.35，默认 1）。 */
   uiZoom: number
@@ -1354,13 +1359,19 @@ export interface StudyNextApi {
   }
   jwxt: {
     snapshot: () => Promise<JwxtSnapshot>
-    configure: (baseUrl: string, loginEntryUrl?: string) => Promise<JwxtSnapshot>
+    configure: (
+      baseUrl: string,
+      loginEntryUrl?: string,
+      adapterOverride?: JwxtAdapterKind | null
+    ) => Promise<JwxtSnapshot>
     openLogin: (options?: JwxtOpenLoginOptions) => Promise<void>
     closeLogin: () => Promise<void>
     check: () => Promise<JwxtStatus>
     sync: () => Promise<JwxtSnapshot>
     cancel: () => Promise<JwxtStatus>
     capturePage: (kind: JwxtCaptureKind, commit: boolean) => Promise<JwxtPagePreview>
+    exportSkeleton: () => Promise<JwxtRedactedSkeletonReport>
+    saveSkeletonFile: (format?: 'json' | 'markdown') => Promise<JwxtSkeletonSaveResult>
     trustDomain: (hostname: string) => Promise<{ trustedDomains: string[]; snapshot: JwxtSnapshot }>
     removeTrustedDomain: (
       hostname: string
@@ -1388,6 +1399,7 @@ export interface StudyNextApi {
     onSyncProgress: (callback: (event: SyncProgressEvent) => void) => () => void
     onSyncDataUpdated: (callback: (event: SyncDataUpdatedEvent) => void) => () => void
   }
+  connectors?: ExternalConnectorsApi
   portal: {
     open: (entryId: string) => Promise<void>
     openUrl: (url: string) => Promise<void>

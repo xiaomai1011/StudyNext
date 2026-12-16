@@ -234,11 +234,12 @@ const api: StudyNextApi = {
   jwxt: {
     snapshot: () =>
       ipcRenderer.invoke(IPC.jwxtSnapshot) as ReturnType<StudyNextApi['jwxt']['snapshot']>,
-    configure: (baseUrl, loginEntryUrl) =>
+    configure: (baseUrl, loginEntryUrl, adapterOverride) =>
       ipcRenderer.invoke(
         IPC.jwxtConfigure,
         baseUrl,
-        ...(loginEntryUrl === undefined ? [] : [loginEntryUrl])
+        ...(loginEntryUrl === undefined && adapterOverride === undefined ? [] : [loginEntryUrl]),
+        ...(adapterOverride === undefined ? [] : [adapterOverride])
       ) as ReturnType<StudyNextApi['jwxt']['configure']>,
     openLogin: (options) =>
       ipcRenderer.invoke(
@@ -254,6 +255,15 @@ const api: StudyNextApi = {
       ipcRenderer.invoke(IPC.jwxtCapturePage, kind, commit) as ReturnType<
         StudyNextApi['jwxt']['capturePage']
       >,
+    exportSkeleton: () =>
+      ipcRenderer.invoke(IPC.jwxtExportSkeleton) as ReturnType<
+        StudyNextApi['jwxt']['exportSkeleton']
+      >,
+    saveSkeletonFile: (format) =>
+      ipcRenderer.invoke(
+        IPC.jwxtSaveSkeletonFile,
+        ...(format === undefined ? [] : [format])
+      ) as ReturnType<StudyNextApi['jwxt']['saveSkeletonFile']>,
     trustDomain: (hostname) =>
       ipcRenderer.invoke(IPC.jwxtTrustDomain, hostname) as ReturnType<
         StudyNextApi['jwxt']['trustDomain']
@@ -290,6 +300,48 @@ const api: StudyNextApi = {
       ) as Promise<CourseScoreOverviewDto>,
     onSyncProgress: (callback) => subscribe(IPC.unipusSyncProgress, callback),
     onSyncDataUpdated: (callback) => subscribe(IPC.unipusSyncDataUpdated, callback)
+  },
+  connectors: {
+    list: () =>
+      ipcRenderer.invoke(IPC.connectorsList) as ReturnType<
+        NonNullable<StudyNextApi['connectors']>['list']
+      >,
+    configure: (id, input) =>
+      ipcRenderer.invoke(IPC.connectorsConfigure, id, input) as ReturnType<
+        NonNullable<StudyNextApi['connectors']>['configure']
+      >,
+    openLogin: (id) =>
+      ipcRenderer.invoke(IPC.connectorsOpenLogin, id) as ReturnType<
+        NonNullable<StudyNextApi['connectors']>['openLogin']
+      >,
+    closeLogin: (id) =>
+      ipcRenderer.invoke(IPC.connectorsCloseLogin, id) as ReturnType<
+        NonNullable<StudyNextApi['connectors']>['closeLogin']
+      >,
+    check: (id) =>
+      ipcRenderer.invoke(IPC.connectorsCheck, id) as ReturnType<
+        NonNullable<StudyNextApi['connectors']>['check']
+      >,
+    sync: (id) =>
+      ipcRenderer.invoke(IPC.connectorsSync, id) as ReturnType<
+        NonNullable<StudyNextApi['connectors']>['sync']
+      >,
+    cancel: (id) =>
+      ipcRenderer.invoke(IPC.connectorsCancel, id) as ReturnType<
+        NonNullable<StudyNextApi['connectors']>['cancel']
+      >,
+    logout: (id, options) =>
+      ipcRenderer.invoke(
+        IPC.connectorsLogout,
+        id,
+        ...(options === undefined ? [] : [options])
+      ) as ReturnType<NonNullable<StudyNextApi['connectors']>['logout']>,
+    exportSkeleton: (id) =>
+      ipcRenderer.invoke(IPC.connectorsExportSkeleton, id) as ReturnType<
+        NonNullable<StudyNextApi['connectors']>['exportSkeleton']
+      >,
+    onProgress: (callback) => subscribe(IPC.connectorsProgress, callback),
+    onUpdated: (callback) => subscribe(IPC.connectorsUpdated, callback)
   },
   portal: {
     open: (entryId: string) => ipcRenderer.invoke(IPC.portalOpen, entryId) as Promise<void>,

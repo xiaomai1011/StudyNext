@@ -73,7 +73,7 @@ interface AppTopbarProps {
     goBack: () => void
   }
   portalOverlayOpen: boolean
-  panels: Pick<AppPanels, 'setCommandOpen' | 'setQuickStartOpen'>
+  panels: Pick<AppPanels, 'setCommandOpen' | 'setQuickStartOpen' | 'setFeedbackOpen'>
   /** 顶栏下载管理入口的实时计数（进行中 / 失败或中断 / 总记录数）。 */
   downloads: {
     activeDownloadCount: number
@@ -112,6 +112,8 @@ interface AppTopbarProps {
     | 'topbarSyncIndicator'
     | 'handleTopSync'
     | 'handleTopCancelSync'
+    | 'syncOverlay'
+    | 'topbarSyncMeta'
   >
   unipus: UnipusTopbarState
   /** 教务系统（只读）账号菜单块；仅在已配置时传入。 */
@@ -136,7 +138,7 @@ export function AppTopbar({
   api,
   navigation: { route, navigate, isCourseRoute, isTasksRoute, canGoBack, goBack },
   portalOverlayOpen,
-  panels: { setCommandOpen, setQuickStartOpen },
+  panels: { setCommandOpen, setQuickStartOpen, setFeedbackOpen },
   downloads: { activeDownloadCount, failedDownloadCount, totalDownloadCount },
   downloadsOpen,
   onToggleDownloads,
@@ -159,7 +161,9 @@ export function AppTopbar({
     syncSnapshot: { progress: syncProgress, cancelling: cancellingSync },
     topbarSyncIndicator,
     handleTopSync,
-    handleTopCancelSync
+    handleTopCancelSync,
+    syncOverlay,
+    topbarSyncMeta
   },
   unipus,
   jwxtSecondary,
@@ -202,13 +206,21 @@ export function AppTopbar({
   const unipusConnected =
     unipusAuthenticated || unipusExpired || Boolean(unipus.status.accountBound)
   const unipusBusy = unipus.syncing
-  const syncBusy = isSyncingNow || unipusBusy
-  const syncButtonLabel = syncBusy ? '正在同步平台数据' : topbarSyncIndicator.label
-  const syncButtonTooltip = unipusBusy
-    ? (unipus.progress?.message ?? '正在后台同步 U校园 数据…')
-    : unipusConnected
-      ? `${topbarSyncIndicator.tooltip}${unipusAuthenticated ? ' · 同时同步 U校园' : ''}`
-      : topbarSyncIndicator.tooltip
+  // 多平台统一态（学习通 + U校园 + 教务系统）由 App 侧解析后传入；缺省时退回单平台推导，
+  // 保证单独渲染顶栏的既有行为与文案不变。
+  const syncBusy = syncOverlay ? syncOverlay.syncBusy : isSyncingNow || unipusBusy
+  const syncButtonLabel = topbarSyncMeta
+    ? topbarSyncMeta.label
+    : syncBusy
+      ? '正在同步平台数据'
+      : topbarSyncIndicator.label
+  const syncButtonTooltip = topbarSyncMeta
+    ? topbarSyncMeta.tooltip
+    : unipusBusy
+      ? (unipus.progress?.message ?? '正在后台同步 U校园 数据…')
+      : unipusConnected
+        ? `${topbarSyncIndicator.tooltip}${unipusAuthenticated ? ' · 同时同步 U校园' : ''}`
+        : topbarSyncIndicator.tooltip
 
   const navRef = useRef<HTMLElement | null>(null)
   const [slider, setSlider] = useState<{ left: number; width: number; ready: boolean }>({
@@ -298,11 +310,20 @@ export function AppTopbar({
     resolvedTheme === 'dark' ? '深色' : '浅色'
   }${data.settings.theme === 'system' ? ' · 跟随系统' : ''}）`
 
-  const syncProgressMessage = unipusBusy
-    ? unipus.progress?.message || '正在后台同步 U校园 数据，你可继续浏览页面…'
-    : syncProgress?.message || '正在后台同步学习通数据，你可继续浏览页面…'
-  const syncProgressEvent = unipusBusy ? unipus.progress : syncProgress
-  const syncCancelling = cancellingSync || unipus.cancelling
+  const fallbackProgressEvent = unipusBusy ? unipus.progress : syncProgress
+  const syncProgressMessage =
+    syncOverlay?.message ||
+    (unipusBusy
+      ? unipus.progress?.message || '正在后台同步 U校园 数据，你可继续浏览页面…'
+      : syncProgress?.message || '正在后台同步学习通数据，你可继续浏览页面…')
+  const syncProgressCurrent = syncOverlay
+    ? syncOverlay.current
+    : (fallbackProgressEvent?.current ?? 0)
+  const syncProgressTotal = syncOverlay ? syncOverlay.total : (fallbackProgressEvent?.total ?? 0)
+  const syncCancelling = syncOverlay ? syncOverlay.cancelling : cancellingSync || unipus.cancelling
+  // 同时有多个平台在途时才显示平台徽标；未接入的平台不会出现在 activeLabels 里。
+  const syncPlatformBadge =
+    syncOverlay && syncOverlay.activeLabels.length > 1 ? syncOverlay.activeLabels.join(' · ') : null
 
   // 账号菜单底部的已接入平台：U校园 在前、教务系统在后；未接入的平台不出现任何痕迹。
   const secondaryAccounts: TopbarSecondaryAccount[] = []
@@ -496,6 +517,10 @@ export function AppTopbar({
               setAccountMenuOpen(false)
               setQuickStartOpen(true)
             }}
+            onOpenFeedback={() => {
+              setAccountMenuOpen(false)
+              setFeedbackOpen(true)
+            }}
             onToggleTheme={handlePaletteTheme}
             onOpenExternalHome={() => {
               setAccountMenuOpen(false)
@@ -554,10 +579,13 @@ export function AppTopbar({
             <div className="studio-sync-progress-bar" role="status" aria-live="polite">
               <span className="studio-sync-progress-main">
                 <RefreshCw size={12} className="spin" aria-hidden="true" />
+                {syncPlatformBadge ? (
+                  <span className="studio-sync-progress-step">{syncPlatformBadge}</span>
+                ) : null}
                 <span>{syncProgressMessage}</span>
-                {syncProgressEvent && syncProgressEvent.total > 0 ? (
+                {syncProgressTotal > 0 ? (
                   <span className="studio-sync-progress-step">
-                    {syncProgressEvent.current}/{syncProgressEvent.total}
+                    {syncProgressCurrent}/{syncProgressTotal}
                   </span>
                 ) : null}
               </span>

@@ -1,0 +1,70 @@
+name: 教务系统适配 / 页面改版
+description: 本校教务系统未适配、无法识别或页面改版，附脱敏 DOM 骨架协助适配
+title: '[教务适配] '
+labels: ['jwxt', 'adapter']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢协助适配！**请勿粘贴或上传真实学号、姓名、成绩数值、Cookie 或学校内网完整链接**。
+        请在 StudyNext 的教务连接器中点击导出脱敏 DOM 骨架，工具会自动剥离学号、姓名、成绩与主机名，仅保留标签结构与表头占位。
+  - type: dropdown
+    id: jwxt-vendor
+    attributes:
+      label: 教务系统厂商
+      description: 不确定时可在教务连接器查看自动识别结果，或直接选「其他 / 不确定」。
+      options:
+        - 正方（zfsoft）
+        - 强智（qzdata）
+        - 青果（kingosoft）
+        - 树维（eams）
+        - 其他 / 不确定
+    validations:
+      required: true
+  - type: dropdown
+    id: access-path
+    attributes:
+      label: 是否经过 WebVPN / 统一认证
+      description: 仅需选择接入方式，无需填写学校域名。
+      options:
+        - 直接访问教务页面
+        - 经过 WebVPN
+        - 经过学校统一认证（SSO）
+        - 经过 WebVPN 与统一认证
+        - 不确定
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 问题现象
+      description: 哪些模块无法同步或识别？（课表 / 成绩 / 考试 / 学籍 / 其他）是否提示错误码？
+      placeholder: 例如：课表页提示解析失败；成绩页仅能读取部分科目。
+    validations:
+      required: true
+  - type: textarea
+    id: skeleton
+    attributes:
+      label: 脱敏 DOM 骨架 JSON
+      description: 粘贴由 StudyNext「导出脱敏骨架」生成的 JSON（已自动剥离学号、姓名、成绩数值、表单值与主机名）。
+      placeholder: '{"schemaVersion": ...}'
+      render: json
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: StudyNext 版本
+      description: 可在「设置 → 数据与关于」查看，例如 v0.7.1。
+      placeholder: v0.7.1
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy-check
+    attributes:
+      label: 隐私确认（必选）
+      options:
+        - label: 我已确认粘贴的是 StudyNext 导出的脱敏骨架，内容不含真实学号、姓名、成绩、密码、Cookie、完整域名或内网链接
+          required: true
+        - label: 我理解开发者不会索取我的账号密码，也不会登录我本人账号
+          required: true

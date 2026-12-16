@@ -1,7 +1,18 @@
+import { isExternalConnectorId } from '@shared/platform-connector'
 import type { DataSource } from '@shared/types'
 
 /** 行内来源筛选：默认始终展示全部数据。 */
-export type SourceFilter = 'all' | 'chaoxing' | 'unipus' | 'jwxt' | 'local'
+export type SourceFilter =
+  | 'all'
+  | 'chaoxing'
+  | 'unipus'
+  | 'jwxt'
+  | 'yuketang'
+  | 'canvas'
+  | 'mooc'
+  | 'zhihuishu'
+  | 'ics_subscription'
+  | 'local'
 
 /** 行内筛选的默认值。 */
 export const DEFAULT_SOURCE_FILTER: SourceFilter = 'all'
@@ -11,6 +22,11 @@ export const SOURCE_FILTER_OPTIONS: ReadonlyArray<{ value: SourceFilter; label: 
   { value: 'chaoxing', label: '学习通' },
   { value: 'unipus', label: 'U校园' },
   { value: 'jwxt', label: '教务' },
+  { value: 'yuketang', label: '雨课堂' },
+  { value: 'canvas', label: 'Canvas' },
+  { value: 'mooc', label: '中国大学MOOC' },
+  { value: 'zhihuishu', label: '智慧树' },
+  { value: 'ics_subscription', label: '日历订阅' },
   { value: 'local', label: '本地与导入' }
 ]
 
@@ -39,7 +55,15 @@ export function hasNonUnipusItems(items: readonly SourceLike[]): boolean {
 }
 
 export function sourceGroup(source: SourceLike['source']): Exclude<SourceFilter, 'all'> {
-  return source === 'chaoxing' || source === 'unipus' || source === 'jwxt' ? source : 'local'
+  if (
+    source === 'chaoxing' ||
+    source === 'unipus' ||
+    source === 'jwxt' ||
+    isExternalConnectorId(source)
+  ) {
+    return source
+  }
+  return 'local'
 }
 
 export function sourceGroupLabel(source: SourceLike['source']): string {
@@ -52,7 +76,10 @@ export function sourceGroupLabel(source: SourceLike['source']): string {
 export function sourceFilterOptions(items: readonly SourceLike[], active: SourceFilter) {
   const available = new Set(items.map((item) => sourceGroup(item.source)))
   return SOURCE_FILTER_OPTIONS.filter(
-    ({ value }) => value === 'all' || available.has(value) || (value === active && value !== 'jwxt')
+    ({ value }) =>
+      value === 'all' ||
+      available.has(value) ||
+      (value === active && value !== 'jwxt' && !isExternalConnectorId(value))
   )
 }
 

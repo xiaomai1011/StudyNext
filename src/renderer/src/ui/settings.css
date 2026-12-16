@@ -1632,3 +1632,24 @@ html[data-theme='dark'] .panel {
     animation: none !important;
   }
 }
+
+.jwxt-skeleton-stats,
+.jwxt-skeleton-pre {
+  padding: 8px 11px;
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+}
+.jwxt-skeleton-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.jwxt-skeleton-pre {
+  max-height: 46vh;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--ds-font-mono);
+  white-space: pre-wrap;
+}

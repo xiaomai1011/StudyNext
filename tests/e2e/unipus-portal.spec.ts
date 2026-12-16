@@ -65,6 +65,10 @@ test('未接入 U校园 时主界面无任何 U校园 痕迹，接入入口在�
     const settings = page.getByRole('region', { name: '账号与同步' })
     await expect(settings.getByText('第三方学习平台接入（可选）', { exact: true })).toBeVisible()
     await expect(settings.getByText('U校园 AI 版', { exact: true })).toBeVisible()
+    const expandUnipus = settings.getByRole('button', { name: '接入 U校园 AI 版' })
+    if (await expandUnipus.isVisible()) {
+      await expandUnipus.click()
+    }
     const autoSync = settings.getByRole('checkbox', { name: '后台自动同步 U校园' })
     await expect(autoSync).toBeVisible()
     await expect(autoSync).not.toBeChecked()
@@ -583,6 +587,11 @@ test('Unipus completes official login, captures textbook progress and restores t
       renderer.studynext.unipus.onLoginDetected((event) => events.push(event))
     })
     await page.locator('.studio-topbar').getByRole('button', { name: '设置', exact: true }).click()
+    await expect(page.getByRole('region', { name: '账号与同步' })).toBeVisible()
+    const expandUnipus = page.getByRole('button', { name: '接入 U校园 AI 版' })
+    if (await expandUnipus.isVisible()) {
+      await expandUnipus.click()
+    }
     const [loginPage] = await Promise.all([
       app.waitForEvent('window'),
       page.getByRole('button', { name: '登录 U校园', exact: true }).click()

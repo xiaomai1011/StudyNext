@@ -4,7 +4,12 @@ import type { JwxtModulePayload, JwxtModuleResult } from '@shared/jwxt-contract'
 export type { JwxtModulePayload } from '@shared/jwxt-contract'
 import { redactDiagnosticText } from '@shared/diagnostics'
 import { sanitizeTextForAgent } from '@shared/agent-text'
-import { computeJwxtGpaSummary, maskStudentId, normalizeJwxtBaseUrl } from '@shared/jwxt-url'
+import {
+  computeJwxtGpaSummary,
+  maskStudentId,
+  normalizeJwxtBaseUrl,
+  resolveEffectiveJwxtAdapterKind
+} from '@shared/jwxt-url'
 import type {
   AppSettings,
   JwxtAcademicProgressItem,
@@ -60,7 +65,7 @@ const jwxtStatusSchema = z.object({
       const url = normalizeJwxtBaseUrl(value ?? '')
       return url.ok ? url.baseUrl : null
     }),
-  adapterKind: z.enum(['zfsoft', 'generic']).catch('generic'),
+  adapterKind: z.enum(['zfsoft', 'qzdata', 'kingosoft', 'eams', 'generic']).catch('generic'),
   authState: z.enum(['unknown', 'logged_out', 'authenticated', 'expired']).catch('unknown'),
   syncState: z
     .enum(['not_configured', 'syncing', 'success', 'partial', 'failure'])
@@ -83,13 +88,18 @@ const jwxtStatusSchema = z.object({
   warnings: z.array(statusMessage).catch([])
 })
 
-export function createEmptyJwxtStatus(settings: Pick<AppSettings, 'jwxtBaseUrl'>): JwxtStatus {
+export function createEmptyJwxtStatus(
+  settings: Pick<AppSettings, 'jwxtBaseUrl' | 'jwxtAdapterOverride'>
+): JwxtStatus {
   const url = normalizeJwxtBaseUrl(settings.jwxtBaseUrl ?? '')
   return {
     configured: url.ok,
     baseUrl: url.ok ? url.baseUrl : null,
     isHttp: url.ok && url.isHttp,
-    adapterKind: url.ok ? url.adapterHint : 'generic',
+    adapterKind: resolveEffectiveJwxtAdapterKind(
+      url.ok ? url.baseUrl : null,
+      settings.jwxtAdapterOverride
+    ),
     authState: 'unknown',
     syncState: 'not_configured',
     message: url.ok ? '教务系统尚未同步' : '尚未配置教务系统',
@@ -104,7 +114,7 @@ export function createEmptyJwxtStatus(settings: Pick<AppSettings, 'jwxtBaseUrl'>
 
 export function readJwxtStatus(
   db: DatabaseSync,
-  settings: Pick<AppSettings, 'jwxtBaseUrl'>
+  settings: Pick<AppSettings, 'jwxtBaseUrl' | 'jwxtAdapterOverride'>
 ): JwxtStatus {
   const initial = createEmptyJwxtStatus(settings)
   if (!hasTable(db, 'app_meta')) return initial
@@ -113,7 +123,15 @@ export function readJwxtStatus(
   try {
     const parsed = jwxtStatusSchema.safeParse(JSON.parse(raw))
     if (parsed.success && parsed.data.baseUrl === initial.baseUrl) {
-      return { ...initial, ...parsed.data }
+      return {
+        ...initial,
+        ...parsed.data,
+        adapterKind: resolveEffectiveJwxtAdapterKind(
+          settings.jwxtBaseUrl,
+          settings.jwxtAdapterOverride,
+          parsed.data.adapterKind
+        )
+      }
     }
   } catch {
     // Corrupt metadata must not prevent the workspace from loading.
@@ -509,7 +527,7 @@ export function readJwxtAcademicSummary(
 
 export function readJwxtSnapshot(
   db: DatabaseSync,
-  settings: Pick<AppSettings, 'jwxtBaseUrl'>
+  settings: Pick<AppSettings, 'jwxtBaseUrl' | 'jwxtAdapterOverride'>
 ): JwxtSnapshot {
   const [profile] = query<JwxtProfile>(
     db,

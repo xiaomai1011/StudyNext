@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   JwxtAuthExpiredError,
+  type JwxtAdapter,
   type JwxtHttpFetcher
 } from '../../src/main/integrations/jwxt/adapter'
 import { parseGenericJwxtPageHtml } from '../../src/main/integrations/jwxt/adapters/generic-page'
@@ -29,12 +30,21 @@ import {
   zfsoftAdapter
 } from '../../src/main/integrations/jwxt/adapters/zfsoft'
 import { isJwxtReadRequest } from '../../src/main/integrations/jwxt/endpoints'
+import {
+  createJwxtAdapterRegistry,
+  getJwxtAdapterPaths,
+  getJwxtAdapterRegistration,
+  listJwxtAdapters,
+  resolveAutoSyncJwxtAdapter,
+  supportsJwxtAutoSync,
+  type JwxtAdapterRegistration
+} from '../../src/main/integrations/jwxt/registry'
 import { JwxtSessionService } from '../../src/main/integrations/jwxt/service'
 import { upsertProviderCourse } from '../../src/main/storage/domain/courses'
 import { StudyNextStore } from '../../src/main/storage/store'
 import { createToolRegistry } from '../../src/mcp/tools'
 import { parseScheduleWeekNumbers } from '../../src/shared/schedule-rules'
-import type { CourseSession } from '../../src/shared/types'
+import type { CourseSession, JwxtAdapterKind } from '../../src/shared/types'
 
 const NOW = '2026-09-02T05:00:00.000Z'
 const BASE = 'http://jw.example.edu/jwglxt'
@@ -1068,7 +1078,7 @@ describe('manual-only JWXT service', () => {
 
   it('records a detected generic login once and keeps the page open for manual capture', () => {
     const { service, store, portal, onProgress, onFocusMainWindow } = serviceFixture()
-    service.configure('http://jw.example.edu/jsxsd')
+    service.configure('http://jw.example.edu/custom-jw')
     onProgress.mockClear()
     portal.closeLogin.mockClear()
     service.handleLoginDetected()
@@ -1120,8 +1130,9 @@ describe('manual-only JWXT service', () => {
     })
     expect(portal.closeLogin).toHaveBeenCalledOnce()
     expect(onFocusMainWindow).toHaveBeenCalledOnce()
+    expect(portal.fetchInSession.mock.calls.length).toBeGreaterThan(1)
     expect(portal.closeLogin.mock.invocationCallOrder[0]).toBeLessThan(
-      portal.fetchInSession.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY
+      portal.fetchInSession.mock.invocationCallOrder.at(-1) ?? Number.POSITIVE_INFINITY
     )
 
     // Reopening an already authenticated portal must neither close it nor sync again.
@@ -1488,4 +1499,148 @@ it('gates the standalone MCP academic tool and projects away private profile fie
     'jw.example.edu'
   ])
     expect(serialized).not.toContain(forbidden)
+})
+
+describe('JwxtAdapterRegistry', () => {
+  it('registers all five built-in adapters in order', () => {
+    expect(listJwxtAdapters().map((item) => item.kind)).toEqual([
+      'zfsoft',
+      'qzdata',
+      'kingosoft',
+      'eams',
+      'generic'
+    ])
+    expect(getJwxtAdapterRegistration('zfsoft')).toMatchObject({
+      kind: 'zfsoft',
+      displayName: '正方新教务（自动 6 模块）',
+      supportsAutoSync: true,
+      adapter: zfsoftAdapter
+    })
+    expect(getJwxtAdapterRegistration('qzdata')).toMatchObject({
+      kind: 'qzdata',
+      displayName: '强智教务（自动读取 · 实验性）',
+      supportsAutoSync: true
+    })
+    expect(getJwxtAdapterRegistration('kingosoft')).toMatchObject({
+      kind: 'kingosoft',
+      displayName: '青果教务（自动读取 · 实验性）',
+      supportsAutoSync: true
+    })
+    expect(getJwxtAdapterRegistration('eams')).toMatchObject({
+      kind: 'eams',
+      displayName: '树维 EAMS（自动读取 · 实验性）',
+      supportsAutoSync: true
+    })
+    expect(getJwxtAdapterRegistration('generic')).toMatchObject({
+      kind: 'generic',
+      displayName: '通用教务网页（当前页只读抓取）',
+      supportsAutoSync: false,
+      adapter: null
+    })
+    expect(getJwxtAdapterRegistration('zfsoft')?.adapter).toBe(zfsoftAdapter)
+    expect(
+      getJwxtAdapterRegistration('generic')?.detectUrl?.(new URL('https://jw.example.edu/custom'))
+    ).toBe(true)
+    expect(
+      getJwxtAdapterRegistration('qzdata')?.detectUrl?.(new URL('https://jw.example.edu/jsxsd'))
+    ).toBe(true)
+    expect(
+      getJwxtAdapterRegistration('eams')?.detectUrl?.(new URL('https://jw.example.edu/eams'))
+    ).toBe(true)
+  })
+
+  it('exposes per-adapter default login and home paths', () => {
+    expect(getJwxtAdapterPaths('zfsoft')).toEqual({
+      loginPath: '/xtgl/login_slogin.html',
+      homePath: '/xtgl/index_initMenu.html'
+    })
+    expect(getJwxtAdapterPaths('qzdata')).toEqual({
+      loginPath: '',
+      homePath: '/framework/xsMain.jsp'
+    })
+    expect(getJwxtAdapterPaths('kingosoft')).toEqual({
+      loginPath: '/_data/login_home.aspx',
+      homePath: '/MAINFRM.aspx'
+    })
+    expect(getJwxtAdapterPaths('eams')).toEqual({
+      loginPath: '/login.action',
+      homePath: '/homeExt.action'
+    })
+    expect(getJwxtAdapterPaths('generic')).toEqual({ loginPath: '', homePath: '' })
+  })
+
+  it('resolves auto-sync adapters from capabilities instead of hardcoded kinds', () => {
+    expect(resolveAutoSyncJwxtAdapter('zfsoft')).toBe(zfsoftAdapter)
+    for (const kind of ['qzdata', 'kingosoft', 'eams'] as const) {
+      expect(resolveAutoSyncJwxtAdapter(kind)).not.toBeNull()
+      expect(supportsJwxtAutoSync(kind)).toBe(true)
+    }
+    expect(resolveAutoSyncJwxtAdapter('generic')).toBeNull()
+    expect(supportsJwxtAutoSync('zfsoft')).toBe(true)
+    expect(supportsJwxtAutoSync('generic')).toBe(false)
+  })
+
+  it('isolates custom adapters registered in a local registry from the global one', () => {
+    const customKind = 'thirdparty' as JwxtAdapterKind
+    const customAdapter: JwxtAdapter = {
+      kind: customKind,
+      probeSession: async () => undefined,
+      pullAll: async () => ({})
+    }
+    const customRegistration: JwxtAdapterRegistration = {
+      kind: customKind,
+      displayName: '第三方教务',
+      supportsAutoSync: true,
+      adapter: customAdapter,
+      detectUrl: (url) => url.hostname.includes('thirdparty')
+    }
+
+    const local = createJwxtAdapterRegistry()
+    expect(local.listJwxtAdapters().map((item) => item.kind)).toEqual([
+      'zfsoft',
+      'qzdata',
+      'kingosoft',
+      'eams',
+      'generic'
+    ])
+    local.register(customRegistration)
+    expect(local.resolveAutoSyncJwxtAdapter(customKind)).toBe(customAdapter)
+    expect(local.supportsJwxtAutoSync(customKind)).toBe(true)
+    expect(
+      local
+        .getJwxtAdapterRegistration(customKind)
+        ?.detectUrl?.(new URL('https://jw.thirdparty.edu'))
+    ).toBe(true)
+    expect(local.listJwxtAdapters().map((item) => item.kind)).toEqual([
+      'zfsoft',
+      'qzdata',
+      'kingosoft',
+      'eams',
+      'generic',
+      customKind
+    ])
+
+    expect(getJwxtAdapterRegistration(customKind)).toBeNull()
+    expect(resolveAutoSyncJwxtAdapter(customKind)).toBeNull()
+    expect(supportsJwxtAutoSync(customKind)).toBe(false)
+    expect(listJwxtAdapters().map((item) => item.kind)).toEqual([
+      'zfsoft',
+      'qzdata',
+      'kingosoft',
+      'eams',
+      'generic'
+    ])
+
+    const seeded = createJwxtAdapterRegistry([...listJwxtAdapters(), customRegistration])
+    expect(seeded.resolveAutoSyncJwxtAdapter(customKind)).toBe(customAdapter)
+    expect(resolveAutoSyncJwxtAdapter(customKind)).toBeNull()
+  })
+
+  it('does not treat a registration as auto-sync capable without an adapter', () => {
+    const local = createJwxtAdapterRegistry([
+      { kind: 'generic', displayName: '空适配器', supportsAutoSync: true, adapter: null }
+    ])
+    expect(local.supportsJwxtAutoSync('generic')).toBe(false)
+    expect(local.resolveAutoSyncJwxtAdapter('generic')).toBeNull()
+  })
 })

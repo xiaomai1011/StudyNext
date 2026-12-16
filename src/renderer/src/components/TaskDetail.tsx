@@ -39,10 +39,13 @@ import {
   platformStatusLabel
 } from '@shared/task-state'
 import {
+  formatUnknownDueLabel,
   getTaskDetailDueBanner,
   getTaskDetailReminderLine,
   isPlaceholderTaskDescription
 } from '@shared/task-workflow'
+import { formatMidnightBoundaryHint } from '@shared/today-schedule'
+import { dataSourceLabel } from '@shared/platform-connector'
 import { Modal } from './Modal'
 import { errorMessage, formatDateTime, formatDueAt, kindLabel, priorityLabel } from '../lib/format'
 import { Badge, Button } from '../ui/primitives'
@@ -159,8 +162,17 @@ export function TaskDetail({
   const actionable = isTaskActionable(task)
   const closedOrArchived = isTaskClosedOrArchived(task)
   const canArchiveOverdue = canArchiveOverdueTask(task)
-  const dueBanner = getTaskDetailDueBanner(task)
+  // 与倒计时共用同一分钟时钟，避免 dueBanner 与倒计时胶囊在同一分钟边界上互相矛盾。
+  const dueBanner = getTaskDetailDueBanner(task, now)
   const dueLabel = formatDueAt(task.dueAt)
+  const midnightHint = formatMidnightBoundaryHint(task.dueAt)
+  const remainingText = dueLabel ? formatRemainingCompact(task.dueAt, now) : ''
+  /**
+   * dueBanner.label 已内含倒计时（今天/3 天内/稍后/已逾期）时不再重复渲染倒计时胶囊，
+   * 只在 banner 未覆盖倒计时信息时补一个独立胶囊，杜绝「3 天内截止 · 2 天 3 小时后截止」+ 重复倒计时。
+   */
+  const showStandaloneCountdown =
+    actionable && remainingText !== '' && !dueBanner.label.includes(remainingText)
   const reminderLine = getTaskDetailReminderLine(task)
   const platformTask = isPlatformTask(task)
   const chaoxingTask = task.source === 'chaoxing'
@@ -333,7 +345,9 @@ export function TaskDetail({
           ? '本地学习快照'
           : task.source === 'unipus'
             ? 'U校园 Web Session'
-            : '学习通 Web Session'
+            : task.source === 'chaoxing'
+              ? '学习通 Web Session'
+              : `${dataSourceLabel(task.source)} 只读同步`
 
   return (
     <Modal
@@ -344,7 +358,7 @@ export function TaskDetail({
         <>
           {platformTask ? (
             <span className="b2-footer-meta">
-              {task.source === 'unipus' ? 'U校园' : '学习通'}同步
+              {dataSourceLabel(task.source)}同步
               {task.manualFields.length > 0
                 ? ` · 已保留 ${task.manualFields.length} 项本地修改`
                 : ''}
@@ -438,10 +452,8 @@ export function TaskDetail({
                 <Badge tone={done ? 'success' : 'neutral'}>{done ? '已完成' : '未完成'}</Badge>
               ) : null}
               <span className={`b2-detail-due is-${dueBanner.tone}`}>{dueBanner.label}</span>
-              {actionable && dueLabel ? (
-                <span className="b2-detail-countdown">
-                  {formatRemainingCompact(task.dueAt, now)}
-                </span>
+              {showStandaloneCountdown ? (
+                <span className="b2-detail-countdown">{remainingText}</span>
               ) : null}
               <span className="b2-detail-kind-pill">{kindLabel(task.kind)}</span>
               {task.priority === 'high' ? (
@@ -532,7 +544,7 @@ export function TaskDetail({
             <div className="b2-entry-notice-copy">
               <strong>
                 {task.submissionClosed
-                  ? `${task.source === 'unipus' ? 'U校园' : '学习通'}已关闭该作业作答入口`
+                  ? `${dataSourceLabel(task.source)}已关闭该作业作答入口`
                   : '已归档移出待交清单'}
               </strong>
               <p>
@@ -660,8 +672,13 @@ export function TaskDetail({
             <div
               className={`b2-fact-value${actionable && dueBanner.tone === 'overdue' ? ' is-overdue' : ''}`}
             >
-              {dueLabel || '未设置'}
+              {dueLabel || formatUnknownDueLabel(task)}
             </div>
+            {midnightHint ? (
+              <div className="b2-fact-midnight" title={midnightHint.fullHint}>
+                {midnightHint.fullHint}
+              </div>
+            ) : null}
             {reminderLine ? (
               <div className="b2-fact-reminder">
                 <Bell size={11} aria-hidden="true" />

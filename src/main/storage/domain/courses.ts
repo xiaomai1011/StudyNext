@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { COURSE_COLORS } from '@shared/constants'
 import { parseCivilDateUtcMs } from '@shared/domain'
 import { jwxtSemesterKey } from '@shared/jwxt-semester'
+import { dataSourceLabel } from '@shared/platform-connector'
 import type {
   Chapter,
   ChapterLearningStrategy,
@@ -366,7 +367,7 @@ export function upsertProviderCourse(
     input.code?.trim() ?? '',
     input.teacher.trim(),
     input.semester?.trim() || currentSemesterLabel(),
-    input.category?.trim() || (source === 'unipus' ? 'U校园' : '学习通'),
+    input.category?.trim() || dataSourceLabel(source),
     color,
     input.clazzId ?? null,
     input.className ?? null,

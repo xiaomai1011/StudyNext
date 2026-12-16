@@ -1,0 +1,957 @@
+/* ==========================================================================
+   StudyNext — Settings v2（设置页视觉统一、信息减负与多平台扩展性）
+
+   挂载在 `layers.css` 的 `@layer redesigned`（层叠顺序最高），因此无需
+   `html[data-theme]` / `.app-shell.studio-shell` 这类仅用于抢权重的特异度前缀；
+   明暗主题一律走 `--ds-*` token，仅平台徽章色相需要 `html[data-theme='dark']`
+   单独校准。
+
+   1. `.st-conn-card` —— 学习通 / U校园 / 教务 三张连接器卡片统一的骨架：
+      34×34 圆角图标徽章 + 平台名 + 一行副标题 + 右侧状态胶囊。
+   2. 未连接态减负 —— 不再铺满 `—` 与 `0 / 0` 的大统计表，只留一行状态说明
+      与紧凑操作行；已连接时改用横向摘要芯片条 `.st-conn-metrics`。
+   3. 开关统一 —— `.unipus-switch` 重构为与 `.switch` 完全一致的苹果式蓝轨白圆点。
+   4. 渐进折叠 —— `.st-conn-advanced`（跨校认证 / SSO / WebVPN）与
+      `.st-security-disclosure`（沙箱与会话安全详情）默认收起。
+   5. `.st-subpanel` —— 「同步、SSO 与本机协作」跨平台通用子面板。
+   ========================================================================== */
+
+/* ── 0. 平台徽章色相（浅色 Morning Opal / 深色 Midnight Opal 对等） ──── */
+
+.ds-settings-page {
+  --st-teal: #0f7a6c;
+  --st-teal-soft: rgba(15, 122, 108, 0.11);
+  --st-teal-border: rgba(15, 122, 108, 0.3);
+  --st-indigo: #4338ca;
+  --st-indigo-soft: rgba(67, 56, 202, 0.11);
+  --st-indigo-border: rgba(67, 56, 202, 0.3);
+}
+
+html[data-theme='dark'] .ds-settings-page {
+  --st-teal: #5eead4;
+  --st-teal-soft: rgba(94, 234, 212, 0.15);
+  --st-teal-border: rgba(94, 234, 212, 0.36);
+  --st-indigo: #a5b4fc;
+  --st-indigo-soft: rgba(165, 180, 252, 0.16);
+  --st-indigo-border: rgba(165, 180, 252, 0.38);
+}
+
+/* ── 1. 统一连接器卡片 ─────────────────────────────────────────────── */
+
+.ds-settings-page .st-conn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ds-settings-page .st-conn-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+  outline: 0;
+}
+
+.ds-settings-page .st-conn-card:focus-visible {
+  box-shadow: var(--ds-focus-ring);
+}
+
+.ds-settings-page .st-conn-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: nowrap;
+}
+
+.ds-settings-page .st-conn-head-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  min-width: 0;
+  flex: 1 1 0%;
+}
+
+.ds-settings-page .st-conn-head-copy {
+  min-width: 0;
+}
+
+.ds-settings-page .st-conn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+.ds-settings-page .st-conn-icon.is-unipus {
+  border-color: var(--st-teal-border);
+  background: var(--st-teal-soft);
+  color: var(--st-teal);
+}
+
+.ds-settings-page .st-conn-icon.is-jwxt {
+  border-color: var(--st-indigo-border);
+  background: var(--st-indigo-soft);
+  color: var(--st-indigo);
+}
+
+.ds-settings-page .st-conn-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-semibold);
+  white-space: nowrap;
+}
+
+.ds-settings-page .st-conn-status .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ds-settings-page .st-conn-status.is-ok {
+  border-color: var(--ds-success-border);
+  background: var(--ds-success-soft);
+  color: var(--ds-success);
+}
+
+.ds-settings-page .st-conn-status.is-warn {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+/* ── 2. 摘要芯片条 / 状态说明 / 操作行 ─────────────────────────────── */
+
+.ds-settings-page .st-conn-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ds-settings-page .st-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-muted);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-snug);
+}
+
+.ds-settings-page .st-metric > span {
+  flex: 0 0 auto;
+  color: var(--ds-text-faint);
+}
+
+.ds-settings-page .st-metric > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-settings-page .st-conn-statusline,
+.ds-settings-page .st-conn-note {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+.ds-settings-page .st-conn-statusline .st-micro-badge {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.ds-settings-page .st-conn-note {
+  color: var(--ds-text-faint);
+}
+
+.ds-settings-page .st-conn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+/* 破坏性 / 低频操作靠右收尾，与常用主操作拉开视觉距离，防误触。 */
+.ds-settings-page .st-action-end {
+  margin-left: auto;
+}
+
+/* 学习通同步进度轻胶囊（存量样式仅有 3px 进度条，无文本布局）。 */
+.ds-settings-page .chaoxing-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: auto;
+  margin-top: 0;
+  padding: 5px 10px;
+  overflow: visible;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-snug);
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-settings-page .st-conn-card > .setting-row.st-conn-toggle-row {
+  padding-top: 10px;
+  border-top: 1px solid var(--ds-border-subtle);
+  border-bottom: 0;
+}
+
+/* ── 3. 厂商徽章 + 「教务类型」手动切换 ─────────────────────────────── */
+
+.ds-settings-page .st-conn-vendor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ds-settings-page .st-conn-vendor-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* 未配置教务时左侧没有能力徽章，选择器左对齐，不孤零零飘在右侧空白处。 */
+.ds-settings-page .st-conn-vendor-row.is-solo .st-conn-vendor-picker {
+  margin-left: 0;
+}
+
+.ds-settings-page .st-conn-vendor-label {
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+  white-space: nowrap;
+}
+
+.ds-settings-page .st-conn-select {
+  height: var(--ds-control-sm);
+  min-height: var(--ds-control-sm);
+  padding: 0 8px;
+  font-size: var(--ds-text-xs);
+}
+
+.ds-settings-page .st-micro-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-muted);
+  font-size: 10.5px;
+  font-weight: var(--ds-weight-medium);
+  white-space: nowrap;
+}
+
+/* ── 4. 渐进折叠抽屉（跨校高级配置 / 安全详情） ─────────────────────── */
+
+.ds-settings-page .st-conn-advanced,
+.ds-settings-page .st-security-disclosure {
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-muted);
+}
+
+.ds-settings-page .st-security-disclosure {
+  margin-top: 12px;
+}
+
+.ds-settings-page .st-conn-advanced-summary,
+.ds-settings-page .st-security-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.ds-settings-page .st-conn-advanced-summary::-webkit-details-marker,
+.ds-settings-page .st-security-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ds-settings-page .st-conn-advanced-summary:focus-visible,
+.ds-settings-page .st-security-summary:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+  border-radius: var(--ds-radius-md);
+}
+
+.ds-settings-page .st-conn-advanced-title {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ds-settings-page .st-conn-advanced-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.ds-settings-page .st-conn-advanced-chevron {
+  flex: 0 0 auto;
+  color: var(--ds-text-faint);
+  transition: transform var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.ds-settings-page .st-conn-advanced[open] > summary .st-conn-advanced-chevron,
+.ds-settings-page .st-security-disclosure[open] > summary .st-conn-advanced-chevron {
+  transform: rotate(180deg);
+}
+
+.ds-settings-page .st-conn-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 10px 10px;
+}
+
+.ds-settings-page .st-security-grid {
+  margin-top: 0;
+  padding: 0 10px 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+/* ── 5. 「同步、SSO 与本机协作」子面板 ──────────────────────────────── */
+
+.ds-settings-page .st-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+}
+
+.ds-settings-page .st-subpanel-head h3 {
+  margin: 0;
+  color: var(--ds-text);
+  font-size: var(--ds-text-md);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.ds-settings-page .st-subpanel-head p {
+  margin: 4px 0 0;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+.ds-settings-page .st-subpanel-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.ds-settings-page .st-subpanel-rows > .setting-row {
+  padding: 10px 0;
+  border-top: 0;
+  border-bottom: 1px solid var(--ds-border-subtle);
+}
+
+.ds-settings-page .st-subpanel-rows > .setting-row:last-child {
+  border-bottom: 0;
+}
+
+.ds-settings-page .st-sso-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ds-border-subtle);
+}
+
+.ds-settings-page .st-sso-label {
+  color: var(--ds-text);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+}
+
+.ds-settings-page .st-sso-textarea {
+  min-height: 52px;
+  padding: 7px 10px;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+  line-height: var(--ds-leading-normal);
+}
+
+.ds-settings-page .st-sso-textarea:focus-visible {
+  outline: 0;
+  border-color: var(--ds-accent);
+  box-shadow: var(--ds-focus-ring);
+}
+
+.ds-settings-page .st-sso-hint,
+.ds-settings-page .st-sso-tip {
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+.ds-settings-page .st-sso-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* ── 6. 开关统一：`.unipus-switch` 对齐 `.switch` 的苹果式蓝轨白圆点 ── */
+
+.ds-settings-page .unipus-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ds-settings-page .unipus-switch > input {
+  position: absolute;
+  margin: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ds-settings-page .unipus-switch-track {
+  position: relative;
+  box-sizing: border-box;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ds-border-strong);
+  transition: background-color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.ds-settings-page .unipus-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  transition: transform var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.ds-settings-page .unipus-switch > input:checked + .unipus-switch-track {
+  background: var(--ds-accent-solid);
+}
+
+.ds-settings-page .unipus-switch > input:checked + .unipus-switch-track .unipus-switch-thumb {
+  transform: translateX(16px);
+}
+
+.ds-settings-page .unipus-switch > input:focus-visible + .unipus-switch-track {
+  box-shadow: var(--ds-focus-ring);
+}
+
+.ds-settings-page .unipus-switch > input:disabled + .unipus-switch-track {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ds-settings-page .unipus-switch-label {
+  min-width: 36px;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+}
+
+/* ── 7. 教务六模块 3×2 均衡矩阵 ────────────────────────────────────── */
+
+.ds-settings-page .jwxt-module-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* ── 8. 窄屏（≤ 900px）适配 ────────────────────────────────────────── */
+
+@media (max-width: 900px) {
+  .ds-settings-page .jwxt-module-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ds-settings-page .st-security-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ds-settings-page .st-conn-vendor-picker {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .ds-settings-page .jwxt-module-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ds-settings-page .st-conn-head {
+    flex-wrap: wrap;
+  }
+
+  .ds-settings-page .st-action-end {
+    margin-left: 0;
+  }
+
+  .ds-settings-page .st-tp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-settings-page .st-conn-advanced-chevron,
+  .ds-settings-page .unipus-switch-track,
+  .ds-settings-page .unipus-switch-thumb {
+    transition: none;
+  }
+}
+
+/* ── 9. 扩展平台（雨课堂 / Canvas / MOOC / 智慧树 / 日历订阅） ─────────── */
+
+/* 平台色相：浅色 Morning Opal / 深色 Midnight Opal 对等，胶囊与徽章共用。 */
+:root {
+  --st-ykt: #6d28d9;
+  --st-ykt-s: rgba(109, 40, 217, 0.11);
+  --st-ykt-l: rgba(109, 40, 217, 0.3);
+  --st-cvs: #be123c;
+  --st-cvs-s: rgba(190, 18, 60, 0.11);
+  --st-cvs-l: rgba(190, 18, 60, 0.3);
+  --st-moc: #0369a1;
+  --st-moc-s: rgba(3, 105, 161, 0.11);
+  --st-moc-l: rgba(3, 105, 161, 0.3);
+  --st-zhs: #b45309;
+  --st-zhs-s: rgba(180, 83, 9, 0.12);
+  --st-zhs-l: rgba(180, 83, 9, 0.32);
+  --st-ics: #047857;
+  --st-ics-s: rgba(4, 120, 87, 0.11);
+  --st-ics-l: rgba(4, 120, 87, 0.3);
+}
+
+html[data-theme='dark'] {
+  --st-ykt: #c4b5fd;
+  --st-ykt-s: rgba(196, 181, 253, 0.16);
+  --st-ykt-l: rgba(196, 181, 253, 0.38);
+  --st-cvs: #fda4af;
+  --st-cvs-s: rgba(253, 164, 175, 0.16);
+  --st-cvs-l: rgba(253, 164, 175, 0.38);
+  --st-moc: #7dd3fc;
+  --st-moc-s: rgba(125, 211, 252, 0.16);
+  --st-moc-l: rgba(125, 211, 252, 0.38);
+  --st-zhs: #fcd34d;
+  --st-zhs-s: rgba(252, 211, 77, 0.16);
+  --st-zhs-l: rgba(252, 211, 77, 0.38);
+  --st-ics: #6ee7b7;
+  --st-ics-s: rgba(110, 231, 183, 0.16);
+  --st-ics-l: rgba(110, 231, 183, 0.38);
+}
+
+.is-yuketang {
+  --st-ext: var(--st-ykt);
+}
+.is-canvas {
+  --st-ext: var(--st-cvs);
+}
+.is-mooc {
+  --st-ext: var(--st-moc);
+}
+.is-zhihuishu {
+  --st-ext: var(--st-zhs);
+}
+.is-ics_subscription {
+  --st-ext: var(--st-ics);
+}
+
+.ds-settings-page .st-conn-icon {
+  border-color: color-mix(in srgb, var(--st-ext, var(--ds-accent)) 30%, transparent);
+  background: color-mix(in srgb, var(--st-ext, var(--ds-accent)) 11%, transparent);
+  color: var(--st-ext, var(--ds-accent));
+}
+
+.ds-settings-page .st-ext-head-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.ds-settings-page .st-ext-tier {
+  margin-left: 6px;
+}
+
+.ds-settings-page .st-ext-collapse {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  cursor: pointer;
+}
+
+.ds-settings-page .st-ext-collapse:hover {
+  border-color: var(--ds-border-strong);
+  color: var(--ds-text);
+}
+
+.ds-settings-page .st-ext-collapse:focus-visible,
+.ds-settings-page .st-ext-cta:focus-visible,
+.ds-settings-page .st-ext-link:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+.ds-settings-page .st-ext-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.ds-settings-page .st-ext-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: var(--ds-control-sm);
+  font-size: var(--ds-text-xs);
+}
+
+.ds-settings-page .st-token-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--ds-success-border);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-success-soft);
+  color: var(--ds-success);
+  font-size: var(--ds-text-xs);
+}
+
+.ds-settings-page .st-ext-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ds-settings-page .st-ext-notice {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--ds-border-strong);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+/* ── 10. 教务卡片：输入框对齐、辅助工具栏与状态提示条 ─────────────────── */
+
+/* 输入框与「保存地址」/「添加域名」按钮同高对齐（存量样式用了 --ds-control-md）。 */
+.ds-settings-page .jwxt-url-input,
+.ds-settings-page .jwxt-domain-input {
+  height: var(--ds-control-sm);
+  font-size: var(--ds-text-xs);
+}
+
+.ds-settings-page .jwxt-tools-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ds-border-subtle);
+}
+
+.ds-settings-page .jwxt-tools-label {
+  margin-right: 2px;
+  color: var(--ds-text-faint);
+  font-size: var(--ds-text-xs);
+  white-space: nowrap;
+}
+
+.ds-settings-page .jwxt-status-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 7px 10px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-snug);
+}
+
+.ds-settings-page .jwxt-status-bar .jwxt-status-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ds-settings-page .jwxt-status-bar .st-status-time {
+  flex: 0 0 auto;
+  color: var(--ds-text-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ds-settings-page .jwxt-status-bar.is-warn {
+  border-color: var(--ds-warning-border);
+  background: var(--ds-warning-soft);
+  color: var(--ds-warning);
+}
+
+/* ── 11. 第三方学习平台统一入口：区域头部 + 2 列平台网格 ─────────────────── */
+
+.ds-settings-page .st-tp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.ds-settings-page .st-tp-head-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ds-settings-page .st-tp-count {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+  white-space: nowrap;
+}
+
+.ds-settings-page .st-tp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ds-settings-page .st-tp-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-card);
+  transition:
+    border-color var(--ds-duration-fast) var(--ds-ease-standard),
+    background-color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.ds-settings-page .st-tp-tile:hover {
+  border-color: var(--ds-border-strong);
+  background: var(--ds-surface-muted);
+}
+
+.ds-settings-page .st-tp-tile .st-conn-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ds-radius-sm);
+}
+
+.ds-settings-page .st-tp-tile .st-conn-icon.is-unipus {
+  border-color: var(--st-teal-border);
+  background: var(--st-teal-soft);
+  color: var(--st-teal);
+}
+
+.ds-settings-page .st-tp-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ds-settings-page .st-tp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ds-settings-page .st-tp-title {
+  overflow: hidden;
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-settings-page .st-tp-pitch {
+  overflow: hidden;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-snug);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-settings-page .st-ext-cta {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-medium);
+  cursor: pointer;
+}
+
+.ds-settings-page .st-ext-cta:hover {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--ds-accent);
+}
+
+/* 脱敏骨架预览弹窗（portal 到 body，不在 .ds-settings-page 内，需无前缀规则）。 */
+.st-ext-report {
+  margin: 0;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  line-height: var(--ds-leading-normal);
+}
+
+.st-ext-report-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.st-ext-report-chips > span {
+  padding: 3px 8px;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-size: var(--ds-text-xs);
+}
+
+.st-ext-skeleton {
+  max-height: 320px;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--ds-border-subtle);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-muted);
+  color: var(--ds-text-secondary);
+  font-family: var(--ds-font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.st-ext-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ds-text);
+  font-size: var(--ds-text-sm);
+}
+
+/* 扩展来源胶囊：全应用共用，仅覆盖 5 个扩展平台，不动 unipus / jwxt。 */
+.source-pill.yuketang {
+  border-color: var(--st-ykt-l);
+  background: var(--st-ykt-s);
+  color: var(--st-ykt);
+}
+.source-pill.canvas {
+  border-color: var(--st-cvs-l);
+  background: var(--st-cvs-s);
+  color: var(--st-cvs);
+}
+.source-pill.mooc {
+  border-color: var(--st-moc-l);
+  background: var(--st-moc-s);
+  color: var(--st-moc);
+}
+.source-pill.zhihuishu {
+  border-color: var(--st-zhs-l);
+  background: var(--st-zhs-s);
+  color: var(--st-zhs);
+}
+.source-pill.ics_subscription {
+  border-color: var(--st-ics-l);
+  background: var(--st-ics-s);
+  color: var(--st-ics);
+}

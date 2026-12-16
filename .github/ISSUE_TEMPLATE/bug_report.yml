@@ -1,0 +1,79 @@
+name: 功能异常 / Bug 反馈
+description: 同步、下载、界面、提醒或更新出现报错、崩溃与数据异常
+title: '[Bug] '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先做隐私自检：**请勿粘贴真实学号、姓名、密码、Cookie 或内网完整链接**。
+        在「设置 → 数据与关于」导出的脱敏诊断包（JSON）只含固定错误码与聚合计数，不含课程名、任务标题、学号或本机路径，可直接作为附件上传。
+  - type: checkboxes
+    id: privacy-check
+    attributes:
+      label: 隐私自检（必选）
+      options:
+        - label: 我已确认本 Issue 内容不含真实学号、姓名、密码、Cookie 或完整内网链接
+          required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 问题描述
+      description: 发生了什么？期望的结果是什么？
+      placeholder: 例如：在「作业与成绩」页点击顶栏同步后提示解析失败，课程与作业列表为空。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请按顺序写出可以稳定复现的操作步骤（每行一步）。
+      placeholder: |
+        1. 打开 StudyNext 并登录学习通
+        2. 进入「作业与成绩」页面
+        3. 点击顶栏的同步按钮
+        4. 观察到……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+      description: 正常情况下应该发生什么？
+      placeholder: 例如：同步成功并显示全部作业与截止时间。
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: StudyNext 版本
+      description: 可在「设置 → 数据与关于」查看，例如 v0.7.1。
+      placeholder: v0.7.1
+    validations:
+      required: true
+  - type: dropdown
+    id: windows-version
+    attributes:
+      label: Windows 版本
+      options:
+        - Windows 11
+        - Windows 10
+        - 其他 / 不确定
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 脱敏诊断包（可选）
+      description: 将「设置 → 数据与关于」导出的 JSON 诊断包文件拖到此处上传；如未导出可留空并说明原因。
+      placeholder: 将脱敏诊断包 JSON 文件拖到此文本框上传。
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息（可选）
+      description: 是否使用了 WebVPN、统一认证、U校园或教务连接器？问题是否稳定复现？
+      placeholder: 其他有助于定位问题的信息（提交前请先脱敏）。
+    validations:
+      required: false

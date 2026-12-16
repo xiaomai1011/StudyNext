@@ -4,6 +4,30 @@ import { hasOpenModal } from '../components/modal-focus'
 import type { ToastKind } from '../components/ToastStack'
 import { errorMessage } from '../lib/format'
 
+const POST_LOGIN_SYNC_KEY = 'studynext:post-login-sync'
+const POST_LOGIN_SYNC_TTL_MS = 2 * 60 * 1000
+
+function markPostLoginSync(): void {
+  try {
+    window.localStorage.setItem(POST_LOGIN_SYNC_KEY, String(Date.now()))
+  } catch {
+    // Storage may be unavailable; the regular authenticated sync path still applies.
+  }
+}
+
+function consumePostLoginSyncMarker(): boolean {
+  try {
+    const raw = window.localStorage.getItem(POST_LOGIN_SYNC_KEY)
+    if (raw === null) return false
+    window.localStorage.removeItem(POST_LOGIN_SYNC_KEY)
+    if (raw === '1') return true
+    const timestamp = Number(raw)
+    return Number.isFinite(timestamp) && Date.now() - timestamp <= POST_LOGIN_SYNC_TTL_MS
+  } catch {
+    return false
+  }
+}
+
 interface UseAccountMenuOptions {
   api: Window['studynext']
   data: BootstrapData | null
@@ -66,7 +90,8 @@ export function useAccountMenu({
         )
         if (next.authState === 'authenticated') {
           setAutoSyncError(null)
-          if (!next.lastSyncAt || needsCourses) onInitialSyncRequested()
+          const postLoginMarker = consumePostLoginSyncMarker()
+          if (!next.lastSyncAt || needsCourses || postLoginMarker) onInitialSyncRequested()
         }
       })
       .catch(() => undefined)
@@ -79,6 +104,29 @@ export function useAccountMenu({
     onInitialSyncRequested,
     setAutoSyncError,
     setData,
+    userDisconnected,
+    workspaceMode
+  ])
+
+  useEffect(() => {
+    if (
+      workspaceMode !== 'account' ||
+      authState !== 'authenticated' ||
+      userDisconnected ||
+      loginDialogOpen ||
+      accountBusy
+    ) {
+      return
+    }
+    if (!consumePostLoginSyncMarker()) return
+    setAutoSyncError(null)
+    onInitialSyncRequested()
+  }, [
+    accountBusy,
+    authState,
+    loginDialogOpen,
+    onInitialSyncRequested,
+    setAutoSyncError,
     userDisconnected,
     workspaceMode
   ])
@@ -137,6 +185,7 @@ export function useAccountMenu({
       setLoginDialogOpen(false)
       setAutoSyncError(null)
       if (workspaceRestarting) {
+        markPostLoginSync()
         notify('success', '学习通登录成功，正在载入你的专属工作区…')
         return
       }

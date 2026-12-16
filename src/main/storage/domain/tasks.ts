@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { REMINDER_MAX_MINUTES } from '@shared/constants'
 import { isDueAtUnknown, isPlatformTaskSubmitted, normalizeReminderOffsets } from '@shared/domain'
 import { normalizeHomeworkPromptSummary } from '@shared/homework-submission'
+import { dataSourceLabel } from '@shared/platform-connector'
 import { isPlatformTask } from '@shared/task-state'
 import type {
   DataSource,
@@ -191,7 +192,7 @@ export function updateTask(
   if (isPlatformTask(previous) && input.status !== undefined && input.status !== previous.status) {
     throw new UserFacingError(
       'TASK_PLATFORM_STATUS_LOCKED',
-      `${previous.source === 'unipus' ? 'U校园' : '学习通'}任务的完成状态由平台同步，不能通过本地编辑修改。`
+      `${dataSourceLabel(previous.source)}任务的完成状态由平台同步，不能通过本地编辑修改。`
     )
   }
   const now = new Date().toISOString()
@@ -534,7 +535,7 @@ export function setTaskCompleted(
   if (isPlatformTask(previous)) {
     throw new UserFacingError(
       'TASK_PLATFORM_STATUS_LOCKED',
-      `${previous.source === 'unipus' ? 'U校园' : '学习通'}任务的完成状态由平台同步，不能在本地勾选或取消。`
+      `${dataSourceLabel(previous.source)}任务的完成状态由平台同步，不能在本地勾选或取消。`
     )
   }
   if ((previous.status === 'done') === completed) return previous
@@ -674,7 +675,7 @@ export function deleteTask(db: DatabaseSync, tx: TransactionRunner, id: string):
   if (isPlatformTask(previous)) {
     throw new UserFacingError(
       'TASK_PLATFORM_DELETE_LOCKED',
-      `${previous.source === 'unipus' ? 'U校园' : '学习通'}任务由平台同步生成，不能通过本地删除。`
+      `${dataSourceLabel(previous.source)}任务由平台同步生成，不能通过本地删除。`
     )
   }
   // Explicit cleanup keeps the failure queue correct even before the

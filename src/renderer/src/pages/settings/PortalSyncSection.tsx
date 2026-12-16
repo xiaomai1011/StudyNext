@@ -1,5 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
 import {
+  BookOpen,
+  ChevronDown,
   ExternalLink,
   FolderOpen,
   LockKeyhole,
@@ -29,11 +31,12 @@ import {
   ThirdPartyConnectorsSection,
   type SettingsUnipusActions
 } from './ThirdPartyConnectorsSection'
-import type { JwxtConnectorActions } from './JwxtConnectorCard'
+import { JwxtConnectorCard, type JwxtConnectorActions } from './JwxtConnectorCard'
+import type { ExternalConnectorsActions } from '../../hooks/useExternalConnectors'
 import {
   AUTH_STATE_LABEL,
   SYNC_STATE_LABEL,
-  authStateColor,
+  chaoxingAuthStateTone,
   snapshotSyncStateLabel,
   type SettingsUpdater
 } from './helpers'
@@ -53,6 +56,8 @@ export interface PortalSyncSectionProps {
   jwxt?: JwxtSnapshot | undefined
   courses?: readonly Course[] | undefined
   jwxtActions?: JwxtConnectorActions | undefined
+  /** 扩展平台连接器操作；缺省时不渲染扩展平台目录与卡片。 */
+  externalConnectors?: ExternalConnectorsActions | undefined
   update: SettingsUpdater
   notify: (kind: ToastKind, message: string) => void
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>
@@ -78,6 +83,7 @@ export function PortalSyncSection({
   jwxt,
   courses,
   jwxtActions,
+  externalConnectors,
   update,
   notify,
   onUpdateSettings,
@@ -214,6 +220,19 @@ export function PortalSyncSection({
     }
   }
 
+  const chaoxingConnected = chaoxing.authState === 'authenticated' || Boolean(chaoxing.lastSyncAt)
+  const chaoxingFreshness = !chaoxing.lastSyncAt
+    ? '尚未同步'
+    : settings.autoRefreshMinutes === 0
+      ? '自动刷新已关闭'
+      : isSyncStale(chaoxing.lastSyncAt, settings.autoRefreshMinutes)
+        ? '数据已过期'
+        : '数据新鲜'
+  const showSyncBanner = syncStatus.state === 'failure' || syncStatus.state === 'partial'
+  // 未登录态下「仅同步学习通」仍需可见但恒为禁用；提前求值避免 JSX 分支内的类型收窄报错。
+  const chaoxingSyncDisabled =
+    !permissions.canSync || busy || accountBusy || chaoxing.authState !== 'authenticated'
+
   return (
     <section
       className="settings-section"
@@ -223,298 +242,352 @@ export function PortalSyncSection({
       <div className="settings-section-head">
         <h2 id="settings-portal-title">账号与同步</h2>
         <p>
-          使用学习通官方网页或扫码登录。StudyNext 保留隔离的 Web
-          Session，不在本地保存登录密码。课程、任务和设置按学习通 UID 隔离。
+          接入学习通、学校教务系统与第三方学习平台。保留隔离的 Web Session，不在本地保存登录密码。
         </p>
       </div>
       <div className="settings-rows">
-        <div className="chaoxing-card">
-          <div className="chaoxing-card-head">
-            <div>
-              <div className="setting-label">学习通连接</div>
-              <div className="setting-desc">
-                Web Session 只读同步 · 传输：
-                {chaoxing.transport === 'none'
-                  ? '未建立'
-                  : chaoxing.transport === 'session_fetch'
-                    ? 'session.fetch'
-                    : 'net.request'}
+        {/* 上半部分：平台连接卡（学习通 / U校园 / 教务） */}
+        <div className="st-conn-stack">
+          <div className="st-conn-card">
+            <div className="st-conn-head">
+              <div className="st-conn-head-main">
+                <span className="st-conn-icon is-chaoxing" aria-hidden="true">
+                  <BookOpen size={17} />
+                </span>
+                <div className="st-conn-head-copy">
+                  <div className="setting-label">学习通连接</div>
+                  <div className="setting-desc">官方隔离会话 · 课表/课程/作业/通知只读同步</div>
+                </div>
               </div>
-            </div>
-            <span className="chaoxing-badge">
-              <span className="dot" style={{ background: authStateColor(chaoxing.authState) }} />
-              {AUTH_STATE_LABEL[chaoxing.authState]}
-            </span>
-          </div>
-          <div className="chaoxing-grid">
-            <div>
-              <span>账号</span>
-              <strong>{chaoxing.displayName ?? '—'}</strong>
-            </div>
-            <div>
-              <span>学校</span>
-              <strong>{chaoxing.school ?? '—'}</strong>
-            </div>
-            <div>
-              <span>最近检查</span>
-              <strong>{formatOptionalDateTime(chaoxing.checkedAt)}</strong>
-            </div>
-            <div>
-              <span>最近同步</span>
-              <strong>{formatOptionalDateTime(chaoxing.lastSyncAt)}</strong>
-            </div>
-            <div>
-              <span>已同步课程</span>
-              <strong>{chaoxing.syncedCourses}</strong>
-            </div>
-            <div>
-              <span>已同步作业</span>
-              <strong>{chaoxing.syncedTasks}</strong>
-            </div>
-            <div>
-              <span>数据新鲜度</span>
-              <strong>
-                {!chaoxing.lastSyncAt
-                  ? '尚未同步'
-                  : settings.autoRefreshMinutes === 0
-                    ? '自动刷新已关闭'
-                    : isSyncStale(chaoxing.lastSyncAt, settings.autoRefreshMinutes)
-                      ? '数据已过期'
-                      : '数据新鲜'}
-              </strong>
-            </div>
-          </div>
-          {chaoxing.lastSyncAt ? (
-            <div className="setting-desc" style={{ marginTop: 8 }}>
-              最近一次覆盖：{chaoxing.syncedCourses} 门课程 · {chaoxing.syncedTasks} 项作业 ·{' '}
-              {chaoxing.syncedChapters} 个章节 · {chaoxing.syncedExams} 场考试 ·{' '}
-              {chaoxing.syncedNotices} 条通知 · {chaoxing.syncedMaterials} 个资料
-            </div>
-          ) : null}
-          <div className="setting-desc" style={{ marginTop: 8 }}>
-            {chaoxing.message}
-            {chaoxing.detail ? ` ${chaoxing.detail}` : ''}
-          </div>
-          <div className="chaoxing-actions">
-            {chaoxing.authState === 'authenticated' ? (
-              <button type="button" className="btn small" onClick={onLogout} disabled={accountBusy}>
-                <LogOut size={13} /> 退出登录 / 切换账号
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn small primary"
-                onClick={onConnectChaoxing}
-                disabled={accountBusy}
-              >
-                <LogIn size={13} /> 登录学习通
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => void checkChaoxing()}
-              disabled={busy || accountBusy}
-            >
-              <ShieldCheck size={13} /> 检查登录状态
-            </button>
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => void syncChaoxing()}
-              disabled={
-                !permissions.canSync ||
-                busy ||
-                accountBusy ||
-                chaoxing.authState !== 'authenticated'
-              }
-            >
-              <RefreshCw size={13} /> 仅同步学习通
-            </button>
-            <button
-              type="button"
-              className="btn small"
-              onClick={onOpenChaoxingHome}
-              disabled={accountBusy}
-            >
-              <ExternalLink size={13} /> 打开学习通官方页面
-            </button>
-            {syncingChaoxing ? (
-              <button type="button" className="btn small" onClick={() => void cancelChaoxingSync()}>
-                取消同步
-              </button>
-            ) : null}
-          </div>
-          <div className="setting-desc" style={{ marginTop: 8 }}>
-            同步会短暂切换官方页面读取数据；结束后会尝试恢复同步前的页面。如果同步期间你主动操作了页面，应用不会覆盖你的操作。
-          </div>
-          {syncProgress ? (
-            <div className="chaoxing-progress">
-              <span>{syncProgress.message}</span>
-              <span>
-                {syncProgress.total > 0 ? `${syncProgress.current}/${syncProgress.total}` : ''}
+              <span className={`st-conn-status ${chaoxingAuthStateTone(chaoxing.authState)}`}>
+                <span className="dot" aria-hidden="true" />
+                {AUTH_STATE_LABEL[chaoxing.authState]}
               </span>
             </div>
-          ) : null}
-          <div className="setting-row">
-            <div className="setting-copy">
-              <div className="setting-label">自动刷新</div>
-              <div className="setting-desc">
-                前台运行时按间隔检查学习通数据；从后台恢复或启动时也会检查一次。设为关闭后仍可手动同步。
-              </div>
-            </div>
-            <select
-              className="select"
-              value={settings.autoRefreshMinutes}
-              disabled={!permissions.canWriteSettings}
-              onChange={(event) =>
-                void onUpdateSettings({ autoRefreshMinutes: Number(event.target.value) })
-              }
-              aria-label="自动刷新间隔"
-            >
-              <option value={0}>关闭</option>
-              <option value={3}>每 3 分钟</option>
-              <option value={5}>每 5 分钟</option>
-              <option value={10}>每 10 分钟</option>
-              <option value={15}>每 15 分钟</option>
-            </select>
-          </div>
-          <div className="setting-row">
-            <div className="setting-copy">
-              <div className="setting-label">资料下载目录</div>
-              <div className="setting-desc">
-                {settings.downloadDirectory || '默认保存在系统下载目录下的 StudyNext 文件夹'}
-              </div>
-            </div>
-            <div className="chaoxing-actions">
+
+            {chaoxingConnected ? (
+              <>
+                <div className="st-conn-metrics">
+                  <span className="st-metric">
+                    <span>账号</span>
+                    <strong>{chaoxing.displayName ?? '—'}</strong>
+                  </span>
+                  <span className="st-metric">
+                    <span>学校</span>
+                    <strong>{chaoxing.school ?? '—'}</strong>
+                  </span>
+                  <span className="st-metric">
+                    <span>最近同步</span>
+                    <strong>{formatOptionalDateTime(chaoxing.lastSyncAt)}</strong>
+                  </span>
+                  <span className="st-metric">
+                    <span>课程 / 作业</span>
+                    <strong>
+                      {chaoxing.syncedCourses} / {chaoxing.syncedTasks}
+                    </strong>
+                  </span>
+                  <span className="st-metric">
+                    <span>章节 / 考试</span>
+                    <strong>
+                      {chaoxing.syncedChapters} / {chaoxing.syncedExams}
+                    </strong>
+                  </span>
+                  <span className="st-metric">
+                    <span>通知 / 资料</span>
+                    <strong>
+                      {chaoxing.syncedNotices} / {chaoxing.syncedMaterials}
+                    </strong>
+                  </span>
+                </div>
+                <p className="st-conn-statusline">
+                  {chaoxing.message}
+                  {chaoxing.detail ? ` ${chaoxing.detail}` : ''}
+                  <span className="st-micro-badge">{chaoxingFreshness}</span>
+                </p>
+              </>
+            ) : chaoxing.authState === 'expired' && chaoxing.message ? (
+              <p className="st-conn-statusline">
+                {chaoxing.message}
+                {chaoxing.detail ? ` ${chaoxing.detail}` : ''}
+                <span className="st-micro-badge">{chaoxingFreshness}</span>
+              </p>
+            ) : (
+              <p className="st-conn-statusline">
+                尚未连接学习通。登录后可只读同步课程、作业、章节、考试、通知与资料。
+              </p>
+            )}
+
+            <div className="st-conn-actions">
+              {chaoxing.authState === 'authenticated' ? (
+                <button
+                  type="button"
+                  className="btn small primary"
+                  onClick={() => void syncChaoxing()}
+                  disabled={
+                    !permissions.canSync ||
+                    busy ||
+                    accountBusy ||
+                    chaoxing.authState !== 'authenticated'
+                  }
+                >
+                  <RefreshCw size={13} className={syncingChaoxing ? 'spin' : undefined} />{' '}
+                  仅同步学习通
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn small primary"
+                  onClick={onConnectChaoxing}
+                  disabled={accountBusy}
+                >
+                  <LogIn size={13} /> 登录学习通
+                </button>
+              )}
               <button
                 type="button"
                 className="btn small"
-                onClick={() => void chooseDownloadDirectory()}
-                disabled={!permissions.canDownload}
+                onClick={() => void checkChaoxing()}
+                disabled={busy || accountBusy}
               >
-                <FolderOpen size={13} /> 选择目录
+                <ShieldCheck size={13} /> 检查登录状态
               </button>
-              {settings.downloadDirectory ? (
+              {chaoxing.authState === 'authenticated' ? null : (
                 <button
                   type="button"
                   className="btn small"
-                  onClick={() => void onUpdateSettings({ downloadDirectory: '' })}
-                  disabled={!permissions.canWriteSettings}
+                  onClick={() => void syncChaoxing()}
+                  disabled={chaoxingSyncDisabled}
                 >
-                  恢复默认
+                  <RefreshCw size={13} /> 仅同步学习通
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn small"
+                onClick={onOpenChaoxingHome}
+                disabled={accountBusy}
+              >
+                <ExternalLink size={13} /> 打开学习通官方页面
+              </button>
+              {syncingChaoxing ? (
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => void cancelChaoxingSync()}
+                >
+                  取消同步
+                </button>
+              ) : null}
+              {chaoxing.authState === 'authenticated' ? (
+                <button
+                  type="button"
+                  className="btn small st-action-end"
+                  onClick={onLogout}
+                  disabled={accountBusy}
+                >
+                  <LogOut size={13} /> 退出登录 / 切换账号
                 </button>
               ) : null}
             </div>
-          </div>
-        </div>
 
-        <div className="setting-row">
-          <div className="setting-copy">
-            <div className="setting-label" id="agent-note-write-label">
-              允许本地 Agent 写入笔记
-            </div>
-            <div className="setting-desc">
-              默认关闭。开启后，本机 MCP 接口可新建笔记并更新它自己写入的笔记；
-              你手动编辑过的笔记会转为个人笔记，接口不再覆盖。
-            </div>
+            {syncProgress ? (
+              <div className="chaoxing-progress">
+                <span>{syncProgress.message}</span>
+                <span>
+                  {syncProgress.total > 0 ? `${syncProgress.current}/${syncProgress.total}` : ''}
+                </span>
+              </div>
+            ) : null}
+
+            <p className="st-conn-note">
+              同步会短暂切换官方页面读取数据；结束后会尝试恢复同步前的页面。如果同步期间你主动操作了页面，应用不会覆盖你的操作。
+            </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-labelledby="agent-note-write-label"
-            aria-checked={settings.agentNoteWriteEnabled}
-            className={settings.agentNoteWriteEnabled ? 'switch on' : 'switch'}
-            disabled={!permissions.canWriteSettings}
-            onClick={() => void update({ agentNoteWriteEnabled: !settings.agentNoteWriteEnabled })}
+
+          {jwxtActions ? (
+            <JwxtConnectorCard
+              settings={settings}
+              jwxt={jwxt}
+              courses={courses ?? []}
+              capabilities={permissions}
+              actions={jwxtActions}
+              onUpdateSettings={(patch) => void onUpdateSettings(patch)}
+            />
+          ) : null}
+
+          <ThirdPartyConnectorsSection
+            settings={settings}
+            unipus={unipus}
+            capabilities={permissions}
+            unipusActions={unipusActions}
+            onUpdateSettings={onUpdateSettings}
+            externalConnectors={externalConnectors}
           />
         </div>
 
-        <ThirdPartyConnectorsSection
-          settings={settings}
-          unipus={unipus}
-          capabilities={permissions}
-          unipusActions={unipusActions}
-          onUpdateSettings={onUpdateSettings}
-          jwxt={jwxt}
-          courses={courses}
-          jwxtActions={jwxtActions}
-        />
-
-        {!(chaoxing.authState === 'authenticated' && syncStatus.state === 'not_configured') ? (
-          <div
-            className="sync-banner"
-            style={
-              syncStatus.state === 'failure' ? { background: 'var(--danger-soft)' } : undefined
-            }
-          >
-            <TriangleAlert />
-            <span>
-              <strong>
-                {syncStatus.source === 'import'
-                  ? snapshotSyncStateLabel(syncStatus.state)
-                  : SYNC_STATE_LABEL[syncStatus.state]}
-                ：
-              </strong>{' '}
-              {syncStatus.message}{' '}
-              {syncStatus.lastSuccessAt
-                ? `${syncStatus.source === 'import' ? '上次导入' : '上次成功'}：${new Date(syncStatus.lastSuccessAt).toLocaleString('zh-CN')}。`
-                : ''}
-            </span>
-            <button
-              type="button"
-              className="btn small"
-              style={{ marginLeft: 'auto' }}
-              onClick={() => void runSync()}
-              disabled={busy || !permissions.canSync}
-            >
-              <RefreshCw size={13} /> 检查同步
-            </button>
-            {syncingChaoxing ? (
-              <button type="button" className="btn small" onClick={() => void cancelChaoxingSync()}>
-                取消同步
-              </button>
-            ) : null}
+        {/* 下半部分：跨平台通用的同步 / SSO / 本机协作 */}
+        <div className="st-subpanel">
+          <div className="st-subpanel-head">
+            <h3>同步、SSO 与本机协作</h3>
+            <p>以下设置对全部已接入平台同时生效，与具体平台无关。</p>
           </div>
-        ) : null}
 
-        <div className="settings-form" style={{ marginTop: 14 }}>
-          <div className="field full">
-            <label className="label" htmlFor="sso-domains">
+          {showSyncBanner ? (
+            <div
+              className="sync-banner"
+              style={
+                syncStatus.state === 'failure' ? { background: 'var(--danger-soft)' } : undefined
+              }
+            >
+              <TriangleAlert />
+              <span>
+                <strong>
+                  {syncStatus.source === 'import'
+                    ? snapshotSyncStateLabel(syncStatus.state)
+                    : SYNC_STATE_LABEL[syncStatus.state]}
+                  ：
+                </strong>{' '}
+                {syncStatus.message}{' '}
+                {syncStatus.lastSuccessAt
+                  ? `${syncStatus.source === 'import' ? '上次导入' : '上次成功'}：${new Date(syncStatus.lastSuccessAt).toLocaleString('zh-CN')}。`
+                  : ''}
+              </span>
+              <button
+                type="button"
+                className="btn small"
+                style={{ marginLeft: 'auto' }}
+                onClick={() => void runSync()}
+                disabled={busy || !permissions.canSync}
+              >
+                <RefreshCw size={13} /> 检查同步
+              </button>
+              {syncingChaoxing ? (
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => void cancelChaoxingSync()}
+                >
+                  取消同步
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="st-subpanel-rows">
+            <div className="setting-row">
+              <div className="setting-copy">
+                <div className="setting-label">自动刷新</div>
+                <div className="setting-desc">
+                  前台运行时按间隔检查学习通数据；从后台恢复或启动时也会检查一次。设为关闭后仍可手动同步。
+                </div>
+              </div>
+              <select
+                className="select"
+                value={settings.autoRefreshMinutes}
+                disabled={!permissions.canWriteSettings}
+                onChange={(event) =>
+                  void onUpdateSettings({ autoRefreshMinutes: Number(event.target.value) })
+                }
+                aria-label="自动刷新间隔"
+              >
+                <option value={0}>关闭</option>
+                <option value={3}>每 3 分钟</option>
+                <option value={5}>每 5 分钟</option>
+                <option value={10}>每 10 分钟</option>
+                <option value={15}>每 15 分钟</option>
+              </select>
+            </div>
+
+            <div className="setting-row">
+              <div className="setting-copy">
+                <div className="setting-label">资料下载目录</div>
+                <div className="setting-desc">
+                  {settings.downloadDirectory || '默认保存在系统下载目录下的 StudyNext 文件夹'}
+                </div>
+              </div>
+              <div className="st-conn-actions">
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => void chooseDownloadDirectory()}
+                  disabled={!permissions.canDownload}
+                >
+                  <FolderOpen size={13} /> 选择目录
+                </button>
+                {settings.downloadDirectory ? (
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => void onUpdateSettings({ downloadDirectory: '' })}
+                    disabled={!permissions.canWriteSettings}
+                  >
+                    恢复默认
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="setting-row">
+              <div className="setting-copy">
+                <div className="setting-label" id="agent-note-write-label">
+                  允许本地 Agent 写入笔记
+                </div>
+                <div className="setting-desc">
+                  默认关闭。开启后，本机 MCP 接口可新建笔记并更新它自己写入的笔记；
+                  你手动编辑过的笔记会转为个人笔记，接口不再覆盖。
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-labelledby="agent-note-write-label"
+                aria-checked={settings.agentNoteWriteEnabled}
+                className={settings.agentNoteWriteEnabled ? 'switch on' : 'switch'}
+                disabled={!permissions.canWriteSettings}
+                onClick={() =>
+                  void update({ agentNoteWriteEnabled: !settings.agentNoteWriteEnabled })
+                }
+              />
+            </div>
+          </div>
+
+          <div className="st-sso-form">
+            <label className="st-sso-label" htmlFor="sso-domains">
               校园 SSO 域名（可选）
             </label>
             <textarea
               id="sso-domains"
-              className="textarea"
-              rows={4}
+              className="textarea st-sso-textarea"
+              rows={2}
               value={ssoDomainsText}
               disabled={!permissions.canWriteSettings}
               onChange={(event) => setDomainsDraft(event.target.value)}
               placeholder={'例如：sso.example.edu.cn\n多个域名可换行或逗号分隔'}
             />
-            <div className="hint">
-              仅用于允许官方登录页跳转到你所在学校的 HTTPS 统一认证域名；支持子域，不支持
-              http、通配符或任意第三方站点。登录仍由你在官方页面手动完成。
+            <div className="st-sso-hint">
+              允许各平台官方登录页跳转至本校 HTTPS 统一认证域名（支持子域，不支持 http 或通配符）。
             </div>
-          </div>
-          <div className="settings-actions">
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => void saveSsoDomains()}
-              disabled={ssoSaving || !permissions.canWriteSettings}
-            >
-              <Save size={13} /> {ssoSaving ? '保存中…' : '保存 SSO 域名'}
-            </button>
-            <span className="hint">留空表示只允许学习通官方域名。</span>
+            <div className="st-sso-actions">
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => void saveSsoDomains()}
+                disabled={ssoSaving || !permissions.canWriteSettings}
+              >
+                <Save size={13} /> {ssoSaving ? '保存中…' : '保存 SSO 域名'}
+              </button>
+              <span className="st-sso-tip">留空表示仅允许平台官方域名。</span>
+            </div>
           </div>
         </div>
 
-        <div className="security-card">
-          <div className="security-title">
-            <LockKeyhole /> 兼容层安全基线
-          </div>
-          <div className="security-grid">
+        <details className="st-security-disclosure">
+          <summary className="st-security-summary">
+            <LockKeyhole size={13} aria-hidden="true" />
+            <span>隔离沙箱与会话安全详情</span>
+            <ChevronDown size={13} className="st-conn-advanced-chevron" aria-hidden="true" />
+          </summary>
+          <div className="security-grid st-security-grid">
             <div className="security-item">
               <strong>sandbox</strong>
               {security ? String(security.sandbox) : '检查中'}
@@ -532,20 +605,7 @@ export function PortalSyncSection({
               {security?.partition ?? 'persist:studynext-portal'}
             </div>
           </div>
-          <div style={{ marginTop: 10, display: 'flex', gap: 6 }}>
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => {
-                void window.studynext.app
-                  .openDataDirectory()
-                  .catch((error: unknown) => notify('error', errorMessage(error)))
-              }}
-            >
-              <FolderOpen size={13} /> 打开数据目录
-            </button>
-          </div>
-        </div>
+        </details>
       </div>
     </section>
   )

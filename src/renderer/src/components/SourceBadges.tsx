@@ -1,5 +1,6 @@
 import type { JSX } from 'react'
 import { AlertTriangle, LogIn, X } from 'lucide-react'
+import { isExternalConnectorId, type ExternalConnectorId } from '@shared/platform-connector'
 import type { DataSource } from '@shared/types'
 import {
   sourceFilterOptions,
@@ -8,7 +9,18 @@ import {
   type SourceLike
 } from '../lib/platform-filter'
 
-/** 第三方平台来源标签：仅在 U校园 / 教务 数据上渲染，样式走 `--ds-*` token（明暗一致）。 */
+/** 扩展平台来源胶囊：文案与标题均不复用「学习通」。 */
+const EXTERNAL_SOURCE_PILL: Readonly<
+  Record<ExternalConnectorId, { label: string; title: string }>
+> = {
+  yuketang: { label: '雨课堂', title: '雨课堂' },
+  canvas: { label: 'Canvas', title: 'Canvas LMS' },
+  mooc: { label: 'MOOC', title: '中国大学MOOC' },
+  zhihuishu: { label: '智慧树', title: '智慧树' },
+  ics_subscription: { label: '日历订阅', title: '在线 .ics 日历订阅' }
+}
+
+/** 第三方平台来源标签：仅在 U校园 / 教务 / 扩展平台数据上渲染，样式走 `--ds-*` token（明暗一致）。 */
 export function SourcePill({
   source,
   className
@@ -26,7 +38,18 @@ export function SourcePill({
       </span>
     )
   }
-  if (!isUnipusSource(source)) return null
+  if (!isUnipusSource(source)) {
+    if (!isExternalConnectorId(source)) return null
+    const pill = EXTERNAL_SOURCE_PILL[source]
+    return (
+      <span
+        className={className ? `source-pill ${source} ${className}` : `source-pill ${source}`}
+        title={`来自 ${pill.title}（只读同步）`}
+      >
+        {pill.label}
+      </span>
+    )
+  }
   return (
     <span
       className={className ? `source-pill unipus ${className}` : 'source-pill unipus'}

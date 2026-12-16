@@ -14,7 +14,6 @@ import type {
   CourseActivityItem,
   CourseActivityScanItem
 } from './CourseActivitiesPanel'
-import '../ui/activities.css'
 
 export type {
   CourseActivityHealth,

@@ -2,11 +2,14 @@ import { BrowserWindow, net, session, type Session } from 'electron'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { JWXT_PORTAL_PARTITION } from '@shared/constants'
 import type { JwxtUntrustedDomain } from '@shared/jwxt-contract'
+import type { JwxtAdapterKind } from '@shared/types'
 import {
+  isJwxtSamePortalOriginOrTrustedWebVpn,
   isJwxtUrlAllowed,
   normalizeJwxtBaseUrl,
   normalizeJwxtTrustedDomains,
-  parseHttpUrl
+  parseHttpUrl,
+  resolveEffectiveJwxtAdapterKind
 } from '@shared/jwxt-url'
 import {
   assertJwxtResponse,
@@ -15,18 +18,28 @@ import {
   type JwxtHttpFetcher
 } from '../integrations/jwxt/adapter'
 import { isJwxtReadRequest } from '../integrations/jwxt/endpoints'
-import { UserFacingError } from '../lib/errors'
+import { getJwxtAdapterPaths } from '../integrations/jwxt/registry'
+import { errorMessage, UserFacingError } from '../lib/errors'
+import {
+  MULTI_FRAME_LOGIN_GATE_SCRIPT,
+  parseLoginGateInspectionResult
+} from './login-session-watcher'
 import { buildPortalWebPreferences, denyPortalPermissions } from './security'
 
 interface PortalOptions {
   getParentWindow: () => BrowserWindow | null
-  getConfig: () => { baseUrl: string; loginEntryUrl?: string; trustedDomains: readonly string[] }
+  getConfig: () => {
+    baseUrl: string
+    loginEntryUrl?: string
+    trustedDomains: readonly string[]
+    adapterOverride?: JwxtAdapterKind | null
+  }
   // Persist the owner separately from cookies so a workspace switch (even after
   // a restart/crash) cannot reuse another workspace's academic login.
   ownerPath: string
   workspaceId: string
   onUntrustedDomain?: (event: JwxtUntrustedDomain) => void
-  onLoginDetected?: (url: string) => void
+  onLoginDetected?: (url: string, htmlSnippet?: string) => void
   onAuthGateSeen?: () => void
   /** Fired when the user or the OS closes the last remaining login window. */
   onAllLoginWindowsClosed?: () => void
@@ -43,19 +56,52 @@ function isSameUrlPath(a: URL, b: URL): boolean {
   return a.origin === b.origin && normalizePathname(a) === normalizePathname(b)
 }
 
-function isJwxtPortalHomeUrl(rawUrl: string, baseUrl: string, loginEntryUrl?: string): boolean {
+function isJwxtPortalHomeUrl(
+  rawUrl: string,
+  baseUrl: string,
+  loginEntryUrl: string | undefined,
+  trustedDomains: readonly string[]
+): boolean {
+  if (!isJwxtSamePortalOriginOrTrustedWebVpn(rawUrl, baseUrl, trustedDomains)) return false
   const url = parseHttpUrl(rawUrl)
+  if (!url) return false
   const base = parseHttpUrl(baseUrl)
-  if (!url || !base || base.hostname !== url.hostname || base.port !== url.port) return false
+  if (base && base.hostname === url.hostname && base.port === url.port) {
+    const prefix = base.pathname.replace(/\/$/, '')
+    if (prefix && url.pathname !== prefix && !url.pathname.startsWith(prefix + '/')) return false
+  }
   // A configured login entry can live under the portal base. It is never the home page.
   const entry = loginEntryUrl ? parseHttpUrl(loginEntryUrl) : null
   if (entry && isSameUrlPath(entry, url)) return false
-  const prefix = base.pathname.replace(/\/$/, '')
-  return (
-    (url.pathname === prefix || url.pathname.startsWith(prefix + '/')) &&
-    !isJwxtAuthUrl(rawUrl) &&
-    !/\/sso(?:\/|$)/i.test(url.pathname)
+  return !isJwxtAuthUrl(rawUrl) && !/\/sso(?:\/|$)/i.test(url.pathname)
+}
+
+function resolveJwxtHomeUrl(
+  baseUrl: string,
+  homePath: string,
+  loginEntryUrl: string | undefined
+): string {
+  if (!homePath) return ''
+  const candidate = baseUrl + homePath
+  if (!loginEntryUrl) return candidate
+  const entry = parseHttpUrl(loginEntryUrl)
+  const home = parseHttpUrl(candidate)
+  if (entry && home && isSameUrlPath(entry, home)) return ''
+  return candidate === loginEntryUrl ? '' : candidate
+}
+
+function classifyLoadFailure(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code
+  const detail = `${typeof code === 'string' ? code : ''} ${errorMessage(error)}`
+  if (/ERR_CERT_|ERR_SSL_/i.test(detail))
+    return '教务网站 HTTPS 证书不受信任或已过期，请检查校园网或尝试通过校内统一认证入口访问。'
+  if (
+    /ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_REFUSED|ERR_CONNECTION_TIMED_OUT|ERR_INTERNET_DISCONNECTED/i.test(
+      detail
+    )
   )
+    return '无法连接教务系统，请确认已连接校园网或校内 VPN，并核对教务地址。'
+  return '无法打开教务系统，请检查校园网络或地址。'
 }
 
 export class JwxtPortalController {
@@ -146,13 +192,16 @@ export class JwxtPortalController {
     const forceLogin = typeof options === 'boolean' ? false : options?.forceLogin === true
     const lifetime = this.closing.signal
     const opening = ++this.loginGeneration
-    const { baseUrl, loginEntryUrl } = this.options.getConfig()
+    const { baseUrl, loginEntryUrl, adapterOverride } = this.options.getConfig()
     if (!baseUrl) throw new UserFacingError('JWXT_NOT_CONFIGURED', '请先配置教务系统地址。')
-    const zfsoft = /\/jwglxt$/i.test(baseUrl)
-    const directLogin = zfsoft ? baseUrl + '/xtgl/login_slogin.html' : baseUrl
+    const adapterKind = resolveEffectiveJwxtAdapterKind(baseUrl, adapterOverride)
+    const { loginPath, homePath } = getJwxtAdapterPaths(adapterKind)
+    const defaultZfsoftPaths =
+      adapterKind === 'zfsoft' && (/\/jwglxt$/i.test(baseUrl) || adapterOverride === 'zfsoft')
+    const directLogin = defaultZfsoftPaths && loginPath ? baseUrl + loginPath : baseUrl
     const entryUrl = loginEntryUrl || directLogin
-    const url =
-      !forceLogin && authenticated && zfsoft ? baseUrl + '/xtgl/index_initMenu.html' : entryUrl
+    const homeUrl = resolveJwxtHomeUrl(baseUrl, homePath, loginEntryUrl)
+    const url = !forceLogin && authenticated && homeUrl ? homeUrl : entryUrl
     const activeWindow = this.activeWindow()
     if (!forceLogin && activeWindow) {
       activeWindow.focus()
@@ -273,28 +322,29 @@ export class JwxtPortalController {
     })
     const detectLogin = async (url: string): Promise<void> => {
       const closing = this.closing.signal
-      const { baseUrl, loginEntryUrl } = this.options.getConfig()
+      const { baseUrl, loginEntryUrl, trustedDomains } = this.options.getConfig()
       if (closing.aborted || window.isDestroyed()) return
-      if (!isJwxtPortalHomeUrl(url, baseUrl, loginEntryUrl)) return
+      if (!isJwxtPortalHomeUrl(url, baseUrl, loginEntryUrl, trustedDomains ?? [])) return
 
-      // Some schools serve their login form at the portal root.
-      let hasPasswordInput: unknown
+      // Some schools serve their login form at the portal root or inside frames.
+      let rawInspection: unknown
       try {
-        hasPasswordInput = await contents.executeJavaScript(
-          "Boolean(document.querySelector('input[type=password]'))"
-        )
+        rawInspection = await contents.executeJavaScript(MULTI_FRAME_LOGIN_GATE_SCRIPT)
       } catch {
         return
       }
-
-      if (hasPasswordInput === true) {
-        if (!window.isDestroyed() && !closing.aborted) this.options.onAuthGateSeen?.()
+      if (window.isDestroyed() || closing.aborted) return
+      const inspection = parseLoginGateInspectionResult(rawInspection)
+      if (inspection.isLoginGate) {
+        this.options.onAuthGateSeen?.()
         return
       }
-      if (hasPasswordInput !== false || window.isDestroyed() || closing.aborted) return
       const currentUrl = contents.getURL()
-      if (currentUrl === url && isJwxtPortalHomeUrl(currentUrl, baseUrl, loginEntryUrl))
-        this.options.onLoginDetected?.(url)
+      if (
+        currentUrl === url &&
+        isJwxtPortalHomeUrl(currentUrl, baseUrl, loginEntryUrl, trustedDomains ?? [])
+      )
+        this.options.onLoginDetected?.(url, inspection.htmlSnippet)
     }
     contents.on('did-finish-load', () => {
       const url = contents.getURL()
@@ -335,12 +385,9 @@ export class JwxtPortalController {
     if (!this.allowed(url) || window.isDestroyed()) return
     try {
       await window.loadURL(url)
-    } catch {
+    } catch (error) {
       if (this.pendingUntrustedUrl || window.isDestroyed()) return
-      throw new UserFacingError(
-        'JWXT_PORTAL_LOAD_FAILED',
-        '无法打开教务系统，请检查校园网络或地址。'
-      )
+      throw new UserFacingError('JWXT_PORTAL_LOAD_FAILED', classifyLoadFailure(error))
     }
   }
 

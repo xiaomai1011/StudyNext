@@ -3,6 +3,8 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  FileCode2,
+  GraduationCap,
   Link2,
   LogIn,
   LogOut,
@@ -15,6 +17,7 @@ import {
 import type {
   AppSettings,
   Course,
+  JwxtAdapterKind,
   JwxtAuthState,
   JwxtCourseLink,
   JwxtModuleName,
@@ -22,6 +25,7 @@ import type {
   JwxtOpenLoginOptions,
   JwxtSnapshot
 } from '@shared/types'
+import { JWXT_ADAPTER_CATALOG, isJwxtAutoSyncAdapterKind } from '@shared/jwxt-contract'
 import { formatOptionalDateTime } from '../../lib/format'
 import type { WorkspaceCapabilities } from '../../lib/workspace-capabilities'
 
@@ -36,6 +40,7 @@ export interface JwxtConnectorActions {
   handleSync: () => void
   handleCancel: () => void
   handleOpenCapture: () => void
+  handleOpenSkeleton: () => void
   handleOpenLogout: () => void
   handleTrustDomain: (hostname: string) => void
   handleRemoveTrustedDomain: (hostname: string) => void
@@ -69,6 +74,14 @@ const AUTH_STATE_TONE: Record<JwxtAuthState, string> = {
   authenticated: 'is-ok',
   expired: 'is-warn'
 }
+
+const ADAPTER_OVERRIDE_OPTIONS: ReadonlyArray<{ value: JwxtAdapterKind; label: string }> = [
+  { value: 'zfsoft', label: '正方新教务（ZFSoft）' },
+  { value: 'qzdata', label: '强智教务（QZData）' },
+  { value: 'kingosoft', label: '青果教务（Kingosoft）' },
+  { value: 'eams', label: '树维教务（EAMS）' },
+  { value: 'generic', label: '通用教务网页（手动抓页）' }
+]
 
 const MODULE_LABEL: Record<JwxtModuleName, string> = {
   schedule: '官方课表',
@@ -135,6 +148,7 @@ export function JwxtConnectorCard({
     handleSync: onSync,
     handleCancel: onCancel,
     handleOpenCapture: onOpenCapture,
+    handleOpenSkeleton: onOpenSkeleton,
     handleOpenLogout: onOpenLogout,
     handleTrustDomain: onTrustDomain,
     handleRemoveTrustedDomain: onRemoveTrustedDomain,
@@ -144,10 +158,14 @@ export function JwxtConnectorCard({
   const configured = status?.configured === true
   const baseUrl = settings.jwxtBaseUrl ?? ''
   const loginEntryUrl = settings.jwxtLoginEntryUrl ?? ''
+  const adapterOverride = settings.jwxtAdapterOverride ?? ''
+  const trustedDomains = settings.jwxtTrustedDomains ?? []
   const [draft, setDraft] = useState(baseUrl)
   const [loginEntryDraft, setLoginEntryDraft] = useState(loginEntryUrl)
   const [domainDraft, setDomainDraft] = useState('')
   const [linksOpen, setLinksOpen] = useState(false)
+  // 高级配置始终默认收起：摘要栏已有「已配入口 / N 个域」微徽章提示，首屏零压迫。
+  const [advancedOpen, setAdvancedOpen] = useState(false)
 
   useEffect(() => {
     setDraft(baseUrl)
@@ -157,7 +175,6 @@ export function JwxtConnectorCard({
     setLoginEntryDraft(loginEntryUrl)
   }, [loginEntryUrl])
 
-  const trustedDomains = settings.jwxtTrustedDomains ?? []
   const bindableCourses = useMemo(
     () => courses.filter((course) => course.source !== 'jwxt'),
     [courses]
@@ -199,6 +216,8 @@ export function JwxtConnectorCard({
   const canSync = capabilities?.canSync !== false
   const authState: JwxtAuthState = status?.authState ?? 'unknown'
   const adapterKind = status?.adapterKind ?? 'generic'
+  const adapter = JWXT_ADAPTER_CATALOG[adapterKind]
+  const autoSyncSupported = isJwxtAutoSyncAdapterKind(adapterKind)
   const profile = jwxt?.profile ?? null
   const jwxtCourses = jwxt?.courses ?? []
 
@@ -209,22 +228,20 @@ export function JwxtConnectorCard({
   const hasLoginEntry = loginEntryUrl.trim().length > 0
 
   return (
-    <div className="jwxt-card" data-testid="jwxt-settings-card" id="settings-jwxt" tabIndex={-1}>
-      <div className="jwxt-card-head">
-        <div className="jwxt-card-head-main">
-          <span className="jwxt-card-icon" aria-hidden="true">
-            <Sparkles size={15} />
+    <div className="st-conn-card" data-testid="jwxt-settings-card" id="settings-jwxt" tabIndex={-1}>
+      <div className="st-conn-head">
+        <div className="st-conn-head-main">
+          <span className="st-conn-icon is-jwxt" aria-hidden="true">
+            <GraduationCap size={17} />
           </span>
-          <div>
+          <div className="st-conn-head-copy">
             <div className="setting-label">学校教务系统（只读）</div>
             <div className="setting-desc">
               隔离窗口手动登录 · 只读同步与离线缓存 · 绝不执行选课/评教/退课 · 不保存密码
             </div>
           </div>
         </div>
-        <span
-          className={`jwxt-status-badge ${configured ? AUTH_STATE_TONE[authState] : 'is-idle'}`}
-        >
+        <span className={`st-conn-status ${configured ? AUTH_STATE_TONE[authState] : 'is-idle'}`}>
           <span className="dot" aria-hidden="true" />
           {configured ? AUTH_STATE_LABEL[authState] : '未配置'}
         </span>
@@ -235,7 +252,7 @@ export function JwxtConnectorCard({
           type="url"
           className="input jwxt-url-input"
           aria-label="教务系统地址"
-          placeholder="例如：https://jw.example.edu.cn/jwglxt"
+          placeholder="例如：https://jw.example.edu.cn/jwglxt（正方 / 强智 / 青果 / 树维 / 通用教务均可）"
           value={draft}
           disabled={!canWriteSettings}
           onChange={(event) => setDraft(event.target.value)}
@@ -260,100 +277,152 @@ export function JwxtConnectorCard({
         ) : null}
       </div>
 
-      {configured ? (
-        <div className="jwxt-capability-pills">
-          <span className="jwxt-pill">
-            {adapterKind === 'zfsoft' ? '正方新教务（自动 6 模块）' : '通用教务（当前页读取）'}
-          </span>
-          {status?.isHttp ? (
-            <span className="jwxt-pill is-amber">校内 HTTP 连接（仅限本校主机）</span>
-          ) : null}
-          {hasLoginEntry ? <span className="jwxt-pill">已配置统一认证入口</span> : null}
-        </div>
-      ) : null}
-
-      <div className="jwxt-login-entry">
-        <div className="setting-label">统一认证 / 门户登录入口（可选）</div>
-        <div className="setting-desc">
-          如果学校无法直接登录教务、必须经过统一身份认证（CAS/SSO）或校内门户跳转，可填入登录入口地址（完整保留
-          ?service=... 参数）。留空则直接打开教务登录页。
-        </div>
-        <div className="jwxt-url-row">
-          <input
-            type="url"
-            className="input jwxt-url-input"
-            aria-label="统一认证或门户登录入口地址"
-            placeholder="例如：https://authserver.example.edu.cn/login?service=..."
-            value={loginEntryDraft}
+      <div className={configured ? 'st-conn-vendor-row' : 'st-conn-vendor-row is-solo'}>
+        {configured ? (
+          <div className="jwxt-capability-pills">
+            <span className="jwxt-pill" title={adapter.summary}>
+              {adapter.displayName}
+            </span>
+            {adapter.tier === 'experimental' ? (
+              <span className="jwxt-pill is-amber" title={adapter.summary}>
+                实验性适配
+              </span>
+            ) : null}
+            {status?.isHttp ? (
+              <span className="jwxt-pill is-amber">校内 HTTP 连接（仅限本校主机）</span>
+            ) : null}
+            {hasLoginEntry ? <span className="jwxt-pill">已配置统一认证入口</span> : null}
+          </div>
+        ) : null}
+        <label className="st-conn-vendor-picker">
+          <span className="st-conn-vendor-label">教务类型</span>
+          <select
+            className="select st-conn-select"
+            aria-label="教务系统类型"
+            value={adapterOverride}
             disabled={!canWriteSettings}
-            onChange={(event) => setLoginEntryDraft(event.target.value)}
-          />
-          {trimmedLoginEntry.length > 0 ? (
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => onConfigure(baseUrl, '')}
-              disabled={!canWriteSettings || busy}
-            >
-              清空入口
-            </button>
-          ) : null}
-        </div>
+            onChange={(event) =>
+              onUpdateSettings({
+                jwxtAdapterOverride: event.target.value
+                  ? (event.target.value as JwxtAdapterKind)
+                  : null
+              })
+            }
+          >
+            <option value="">自动识别（推荐）</option>
+            {ADAPTER_OVERRIDE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {adapterOverride ? <span className="st-micro-badge">手动指定</span> : null}
       </div>
 
-      <div className="jwxt-domains">
-        <div className="setting-label">可信 SSO / WebVPN 域名</div>
-        {trustedDomains.length > 0 ? (
-          <div className="jwxt-domain-chips">
-            {trustedDomains.map((domain) => (
-              <span className="jwxt-domain-chip" key={domain}>
-                {domain}
+      <details
+        className="st-conn-advanced"
+        open={advancedOpen}
+        onToggle={(event) => {
+          const next = event.currentTarget.open
+          if (next !== advancedOpen) setAdvancedOpen(next)
+        }}
+      >
+        <summary className="st-conn-advanced-summary">
+          <span className="st-conn-advanced-title">跨校认证、SSO 与 WebVPN 高级配置</span>
+          <span className="st-conn-advanced-badges">
+            {hasLoginEntry ? <span className="st-micro-badge">已配入口</span> : null}
+            {trustedDomains.length > 0 ? (
+              <span className="st-micro-badge">{trustedDomains.length} 个域</span>
+            ) : null}
+          </span>
+          <ChevronDown size={14} className="st-conn-advanced-chevron" aria-hidden="true" />
+        </summary>
+        <div className="st-conn-advanced-body">
+          <div className="jwxt-login-entry">
+            <div className="setting-label">统一认证 / 门户登录入口（可选）</div>
+            <div className="setting-desc">
+              如果学校无法直接登录教务、必须经过统一身份认证（CAS/SSO）或校内门户跳转，可填入登录入口地址（完整保留
+              ?service=... 参数）。留空则直接打开教务登录页。
+            </div>
+            <div className="jwxt-url-row">
+              <input
+                type="url"
+                className="input jwxt-url-input"
+                aria-label="统一认证或门户登录入口地址"
+                placeholder="例如：https://authserver.example.edu.cn/login?service=..."
+                value={loginEntryDraft}
+                disabled={!canWriteSettings}
+                onChange={(event) => setLoginEntryDraft(event.target.value)}
+              />
+              {trimmedLoginEntry.length > 0 ? (
                 <button
                   type="button"
-                  className="jwxt-domain-remove"
-                  aria-label={`移除信任域名 ${domain}`}
-                  onClick={() => onRemoveTrustedDomain(domain)}
-                  disabled={busy || !canWriteSettings}
+                  className="btn small"
+                  onClick={() => onConfigure(baseUrl, '')}
+                  disabled={!canWriteSettings || busy}
                 >
-                  <X size={11} aria-hidden="true" />
+                  清空入口
                 </button>
-              </span>
-            ))}
+              ) : null}
+            </div>
           </div>
-        ) : (
-          <div className="setting-desc">
-            {
-              '尚未信任任何额外域名；遇到统一身份认证、校内门户、WebVPN 或扫码登录跳转时可在此管理可信域名。'
-            }
-          </div>
-        )}
-        <div className="jwxt-domain-add">
-          <input
-            type="text"
-            className="input jwxt-domain-input"
-            aria-label="新增可信域名"
-            placeholder="例如：sso.example.edu.cn"
-            value={domainDraft}
-            disabled={!canWriteSettings}
-            onChange={(event) => setDomainDraft(event.target.value)}
-          />
-          <button
-            type="button"
-            className="btn small"
-            onClick={() => {
-              const hostname = domainDraft.trim().toLowerCase()
-              if (!hostname) return
-              setDomainDraft('')
-              onTrustDomain(hostname)
-            }}
-            disabled={!canWriteSettings || busy || domainDraft.trim().length === 0}
-          >
-            添加域名
-          </button>
-        </div>
-      </div>
 
-      <div className="chaoxing-actions jwxt-actions">
+          <div className="jwxt-domains">
+            <div className="setting-label">可信 SSO / WebVPN 域名</div>
+            {trustedDomains.length > 0 ? (
+              <div className="jwxt-domain-chips">
+                {trustedDomains.map((domain) => (
+                  <span className="jwxt-domain-chip" key={domain}>
+                    {domain}
+                    <button
+                      type="button"
+                      className="jwxt-domain-remove"
+                      aria-label={`移除信任域名 ${domain}`}
+                      onClick={() => onRemoveTrustedDomain(domain)}
+                      disabled={busy || !canWriteSettings}
+                    >
+                      <X size={11} aria-hidden="true" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <div className="setting-desc">
+                {
+                  '尚未信任任何额外域名；遇到统一身份认证、校内门户、WebVPN 或扫码登录跳转时可在此管理可信域名。'
+                }
+              </div>
+            )}
+            <div className="jwxt-domain-add">
+              <input
+                type="text"
+                className="input jwxt-domain-input"
+                aria-label="新增可信域名"
+                placeholder="例如：sso.example.edu.cn"
+                value={domainDraft}
+                disabled={!canWriteSettings}
+                onChange={(event) => setDomainDraft(event.target.value)}
+              />
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  const hostname = domainDraft.trim().toLowerCase()
+                  if (!hostname) return
+                  setDomainDraft('')
+                  onTrustDomain(hostname)
+                }}
+                disabled={!canWriteSettings || busy || domainDraft.trim().length === 0}
+              >
+                添加域名
+              </button>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <div className="st-conn-actions">
         <button
           type="button"
           className="btn small primary"
@@ -394,30 +463,42 @@ export function JwxtConnectorCard({
         <button
           type="button"
           className="btn small"
-          onClick={onCheck}
-          disabled={!configured || syncing || busy}
-        >
-          <ShieldCheck size={13} /> 检查会话
-        </button>
-        <button
-          type="button"
-          className="btn small"
           onClick={onSync}
-          disabled={!configured || syncing || busy || adapterKind !== 'zfsoft' || !canSync}
+          disabled={!configured || syncing || busy || !autoSyncSupported || !canSync}
           title={
-            adapterKind === 'zfsoft'
-              ? '读取官方课表、成绩、考试、培养方案、通知与学籍概览'
-              : '通用教务系统不支持自动读取，请在教务页面使用「抓取当前页」'
+            autoSyncSupported ? adapter.summary : `${adapter.summary}（该厂商暂不支持自动读取）`
           }
         >
           <RefreshCw size={13} className={syncing ? 'spin' : undefined} />
           {syncing ? '正在同步…' : '手动同步教务'}
+        </button>
+        <button
+          type="button"
+          className="btn small"
+          onClick={onCheck}
+          disabled={!configured || syncing || busy}
+        >
+          <ShieldCheck size={13} /> 检查会话
         </button>
         {syncing ? (
           <button type="button" className="btn small" onClick={onCancel} disabled={cancelling}>
             {cancelling ? '正在取消…' : '取消同步'}
           </button>
         ) : null}
+        {configured && (authState === 'authenticated' || hasCachedData) ? (
+          <button
+            type="button"
+            className="btn small st-action-end"
+            onClick={onOpenLogout}
+            disabled={busy}
+          >
+            <LogOut size={13} /> 退出教务
+          </button>
+        ) : null}
+      </div>
+
+      <div className="jwxt-tools-bar">
+        <span className="jwxt-tools-label">辅助工具</span>
         <button
           type="button"
           className="btn small"
@@ -426,17 +507,25 @@ export function JwxtConnectorCard({
         >
           <Sparkles size={13} /> 抓取当前页
         </button>
-        {configured && (authState === 'authenticated' || hasCachedData) ? (
-          <button type="button" className="btn small" onClick={onOpenLogout} disabled={busy}>
-            <LogOut size={13} /> 退出教务
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className="btn small"
+          onClick={onOpenSkeleton}
+          disabled={!configured || syncing || busy}
+          title="将当前教务页面剥离学号、姓名与真实数据后导出 DOM 骨架，用于提 Issue 适配新学校"
+        >
+          <FileCode2 size={13} /> 导出脱敏骨架
+        </button>
       </div>
 
       {configured && status ? (
         <>
-          <div className="jwxt-status-message">{status.message}</div>
-          <div className="setting-desc">最近同步：{formatOptionalDateTime(status.lastSyncAt)}</div>
+          <div className={`jwxt-status-bar${authState === 'expired' ? ' is-warn' : ''}`}>
+            <span className="jwxt-status-text">{status.message}</span>
+            <span className="st-status-time">
+              最近同步：{formatOptionalDateTime(status.lastSyncAt)}
+            </span>
+          </div>
           <div className="jwxt-module-grid">
             {MODULE_ORDER.map((moduleName) => {
               const state: JwxtModuleState =
@@ -558,7 +647,7 @@ export function JwxtConnectorCard({
         </div>
       ) : null}
 
-      <div className="setting-row">
+      <div className="setting-row st-conn-toggle-row">
         <div className="setting-copy">
           <div className="setting-label">允许本机 Agent / MCP 读取教务成绩与学业进度</div>
           <div className="setting-desc">
@@ -585,7 +674,7 @@ export function JwxtConnectorCard({
         </label>
       </div>
 
-      <div className="setting-row">
+      <div className="setting-row st-conn-toggle-row">
         <div className="setting-copy">
           <div className="setting-label">成绩与绩点隐私遮罩</div>
           <div className="setting-desc">

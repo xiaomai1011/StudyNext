@@ -2,6 +2,7 @@ import { useRef, useState, type ComponentProps, type JSX } from 'react'
 import { getCourseOfficialUrl } from '@shared/course-context'
 import { resolveUnipusPortalTargetUrl } from '@shared/portal-url'
 import { mergeEffectiveScheduleAdjustments } from '@shared/jwxt-url'
+import { dataSourceLabel, isExternalConnectorId } from '@shared/platform-connector'
 import type {
   AppSettings,
   AppUpdateState,
@@ -20,13 +21,16 @@ import type {
   SyncRunResult
 } from '@shared/sync-controller'
 import type { TopbarSyncIndicator } from '@shared/sync-feedback'
+import type { TopbarSyncButtonMeta, UnifiedSyncOverlayState } from '@shared/platform-sync'
 import type { ToastKind } from '../components/ToastStack'
 import type { useAccountMenu } from '../hooks/useAccountMenu'
 import type { UseActivitiesAndScoresResult } from '../hooks/useActivitiesAndScores'
 import type { UsePortalAndDownloadsResult } from '../hooks/usePortalAndDownloads'
 import type { UseStudyNotesWorkflowResult } from '../hooks/useStudyNotesWorkflow'
+import type { ExternalConnectorsActions } from '../hooks/useExternalConnectors'
 import type { WorkspaceCapabilities } from '../lib/workspace-capabilities'
 import { createNoteDraftStore } from '../lib/note-drafts'
+import { errorMessage } from '../lib/format'
 import { Dashboard } from '../pages/Dashboard'
 import { CourseWorkspace, type CourseWorkspaceTab } from '../pages/CourseWorkspace'
 import { Tasks } from '../pages/Tasks'
@@ -78,8 +82,12 @@ export interface AppSync {
   handleChaoxingCheck: () => Promise<ChaoxingSessionStatus>
   handleChaoxingSync: (force?: boolean, options?: { silent?: boolean }) => Promise<ManualSyncResult>
   handleCancelSync: () => Promise<boolean>
-  /** 顶栏「取消同步」：同时取消学习通与 U校园（仅取消进行中的那一侧）。 */
+  /** 顶栏「取消同步」：同时取消学习通、U校园与教务系统（仅取消进行中的那一侧）。 */
   handleTopCancelSync: () => void
+  /** 多平台统一同步浮层状态（学习通 + U校园 + 教务系统）。 */
+  syncOverlay?: UnifiedSyncOverlayState | undefined
+  /** 顶栏同步按钮的标签与提示（含多平台信息）。 */
+  topbarSyncMeta?: TopbarSyncButtonMeta | undefined
 }
 
 export interface UnipusActions {
@@ -128,6 +136,8 @@ interface AppMainViewProps {
   onJwxtSettingsFocused?: () => void
   /** 教务系统（只读）连接器操作；缺省时不渲染连接器卡片。 */
   jwxtActions?: JwxtConnectorActions | undefined
+  /** 扩展平台连接器（雨课堂 / Canvas / MOOC / 智慧树 / 日历订阅）操作；暂由 Package E4 接入 Settings。 */
+  externalConnectors?: ExternalConnectorsActions | undefined
   handleOpenExam: NonNullable<ComponentProps<typeof Dashboard>['onOpenExam']>
   unipus: UnipusSessionStatus
   unipusActions: UnipusActions
@@ -174,7 +184,7 @@ interface AppMainViewProps {
     | 'handleOpenResourceInPortal'
     | 'invalidateChapterResourceIntent'
   >
-  api: Pick<StudyNextApi, 'materials' | 'portal'>
+  api: Pick<StudyNextApi, 'app' | 'materials' | 'portal'>
   updateActions: AppUpdateActions
   handleCheckUpdate: () => void
   updateState: AppUpdateState | null
@@ -186,6 +196,7 @@ interface AppMainViewProps {
     | 'setPdfPreviewTarget'
     | 'setCommandOpen'
     | 'setQuickStartOpen'
+    | 'setFeedbackOpen'
   >
   taskFocusCourseId: string | null
   setTaskFocusCourseId: (id: string | null) => void
@@ -224,6 +235,7 @@ export function AppMainView({
   focusJwxtSettings = false,
   onJwxtSettingsFocused,
   jwxtActions,
+  externalConnectors,
   handleOpenExam,
   unipus,
   unipusActions,
@@ -318,7 +330,8 @@ export function AppMainView({
     setMaterialDownloadsOpen,
     setPdfPreviewTarget,
     setCommandOpen,
-    setQuickStartOpen
+    setQuickStartOpen,
+    setFeedbackOpen
   },
   taskFocusCourseId,
   setTaskFocusCourseId,
@@ -510,6 +523,31 @@ export function AppMainView({
             void openPortalUrlWithFeedback(target, `已在 U校园 打开「${course.name}」`)
             return
           }
+          if (course.source === 'jwxt' || isExternalConnectorId(course.source)) {
+            const rawUrl = course.sourceUrl?.trim()
+            let parsed: URL | null = null
+            if (rawUrl) {
+              try {
+                const candidate = new URL(rawUrl)
+                const allowed =
+                  candidate.protocol === 'https:' ||
+                  (course.source === 'jwxt' && candidate.protocol === 'http:')
+                if (allowed && !candidate.username && !candidate.password) parsed = candidate
+              } catch {
+                parsed = null
+              }
+            }
+            if (!parsed) {
+              notify('info', `该${dataSourceLabel(course.source)}课程暂无可直达的官方链接`)
+              return
+            }
+            const label = dataSourceLabel(course.source)
+            void api.app
+              .openExternal(parsed.href)
+              .then(() => notify('success', `已在系统浏览器打开${label}课程「${course.name}」`))
+              .catch((error: unknown) => notify('error', errorMessage(error)))
+            return
+          }
           const url = getCourseOfficialUrl(course)
           if (!url) {
             notify('error', '该课程暂无可靠的学习通官方入口')
@@ -664,6 +702,7 @@ export function AppMainView({
         jwxt={data.jwxt}
         courses={data.courses}
         jwxtActions={jwxtActions}
+        externalConnectors={externalConnectors}
         appInfo={data.appInfo}
         reminderRuntime={data.reminderRuntime}
         updateState={updateState}
@@ -685,6 +724,7 @@ export function AppMainView({
           await refreshBootstrap()
         }}
         onOpenQuickStart={() => setQuickStartOpen(true)}
+        onOpenFeedback={() => setFeedbackOpen(true)}
         notify={notify}
       />
     )

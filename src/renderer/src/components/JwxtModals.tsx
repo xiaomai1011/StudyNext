@@ -1,10 +1,20 @@
 import { useState, type JSX } from 'react'
-import { AlertTriangle, ExternalLink, LogOut, RefreshCw, ShieldAlert } from 'lucide-react'
+import {
+  AlertTriangle,
+  Copy,
+  ExternalLink,
+  FileCode2,
+  LogOut,
+  RefreshCw,
+  Save,
+  ShieldAlert
+} from 'lucide-react'
 import type {
   JwxtCaptureKind,
   JwxtModulePayload,
   JwxtModuleResult,
   JwxtPagePreview,
+  JwxtRedactedSkeletonReport,
   JwxtUntrustedDomain
 } from '@shared/jwxt-contract'
 import { Modal } from './Modal'
@@ -99,9 +109,24 @@ export interface JwxtModalsProps {
   logoutBusy: boolean
   onCloseLogout: () => void
   onConfirmLogout: (options: { clearLocalData: boolean }) => void
+  skeletonOpen: boolean
+  skeletonReport: JwxtRedactedSkeletonReport | null
+  skeletonLoading: boolean
+  skeletonSaving: boolean
+  skeletonError: string | null
+  onCloseSkeleton: () => void
+  onOpenSkeleton: () => void
+  onRerunSkeleton: () => void
+  onSaveSkeletonFile: (format: 'json' | 'markdown') => void
+  onCopySkeletonIssue: () => void
 }
 
-/** 教务系统（JWXT）的三个只读确认弹窗：未信任域名 / 当前页抓取预览 / 退出教务。 */
+const SKELETON_TABS: ReadonlyArray<{ value: 'issue' | 'json'; label: string }> = [
+  { value: 'issue', label: 'GitHub Issue 模板' },
+  { value: 'json', label: '完整脱敏 JSON' }
+]
+
+/** 教务系统（JWXT）的四个只读弹窗：未信任域名 / 当前页抓取预览 / 退出教务 / 脱敏 DOM 骨架审计。 */
 export function JwxtModals({
   untrustedDomain,
   onDismissUntrustedDomain,
@@ -120,11 +145,29 @@ export function JwxtModals({
   logoutOpen,
   logoutBusy,
   onCloseLogout,
-  onConfirmLogout
+  onConfirmLogout,
+  skeletonOpen,
+  skeletonReport,
+  skeletonLoading,
+  skeletonSaving,
+  skeletonError,
+  onCloseSkeleton,
+  onOpenSkeleton,
+  onRerunSkeleton,
+  onSaveSkeletonFile,
+  onCopySkeletonIssue
 }: JwxtModalsProps): JSX.Element {
   const [clearLocalData, setClearLocalData] = useState(false)
+  const [skeletonTab, setSkeletonTab] = useState<'issue' | 'json'>('issue')
   const previewRows = jwxtPreviewRows(capturePreview)
   const canConfirmCapture = Boolean(capturePreview?.detectedKind) && !captureLoading
+  // 未识别到表格或读取报错时，才提示可以导出脱敏骨架反馈适配。
+  const showSkeletonShortcut =
+    Boolean(captureError) || Boolean(capturePreview && !capturePreview.detectedKind)
+  const skeletonPreview =
+    skeletonTab === 'issue'
+      ? (skeletonReport?.issueMarkdown ?? '')
+      : (skeletonReport?.skeletonJson ?? '')
 
   return (
     <>
@@ -273,6 +316,22 @@ export function JwxtModals({
             ) : (
               <p className="jwxt-capture-empty">点击「重新读取」解析当前教务页面。</p>
             )}
+            {showSkeletonShortcut ? (
+              <div className="jwxt-capture-kinds">
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => {
+                    onCloseCapture()
+                    onOpenSkeleton()
+                  }}
+                  disabled={captureCommitting}
+                  title="剥离学号、姓名与真实数据后导出当前页面的 DOM 骨架，用于提 Issue 适配新学校"
+                >
+                  <FileCode2 size={13} /> 导出脱敏 DOM 骨架反馈适配
+                </button>
+              </div>
+            ) : null}
           </div>
         </Modal>
       ) : null}
@@ -325,6 +384,106 @@ export function JwxtModals({
                 不勾选时保留本地缓存，重新登录后可继续查看离线成绩与学分。
               </div>
             )}
+          </div>
+        </Modal>
+      ) : null}
+
+      {skeletonOpen ? (
+        <Modal
+          wide
+          title="导出脱敏 DOM 骨架（社区跨校适配）"
+          subtitle="零 PII：只保留页面结构与表头，发送前你可以逐项核验下方摘要"
+          closeOnEscape={!skeletonLoading && !skeletonSaving}
+          onClose={onCloseSkeleton}
+          footer={
+            <>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="btn"
+                onClick={onRerunSkeleton}
+                disabled={skeletonLoading || skeletonSaving}
+              >
+                <RefreshCw size={13} className={skeletonLoading ? 'spin' : undefined} /> 重新采集
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => onSaveSkeletonFile('json')}
+                disabled={!skeletonReport || skeletonLoading || skeletonSaving}
+              >
+                <Save size={13} /> {skeletonSaving ? '正在保存…' : '保存 JSON'}
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={onCopySkeletonIssue}
+                disabled={!skeletonReport || skeletonLoading}
+              >
+                <Copy size={13} /> 复制 Issue 模板
+              </button>
+            </>
+          }
+        >
+          <div className="jwxt-modal">
+            {skeletonLoading ? (
+              <div className="jwxt-capture-status" role="status">
+                <RefreshCw size={13} className="spin" aria-hidden="true" />
+                <span>正在采集当前教务页面的脱敏 DOM 骨架…</span>
+              </div>
+            ) : skeletonError ? (
+              <div className="jwxt-capture-status is-error" role="alert">
+                <AlertTriangle size={13} aria-hidden="true" />
+                <span>{skeletonError}</span>
+                <button type="button" className="btn small" onClick={onOpenJwxtPage}>
+                  <ExternalLink size={13} /> 打开教务页面
+                </button>
+                <button type="button" className="btn small" onClick={onRerunSkeleton}>
+                  <RefreshCw size={13} /> 重新采集
+                </button>
+              </div>
+            ) : null}
+
+            {skeletonReport ? (
+              <>
+                <div className="jwxt-skeleton-stats">
+                  <span>
+                    识别厂商：<strong>{skeletonReport.detectedVendorHint}</strong>
+                  </span>
+                  <span>
+                    已替换 <strong>{skeletonReport.redactionSummary.maskedCells}</strong>{' '}
+                    个数据单元格
+                  </span>
+                  <span>
+                    已剥离 <strong>{skeletonReport.redactionSummary.strippedInputValues}</strong>{' '}
+                    个表单值
+                  </span>
+                  <span>
+                    已移除 <strong>{skeletonReport.redactionSummary.strippedScripts}</strong>{' '}
+                    段脚本/样式
+                  </span>
+                  <span>
+                    脱敏路径：<code>{skeletonReport.pagePath}</code>
+                  </span>
+                </div>
+                <div className="jwxt-capture-kinds" role="group" aria-label="预览内容">
+                  {SKELETON_TABS.map((tab) => (
+                    <button
+                      key={tab.value}
+                      type="button"
+                      className={
+                        skeletonTab === tab.value ? 'jwxt-capture-kind active' : 'jwxt-capture-kind'
+                      }
+                      aria-pressed={skeletonTab === tab.value}
+                      onClick={() => setSkeletonTab(tab.value)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <pre className="jwxt-skeleton-pre">{skeletonPreview}</pre>
+              </>
+            ) : null}
           </div>
         </Modal>
       ) : null}

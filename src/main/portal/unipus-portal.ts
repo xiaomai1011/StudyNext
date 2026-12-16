@@ -11,7 +11,12 @@ import type {
   UnipusCourseContentObservation
 } from '../integrations/unipus/types'
 import { UserFacingError } from '../lib/errors'
-import { buildPortalWebPreferences, denyPortalPermissions, isAllowedPortalUrl } from './security'
+import {
+  buildPortalWebPreferences,
+  denyPortalPermissions,
+  isAllowedPortalUrl,
+  isTrustedSsoUrl
+} from './security'
 import {
   isUnipusAuthContextPage,
   parseUnipusAuthSnapshot,
@@ -95,7 +100,10 @@ export class UnipusPortalController {
   private closePendingPopup: (() => void) | null = null
   private canHandleLoginDetected = (): boolean => true
 
-  constructor(private readonly getParentWindow: () => BrowserWindow | null) {}
+  constructor(
+    private readonly getParentWindow: () => BrowserWindow | null,
+    private readonly getTrustedSsoDomains: () => readonly string[] = () => []
+  ) {}
 
   setAuthInterruptedHandler(handler: () => void): void {
     this.onAuthInterrupted = handler
@@ -556,7 +564,16 @@ export class UnipusPortalController {
     }
     const allowed = (url: string, mainFrame: boolean): boolean => {
       if (mainFrame) trackViewAuthNavigation(url, false)
-      if (isAllowedPortalUrl(url, 'unipus') || (!mainFrame && isAllowedUnipusSubframe(url)))
+      const loginTrustedSso =
+        target === 'login' &&
+        mainFrame &&
+        isTrustedSsoUrl(url, this.getTrustedSsoDomains()) &&
+        !isAllowedPortalUrl(url, 'chaoxing')
+      if (
+        isAllowedPortalUrl(url, 'unipus') ||
+        loginTrustedSso ||
+        (!mainFrame && isAllowedUnipusSubframe(url))
+      )
         return true
       if (mainFrame) onBlocked?.()
       else onSubframeBlocked?.(url)

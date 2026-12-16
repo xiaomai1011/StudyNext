@@ -5,6 +5,7 @@ import {
   normalizeJwxtLoginEntryUrl,
   normalizeJwxtTrustedDomains
 } from './jwxt-url'
+import { EXTERNAL_CONNECTOR_IDS } from './platform-connector'
 
 const isoTimestamp = z
   .string()
@@ -103,6 +104,10 @@ export const jwxtLoginEntryUrlSchema = z
   })
   .pipe(z.string().max(2048))
 
+export const jwxtAdapterOverrideSchema = z
+  .enum(['zfsoft', 'qzdata', 'kingosoft', 'eams', 'generic'])
+  .nullable()
+
 export const jwxtTrustedDomainsSchema = z
   .array(
     z
@@ -135,6 +140,7 @@ export const settingsPatchSchema = z
     jwxtTrustedDomains: jwxtTrustedDomainsSchema.optional(),
     jwxtAllowAgentAcademicRead: z.boolean().optional(),
     jwxtHideGrades: z.boolean().optional(),
+    jwxtAdapterOverride: jwxtAdapterOverrideSchema.optional(),
     agentNoteWriteEnabled: z.boolean().optional(),
     uiZoom: z.number().min(0.75).max(1.35).optional(),
     scheduleAdjustments: z
@@ -187,6 +193,24 @@ export const unipusLoginDetectedEventSchema = z.object({
   accountBound: z.boolean(),
   error: z.string().nullable().optional()
 })
+
+export const externalConnectorIdSchema = z.enum(EXTERNAL_CONNECTOR_IDS)
+
+export const externalConnectorConfigureSchema = z
+  .object({
+    baseUrl: z.string().trim().max(2048).optional(),
+    presetId: z.string().trim().max(40).optional(),
+    apiToken: z.string().max(512).optional(),
+    clearToken: z.boolean().optional(),
+    autoSyncEnabled: z.boolean().optional(),
+    label: z.string().trim().max(80).optional()
+  })
+  .strict()
+
+export const externalConnectorLogoutSchema = z
+  .object({ clearLocalData: z.boolean().optional() })
+  .strict()
+  .optional()
 
 export const favoriteSchema = z.object({ id: z.string().uuid(), favorite: z.boolean() }).strict()
 

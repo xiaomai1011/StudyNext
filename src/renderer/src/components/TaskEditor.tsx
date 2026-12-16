@@ -16,6 +16,8 @@ import {
 } from '@shared/constants'
 import { normalizeReminderOffsets, toDateTimeLocalValue } from '@shared/domain'
 import { isPlatformTask } from '@shared/task-state'
+import { dataSourceLabel } from '@shared/platform-connector'
+import { buildCourseDisplayMap } from '@shared/today-schedule'
 import {
   getTaskEditorDueAt,
   getTaskEditorInitialDueLocal,
@@ -112,6 +114,9 @@ export function TaskEditor({
     const presets = REMINDER_PRESETS.map((preset) => preset.minutes)
     return [...new Set([...presets, ...offsets])].sort((a, b) => b - a)
   }, [offsets])
+
+  // 同名教学班必须可区分：下拉展示 fullLabel（含班级/ID），value 仍为 course.id。
+  const courseDisplayMap = useMemo(() => buildCourseDisplayMap(courses), [courses])
 
   const toggleOffset = (minutes: number): void => {
     setOffsets((current) =>
@@ -227,7 +232,7 @@ export function TaskEditor({
                 <option value="">不关联课程</option>
                 {courses.map((course) => (
                   <option key={course.id} value={course.id}>
-                    {course.name}
+                    {courseDisplayMap.get(course.id)?.fullLabel ?? course.name}
                   </option>
                 ))}
               </select>
@@ -291,7 +296,7 @@ export function TaskEditor({
                 <div className="field">
                   <span className="field-label">完成状态</span>
                   <div className="field-hint" style={{ marginTop: 8, lineHeight: 1.6 }}>
-                    由{task.source === 'unipus' ? 'U校园' : '学习通'}同步，本地不能修改完成状态。
+                    由{dataSourceLabel(task.source)}同步，本地不能修改完成状态。
                   </div>
                 </div>
               ) : (

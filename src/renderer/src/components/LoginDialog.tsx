@@ -14,8 +14,6 @@ interface LoginDialogProps {
   notify: (kind: ToastKind, message: string) => void
 }
 
-const LOGIN_PAGE_URL = CHAOXING_LOGIN_URL.split('?')[0]
-
 export function LoginDialog({ onClose, onAuthenticated, busy, notify }: LoginDialogProps) {
   const api = window.studynext
   const dialogId = useId()
@@ -64,10 +62,12 @@ export function LoginDialog({ onClose, onAuthenticated, busy, notify }: LoginDia
   useEffect(() => {
     let alive = true
     let loginPageOpened = false
+    let openTriggered = false
     let finished = false
     const unsubscribe = api.portal.onState((next) => {
       setState(next)
-      if (next.url === LOGIN_PAGE_URL && next.state === 'loading') loginPageOpened = true
+      if (next.state === 'loading' || next.loginState === 'logged_out' || openTriggered)
+        loginPageOpened = true
       if (
         loginPageOpened &&
         next.loginState === 'logged_in' &&
@@ -80,7 +80,11 @@ export function LoginDialog({ onClose, onAuthenticated, busy, notify }: LoginDia
     })
     // Wait for Strict Mode's effect replay before opening the official page.
     void Promise.resolve()
-      .then(() => (alive ? api.portal.openUrl(CHAOXING_LOGIN_URL) : undefined))
+      .then(() => {
+        if (!alive) return undefined
+        openTriggered = true
+        return api.portal.openUrl(CHAOXING_LOGIN_URL)
+      })
       .catch((error: unknown) => {
         if (alive) notify('error', errorMessage(error))
       })

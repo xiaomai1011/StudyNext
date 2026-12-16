@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   compareSemver,
+  formatReleaseNotesPreview,
   isSafeGithubAssetUrl,
   isSafeGithubDownloadRedirectUrl,
   isSafeGithubReleaseUrl,
@@ -197,5 +198,106 @@ describe('GitHub release update check', () => {
     })
     expect(resNet.status).toBe('error')
     expect(resNet.message).toContain('无法连接')
+  })
+})
+
+const REAL_RELEASE_NOTES = [
+  '## StudyNext v0.7.2',
+  '- **应用内 PDF 预览**：支持 `PDF` 与 PPTX 分页提取',
+  '- [个人数据备份](https://github.com/xiaomai1011/StudyNext/releases/latest) 支持非破坏合并',
+  '- `jwxt` 教务适配新增树维（eams）只读抓取',
+  '',
+  '```bash',
+  'npm run build',
+  '```',
+  '',
+  '## 下载与安装',
+  '',
+  '**[下载 StudyNext v0.7.2 安装包](https://github.com/xiaomai1011/StudyNext/releases/download/v0.7.2/StudyNext-Setup-0.7.2.exe)**',
+  '',
+  '校验和见 https://github.com/xiaomai1011/StudyNext/releases/download/v0.7.2/SHA256SUMS.txt',
+  '',
+  '### SHA-256 安装说明',
+  '- 69A0...  StudyNext-Setup-0.7.2.exe'
+].join('\n')
+
+describe('formatReleaseNotesPreview', () => {
+  it('cleans real release notes without raw markdown, URLs or install sections', () => {
+    const preview = formatReleaseNotesPreview(REAL_RELEASE_NOTES)
+    expect(preview).toBe(
+      'StudyNext v0.7.2 · 应用内 PDF 预览：支持 PDF 与 PPTX 分页提取 · 个人数据备份 支持非破坏合并'
+    )
+    expect(preview).not.toContain('#')
+    expect(preview).not.toContain('**')
+    expect(preview).not.toContain('`')
+    expect(preview).not.toContain('](')
+    expect(preview).not.toContain('http')
+    expect(preview).not.toContain('下载与安装')
+    expect(preview).not.toContain('StudyNext-Setup')
+    expect(preview).not.toContain('npm run build')
+    expect(preview).not.toContain('SHA-256')
+    expect(preview).not.toContain('69A0')
+  })
+
+  it('returns null when only download, checksum or code-fence content remains', () => {
+    expect(formatReleaseNotesPreview('')).toBeNull()
+    expect(formatReleaseNotesPreview('   \n\n  ')).toBeNull()
+    expect(formatReleaseNotesPreview('```\nnpm install\n```')).toBeNull()
+    expect(
+      formatReleaseNotesPreview(
+        [
+          '## 下载与安装',
+          '**[下载安装包](https://github.com/xiaomai1011/StudyNext/releases/download/v0.7.2/StudyNext-Setup-0.7.2.exe)**',
+          '### SHA-256 校验和',
+          '69A0...  StudyNext-Setup-0.7.2.exe'
+        ].join('\n')
+      )
+    ).toBeNull()
+
+    const mixed = [
+      '## 修复内容',
+      '修复了同步失败问题，详见 https://github.com/xiaomai1011/StudyNext/releases/tag/v0.7.2',
+      '**下载与安装**',
+      '[下载安装包](https://github.com/xiaomai1011/StudyNext/releases/download/v0.7.2/StudyNext-Setup-0.7.2.exe)'
+    ].join('\n')
+    expect(mixed.length).toBeGreaterThan(0)
+    expect(formatReleaseNotesPreview(mixed)).toBe('修复内容 · 修复了同步失败问题，详见')
+  })
+
+  it('truncates long notes at natural boundaries without half English words or version numbers', () => {
+    const english = 'Improve StudyNext release pipeline with in-app PDF preview and personal backup'
+    const truncated = formatReleaseNotesPreview(english, 40)
+    expect(truncated).toBe('Improve StudyNext release pipeline…')
+    for (const token of (truncated ?? '')
+      .replace(/…$/, '')
+      .split(/[\s·]+/)
+      .filter(Boolean)) {
+      expect(new RegExp(`(^|[^A-Za-z0-9])${token}([^A-Za-z0-9]|$)`).test(english)).toBe(true)
+    }
+
+    const versionNote = 'StudyNext v0.7.2 fixes sync and PDF preview issues in large courses'
+    const versionPreview = formatReleaseNotesPreview(versionNote, 20)
+    expect(versionPreview).toBe('StudyNext v0.7.2…')
+    expect(versionPreview).not.toContain('StudyNex…')
+    expect(versionPreview).not.toContain('v0.7…')
+
+    const chinese = '本次更新修复了同步任务时偶发的解析失败问题并优化了课表导出体验'
+    const chinesePreview = formatReleaseNotesPreview(chinese, 15)
+    expect(chinesePreview).toBe('本次更新修复了同步任务时偶发…')
+    expect((chinesePreview ?? '').length).toBeLessThanOrEqual(15)
+  })
+
+  it('feeds the cleaned preview into GitHub release payload parsing', () => {
+    const result = parseGithubReleasePayload('0.7.1', {
+      tag_name: 'v0.7.2',
+      html_url: 'https://github.com/xiaomai1011/StudyNext/releases/tag/v0.7.2',
+      body: REAL_RELEASE_NOTES
+    })
+    expect(result.status).toBe('update_available')
+    expect(result.notesPreview).toBe(
+      'StudyNext v0.7.2 · 应用内 PDF 预览：支持 PDF 与 PPTX 分页提取 · 个人数据备份 支持非破坏合并'
+    )
+    expect(result.notesPreview).not.toContain('##')
+    expect(result.notesPreview).not.toContain('http')
   })
 })

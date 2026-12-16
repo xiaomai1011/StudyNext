@@ -3,7 +3,7 @@ import { fromZonedTime } from 'date-fns-tz'
 import type { ImportResult, TaskKind, TaskPriority } from '@shared/types'
 import type { StudyNextStore } from '../storage/store'
 
-interface ParsedImportTask {
+export interface ParsedImportTask {
   title: string
   description: string
   courseName: string | null
@@ -15,7 +15,7 @@ interface ParsedImportTask {
   line: number
 }
 
-interface ParseOutcome {
+export interface ParseOutcome {
   tasks: ParsedImportTask[]
   warnings: string[]
   skipped: number

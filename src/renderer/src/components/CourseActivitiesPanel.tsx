@@ -19,7 +19,6 @@ import {
 } from 'lucide-react'
 import { formatDateTime, formatTime, relativeTime } from '../lib/format'
 import { Badge, Button, EmptyState } from '../ui/primitives'
-import '../ui/activities.css'
 
 /**
  * 只读课堂活动面板。

@@ -729,6 +729,9 @@ export function CourseMaterialsTab({
     focusedMaterialId
   } = controller
 
+  /** 当前是否处于目录 / 类型 / 关键词的局部范围：局部范围下绝不能声称「全课已下载」。 */
+  const isScopedView = Boolean(folderPath) || kindFilter !== 'all' || query.trim() !== ''
+
   const noteCountByMaterialId = useMemo(() => {
     const map = new Map<string, number>()
     for (const note of notes) {
@@ -1165,7 +1168,9 @@ export function CourseMaterialsTab({
               : downloadFilter === 'downloaded' && !query.trim()
                 ? '本课还没有已下载资料'
                 : downloadFilter === 'undownloaded' && !query.trim()
-                  ? '本课可下载资料已全部下载'
+                  ? isScopedView
+                    ? '当前目录/筛选下没有未下载资料'
+                    : '本课可下载资料已全部下载'
                   : '没有匹配的资料'
           }
           description={
@@ -1174,7 +1179,9 @@ export function CourseMaterialsTab({
               : downloadFilter === 'downloaded' && !query.trim()
                 ? '下载后的课件会显示在这里，支持直接本地打开与定位目录。'
                 : downloadFilter === 'undownloaded' && !query.trim()
-                  ? '切换到「全部」或「已下载」可直接打开本地文件。'
+                  ? isScopedView
+                    ? '这里只是当前目录或筛选范围；返回全部资料后可以继续批量下载。'
+                    : '切换到「全部」或「已下载」可直接打开本地文件。'
                   : '试试调整关键词或清除类型与下载状态筛选。'
           }
           action={
@@ -1186,9 +1193,10 @@ export function CourseMaterialsTab({
                   controller.onQueryChange('')
                   controller.onKindFilterChange('all')
                   controller.onDownloadFilterChange('all')
+                  controller.onFolderPathChange('')
                 }}
               >
-                重置筛选
+                {isScopedView ? '返回全部资料' : '重置筛选'}
               </Button>
             ) : undefined
           }

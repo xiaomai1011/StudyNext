@@ -47,6 +47,7 @@ import * as textDomain from './domain/material-text'
 import * as metaDomain from './domain/meta'
 import * as unipusDomain from './domain/unipus'
 import * as jwxtDomain from './domain/jwxt'
+import * as ext from './domain/external-connectors'
 import { applyJwxtMerge } from '../integrations/jwxt/merge'
 import type { NotificationDeliveryFailure } from './mappers'
 import type { ImportedTaskUpsertResult } from './domain/tasks'
@@ -797,6 +798,19 @@ export class StudyNextStore {
         this.tx(() => unipusDomain.clearUnipusData(this.db))
         break
     }
+  }
+
+  getExternalConnectorState(id: ext.CId) {
+    return ext.readState(this.db, id)
+  }
+  saveExternalConnectorState(id: ext.CId, state: ext.CStateInput) {
+    return ext.saveState(this.db, id, state)
+  }
+  persistExternalConnectorPayload(source: ext.CId, payload: ext.CPayload, now?: string) {
+    return ext.persistPayload(this.db, this.tx, source, payload, now ?? new Date().toISOString())
+  }
+  clearExternalSourceData(source: ext.CId): void {
+    this.tx(() => ext.clearData(this.db, source))
   }
 
   getMeta(key: string): string | null {

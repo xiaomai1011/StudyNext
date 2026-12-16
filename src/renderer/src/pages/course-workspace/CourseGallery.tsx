@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type CSSProperties, type JSX, type MouseEvent } from 'react'
-import { ArrowLeft, LayoutGrid, Star } from 'lucide-react'
-import { getCourseClassLabel } from '@shared/course-identity'
+import { ArrowLeft, LayoutGrid, Search, Star, X } from 'lucide-react'
+import { listSemesterOptions } from '@shared/semesters'
 import { getCourseProgress } from '@shared/study-progress'
 import { isTaskActionable } from '@shared/task-state'
 import type {
@@ -11,9 +11,11 @@ import type {
   StudyPoint,
   Task
 } from '@shared/types'
-import { SourcePill } from '../../components/SourceBadges'
+import { SourceFilterPills, SourcePill } from '../../components/SourceBadges'
 import { JwxtAcademicProgressStrip } from '../../components/JwxtAcademicProgressStrip'
 import { pickCourseCoverPattern, type CourseCoverPattern } from '../../lib/course-schedule-display'
+import type { SourceFilter } from '../../lib/platform-filter'
+import { buildCourseSubtitleIndex, resolveCourseSubtitle } from './types'
 
 /**
  * 课程封面底纹：极简建筑 / 纸艺几何，单色 currentColor + 低透明度，
@@ -71,6 +73,8 @@ export function CourseCoverPatternArt({
 
 export interface CourseGalleryProps {
   courses: readonly Course[]
+  /** 全量课程：用于重名消歧、学期选项与来源筛选，不受当前筛选影响。 */
+  allCourses?: readonly Course[] | undefined
   activeCourseId: string | null
   activeCourseName: string | null
   chapters: readonly Chapter[]
@@ -82,6 +86,16 @@ export interface CourseGalleryProps {
   academicProgress?: readonly JwxtAcademicProgressItem[] | undefined
   readOnly?: boolean | undefined
   hasActiveFilters?: boolean | undefined
+  query?: string | undefined
+  onQueryChange?: ((value: string) => void) | undefined
+  semester?: string | undefined
+  onSemesterChange?: ((value: string) => void) | undefined
+  favoritesOnly?: boolean | undefined
+  onToggleFavoritesOnly?: (() => void) | undefined
+  attentionOnly?: boolean | undefined
+  onToggleAttentionOnly?: (() => void) | undefined
+  sourceFilter?: SourceFilter | undefined
+  onSourceFilterChange?: ((next: SourceFilter) => void) | undefined
   onSelectCourse: (courseId: string) => void
   onToggleFavorite: (course: Course) => void
   onBackToCourse: () => void
@@ -97,6 +111,7 @@ interface CourseGalleryStats {
 
 export function CourseGallery({
   courses,
+  allCourses,
   activeCourseId,
   activeCourseName,
   chapters,
@@ -107,11 +122,28 @@ export function CourseGallery({
   academicProgress,
   readOnly = false,
   hasActiveFilters = false,
+  query = '',
+  onQueryChange,
+  semester = '全部学期',
+  onSemesterChange,
+  favoritesOnly = false,
+  onToggleFavoritesOnly,
+  attentionOnly = false,
+  onToggleAttentionOnly,
+  sourceFilter = 'all',
+  onSourceFilterChange,
   onSelectCourse,
   onToggleFavorite,
   onBackToCourse,
   onClearFilters
 }: CourseGalleryProps): JSX.Element {
+  const identityCourses = allCourses ?? courses
+  const subtitleIndex = useMemo(() => buildCourseSubtitleIndex(identityCourses), [identityCourses])
+  const semesterOptions = useMemo(
+    () => listSemesterOptions([...identityCourses]),
+    [identityCourses]
+  )
+
   const statsMap = useMemo(() => {
     const map = new Map<string, CourseGalleryStats>()
     for (const course of courses) {
@@ -143,13 +175,17 @@ export function CourseGallery({
     event.currentTarget.style.setProperty('--my', `${event.clientY - rect.top}px`)
   }, [])
 
+  const showToolbar = Boolean(
+    onQueryChange || onSemesterChange || onToggleFavoritesOnly || onToggleAttentionOnly
+  )
+
   return (
     <div className="course-gallery">
       <header className="course-gallery-head">
         <div className="course-gallery-head-main">
           <h1 className="course-gallery-title">本学期课程空间</h1>
           <p className="course-gallery-sub">
-            共 {courses.length} 门课
+            {semester === '全部学期' ? '全部学期' : semester} · 共 {courses.length} 门课
             {totalPending > 0 ? ` · ${totalPending} 项待交` : ' · 暂无待交作业'}
           </p>
         </div>
@@ -160,6 +196,81 @@ export function CourseGallery({
           </button>
         ) : null}
       </header>
+
+      {showToolbar ? (
+        <div className="course-gallery-toolbar">
+          {onQueryChange ? (
+            <label className="course-gallery-search">
+              <Search size={13} aria-hidden="true" />
+              <input
+                value={query}
+                onChange={(event) => onQueryChange(event.target.value)}
+                placeholder="搜索课程、教师或教学班…"
+                aria-label="搜索课程"
+              />
+              {query ? (
+                <button
+                  type="button"
+                  className="course-rail-clear"
+                  aria-label="清除课程搜索"
+                  onClick={() => onQueryChange('')}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              ) : null}
+            </label>
+          ) : null}
+          {onSemesterChange && semesterOptions.length > 1 ? (
+            <select
+              className="course-gallery-select"
+              aria-label="筛选画廊学期"
+              value={semester}
+              onChange={(event) => onSemesterChange(event.target.value)}
+            >
+              <option value="全部学期">全部学期</option>
+              {semesterOptions.map((option) => (
+                <option key={option.key} value={option.key}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {onToggleFavoritesOnly ? (
+            <button
+              type="button"
+              className={favoritesOnly ? 'rail-pill active' : 'rail-pill'}
+              aria-pressed={favoritesOnly}
+              onClick={onToggleFavoritesOnly}
+            >
+              <Star size={11} fill={favoritesOnly ? 'currentColor' : 'none'} aria-hidden="true" />
+              收藏
+            </button>
+          ) : null}
+          {onToggleAttentionOnly ? (
+            <button
+              type="button"
+              className={attentionOnly ? 'rail-pill active' : 'rail-pill'}
+              aria-pressed={attentionOnly}
+              onClick={onToggleAttentionOnly}
+            >
+              待处理
+            </button>
+          ) : null}
+          {onSourceFilterChange ? (
+            <SourceFilterPills
+              className="course-gallery-source-filter"
+              items={identityCourses}
+              value={sourceFilter}
+              onChange={onSourceFilterChange}
+            />
+          ) : null}
+          {hasActiveFilters && onClearFilters ? (
+            <button type="button" className="course-gallery-reset" onClick={onClearFilters}>
+              清除筛选
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       <JwxtAcademicProgressStrip items={academicProgress ?? []} />
 
@@ -182,6 +293,8 @@ export function CourseGallery({
             const materialCount = stats?.materialCount ?? 0
             const activityCount = stats?.activityCount ?? 0
             const isActive = activeCourseId === course.id
+            const hasNoContent =
+              progress === null && pendingTasks === 0 && materialCount === 0 && activityCount === 0
             return (
               <article
                 key={course.id}
@@ -212,10 +325,7 @@ export function CourseGallery({
                 >
                   <span className="course-gallery-name">{course.name}</span>
                   <span className="course-gallery-meta">
-                    {course.className
-                      ? getCourseClassLabel(course)
-                      : course.teacher || '未标注教师'}
-                    {course.semester ? ` · ${course.semester}` : ''}
+                    {resolveCourseSubtitle(course, subtitleIndex)}
                   </span>
                   {course.credit != null || course.courseNature ? (
                     <span className="course-gallery-credit">
@@ -234,24 +344,23 @@ export function CourseGallery({
                       </span>
                       <span className="course-gallery-progress-pct">{progress}%</span>
                     </span>
-                  ) : (
-                    <span className="course-gallery-facts">
-                      {pendingTasks > 0 ? (
-                        <span className="course-gallery-fact is-attention">
-                          {pendingTasks} 项待交
-                        </span>
-                      ) : null}
-                      {materialCount > 0 ? (
-                        <span className="course-gallery-fact">{materialCount} 份资料</span>
-                      ) : null}
-                      {activityCount > 0 ? (
-                        <span className="course-gallery-fact">{activityCount} 次活动</span>
-                      ) : null}
-                      {pendingTasks === 0 && materialCount === 0 && activityCount === 0 ? (
-                        <span className="course-gallery-fact is-muted">等待同步</span>
-                      ) : null}
-                    </span>
-                  )}
+                  ) : null}
+                  <span className="course-gallery-facts">
+                    {pendingTasks > 0 ? (
+                      <span className="course-gallery-fact is-attention">
+                        {pendingTasks} 项待交
+                      </span>
+                    ) : null}
+                    {materialCount > 0 ? (
+                      <span className="course-gallery-fact">{materialCount} 份资料</span>
+                    ) : null}
+                    {activityCount > 0 ? (
+                      <span className="course-gallery-fact">{activityCount} 次活动</span>
+                    ) : null}
+                    {hasNoContent ? (
+                      <span className="course-gallery-fact is-muted">暂无课程内容</span>
+                    ) : null}
+                  </span>
                 </button>
               </article>
             )

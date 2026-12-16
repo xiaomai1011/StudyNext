@@ -46,6 +46,7 @@ import { SyncService } from './integrations/sync'
 import { UnipusClient } from './integrations/unipus/client'
 import { JwxtSessionService } from './integrations/jwxt/service'
 import { JwxtPortalController } from './portal/jwxt-portal'
+import { createExternalConnectors } from './integrations/external/service'
 import { UnipusSessionService } from './integrations/unipus/service'
 import { ChaoxingSessionService } from './integrations/chaoxing/service'
 import { createChaoxingAccountAccess } from './integrations/chaoxing/account-access'
@@ -81,6 +82,7 @@ let workspaceManager: WorkspaceManager | null = null
 let chaoxingService: ChaoxingSessionService | null = null
 let jwxtService: JwxtSessionService | null = null
 let unipusService: UnipusSessionService | null = null
+let externalConnectors: ReturnType<typeof createExternalConnectors> | null = null
 let unipusAutoSyncTimer: ReturnType<typeof setInterval> | null = null
 let agentBridge: AgentBridgeService | null = null
 let isQuitting = false
@@ -99,7 +101,7 @@ const uninstallSystemReminders = process.argv.includes('--uninstall-reminders')
 const startupFocusTaskId = parseTaskActivationArgument(process.argv)
 
 app.setName(APP_NAME)
-app.setAppUserModelId(APP_ID)
+app.setAppUserModelId(app.isPackaged ? APP_ID : `${APP_ID}.dev`)
 
 function registerProtocolClient(): boolean {
   if (!shouldRegisterProtocolHandler()) return false
@@ -546,12 +548,13 @@ async function initialize(): Promise<void> {
       return {
         baseUrl: settings.jwxtBaseUrl ?? '',
         loginEntryUrl: settings.jwxtLoginEntryUrl ?? '',
-        trustedDomains: settings.jwxtTrustedDomains ?? []
+        trustedDomains: settings.jwxtTrustedDomains ?? [],
+        adapterOverride: settings.jwxtAdapterOverride ?? null
       }
     },
     ownerPath: join(app.getPath('userData'), 'jwxt-session-owner.json'),
     workspaceId: startupWorkspace.id,
-    onLoginDetected: () => jwxtService?.handleLoginDetected(),
+    onLoginDetected: (url, htmlSnippet) => jwxtService?.handleLoginDetected(url, htmlSnippet),
     onAuthGateSeen: () => jwxtService?.handleAuthGateSeen(),
     onAllLoginWindowsClosed: () => jwxtService?.handleLoginWindowsClosed(),
     onUntrustedDomain: (event) => {
@@ -579,9 +582,15 @@ async function initialize(): Promise<void> {
     }
   })
   jwxtService = jwxt
+  externalConnectors = createExternalConnectors(jwxtStore, startupWorkspace.id, {
+    userDataDir: dataPath,
+    getWindow: () => mainWindow,
+    onDataSynced: () => notificationScheduler.refresh()
+  })
 
   registerIpc({
     jwxt,
+    ...(externalConnectors ? { connectors: externalConnectors } : {}),
     store,
     scheduler: notificationScheduler,
     systemReminder: systemReminderService,
@@ -685,6 +694,14 @@ function runUnipusAutoSync(): void {
   void unipusService?.syncWithAuthCheck({ reason: 'auto' }).catch(() => undefined)
 }
 
+function suspendPlatformServices(): void {
+  for (const service of [unipusService, jwxtService, externalConnectors]) service?.suspend()
+}
+
+function resumePlatformServices(): void {
+  for (const service of [unipusService, jwxtService, externalConnectors]) service?.resume()
+}
+
 function startAgentBridge(): void {
   if (isQuitting || switchingAccount || installingUpdate) return
   void agentBridge
@@ -712,8 +729,7 @@ async function prepareUpdateInstall(): Promise<() => void> {
     currentStore.reopen()
     currentPortal.resumeWritesAfterAccountSwitch()
     installingUpdate = false
-    unipusService?.resume()
-    jwxtService?.resume()
+    resumePlatformServices()
     startAgentBridge()
     if (!currentStore.readOnly) scheduler?.start()
   }
@@ -735,8 +751,7 @@ async function prepareUpdateInstall(): Promise<() => void> {
 
   try {
     chaoxingService?.beginAccountSwitch()
-    unipusService?.suspend()
-    jwxtService?.suspend()
+    suspendPlatformServices()
     currentPortal.suspendWritesForAccountSwitch()
     scheduler?.stop()
     currentStore.close()
@@ -759,8 +774,7 @@ function requestRestartForVerifiedAccount(account: WorkspaceAccount): void {
     const workspace = workspaces.beginAccountSwitch(account)
     workspaces.setActive(workspace.id)
     chaoxingService?.beginAccountSwitch()
-    unipusService?.suspend()
-    jwxtService?.suspend()
+    suspendPlatformServices()
     scheduler?.stop()
     portal?.suspendWritesForAccountSwitch()
     scheduleRelaunch()
@@ -786,12 +800,10 @@ async function requestLogoutToSafeWorkspace(): Promise<ChaoxingLogoutResult> {
     setSwitchingAccount: (switching) => {
       switchingAccount = switching
       if (switching) {
-        unipusService?.suspend()
-        jwxtService?.suspend()
+        suspendPlatformServices()
         void agentBridge?.stop()
       } else {
-        unipusService?.resume()
-        jwxtService?.resume()
+        resumePlatformServices()
         startAgentBridge()
       }
     },
@@ -1188,8 +1200,7 @@ app.on('before-quit', () => {
   isQuitting = true
   void agentBridge?.stop()
   chaoxingService?.beginAccountSwitch()
-  unipusService?.suspend()
-  jwxtService?.suspend()
+  suspendPlatformServices()
   if (unipusAutoSyncTimer) {
     clearInterval(unipusAutoSyncTimer)
     unipusAutoSyncTimer = null

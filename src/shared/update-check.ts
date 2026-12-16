@@ -144,6 +144,148 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null
 }
 
+const SENTENCE_ENDINGS = new Set(['。', '！', '？', '；', ';', '!', '?'])
+const DOWNLOAD_HINT = /(下载|安装包|校验|download|installer|setup|checksum|sha-?256|releases?)/i
+const SKIP_SECTION_HINT = /(下载|安装|校验|sha-?256|checksum)/i
+
+function isSkippedSectionLabel(text: string): boolean {
+  const compact = text.replace(/[\s:：\-—|/、,，.。()（）【】[\]]+/g, '').toLowerCase()
+  if (!compact) return false
+  return SKIP_SECTION_HINT.test(compact) || compact === 'download' || compact === 'install'
+}
+
+function isStandaloneSectionLabel(rawLine: string, cleanedLine: string): boolean {
+  if (cleanedLine.length > 24) return false
+  const boldOnly = /^(?:\*\*|__)[^*_]+(?:\*\*|__)$/.test(rawLine.trim())
+  const colonEnded = /[:：]$/.test(cleanedLine)
+  return (boldOnly || colonEnded) && isSkippedSectionLabel(cleanedLine)
+}
+
+/** 清理单行 Markdown；纯下载/校验链接行返回 null 表示跳过。 */
+function cleanReleaseNoteLine(rawLine: string): string | null {
+  let line = rawLine.trim()
+  if (!line) return null
+  line = line.replace(/^(?:>\s*)+/, '')
+  line = line.replace(/^#{1,6}\s*/, '')
+  line = line.replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+  line = line.replace(/^\[[ xX]\]\s+/, '')
+  const linkOnly = /^(?:\*\*|__)?\[([^\]]+)\]\(([^)]+)\)(?:\*\*|__)?$/i.exec(line)
+  if (linkOnly) {
+    const label = (linkOnly[1] ?? '').trim()
+    const target = (linkOnly[2] ?? '').trim()
+    if (!label || DOWNLOAD_HINT.test(label) || DOWNLOAD_HINT.test(target)) return null
+    return label
+  }
+  line = line.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  line = line.replace(/`/g, '')
+  line = line.replace(/https?:\/\/[^\s<>"'）】\]，。；、]*[^\s<>"'）】\]，。；、.,;:]/gi, ' ')
+  line = line.replace(/\*\*|__/g, '')
+  line = line.replace(/\*([^*]+)\*/g, '$1')
+  line = line.replace(/(^|[^\w])_([^_]+)_(?=[^\w]|$)/g, '$1$2')
+  line = line.replace(/\s+/g, ' ').trim()
+  line = line.replace(/^[\s\-–—:：·|]+/, '').trim()
+  if (!line || /^[\s\-–—:：·|.。,，;；]+$/.test(line)) return null
+  return line
+}
+
+function truncateReleaseNotePreview(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text
+  const limit = Math.max(1, maxLength - 1)
+  const prefix = text.slice(0, limit)
+  let cut = -1
+  for (let i = prefix.length - 1; i >= 0; i -= 1) {
+    const char = prefix[i] ?? ''
+    if (SENTENCE_ENDINGS.has(char)) {
+      cut = i + 1
+      break
+    }
+    if (char === '.') {
+      const next = text[i + 1]
+      if (next === undefined || /\s|[\u4e00-\u9fff]/.test(next)) {
+        cut = i + 1
+        break
+      }
+    }
+  }
+  if (cut <= 0) {
+    for (let i = prefix.length - 1; i >= 0; i -= 1) {
+      if (/\s/.test(prefix[i] ?? '')) {
+        cut = i
+        break
+      }
+    }
+  }
+  if (cut <= 0) {
+    for (let i = prefix.length - 1; i >= 0; i -= 1) {
+      if (/[\u4e00-\u9fff]/.test(prefix[i] ?? '')) {
+        cut = i + 1
+        break
+      }
+    }
+  }
+  if (cut <= 0) {
+    let i = prefix.length - 1
+    while (i > 0 && /[A-Za-z0-9._-]/.test(prefix[i] ?? '')) i -= 1
+    cut = i > 0 ? i : limit
+  }
+  const truncated = prefix.slice(0, cut).replace(/[\s·、，,;；:：\-–—]+$/u, '')
+  const safe = truncated || prefix.trim()
+  return `${safe}…`
+}
+
+/**
+ * 将 GitHub Release 原始 Markdown 正文清洗为可读的单行摘要：
+ * 跳过代码块与下载/校验区块，剥离标题、列表、粗斜体、行内代码、链接与裸 URL，
+ * 最多合并 3 条有效摘要行，并在自然断点处截断（绝不截出半截英文单词或版本号）。
+ */
+export function formatReleaseNotesPreview(rawBody: string, maxLength = 160): string | null {
+  if (typeof rawBody !== 'string' || rawBody.trim().length === 0) return null
+  const limit = Number.isFinite(maxLength) ? Math.max(2, Math.floor(maxLength)) : 160
+  const summaryLines: string[] = []
+  let inCodeFence = false
+  let skipUntilHeading = false
+  let skipHeadingLevel: number | null = null
+
+  for (const rawLine of rawBody.replace(/\r\n?/g, '\n').split('\n')) {
+    const trimmed = rawLine.trim()
+    if (/^(?:```|~~~)/.test(trimmed)) {
+      inCodeFence = !inCodeFence
+      continue
+    }
+    if (inCodeFence || !trimmed) continue
+
+    const heading = /^(#{1,6})\s*(.*)$/.exec(trimmed)
+    if (heading) {
+      const level = heading[1]?.length ?? 1
+      const headingText = heading[2] ?? ''
+      if (isSkippedSectionLabel(headingText)) {
+        skipHeadingLevel = level
+        skipUntilHeading = false
+        continue
+      }
+      if (skipHeadingLevel !== null) {
+        if (level > skipHeadingLevel) continue
+        skipHeadingLevel = null
+      }
+      skipUntilHeading = false
+    } else if (skipHeadingLevel !== null || skipUntilHeading) {
+      continue
+    }
+
+    const cleaned = cleanReleaseNoteLine(trimmed)
+    if (!cleaned) continue
+    if (!heading && isStandaloneSectionLabel(trimmed, cleaned)) {
+      skipUntilHeading = true
+      continue
+    }
+    summaryLines.push(cleaned)
+    if (summaryLines.length >= 3) break
+  }
+
+  if (summaryLines.length === 0) return null
+  return truncateReleaseNotePreview(summaryLines.join(' · '), limit)
+}
+
 function normalizeSha256(value: unknown): string | null {
   return typeof value === 'string' && SHA256_HEX.test(value) ? value.toUpperCase() : null
 }
@@ -251,16 +393,7 @@ export function parseGithubReleasePayload(
       ? record.published_at
       : null
   const rawBody = typeof record.body === 'string' ? record.body.trim() : ''
-  const notesPreview = rawBody
-    ? rawBody
-        .replace(/\r\n/g, '\n')
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .slice(0, 4)
-        .join(' · ')
-        .slice(0, 220)
-    : null
+  const notesPreview = formatReleaseNotesPreview(rawBody)
 
   const updateAvailable = compareSemver(currentVersion, normalizedLatest) < 0
   return {

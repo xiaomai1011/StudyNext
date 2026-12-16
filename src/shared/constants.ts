@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   jwxtTrustedDomains: [],
   jwxtAllowAgentAcademicRead: false,
   jwxtHideGrades: false,
+  jwxtAdapterOverride: null,
   agentNoteWriteEnabled: false,
   uiZoom: 1,
   scheduleAdjustments: []

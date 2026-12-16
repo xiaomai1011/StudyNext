@@ -51,6 +51,7 @@ import {
   countActionableTasksByCourse,
   findTaskClassConflict,
   formatLocalDateKey,
+  formatMidnightBoundaryHint,
   getSessionsForDate,
   groupExamsByLocalDay,
   groupTasksByLocalDay,
@@ -73,7 +74,6 @@ import { formatTime, sessionClockState } from '../lib/format'
 import { Badge, SessionStatePill } from '../ui/primitives'
 import { platformStatusTone } from '../ui/status'
 import { CourseMotifArt } from '../components/CourseMotifArt'
-import '../ui/calendar.css'
 
 interface CalendarProps {
   tasks: Task[]
@@ -335,6 +335,12 @@ export function Calendar({
     [selectedDate, semesterCourses, tasksByDay, examsByDay, tasks, now, scheduleAdjustments]
   )
 
+  // 日视图计数口径：待交（可执行）与含历史总数分开统计，两者不同时才展示差异。
+  const dayActionableCount = useMemo(
+    () => selectedAgenda.tasks.filter(isTaskActionable).length,
+    [selectedAgenda]
+  )
+
   const title =
     view === 'month'
       ? `${anchor.getFullYear()} 年 ${anchor.getMonth() + 1} 月`
@@ -523,7 +529,16 @@ export function Calendar({
                     <span className="week-table-day-badge exam">考 {day.exams.length}</span>
                   ) : null}
                   {actionableTaskCount > 0 ? (
-                    <span className="week-table-day-badge task">截 {actionableTaskCount}</span>
+                    <span
+                      className="week-table-day-badge task"
+                      title={
+                        actionableTaskCount === day.tasks.length
+                          ? `${actionableTaskCount} 项待交截止`
+                          : `${actionableTaskCount} 项待交截止（含历史共 ${day.tasks.length} 项）`
+                      }
+                    >
+                      截 {actionableTaskCount}
+                    </span>
                   ) : null}
                 </span>
               ) : null}
@@ -793,7 +808,10 @@ export function Calendar({
           ) : null}
         </div>
         <span className="studio-timetable-hint">
-          {selectedAgenda.sessions.length} 节课 · {selectedAgenda.tasks.length} 项截止
+          {selectedAgenda.sessions.length} 节课 ·{' '}
+          {dayActionableCount === selectedAgenda.tasks.length
+            ? `${selectedAgenda.tasks.length} 项截止`
+            : `待交 ${dayActionableCount} 项截止（含历史共 ${selectedAgenda.tasks.length} 项）`}
           {selectedAgenda.exams.length > 0 ? ` · ${selectedAgenda.exams.length} 场考试` : ''}
         </span>
       </div>
@@ -897,7 +915,11 @@ export function Calendar({
           ) : null}
 
           <div className="studio-day-section-head">
-            <h3>当日截止任务（{selectedAgenda.tasks.length}）</h3>
+            <h3>
+              {dayActionableCount === selectedAgenda.tasks.length
+                ? `当日截止任务（${selectedAgenda.tasks.length}）`
+                : `当日截止任务（待交 ${dayActionableCount} · 共 ${selectedAgenda.tasks.length}）`}
+            </h3>
           </div>
           {selectedAgenda.tasks.length === 0 ? (
             <div className="studio-day-empty">当天没有任务截止。</div>
@@ -916,6 +938,7 @@ export function Calendar({
                 const showPortalAction =
                   Boolean(onOpenTaskInPortal) &&
                   (isPlatformTask(task) || portalAction.target !== null)
+                const midnightHint = formatMidnightBoundaryHint(task.dueAt)
                 return (
                   <div
                     key={task.id}
@@ -930,6 +953,11 @@ export function Calendar({
                       <span className="studio-day-task-meta">
                         <Clock3 size={11} aria-hidden="true" />
                         <span>{formatTime(task.dueAt)} 截止</span>
+                        {midnightHint ? (
+                          <span className="studio-day-midnight-hint" title={midnightHint.fullHint}>
+                            {midnightHint.shortHint}
+                          </span>
+                        ) : null}
                         <span>· {course ? courseLabel(course) : '本地任务'}</span>
                       </span>
                     </button>

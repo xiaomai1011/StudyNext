@@ -254,7 +254,8 @@ test('逾期不会覆盖平台状态，平台任务不能本地完成或删除',
   await expect(pendingOverdue.locator('.task-check')).toHaveCount(0)
 
   const reviewed = page.locator('.task-row').filter({ hasText: 'B2 已批阅零分' })
-  await expect(reviewed.locator('.task-row-action.danger')).toBeDisabled()
+  // 平台任务不再渲染永久禁用的灰色删除图标，与详情弹窗无「删除」按钮的语义保持一致。
+  await expect(reviewed.locator('.task-row-action.danger')).toHaveCount(0)
   await reviewed.locator('.b2-task-main').click()
   const modal = page.locator('.modal')
   await expect(modal.getByRole('button', { name: /标记为/ })).toHaveCount(0)

@@ -213,4 +213,54 @@ describe('buildCourseHeroDial', () => {
     const dial = buildCourseHeroDial({ totalTasks: 2, completedTasks: 9 })
     expect(dial.ringRatio).toBe(1)
   })
+
+  it('存在待审核任务且无待交时不误报作业已清', () => {
+    const dial = buildCourseHeroDial({
+      totalTasks: 5,
+      completedTasks: 3,
+      pendingTasks: 0,
+      reviewingTasks: 2
+    })
+    expect(dial).toEqual({
+      tone: 'tasks',
+      display: '3/5',
+      label: '暂无待交',
+      sub: '2 项待审核',
+      ringRatio: 0.6
+    })
+  })
+
+  it('全部任务已归档且未完成时不绘制 100% 完成环', () => {
+    const dial = buildCourseHeroDial({
+      totalTasks: 3,
+      completedTasks: 0,
+      pendingTasks: 0,
+      archivedTasks: 3,
+      reviewingTasks: 0
+    })
+    expect(dial).toEqual({
+      tone: 'tasks',
+      display: '0/3',
+      label: '3 项已归档',
+      sub: '无待交作业',
+      ringRatio: null
+    })
+  })
+
+  it('部分完成且有归档任务时说明归档数量', () => {
+    const dial = buildCourseHeroDial({
+      totalTasks: 5,
+      completedTasks: 2,
+      pendingTasks: 0,
+      archivedTasks: 3,
+      reviewingTasks: 0
+    })
+    expect(dial).toEqual({
+      tone: 'tasks',
+      display: '2/5',
+      label: '暂无待交',
+      sub: '3 项已归档',
+      ringRatio: 0.4
+    })
+  })
 })

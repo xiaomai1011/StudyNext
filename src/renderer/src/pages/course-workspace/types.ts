@@ -1,4 +1,5 @@
 import type { JSX } from 'react'
+import { getCourseClassLabel } from '@shared/course-identity'
 import type {
   AppNotice,
   Chapter,
@@ -49,6 +50,74 @@ export type CourseWorkspaceTab =
   | 'updates'
 
 export const WEEKDAY_LABELS = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const
+
+/**
+ * 课程副标题消歧索引：按「课名 → 教学班」统计重名情况。
+ * 重名课程必须显示教学班（否则两行完全一样），唯一课名课程只展示清爽的教师/来源信息。
+ */
+export interface CourseSubtitleIndex {
+  /** 出现 ≥ 2 次的课名。 */
+  duplicateNames: ReadonlySet<string>
+  /** 同课名下连教学班也重名的组合（`课名\u0000教学班`），此时必须回落到完整班级标识。 */
+  duplicateNameAndClass: ReadonlySet<string>
+}
+
+const NAME_CLASS_SEPARATOR = '\u0000'
+
+export function buildCourseSubtitleIndex(courses: readonly Course[]): CourseSubtitleIndex {
+  const byName = new Map<string, Course[]>()
+  for (const course of courses) {
+    const key = course.name.trim()
+    const list = byName.get(key)
+    if (list) list.push(course)
+    else byName.set(key, [course])
+  }
+  const duplicateNames = new Set<string>()
+  const duplicateNameAndClass = new Set<string>()
+  for (const [name, list] of byName) {
+    if (list.length < 2) continue
+    duplicateNames.add(name)
+    const classCount = new Map<string, number>()
+    for (const course of list) {
+      const className = course.className?.trim() ?? ''
+      classCount.set(className, (classCount.get(className) ?? 0) + 1)
+    }
+    for (const [className, count] of classCount) {
+      if (count > 1) duplicateNameAndClass.add(`${name}${NAME_CLASS_SEPARATOR}${className}`)
+    }
+  }
+  return { duplicateNames, duplicateNameAndClass }
+}
+
+/** 列表/画廊用的精简副标题：重名课显示教学班，唯一课名显示教师或来源。 */
+export function resolveCourseSubtitle(course: Course, index: CourseSubtitleIndex): string {
+  const name = course.name.trim()
+  const className = course.className?.trim() ?? ''
+  if (index.duplicateNames.has(name)) {
+    if (
+      className &&
+      !index.duplicateNameAndClass.has(`${name}${NAME_CLASS_SEPARATOR}${className}`)
+    ) {
+      return `教学班 ${className}`
+    }
+    return getCourseClassLabel(course)
+  }
+  const teacher = course.teacher?.trim()
+  if (teacher) return teacher
+  return course.source === 'unipus' ? 'U校园教材' : '本学期课程'
+}
+
+/** 悬停提示用的完整身份：教学班 + 课程号 + 班级 + 教师，一次给全，不在行内堆砌。 */
+export function resolveCourseFullTitle(course: Course): string {
+  const parts = [course.name.trim()]
+  const classLabel = getCourseClassLabel(course)
+  if (classLabel) parts.push(classLabel)
+  const teacher = course.teacher?.trim()
+  if (teacher) parts.push(teacher)
+  const semester = course.semester?.trim()
+  if (semester) parts.push(semester)
+  return parts.filter(Boolean).join(' · ')
+}
 
 export interface CourseWorkspaceProps {
   courses: Course[]
@@ -188,6 +257,9 @@ export interface CourseRailProps {
   /** 课程画廊入口：当前主舞台是否正在展示全部课程书架。 */
   galleryOpen?: boolean | undefined
   onToggleGallery?: (() => void) | undefined
+  /** 侧栏折叠（专注阅读 / 笔记 / 资料空间）；默认展开以保持开箱可见。 */
+  railCollapsed?: boolean | undefined
+  onToggleRailCollapsed?: (() => void) | undefined
 }
 
 export interface CourseTabCounts {

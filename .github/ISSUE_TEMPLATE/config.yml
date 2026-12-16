@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用说明与常见问题
+    url: https://github.com/xiaomai1011/StudyNext#readme
+    about: 安装、连接学习通 / 教务、WebVPN、脱敏诊断与 DDL 提醒的说明先看这里。
+  - name: 最新版本、更新说明与 SHA-256 校验
+    url: https://github.com/xiaomai1011/StudyNext/releases
+    about: 下载最新安装包，核对版本更新内容与安装包哈希。
+  - name: 安全、隐私与数据边界
+    url: https://github.com/xiaomai1011/StudyNext/blob/main/docs/ARCHITECTURE.md
+    about: 了解本地工作区、零自由文本诊断与只读平台权限边界，再决定提交哪些信息。

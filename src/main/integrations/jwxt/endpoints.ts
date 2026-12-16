@@ -21,13 +21,121 @@ export const ZFSOFT_ENDPOINTS = {
   profile: ['GET', '/xsxxxggl/xsgrxxwh_cxXsgrxx.html', 'gnmkdm=N100801']
 } as const
 
-const FORM_FIELDS: Readonly<Record<string, RegExp>> = {
+/** 强智（QZData /jsxsd）严格只读查询端点白名单。 */
+export const QZDATA_ENDPOINTS = {
+  home: ['GET', '/framework/xsMain.jsp', ''],
+  schedule: ['GET', '/xskb/xskb_list.do', ''],
+  schedulePost: ['POST', '/xskb/xskb_list.do', ''],
+  grades: ['GET', '/kscj/cjcx_list', ''],
+  gradesPost: ['POST', '/kscj/cjcx_list', ''],
+  exams: ['GET', '/xsks/xsksap_list', ''],
+  examsPost: ['POST', '/xsks/xsksap_list', ''],
+  progress: ['GET', '/pyfa/topyfamx', ''],
+  notices: ['GET', '/ggly/ysgg_query', ''],
+  profile: ['GET', '/grxx/xsxx', '']
+} as const
+
+/** 青果（Kingosoft /jwweb）严格只读报表端点白名单。 */
+export const KINGOSOFT_ENDPOINTS = {
+  home: ['GET', '/MAINFRM.aspx', ''],
+  menu: ['GET', '/sys/menu.aspx', ''],
+  scheduleIndex: ['GET', '/znpk/Pri_StuSel.aspx', ''],
+  schedule: ['GET', '/znpk/Pri_StuSel_rpt.aspx', ''],
+  schedulePost: ['POST', '/znpk/Pri_StuSel_rpt.aspx', ''],
+  gradesIndex: ['GET', '/xscj/Stu_MyScore.aspx', ''],
+  grades: ['GET', '/xscj/Stu_MyScore_rpt.aspx', ''],
+  gradesPost: ['POST', '/xscj/Stu_MyScore_rpt.aspx', ''],
+  exams: ['GET', '/KSSW/stu_ksap_rpt.aspx', ''],
+  examsPost: ['POST', '/KSSW/stu_ksap_rpt.aspx', ''],
+  profile: ['GET', '/xsxj/Stu_MyInfo_RPT.aspx', '']
+} as const
+
+/** 树维（EAMS /eams）严格只读查询端点白名单。 */
+export const EAMS_ENDPOINTS = {
+  home: ['GET', '/homeExt.action', ''],
+  homeFallback: ['GET', '/home.action', ''],
+  scheduleIndex: ['GET', '/courseTableForStd.action', ''],
+  schedule: ['POST', '/courseTableForStd!courseTable.action', ''],
+  grades: ['GET', '/teach/grade/course/person!historyCourseGrade.action', 'projectType=MAJOR'],
+  gradesFallback: ['GET', '/teach/grade/course/person!historyCourseGrade.action', ''],
+  exams: ['GET', '/stdExamTable!examTable.action', ''],
+  examsFallback: ['GET', '/stdExamTable.action', ''],
+  progress: ['GET', '/myPlanCompl.action', ''],
+  profile: ['GET', '/stdDetail.action', '']
+} as const
+
+const ZFSOFT_FORM_FIELDS: Readonly<Record<string, RegExp>> = {
   xnm: /^(?:\d{4})?$/,
   xqm: /^(?:3|12|16)?$/,
   kzlx: /^ck$/,
   _search: /^false$/,
   'queryModel.showCount': /^(?:100|200)$/,
   'queryModel.currentPage': /^(?:[1-9]|1\d|20)$/
+}
+
+const QZDATA_FORM_FIELDS: Readonly<Record<string, RegExp>> = {
+  xnxq01id: /^(?:\d{4}-\d{4}-[123])?$/,
+  kksj: /^(?:\d{4}-\d{4}-[123])?$/,
+  kcxz: /^$/,
+  kcmc: /^$/,
+  xsfs: /^(?:all|max|min)?$/,
+  zc: /^(?:[1-9]|[12]\d|30)?$/,
+  sfFD: /^[01]?$/
+}
+
+const KINGOSOFT_FORM_FIELDS: Readonly<Record<string, RegExp>> = {
+  Sel_XNXQ: /^(?:\d{4}[012])?$/,
+  rad: /^[012]$/,
+  px: /^[012]$/,
+  SJ: /^[01]$/,
+  txt_yzm: /^$/
+}
+
+const EAMS_FORM_FIELDS: Readonly<Record<string, RegExp>> = {
+  ignoreHead: /^1$/,
+  'setting.kind': /^std$/,
+  startWeek: /^(?:[1-9]|[12]\d|30)?$/,
+  'semester.id': /^\d{1,6}$/,
+  ids: /^\d{1,12}$/,
+  semesterId: /^\d{1,6}$/
+}
+
+function validateReadOnlyForm(
+  body: string | undefined,
+  allowedFields: Readonly<Record<string, RegExp>>
+): URLSearchParams | null {
+  if (!body) return null
+  const form = new URLSearchParams(body)
+  const fields = [...form.keys()]
+  if (new Set(fields).size !== fields.length) return null
+  const allSafe = [...form].every(
+    ([key, value]) => Object.hasOwn(allowedFields, key) && allowedFields[key]?.test(value)
+  )
+  return allSafe ? form : null
+}
+
+function matchVendorEndpoints(
+  basePathname: string,
+  url: URL,
+  init: JwxtFetchInit,
+  endpoints: Record<string, readonly [string, string, string]>,
+  allowedFields: Readonly<Record<string, RegExp>>,
+  requireZfsoftQueryFlag = false
+): boolean {
+  const prefix = basePathname.replace(/\/$/, '')
+  const method = init.method ?? 'GET'
+  const endpoint = Object.values(endpoints).find(([epMethod, epPath, epQuery]) => {
+    const expectedSearch = epQuery ? '?' + epQuery : ''
+    return method === epMethod && url.pathname === prefix + epPath && url.search === expectedSearch
+  })
+  if (!endpoint) return false
+  if (endpoint[0] === 'GET') return init.body === undefined
+  const form = validateReadOnlyForm(init.body, allowedFields)
+  if (!form) return false
+  if (requireZfsoftQueryFlag) {
+    return new URLSearchParams(url.search).get('doType') === 'query' || form.get('kzlx') === 'ck'
+  }
+  return true
 }
 
 export function isJwxtReadRequest(baseUrl: string, url: URL, init: JwxtFetchInit): boolean {
@@ -40,23 +148,10 @@ export function isJwxtReadRequest(baseUrl: string, url: URL, init: JwxtFetchInit
     url.hash
   )
     return false
-  const endpoint = Object.values(ZFSOFT_ENDPOINTS).find(
-    ([method, path, query]) =>
-      (init.method ?? 'GET') === method &&
-      url.pathname === base.pathname.replace(/\/$/, '') + path &&
-      url.search === '?' + query
+  return (
+    matchVendorEndpoints(base.pathname, url, init, ZFSOFT_ENDPOINTS, ZFSOFT_FORM_FIELDS, true) ||
+    matchVendorEndpoints(base.pathname, url, init, QZDATA_ENDPOINTS, QZDATA_FORM_FIELDS) ||
+    matchVendorEndpoints(base.pathname, url, init, KINGOSOFT_ENDPOINTS, KINGOSOFT_FORM_FIELDS) ||
+    matchVendorEndpoints(base.pathname, url, init, EAMS_ENDPOINTS, EAMS_FORM_FIELDS)
   )
-  if (!endpoint) return false
-  if (endpoint[0] === 'GET') return init.body === undefined
-  if (!init.body) return false
-  const form = new URLSearchParams(init.body)
-  const fields = [...form.keys()]
-  if (
-    new Set(fields).size !== fields.length ||
-    ![...form].every(
-      ([key, value]) => Object.hasOwn(FORM_FIELDS, key) && FORM_FIELDS[key]?.test(value)
-    )
-  )
-    return false
-  return new URLSearchParams(url.search).get('doType') === 'query' || form.get('kzlx') === 'ck'
 }

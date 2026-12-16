@@ -31,13 +31,20 @@ export function RemindersSection({
   }, [reminderRuntime.system])
 
   const repairSystemReminder = async (): Promise<void> => {
+    // 未开启系统通知时不会也不应注册计划任务：诚实告知，不再误报成功。
+    if (!settings.notificationsEnabled) {
+      notify('info', '系统通知未启用，当前未注册计划任务')
+      return
+    }
     setSystemReminderBusy(true)
     try {
       const status = await window.studynext.notifications.repairSystemTask()
       setSystemReminderStatus(status)
       notify(
-        'success',
-        status.registered ? 'Windows 系统级提醒任务已重新注册' : '系统级提醒任务已更新'
+        status.registered ? 'success' : 'info',
+        status.registered
+          ? 'Windows 系统级提醒任务已重新注册'
+          : '系统通知未启用，当前未注册计划任务'
       )
     } catch (error) {
       notify('error', errorMessage(error))
@@ -169,7 +176,16 @@ export function RemindersSection({
             <button
               type="button"
               className="btn small"
-              disabled={systemReminderBusy || !systemReminderStatus.supported}
+              disabled={
+                systemReminderBusy ||
+                !systemReminderStatus.supported ||
+                !settings.notificationsEnabled
+              }
+              title={
+                settings.notificationsEnabled
+                  ? undefined
+                  : '请先在上方开启「启用系统通知」后再注册 Windows 计划任务'
+              }
               onClick={() => void repairSystemReminder()}
             >
               <RefreshCw size={13} /> {systemReminderBusy ? '正在注册…' : '重新注册'}

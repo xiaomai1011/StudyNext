@@ -1483,6 +1483,22 @@ html[data-theme='dark'] .studio-shell .studio-today .today-task-well {
   position: relative;
 }
 
+/* 平台作业（状态由学习通同步，不可本地勾选）：实心状态圆点，而不是一个点不动的空心复选框。 */
+.studio-shell .studio-today .today-task-well .task-check.is-static {
+  border-color: transparent;
+  background: transparent;
+}
+
+.today-platform-dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--task-course-color, var(--ds-accent));
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--task-course-color, var(--ds-accent)) 20%, transparent);
+}
+
 .studio-shell .studio-today .today-task-title {
   font-size: 14.5px;
   font-weight: 700;

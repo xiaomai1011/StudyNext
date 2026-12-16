@@ -186,6 +186,8 @@ export interface CourseHeroDialInput {
   totalTasks?: number | undefined
   completedTasks?: number | undefined
   pendingTasks?: number | undefined
+  reviewingTasks?: number | undefined
+  archivedTasks?: number | undefined
   materialCount?: number | undefined
   activityCount?: number | undefined
 }
@@ -221,12 +223,41 @@ export function buildCourseHeroDial(input: CourseHeroDialInput): CourseHeroDial 
   if (totalTasks > 0) {
     const completedTasks = Math.min(totalTasks, toCount(input.completedTasks))
     const pendingTasks = toCount(input.pendingTasks)
-    return {
-      tone: 'tasks',
+    const reviewingTasks = toCount(input.reviewingTasks)
+    const archivedTasks = toCount(input.archivedTasks)
+    const base = {
+      tone: 'tasks' as const,
       display: `${completedTasks}/${totalTasks}`,
-      label: pendingTasks > 0 ? `${pendingTasks} 项待交` : '作业已清',
-      sub: null,
       ringRatio: clampRatio(completedTasks / totalTasks)
+    }
+    if (pendingTasks === 0) {
+      if (completedTasks < totalTasks && reviewingTasks > 0) {
+        return {
+          ...base,
+          label: '暂无待交',
+          sub: `${reviewingTasks} 项待审核`
+        }
+      }
+      if (completedTasks === 0 && archivedTasks > 0 && reviewingTasks === 0) {
+        return {
+          ...base,
+          label: `${archivedTasks} 项已归档`,
+          sub: '无待交作业',
+          ringRatio: null
+        }
+      }
+      if (completedTasks > 0 && archivedTasks > 0 && reviewingTasks === 0) {
+        return {
+          ...base,
+          label: '暂无待交',
+          sub: `${archivedTasks} 项已归档`
+        }
+      }
+    }
+    return {
+      ...base,
+      label: pendingTasks > 0 ? `${pendingTasks} 项待交` : '作业已清',
+      sub: null
     }
   }
 

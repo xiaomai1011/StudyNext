@@ -195,6 +195,14 @@ interface DynamicRow {
   kindLabel: string
   meta: string
   tone: 'exam' | 'notice' | 'activity'
+  /** 真实时间戳（毫秒）；无法解析时为 -Infinity，绝不按格式化后的中文字符串排序。 */
+  sortAtMs: number
+}
+
+function parseSortAtMs(value: string | null | undefined): number {
+  if (!value) return Number.NEGATIVE_INFINITY
+  const ms = Date.parse(value)
+  return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY
 }
 
 const NOTE_TEMPLATES: ReadonlyArray<{ kind: StudyNoteKind; label: string }> = [
@@ -270,7 +278,8 @@ export function CourseOverviewBento({
         title: exam.title,
         kindLabel: '考试',
         meta: exam.startAt ? formatDateTime(exam.startAt) : '时间待确认',
-        tone: 'exam'
+        tone: 'exam',
+        sortAtMs: parseSortAtMs(exam.startAt)
       })
     }
     for (const notice of notices) {
@@ -279,7 +288,8 @@ export function CourseOverviewBento({
         title: notice.title,
         kindLabel: '通知',
         meta: formatDateTime(notice.publishedAt),
-        tone: 'notice'
+        tone: 'notice',
+        sortAtMs: parseSortAtMs(notice.publishedAt)
       })
     }
     if (!activitiesAsMainCard) {
@@ -289,11 +299,17 @@ export function CourseOverviewBento({
           title: activity.title,
           kindLabel: '活动',
           meta: activityTimeLabel(activity) ?? activityStatusLabel(activity),
-          tone: 'activity'
+          tone: 'activity',
+          sortAtMs: parseSortAtMs(activity.endAt ?? activity.startAt)
         })
       }
     }
-    return rows.sort((a, b) => b.meta.localeCompare(a.meta)).slice(0, 3)
+    return rows
+      .sort((a, b) => {
+        if (a.sortAtMs === b.sortAtMs) return 0
+        return b.sortAtMs > a.sortAtMs ? 1 : -1
+      })
+      .slice(0, 3)
   }, [activities, activitiesAsMainCard, exams, notices])
 
   const showDynamicsCard = dynamics.length > 0
