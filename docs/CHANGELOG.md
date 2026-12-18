@@ -2,6 +2,13 @@
 
 > 本文件记录版本级变更。历史条目中的测试数字是当时基线；当前基线与测试命令见 [TESTING.md](TESTING.md)。
 
+## v0.8.1 — 2026-12-18
+
+### 提醒引擎修复与主页展示升级
+
+- **修复已提交 / 待批阅作业仍触发 DDL 提醒**：统一 Electron 提醒调度器（`src/main/notifications/scheduler.ts`）、SQLite 投递与重试层（`src/main/storage/domain/deliveries.ts`）、平台同步清理逻辑（`src/main/storage/domain/tasks.ts`）与 Windows Go 离线提醒伴侣（`companion/reminder-go`）的可操作任务判定，对齐界面层 `isTaskActionable`，排除 `submitted` / `pending_review` / `reviewed` / `done` 状态；同步转为已提交或待批阅时立即清理旧重试队列，页面探测发现已关闭作答时立即刷新系统级触发器；Go 伴侣自动检测 `platform_status_kind` 列以兼容旧库只读预览。
+- **主页 README 与视觉展示升级**：重构项目主页 README，新增 10 秒循环高光 WebP 首屏动图、支持 GitHub 深浅模式自适应切换的 `<picture>` 画廊与 9 张 2× Retina 截屏（含全新深色 `Ctrl+K` 命令面板截屏）。
+
 ## v0.8.0 — 2026-12-16
 
 ### 多校教务系统（只读）与脱敏 DOM 骨架

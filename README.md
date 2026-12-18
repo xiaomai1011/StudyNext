@@ -10,7 +10,7 @@
 
 <br>
 
-[![⬇️ 下载 Windows v0.8.0](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%E4%B8%8B%E8%BD%BD_Windows_v0.8.0-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/xiaomai1011/StudyNext/releases/download/v0.8.0/StudyNext-Setup-0.8.0.exe)
+[![⬇️ 下载 Windows v0.8.1](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_%E4%B8%8B%E8%BD%BD_Windows_v0.8.1-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/xiaomai1011/StudyNext/releases/download/v0.8.1/StudyNext-Setup-0.8.1.exe)
 [![🧩 适配我的学校教务](https://img.shields.io/badge/%F0%9F%A7%A9_%E9%80%82%E9%85%8D%E6%88%91%E7%9A%84%E5%AD%A6%E6%A0%A1%E6%95%99%E5%8A%A1-1E293B?style=for-the-badge)](https://github.com/xiaomai1011/StudyNext/issues/new?template=jwxt_adapter.yml)
 [![✨ 提议新平台 / 反馈](https://img.shields.io/badge/%E2%9C%A8_%E6%8F%90%E8%AE%AE%E6%96%B0%E5%B9%B3%E5%8F%B0_%2F_%E5%8F%8D%E9%A6%88-0284C7?style=for-the-badge)](https://github.com/xiaomai1011/StudyNext/issues/new?template=platform_request.yml)
 
@@ -213,9 +213,9 @@ StudyNext 坚持「本人官方会话 / 官方 Token + 严格只读 + 低频礼�
 
 ## 30 秒开始使用
 
-**Windows 10 / 11 x64** · [**下载 StudyNext v0.8.0 安装包**](https://github.com/xiaomai1011/StudyNext/releases/download/v0.8.0/StudyNext-Setup-0.8.0.exe)
+**Windows 10 / 11 x64** · [**下载 StudyNext v0.8.1 安装包**](https://github.com/xiaomai1011/StudyNext/releases/download/v0.8.1/StudyNext-Setup-0.8.1.exe)
 
-1. **装**：双击 `StudyNext-Setup-0.8.0.exe`，默认用户级安装，无需管理员权限，会自动创建桌面与开始菜单快捷方式。
+1. **装**：双击 `StudyNext-Setup-0.8.1.exe`，默认用户级安装，无需管理员权限，会自动创建桌面与开始菜单快捷方式。
 2. **连**：跟着 5 幕实景《快速开始》走一遍，点「连接学习通」，或前往「设置 → 账号与同步」接入学校教务系统与第三方平台。所有登录均在隔离的官方窗口内由你本人完成。
 3. **用**：应用自动只读同步已接入平台，顶栏可一键聚合同步或取消。可在「设置 → DDL 提醒」确认通知权限与系统提醒状态，在「设置 → 教务系统」按需开启成绩隐私遮罩。
 
@@ -226,7 +226,7 @@ StudyNext 坚持「本人官方会话 / 官方 Token + 严格只读 + 低频礼�
 
 StudyNext 是开源项目自建安装包，暂未购买商业代码签名证书。首次运行若出现「Windows 已保护你的电脑」：
 
-1. 用 `Get-FileHash .\StudyNext-Setup-0.8.0.exe -Algorithm SHA256` 与 Release 页公布的 SHA-256 对比。
+1. 用 `Get-FileHash .\StudyNext-Setup-0.8.1.exe -Algorithm SHA256` 与 Release 页公布的 SHA-256 对比。
 2. 仅在来源可信且哈希一致时继续；不一致则不要运行。
 
 [GitHub Releases](https://github.com/xiaomai1011/StudyNext/releases/latest) 提供最新版本、发布说明、SHA256 校验和与 `release-manifest.json`。
