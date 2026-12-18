@@ -15,8 +15,9 @@ import (
 )
 
 type Store struct {
-	db        *sql.DB
-	hasLeases bool
+	db                    *sql.DB
+	hasLeases             bool
+	hasPlatformStatusKind bool
 }
 
 func OpenStore(ctx context.Context, path string, readOnly bool) (*Store, error) {
@@ -51,11 +52,45 @@ func OpenStore(ctx context.Context, path string, readOnly bool) (*Store, error) 
 		return nil, err
 	}
 	store := &Store{db: db}
+	hasPlatformStatusKind, err := tableHasColumn(ctx, db, "tasks", "platform_status_kind")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	store.hasPlatformStatusKind = hasPlatformStatusKind
 	if err := store.initDeliveryLeases(ctx, readOnly); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return store, nil
+}
+
+func tableHasColumn(ctx context.Context, db schemaQuerier, table, column string) (bool, error) {
+	rows, err := db.QueryContext(ctx, "PRAGMA table_info("+table+")")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, dataType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &pk); err != nil {
+			return false, err
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func (s *Store) actionableTaskFilter() string {
+	filter := "t.status = 'todo' AND t.submission_closed = 0 AND t.archived_at IS NULL"
+	if s.hasPlatformStatusKind {
+		filter += " AND COALESCE(t.platform_status_kind, 'unknown') NOT IN ('submitted', 'pending_review', 'reviewed', 'done')"
+	}
+	return filter
 }
 
 var deliveryLeaseColumns = [...]struct{ name, definition string }{
@@ -183,7 +218,7 @@ func (s *Store) listRules(ctx context.Context) ([]rule, error) {
 		`+leaseJoin+`
 		LEFT JOIN notification_delivery_failures f
 		  ON f.dedupe_key = t.id || ':' || r.id || ':' || t.due_at
-		WHERE t.status = 'todo' AND t.submission_closed = 0 AND t.archived_at IS NULL
+		WHERE `+s.actionableTaskFilter()+`
 		ORDER BY t.due_at ASC, r.offset_minutes DESC`)
 	if err != nil {
 		return nil, err
@@ -234,7 +269,9 @@ func (s *Store) listDueFailures(ctx context.Context, now string) ([]deliveryFail
 func (s *Store) nextRetry(ctx context.Context) (sql.NullString, error) {
 	var next sql.NullString
 	err := s.db.QueryRowContext(ctx, `SELECT MIN(f.next_retry_at) FROM notification_delivery_failures f
-		WHERE f.next_retry_at IS NOT NULL AND NOT EXISTS (
+		JOIN tasks t ON t.id = f.task_id AND t.due_at = f.due_at
+		JOIN task_reminders r ON r.id = f.rule_id AND r.task_id = t.id AND r.enabled = 1
+		WHERE f.next_retry_at IS NOT NULL AND `+s.actionableTaskFilter()+` AND NOT EXISTS (
 		  SELECT 1 FROM notification_deliveries d WHERE d.dedupe_key = f.dedupe_key
 		)`).Scan(&next)
 	return next, err
@@ -261,12 +298,12 @@ type deliveryClaim struct {
 	previousAttempts int
 }
 
-func currentSchedule(ctx context.Context, tx *sql.Tx, c candidate) (bool, error) {
+func (s *Store) currentSchedule(ctx context.Context, tx *sql.Tx, c candidate) (bool, error) {
 	var found int
 	err := tx.QueryRowContext(ctx, `
 		SELECT 1 FROM tasks t JOIN task_reminders r ON r.task_id = t.id
 		WHERE t.id = ? AND r.id = ? AND t.due_at = ? AND r.offset_minutes = ? AND r.enabled = 1
-		  AND t.status = 'todo' AND t.submission_closed = 0 AND t.archived_at IS NULL`,
+		  AND `+s.actionableTaskFilter(),
 		c.taskID, c.ruleID, c.dueAt, c.offsetMinutes).Scan(&found)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -296,7 +333,7 @@ func (s *Store) claim(ctx context.Context, c candidate, now time.Time) (*deliver
 	defer tx.Rollback()
 
 	// BEGIN IMMEDIATE serializes the recheck, retry lookup and lease write.
-	current, err := currentSchedule(ctx, tx, c)
+	current, err := s.currentSchedule(ctx, tx, c)
 	if err != nil || !current {
 		return nil, err
 	}
@@ -401,7 +438,7 @@ func (s *Store) recordFailure(ctx context.Context, c candidate, claim *deliveryC
 	if err != nil || changes != 1 {
 		return false, nil, err
 	}
-	current, err := currentSchedule(ctx, tx, c)
+	current, err := s.currentSchedule(ctx, tx, c)
 	if err != nil {
 		return false, nil, err
 	}

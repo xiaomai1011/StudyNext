@@ -235,6 +235,40 @@ describe('stale delivery retries after task changes', () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { label: 'unchanged fields', title: '平台同步作业' },
+    { label: 'other fields changed', title: '平台同步作业（改名）' }
+  ])('clears a retry when platform sync settles the task ($label)', async ({ title }) => {
+    const store = openStore()
+    const input: TaskUpsertInput = {
+      title: '平台同步作业',
+      description: '',
+      courseId: null,
+      priority: 'high',
+      kind: 'homework',
+      dueAt: '2026-11-22T11:00:00.000Z',
+      reminderOffsets: [60]
+    }
+    const imported = store.upsertImportedTask(input, {
+      externalId: 'hw-settled-1',
+      source: 'chaoxing',
+      platformStatusKind: 'not_submitted'
+    }).task
+    const key = failureKey(imported)
+    await failOnce(store, NOW, '平台同步作业')
+    expect(store.getDeliveryFailure(key)?.nextRetryAt).toBe(OLD_RETRY.toISOString())
+
+    const result = store.upsertImportedTask(
+      { ...input, title },
+      { externalId: 'hw-settled-1', source: 'chaoxing', platformStatusKind: 'pending_review' }
+    )
+    expect(result.task.status).toBe('todo')
+    expect(result.task.platformStatusKind).toBe('pending_review')
+    expect(store.getDeliveryFailure(key)).toBeNull()
+    expect(store.nextDeliveryRetryAt()).toBeNull()
+    expect(nextWindowAt(store, OLD_RETRY)).toBeNull()
+  })
+
   it('clears a retry when the task is completed', async () => {
     const store = openStore()
     const task = createTask(store, '2026-11-22T11:00:00.000Z')

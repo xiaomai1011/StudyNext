@@ -39,7 +39,7 @@ import {
  */
 export function registerPortalAndMaterialsIpc(ctx: IpcDomainContext): void {
   const {
-    options: { store, unipus, portal, getWindow },
+    options: { store, scheduler, unipus, portal, getWindow },
     handle,
     verifyLiveHomeworkAccount
   } = ctx
@@ -203,11 +203,14 @@ export function registerPortalAndMaterialsIpc(ctx: IpcDomainContext): void {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.homeworkStageProgress, progress)
   }
 
-  handle(IPC.homeworkProbePage, (_event, taskId) => {
+  handle(IPC.homeworkProbePage, async (_event, taskId) => {
     const task = requireTask(store, parseInput(homeworkTaskIdSchema, taskId))
-    return task.source === 'unipus'
-      ? probeUnipusHomeworkPage(unipusHomework, task)
-      : probeHomeworkPage({ store, portal }, task.id)
+    const result =
+      task.source === 'unipus'
+        ? await probeUnipusHomeworkPage(unipusHomework, task)
+        : await probeHomeworkPage({ store, portal }, task.id)
+    if (result.submissionClosed === true) scheduler.refresh()
+    return result
   })
   handle(IPC.homeworkStageToPortal, (_event, rawRequest) => {
     const parsed = parseInput(homeworkStageRequestSchema, rawRequest)

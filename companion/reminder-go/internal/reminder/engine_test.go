@@ -61,6 +61,34 @@ func fixture(t *testing.T) (*Store, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
+	if store.hasPlatformStatusKind {
+		t.Fatal("legacy schema unexpectedly has platform_status_kind")
+	}
+	return store, path
+}
+
+func platformFixture(t *testing.T) (*Store, string) {
+	t.Helper()
+	path := legacyFixturePath(t)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ALTER TABLE tasks ADD COLUMN platform_status_kind TEXT NOT NULL DEFAULT 'unknown'`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenStore(t.Context(), path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if !store.hasPlatformStatusKind {
+		t.Fatal("platform_status_kind column was not detected")
+	}
 	return store, path
 }
 
@@ -75,6 +103,12 @@ func addTask(t *testing.T, store *Store, id, due string, offset int) {
 	t.Helper()
 	execFixture(t, store, `INSERT INTO tasks(id, title, course_id, status, due_at) VALUES (?, ?, 'course', 'todo', ?)`, id, "实验报告", due)
 	execFixture(t, store, `INSERT INTO task_reminders VALUES (?, ?, ?, 1)`, id+"-rule", id, offset)
+}
+
+func addPlatformTask(t *testing.T, store *Store, id, due, kind string, offset int) {
+	t.Helper()
+	addTask(t, store, id, due, offset)
+	execFixture(t, store, `UPDATE tasks SET platform_status_kind = ? WHERE id = ?`, kind, id)
 }
 
 func check(t *testing.T, store *Store, options Options) Result {
@@ -327,6 +361,94 @@ func TestRecoversExpiredLeaseOutsideCatchUpWindow(t *testing.T) {
 	}
 	if status != "delivered" || deliveredAt != isoTime(expiry) || token.Valid || lease.Valid {
 		t.Fatalf("unexpected confirmed lease: %s %s %v %v", status, deliveredAt, token, lease)
+	}
+}
+
+func TestPlatformStatusSkipsSettledTasks(t *testing.T) {
+	store, path := platformFixture(t)
+	settledKinds := []string{"submitted", "pending_review", "reviewed", "done"}
+	for _, kind := range settledKinds {
+		addPlatformTask(t, store, "settled-"+kind, "2026-11-22T10:30:00.000Z", kind, 60)
+	}
+	addPlatformTask(t, store, "active-not-submitted", "2026-11-22T10:30:00.000Z", "not_submitted", 60)
+	addPlatformTask(t, store, "active-unknown", "2026-11-22T10:30:00.000Z", "unknown", 60)
+	addPlatformTask(t, store, "future-not-submitted", "2026-11-22T12:00:00.000Z", "not_submitted", 60)
+
+	readOnly, err := OpenStore(t.Context(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readOnly.Close()
+	if !readOnly.hasPlatformStatusKind {
+		t.Fatal("read-only preview did not detect platform_status_kind")
+	}
+	preview := check(t, readOnly, Options{Now: testNow, Preview: true})
+	if preview.Candidates != 2 || preview.Delivered != 0 {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+	assertNext(t, preview, "2026-11-22T11:00:00.000Z")
+
+	delivered := map[string]bool{}
+	result := check(t, store, Options{Now: testNow, Notifier: notifierFunc(func(_ context.Context, r toast.Reminder) error {
+		delivered[r.TaskID] = true
+		return nil
+	})})
+	if result.Candidates != 2 || result.Delivered != 2 || result.Failed != 0 {
+		t.Fatalf("unexpected check: %+v", result)
+	}
+	if !delivered["active-not-submitted"] || !delivered["active-unknown"] || len(delivered) != 2 {
+		t.Fatalf("unexpected delivered tasks: %v", delivered)
+	}
+	assertNext(t, result, "2026-11-22T11:00:00.000Z")
+
+	ctx := t.Context()
+	for _, kind := range settledKinds {
+		id := "settled-" + kind
+		c := candidate{
+			rule:         rule{taskID: id, ruleID: id + "-rule", dueAt: "2026-11-22T10:30:00.000Z", offsetMinutes: 60},
+			key:          id + ":" + id + "-rule:2026-11-22T10:30:00.000Z",
+			due:          parseTime("2026-11-22T10:30:00.000Z"),
+			scheduledFor: "2026-11-22T09:30:00.000Z",
+		}
+		claim, err := store.claim(ctx, c, testNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if claim != nil {
+			t.Fatalf("claimed settled task %s", kind)
+		}
+		execFixture(t, store, `INSERT INTO notification_delivery_failures
+			(dedupe_key, task_id, rule_id, due_at, scheduled_for, attempt_count, last_error, last_attempt_at, next_retry_at)
+			VALUES (?, ?, ?, ?, ?, 1, 'old', ?, ?)`,
+			c.key, id, id+"-rule", c.dueAt, c.scheduledFor, isoTime(testNow.Add(-time.Minute)), isoTime(testNow))
+	}
+	retry, err := store.nextRetry(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry.Valid {
+		t.Fatalf("settled failure counted as next retry: %v", retry)
+	}
+	exhausted := check(t, store, Options{Now: testNow, Notifier: notifierFunc(func(_ context.Context, r toast.Reminder) error {
+		t.Errorf("notified settled task %s", r.TaskID)
+		return nil
+	})})
+	if exhausted.Candidates != 0 || exhausted.RetriesExhausted != 4 || exhausted.Delivered != 0 {
+		t.Fatalf("unexpected exhausted check: %+v", exhausted)
+	}
+	assertNext(t, exhausted, "2026-11-22T11:00:00.000Z")
+
+	execFixture(t, store, `INSERT INTO notification_delivery_failures
+		(dedupe_key, task_id, rule_id, due_at, scheduled_for, attempt_count, last_error, last_attempt_at, next_retry_at)
+		VALUES (?, 'future-not-submitted', 'future-not-submitted-rule', ?, ?, 1, 'retry', ?, ?)`,
+		"future-not-submitted:future-not-submitted-rule:2026-11-22T12:00:00.000Z",
+		"2026-11-22T12:00:00.000Z", "2026-11-22T11:00:00.000Z", isoTime(testNow.Add(-time.Minute)), "2026-11-22T10:05:00.000Z")
+	retry, err = store.nextRetry(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !retry.Valid || retry.String != "2026-11-22T10:05:00.000Z" {
+		t.Fatalf("active retry was filtered: %v", retry)
 	}
 }
 

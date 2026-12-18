@@ -40,6 +40,8 @@ export interface RecordDeliveryFailureInput {
 }
 
 const DELIVERY_LEASE_MS = 60_000
+const ACTIONABLE_TASK_SQL =
+  "t.status = 'todo' AND t.submission_closed = 0 AND t.archived_at IS NULL AND COALESCE(t.platform_status_kind, 'unknown') NOT IN ('submitted', 'pending_review', 'reviewed', 'done')"
 
 export function claimDelivery(
   db: DatabaseSync,
@@ -55,8 +57,7 @@ export function claimDelivery(
       .prepare(
         `
       SELECT 1 FROM tasks t JOIN task_reminders r ON r.task_id = t.id
-      WHERE t.id = ? AND t.due_at = ? AND t.status = 'todo'
-        AND t.submission_closed = 0 AND t.archived_at IS NULL
+      WHERE t.id = ? AND t.due_at = ? AND ${ACTIONABLE_TASK_SQL}
         AND r.id = ? AND r.offset_minutes = ? AND r.enabled = 1
     `
       )
@@ -171,8 +172,7 @@ export function failDeliveryClaim(
       .prepare(
         `
       SELECT 1 FROM tasks t JOIN task_reminders r ON r.task_id = t.id
-      WHERE t.id = ? AND t.due_at = ? AND t.status = 'todo'
-        AND t.submission_closed = 0 AND t.archived_at IS NULL AND r.id = ? AND r.enabled = 1
+      WHERE t.id = ? AND t.due_at = ? AND ${ACTIONABLE_TASK_SQL} AND r.id = ? AND r.enabled = 1
     `
       )
       .get(released.task_id, released.due_at, released.rule_id)
@@ -284,8 +284,7 @@ function listRecoverableLeases(db: DatabaseSync): Array<DeliverySchedule & { rea
     JOIN tasks t ON t.id = d.task_id AND t.due_at = d.due_at
     JOIN task_reminders r ON r.id = d.rule_id AND r.task_id = t.id AND r.enabled = 1
     LEFT JOIN notification_delivery_failures f ON f.dedupe_key = d.dedupe_key
-    WHERE d.status = 'claimed' AND t.status = 'todo'
-      AND t.submission_closed = 0 AND t.archived_at IS NULL
+    WHERE d.status = 'claimed' AND ${ACTIONABLE_TASK_SQL}
   `
     )
     .all() as unknown as Array<{
@@ -333,7 +332,9 @@ export function nextDeliveryRetryAt(db: DatabaseSync, now: Date): string | null 
       `
     SELECT MIN(f.next_retry_at) AS next_retry_at
     FROM notification_delivery_failures f
-    WHERE f.next_retry_at IS NOT NULL AND NOT EXISTS (
+    JOIN tasks t ON t.id = f.task_id AND t.due_at = f.due_at
+    JOIN task_reminders r ON r.id = f.rule_id AND r.task_id = t.id AND r.enabled = 1
+    WHERE f.next_retry_at IS NOT NULL AND ${ACTIONABLE_TASK_SQL} AND NOT EXISTS (
       SELECT 1 FROM notification_deliveries d WHERE d.dedupe_key = f.dedupe_key
     )
   `

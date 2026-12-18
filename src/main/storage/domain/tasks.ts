@@ -429,7 +429,7 @@ export function upsertImportedTask(
       existing.id,
       source
     )
-    if (nextSubmissionClosed) {
+    if (settledOnPlatform || nextSubmissionClosed) {
       deleteTaskDeliveryFailures(db, existing.id)
     }
     if (closedStateChanged && nextSubmissionClosed) {
@@ -502,7 +502,7 @@ export function upsertImportedTask(
     }
     // Imported tasks do not rewrite their reminder rules, but a platform
     // deadline change or a completed/closed status still makes an old retry stale.
-    if (effectiveStatus === 'done' || nextSubmissionClosed) {
+    if (settledOnPlatform || nextSubmissionClosed) {
       deleteTaskDeliveryFailures(db, existing.id)
     } else if (deadlineChanged) {
       deleteStaleDeliveryFailures(db, existing.id, effectiveDueAt)

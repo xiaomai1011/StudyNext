@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runHeadlessReminderCheck } from '../../src/main/notifications/headless'
 import { StudyNextStore } from '../../src/main/storage/store'
+import type { PlatformStatusKind } from '../../src/shared/types'
 
 const NOW = new Date('2026-11-22T10:00:00.000Z')
 let store: StudyNextStore
@@ -26,6 +27,27 @@ function createTask(workspace = store, dueAt = '2026-11-22T10:30:00.000Z', offse
     dueAt,
     reminderOffsets: [offset]
   })
+}
+
+function createPlatformTask(
+  platformStatusKind: PlatformStatusKind,
+  externalId: string,
+  workspace = store,
+  dueAt = '2026-11-22T10:30:00.000Z',
+  offset = 60
+) {
+  return workspace.upsertImportedTask(
+    {
+      title: '平台提交实验报告',
+      description: '',
+      courseId: null,
+      priority: 'medium',
+      kind: 'homework',
+      dueAt,
+      reminderOffsets: [offset]
+    },
+    { externalId, source: 'chaoxing', platformStatusKind }
+  ).task
 }
 
 describe('headless reminder check', () => {
@@ -136,6 +158,57 @@ describe('headless reminder check', () => {
       expect(store.db.prepare('SELECT * FROM notification_deliveries').all()).toHaveLength(0)
     }
   )
+
+  it.each(['pending_review', 'submitted', 'reviewed', 'done'] as const)(
+    'skips %s platform homework that is still marked todo',
+    async (kind) => {
+      const task = createPlatformTask(kind, `hw-${kind}-due`)
+      createPlatformTask(kind, `hw-${kind}-future`, store, '2026-11-22T12:00:00.000Z')
+      expect(task.status).toBe('todo')
+      const notify = vi.fn(async () => undefined)
+      expect(await runHeadlessReminderCheck({ store, notify, now: NOW })).toMatchObject({
+        candidates: 0,
+        delivered: 0,
+        nextReminderAt: null
+      })
+      expect(notify).not.toHaveBeenCalled()
+    }
+  )
+
+  it('still reminds for not_submitted platform homework', async () => {
+    createPlatformTask('not_submitted', 'hw-not-submitted')
+    const notify = vi.fn(async () => undefined)
+    expect(await runHeadlessReminderCheck({ store, notify, now: NOW })).toMatchObject({
+      candidates: 1,
+      delivered: 1
+    })
+    expect(notify).toHaveBeenCalledOnce()
+  })
+
+  it('rejects a platform task that becomes pending_review before claim', async () => {
+    const task = createPlatformTask('not_submitted', 'hw-race')
+    const claim = store.claimDelivery.bind(store)
+    vi.spyOn(store, 'claimDelivery').mockImplementationOnce((input) => {
+      store.upsertImportedTask(
+        {
+          title: task.title,
+          description: task.description,
+          courseId: task.courseId,
+          priority: task.priority,
+          kind: task.kind,
+          dueAt: task.dueAt,
+          reminderOffsets: [60]
+        },
+        { externalId: 'hw-race', source: 'chaoxing', platformStatusKind: 'pending_review' }
+      )
+      return claim(input)
+    })
+    const notify = vi.fn(async () => undefined)
+    const result = await runHeadlessReminderCheck({ store, notify, now: NOW })
+    expect(result).toMatchObject({ candidates: 1, delivered: 0 })
+    expect(notify).not.toHaveBeenCalled()
+    expect(store.db.prepare('SELECT * FROM notification_deliveries').all()).toHaveLength(0)
+  })
 
   it('blocks a second worker until lease expiry, then recovers outside the catch-up window', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'studynext-lease-'))

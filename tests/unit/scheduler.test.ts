@@ -10,6 +10,7 @@ import {
   formatReminderOffset
 } from '../../src/main/notifications/scheduler'
 import { StudyNextStore } from '../../src/main/storage/store'
+import type { PlatformStatusKind } from '../../src/shared/types'
 
 let store: StudyNextStore
 
@@ -33,6 +34,27 @@ function createTask(dueOffsetMinutes: number, offsetMinutes: number, workspace =
     dueAt,
     reminderOffsets: [offsetMinutes]
   })
+}
+
+function createPlatformTask(
+  platformStatusKind: PlatformStatusKind,
+  dueOffsetMinutes: number,
+  offsetMinutes: number,
+  externalId: string
+) {
+  const dueAt = new Date(Date.now() + dueOffsetMinutes * 60_000).toISOString()
+  return store.upsertImportedTask(
+    {
+      title: '平台提醒测试任务',
+      description: '',
+      courseId: null,
+      priority: 'high',
+      kind: 'homework',
+      dueAt,
+      reminderOffsets: [offsetMinutes]
+    },
+    { externalId, source: 'chaoxing', platformStatusKind }
+  ).task
 }
 
 function deferNotification() {
@@ -479,6 +501,96 @@ describe('DDL 提醒调度', () => {
       expect(store.hasDelivery(task.id, rule.id, task.dueAt)).toBe(true)
     } finally {
       recovery.stop()
+    }
+  })
+
+  it.each(['submitted', 'pending_review', 'reviewed', 'done'] as const)(
+    '平台状态 %s 的待办任务不会触发提醒或占用下一次提醒时间',
+    (kind) => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-11-22T10:00:00.000Z'))
+      store.updateSettings({ notificationsEnabled: true, catchUpMissedReminders: true })
+      const dueNow = createPlatformTask(kind, 60, 60, `platform-due-${kind}`)
+      const future = createPlatformTask(kind, 120, 60, `platform-future-${kind}`)
+      expect(dueNow.status).toBe('todo')
+      expect(dueNow.platformStatusKind).toBe(kind)
+      const now = new Date()
+      expect(
+        findDueReminderCandidates([dueNow, future], now, {
+          catchUp: true,
+          catchUpWindowMs: 10 * 60_000,
+          lateWindowMs: 2 * 60_000
+        })
+      ).toHaveLength(0)
+      expect(findNextReminderAt([dueNow, future], now)).toBeNull()
+      const notify = vi.fn()
+      const scheduler = new ReminderScheduler({ store, notify })
+      try {
+        expect(scheduler.start()).toBe(0)
+        expect(notify).not.toHaveBeenCalled()
+        expect(scheduler.getNextReminderAt()).toBeNull()
+      } finally {
+        scheduler.stop()
+      }
+    }
+  )
+
+  it.each(['submitted', 'pending_review', 'reviewed', 'done'] as const)(
+    '平台状态 %s 不会恢复旧的投递重试',
+    (kind) => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-11-22T10:00:00.000Z'))
+      store.updateSettings({ notificationsEnabled: true, catchUpMissedReminders: true })
+      const task = createPlatformTask(kind, 60, 60, `platform-retry-${kind}`)
+      const rule = task.reminders[0]!
+      const key = `${task.id}:${rule.id}:${task.dueAt}`
+      store.recordDeliveryFailure({
+        dedupeKey: key,
+        taskId: task.id,
+        ruleId: rule.id,
+        dueAt: task.dueAt,
+        scheduledFor: '2026-11-22T10:00:00.000Z',
+        error: '旧通知失败',
+        at: '2026-11-22T09:59:00.000Z',
+        nextRetryAt: '2026-11-22T10:00:00.000Z'
+      })
+      const notify = vi.fn()
+      const scheduler = new ReminderScheduler({ store, notify })
+      try {
+        expect(scheduler.start()).toBe(0)
+        expect(notify).not.toHaveBeenCalled()
+        expect(store.getDeliveryFailure(key)?.nextRetryAt).toBeNull()
+        expect(scheduler.getNextReminderAt()).toBeNull()
+      } finally {
+        scheduler.stop()
+      }
+    }
+  )
+
+  it.each(['not_submitted', 'unknown'] as const)('平台状态 %s 仍正常生成提醒', (kind) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-22T10:00:00.000Z'))
+    store.updateSettings({ notificationsEnabled: true, catchUpMissedReminders: true })
+    const due = createPlatformTask(kind, 60, 60, `active-due-${kind}`)
+    const future = createPlatformTask(kind, 120, 60, `active-future-${kind}`)
+    const now = new Date()
+    expect(
+      findDueReminderCandidates([due, future], now, {
+        catchUp: true,
+        catchUpWindowMs: 10 * 60_000,
+        lateWindowMs: 2 * 60_000
+      })
+    ).toHaveLength(1)
+    const next = new Date(Date.parse(future.dueAt) - 60 * 60_000).toISOString()
+    expect(findNextReminderAt([due, future], now)).toBe(next)
+    const notify = vi.fn()
+    const scheduler = new ReminderScheduler({ store, notify })
+    try {
+      expect(scheduler.start()).toBe(1)
+      expect(notify).toHaveBeenCalledOnce()
+      expect(scheduler.getNextReminderAt()).toBe(next)
+    } finally {
+      scheduler.stop()
     }
   })
 

@@ -19,6 +19,7 @@ import {
 import { SystemReminderService } from '../../src/main/notifications/system-reminder'
 import { StudyNextStore } from '../../src/main/storage/store'
 import { WorkspaceManager } from '../../src/main/storage/workspaces'
+import type { PlatformStatusKind } from '../../src/shared/types'
 
 const NOW = '2026-11-22T10:00:00.000Z'
 const NEXT = '2026-11-22T11:00:00.000Z'
@@ -226,6 +227,26 @@ describe.skipIf(process.platform !== 'win32' || !binary)(
       })
     }
 
+    function platformTask(
+      store: StudyNextStore,
+      dueAt: string,
+      platformStatusKind: PlatformStatusKind,
+      externalId: string
+    ) {
+      return store.upsertImportedTask(
+        {
+          title: '平台作业',
+          description: '',
+          courseId: null,
+          priority: 'medium',
+          kind: 'homework',
+          dueAt,
+          reminderOffsets: [60]
+        },
+        { externalId, source: 'chaoxing', platformStatusKind }
+      ).task
+    }
+
     it('returns JSON via redirected GUI stdout, then commits and dedupes in the live SQLite fixture', () => {
       const dir = tempDir()
       const store = new StudyNextStore(join(dir, 'workspaces', 'local.sqlite'))
@@ -266,6 +287,56 @@ describe.skipIf(process.platform !== 'win32' || !binary)(
           lastDeliveryAt: NOW,
           lastDeliveryError: null
         })
+        expect(check(dir, '--commit-dry-run')).toMatchObject({
+          candidates: 0,
+          delivered: 0,
+          nextReminderAt: NEXT
+        })
+      } finally {
+        store.close()
+      }
+    })
+
+    it('skips settled platform tasks and keeps unsubmitted ones', () => {
+      const dir = tempDir()
+      const store = new StudyNextStore(join(dir, 'workspaces', 'local.sqlite'))
+      try {
+        store.clearDemoData()
+        const pending = platformTask(
+          store,
+          '2026-11-22T10:30:00.000Z',
+          'pending_review',
+          'hw-pending'
+        )
+        const submitted = platformTask(
+          store,
+          '2026-11-22T10:30:00.000Z',
+          'submitted',
+          'hw-submitted'
+        )
+        platformTask(store, '2026-11-22T11:15:00.000Z', 'reviewed', 'hw-reviewed')
+        platformTask(store, '2026-11-22T11:30:00.000Z', 'done', 'hw-done')
+        const active = platformTask(store, '2026-11-22T10:30:00.000Z', 'not_submitted', 'hw-active')
+        platformTask(store, '2026-11-22T12:00:00.000Z', 'not_submitted', 'hw-future')
+        expect(pending.status).toBe('todo')
+        expect(submitted.status).toBe('todo')
+
+        expect(check(dir)).toMatchObject({
+          engine: 'go-companion',
+          candidates: 1,
+          delivered: 0,
+          failed: 0,
+          nextReminderAt: NEXT,
+          errors: []
+        })
+        expect(check(dir, '--commit-dry-run')).toMatchObject({
+          candidates: 1,
+          delivered: 1,
+          nextReminderAt: NEXT
+        })
+        const rule = active.reminders[0]!
+        expect(store.hasDelivery(active.id, rule.id, active.dueAt)).toBe(true)
+        expect(store.hasDelivery(pending.id, pending.reminders[0]!.id, pending.dueAt)).toBe(false)
         expect(check(dir, '--commit-dry-run')).toMatchObject({
           candidates: 0,
           delivered: 0,
