@@ -20,8 +20,9 @@ import {
   buildWorkListUrl,
   cancelledError,
   describeCourseError,
-  isBlockedBody,
+  isBlockedResponse,
   matchJsValue,
+  resolveBlockedChallengeUrl,
   throwIfCancelled,
   toBundle
 } from './helpers'
@@ -116,10 +117,11 @@ async function loadCoursesViaHttp(
       referer: COURSE_LIST_HTTP_REFERER,
       accept: 'text/html,*/*;q=0.8'
     })
-    if (isBlockedBody(response.body)) {
+    if (isBlockedResponse(response)) {
       throw new ChaoxingAccessError(
         'BLOCKED',
-        '学习通课程列表返回安全验证页，请本人在 Portal 完成验证'
+        '学习通课程列表返回安全验证页，请本人在 Portal 完成验证',
+        resolveBlockedChallengeUrl(response, COURSE_LIST_HTTP_REFERER)
       )
     }
     if (detectLoginState(response.finalUrl, response.body).state === 'logged_out') {

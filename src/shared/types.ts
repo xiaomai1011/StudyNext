@@ -148,6 +148,8 @@ export interface ChaoxingSessionStatus {
   httpStatus: number | null
   cookieDomainCount: number
   detail: string | null
+  /** 最近一次触发安全验证时捕获的官方验证页或受阻页地址（仅 HTTPS 白名单学习通域名，绝不写入诊断/备份）。 */
+  challengeUrl?: string | null
 }
 
 export type UnipusAuthState = 'unknown' | 'logged_out' | 'authenticated' | 'expired'

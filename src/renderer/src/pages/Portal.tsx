@@ -27,7 +27,9 @@ import type {
 import { UNIPUS_BUILTIN_ENTRIES, UNIPUS_PORTAL_PARTITION } from '@shared/constants'
 import { detectPortalPlatform } from '@shared/portal-url'
 import type { ToastKind } from '../components/ToastStack'
+import { PortalVerificationBanner } from '../components/PortalVerificationBanner'
 import { hasOpenModal } from '../components/modal-focus'
+import type { PortalVerificationBanner as PortalVerificationBannerState } from '../hooks/usePortalAndDownloads'
 import { openPortalDownloadDirectory } from '../lib/download-directory'
 import { errorMessage, formatBytes } from '../lib/format'
 
@@ -54,6 +56,10 @@ interface PortalProps {
     | null
     | undefined
   onDismissStagedBanner?: (() => void) | undefined
+  /** 学习通安全验证引导条（出现/收起时都会重新同步 Portal 视口边界）。 */
+  verificationBanner?: PortalVerificationBannerState | null | undefined
+  onDismissVerificationBanner?: (() => void) | undefined
+  onRetrySyncFromVerification?: (() => void) | undefined
   onLaunchHandled: (entryId: string) => void
   onSuspend?: () => void
   onClose: () => void
@@ -97,6 +103,9 @@ export function Portal({
   unipusConnected = false,
   stagedBanner = null,
   onDismissStagedBanner,
+  verificationBanner = null,
+  onDismissVerificationBanner,
+  onRetrySyncFromVerification,
   onLaunchHandled,
   onSuspend,
   onClose,
@@ -275,6 +284,7 @@ export function Portal({
     showTools,
     uploadStatus,
     stagedBanner,
+    verificationBanner,
     uiZoom,
     suspended,
     onSuspend
@@ -557,6 +567,16 @@ export function Portal({
             </div>
           ) : null}
         </div>
+      ) : null}
+
+      {verificationBanner ? (
+        <PortalVerificationBanner
+          banner={verificationBanner}
+          onRetrySync={() => onRetrySyncFromVerification?.()}
+          onOpenCoursesEntry={() => void runAction(() => api.portal.open('entry-courses'))}
+          onDismiss={() => onDismissVerificationBanner?.()}
+          busy={busy}
+        />
       ) : null}
 
       {uploadStatus ? (

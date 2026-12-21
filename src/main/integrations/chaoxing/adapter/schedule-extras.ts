@@ -25,8 +25,9 @@ import {
   describeError,
   hasNoticeListPayload,
   hasScheduleSemester,
-  isBlockedBody,
+  isBlockedResponse,
   looksLikeExplicitlyEmptyExamPage,
+  resolveBlockedChallengeUrl,
   readFailedWeeks,
   throwIfCancelled
 } from './helpers'
@@ -116,10 +117,11 @@ async function fetchNoticesViaHttp(
       referer: NOTICE_LIST_REFERER,
       accept: 'application/json,text/plain,*/*'
     })
-    if (isBlockedBody(response.body)) {
+    if (isBlockedResponse(response)) {
       throw new ChaoxingAccessError(
         'BLOCKED',
-        '学习通通知接口返回安全验证页，请本人在 Portal 完成验证'
+        '学习通通知接口返回安全验证页，请本人在 Portal 完成验证',
+        resolveBlockedChallengeUrl(response, NOTICE_LIST_REFERER)
       )
     }
     if (detectLoginState(response.finalUrl, response.body).state === 'logged_out') {
@@ -164,10 +166,11 @@ export async function fetchExams(
       referer: BASE_URL,
       accept: 'text/html,*/*;q=0.8'
     })
-    if (isBlockedBody(response.body)) {
+    if (isBlockedResponse(response)) {
       throw new ChaoxingAccessError(
         'BLOCKED',
-        '学习通考试页返回安全验证页，请本人在 Portal 完成验证'
+        '学习通考试页返回安全验证页，请本人在 Portal 完成验证',
+        resolveBlockedChallengeUrl(response, `${EXAM_LIST_URL}?status=-1`)
       )
     }
     if (detectLoginState(response.finalUrl, response.body).state === 'logged_out') {
@@ -337,8 +340,12 @@ async function postSchedule(
     referer: SCHEDULE_REFERER,
     accept: 'application/json,text/plain,*/*'
   })
-  if (isBlockedBody(response.body)) {
-    throw new ChaoxingAccessError('BLOCKED', '学习通课表返回安全验证页，请本人在 Portal 完成验证')
+  if (isBlockedResponse(response)) {
+    throw new ChaoxingAccessError(
+      'BLOCKED',
+      '学习通课表返回安全验证页，请本人在 Portal 完成验证',
+      resolveBlockedChallengeUrl(response, SCHEDULE_REFERER)
+    )
   }
   if (detectLoginState(response.finalUrl, response.body).state === 'logged_out') {
     throw new ChaoxingAccessError('NOT_LOGGED_IN', '学习通登录态已失效，请重新登录')
@@ -389,7 +396,7 @@ export async function fetchCourseScoreOverview(
         ...(signal ? { signal } : {})
       })
       if (signal?.aborted) throw new ChaoxingAccessError('CANCELLED', '操作已取消')
-      if (courseResponse.status < 400 && !isBlockedBody(courseResponse.body)) {
+      if (courseResponse.status < 400 && !isBlockedResponse(courseResponse)) {
         const t = readHiddenValue(courseResponse.body, 't')
         const stuenc =
           readHiddenValue(courseResponse.body, 'enc') ??

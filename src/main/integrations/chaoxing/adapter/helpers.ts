@@ -1,4 +1,5 @@
 import type { CourseSession } from '@shared/types'
+import { detectPortalPlatform, normalizePortalTargetUrl } from '@shared/portal-url'
 import {
   detectLoginState,
   type ChaoxingCourseRecord,
@@ -249,21 +250,89 @@ export function matchJsValue(html: string, name: string): string | null {
 
 export function isBlockedBody(body: string): boolean {
   const title = /<title[^>]*>([^<]*)<\/title>/i.exec(body)?.[1] ?? ''
-  return (
-    body.includes('antispiderShowVerify') ||
+  if (
     body.includes('【9010】') ||
     body.includes('操作异常，请输入图片中的验证码') ||
     /id\s*=\s*["']antispider/i.test(body) ||
     /安全验证|请输入验证码/.test(title)
+  ) {
+    return true
+  }
+  if (!/antispiderShowVerify/i.test(body)) return false
+  const withoutScripts = body.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+  if (/antispiderShowVerify/i.test(withoutScripts)) return true
+  const hasBusinessDom =
+    /\b(?:name|id)\s*=\s*["'](?:workEnc|frame_content)["']|\bdata-workid\b|class\s*=\s*["'][^"']*(?:chapter_item|course-list|ulDiv)\b/i.test(
+      body
+    )
+  if (!hasBusinessDom) return true
+  return /(?:location(?:\.href)?\s*=|location\.(?:replace|assign)\s*\(|window\.open\s*\()[^\n;]{0,200}antispiderShowVerify/i.test(
+    body
   )
+}
+
+export function isBlockedResponse(
+  response: Pick<SessionHttpResponse, 'finalUrl' | 'body'>
+): boolean {
+  return /antispiderShowVerify/i.test(response.finalUrl) || isBlockedBody(response.body)
+}
+
+function safeChaoxingUrl(raw: string | null | undefined, base?: string): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  let resolved: string
+  try {
+    resolved = base ? new URL(trimmed, base).toString() : new URL(trimmed).toString()
+  } catch {
+    return null
+  }
+  const normalized = normalizePortalTargetUrl(resolved)
+  if (!normalized || detectPortalPlatform(normalized) !== 'chaoxing') return null
+  return normalized
+}
+
+function extractExplicitChallengeUrl(body: string, baseUrl: string): string | null {
+  const patterns = [
+    /\b(?:action|href|src)\s*=\s*(?:"([^"]*antispiderShowVerify[^"]*)"|'([^']*antispiderShowVerify[^']*)'|([^\s"'<>]*antispiderShowVerify[^\s"'<>]*))/gi,
+    /(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]*antispiderShowVerify[^'"]*)['"]/gi,
+    /(?:window\.)?location\.(?:replace|assign)\s*\(\s*['"]([^'"]*antispiderShowVerify[^'"]*)['"]/gi,
+    /window\.open\s*\(\s*['"]([^'"]*antispiderShowVerify[^'"]*)['"]/gi
+  ]
+  for (const pattern of patterns) {
+    for (const match of body.matchAll(pattern)) {
+      const candidate = (match[1] ?? match[2] ?? match[3])?.replace(/&amp;/gi, '&').trim()
+      if (!candidate) continue
+      const safe = safeChaoxingUrl(candidate, baseUrl)
+      if (safe) return safe
+    }
+  }
+  return null
+}
+
+export function resolveBlockedChallengeUrl(
+  response: Pick<SessionHttpResponse, 'finalUrl' | 'body'>,
+  fallbackPageUrl: string
+): string | null {
+  if (/antispiderShowVerify|captcha|verify/i.test(response.finalUrl)) {
+    const direct = safeChaoxingUrl(response.finalUrl)
+    if (direct) return direct
+  }
+  const explicit = extractExplicitChallengeUrl(response.body, response.finalUrl || fallbackPageUrl)
+  if (explicit) return explicit
+  return safeChaoxingUrl(fallbackPageUrl) ?? safeChaoxingUrl(response.finalUrl)
 }
 
 export function validateHtmlResponse(
   response: SessionHttpResponse,
   url: string
 ): SessionHttpResponse {
-  if (response.finalUrl.includes('antispiderShowVerify') || isBlockedBody(response.body)) {
-    throw new ChaoxingAccessError('BLOCKED', '学习通返回安全验证页，请本人在 Portal 完成验证后重试')
+  if (isBlockedResponse(response)) {
+    throw new ChaoxingAccessError(
+      'BLOCKED',
+      '学习通返回安全验证页，请本人在 Portal 完成验证后重试',
+      resolveBlockedChallengeUrl(response, response.finalUrl || url)
+    )
   }
   if (detectLoginState(response.finalUrl, response.body).state === 'logged_out') {
     throw new ChaoxingAccessError('NOT_LOGGED_IN', '学习通登录态已失效，请重新登录')

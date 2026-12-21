@@ -1,9 +1,16 @@
 import type { ChaoxingSessionStatus } from '@shared/types'
+import { detectPortalPlatform, normalizePortalTargetUrl } from '@shared/portal-url'
 import type { StudyNextStore } from '../../../storage/store'
 import type { ChaoxingPullResult } from '../adapter'
 
 const STATUS_META_KEY = 'chaoxing_session_status'
 const STATUS_MAX_AGE_MS = 12 * 60 * 60 * 1000
+
+export function sanitizeChallengeUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const normalized = normalizePortalTargetUrl(raw)
+  return normalized && detectPortalPlatform(normalized) === 'chaoxing' ? normalized : null
+}
 
 export function readStatus(store: StudyNextStore): ChaoxingSessionStatus {
   const raw = store.getMeta(STATUS_META_KEY)
@@ -29,6 +36,10 @@ export function readStatus(store: StudyNextStore): ChaoxingSessionStatus {
           parsed.lastOutcome === 'cancelled' ||
           parsed.lastOutcome === 'too_late'
             ? parsed.lastOutcome
+            : null
+        const challengeUrl =
+          !loggedOut && lastOutcome !== 'success' && lastOutcome !== 'partial'
+            ? sanitizeChallengeUrl(parsed.challengeUrl)
             : null
         return {
           authState,
@@ -74,7 +85,8 @@ export function readStatus(store: StudyNextStore): ChaoxingSessionStatus {
           transport: parsed.transport ?? 'none',
           httpStatus: parsed.httpStatus ?? null,
           cookieDomainCount: parsed.cookieDomainCount ?? 0,
-          detail: parsed.detail ?? null
+          detail: parsed.detail ?? null,
+          challengeUrl
         }
       }
     } catch {
@@ -115,7 +127,8 @@ export function readStatus(store: StudyNextStore): ChaoxingSessionStatus {
     transport: 'none',
     httpStatus: null,
     cookieDomainCount: 0,
-    detail: null
+    detail: null,
+    challengeUrl: null
   }
 }
 

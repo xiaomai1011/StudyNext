@@ -183,6 +183,7 @@ interface AppMainViewProps {
     | 'handleOpenChapterInPortal'
     | 'handleOpenResourceInPortal'
     | 'invalidateChapterResourceIntent'
+    | 'handleOpenChaoxingVerification'
   >
   api: Pick<StudyNextApi, 'app' | 'materials' | 'portal'>
   updateActions: AppUpdateActions
@@ -294,7 +295,8 @@ export function AppMainView({
     handleOpenTaskInPortal,
     handleOpenChapterInPortal,
     handleOpenResourceInPortal,
-    invalidateChapterResourceIntent
+    invalidateChapterResourceIntent,
+    handleOpenChaoxingVerification
   },
   api,
   updateActions: {
@@ -457,6 +459,7 @@ export function AppMainView({
         onOpenCommandPalette={() => setCommandOpen(true)}
         onToggleTheme={handlePaletteTheme}
         onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
+        onOpenChaoxingVerification={() => void handleOpenChaoxingVerification()}
         onNavigate={navigate}
         onMarkNoticeRead={onMarkNoticeRead}
       />
@@ -645,6 +648,7 @@ export function AppMainView({
         onConnectChaoxing={() => void handleStartLogin()}
         onQuickSync={handleTopSync}
         onOpenChaoxingHome={() => void handleOpenChaoxingHome()}
+        onOpenChaoxingVerification={() => void handleOpenChaoxingVerification()}
         onEdit={(task) => setEditor({ task })}
         onToggle={(task) => void handleToggleTask(task)}
         onArchive={(task, archived) => void handleArchiveTask(task, archived)}
@@ -720,6 +724,7 @@ export function AppMainView({
         onConnectChaoxing={() => void handleStartLogin()}
         onLogout={() => void handleLogout()}
         onOpenChaoxingHome={handleOpenChaoxingHome}
+        onOpenChaoxingVerification={() => void handleOpenChaoxingVerification()}
         onImported={async () => {
           await refreshBootstrap()
         }}

@@ -36,6 +36,7 @@ import {
 } from '@shared/dashboard-tasks'
 import { getDashboardEmptyCopy, type DashboardEmptyCopy } from '@shared/dashboard-empty'
 import {
+  isChaoxingSecurityBlocked,
   isDataFreshnessStale,
   isSecurityBlockedMessage,
   resolveLastCompleteSyncAt,
@@ -116,6 +117,8 @@ interface DashboardProps {
   onOpenCommandPalette?: (() => void) | undefined
   onToggleTheme?: (() => void) | undefined
   onOpenChaoxingHome: () => void
+  /** 打开学习通验证页面并在 Portal 内展示安全验证引导条。 */
+  onOpenChaoxingVerification?: (() => void) | undefined
   onNavigate: (target: NavigateTarget) => void
   /** 单条通知标记已读（主进程持久化，同步后仍保持已读）。 */
   onMarkNoticeRead?: ((id: string) => Promise<void>) | undefined
@@ -162,6 +165,7 @@ export function Dashboard({
   onOpenCommandPalette,
   onToggleTheme,
   onOpenChaoxingHome,
+  onOpenChaoxingVerification,
   onNavigate,
   onMarkNoticeRead
 }: DashboardProps): JSX.Element {
@@ -271,10 +275,12 @@ export function Dashboard({
     syncStatus.detail ?? chaoxing.lastOutcomeDetail ?? chaoxing.detail,
     110
   )
-  const securityBlocked = isSecurityBlockedMessage(
-    autoSyncError ?? syncStatus.message ?? chaoxing.message,
-    syncIssueDetail
-  )
+  const securityBlocked =
+    isChaoxingSecurityBlocked(chaoxing) ||
+    isSecurityBlockedMessage(
+      autoSyncError ?? syncStatus.message ?? chaoxing.message,
+      syncIssueDetail
+    )
   const isStaleSuccess =
     dataCondition === 'success' &&
     isDataFreshnessStale(lastCompleteSyncAt, autoRefreshMinutes, now.getTime())
@@ -626,9 +632,23 @@ export function Dashboard({
           </div>
           <div className="today-sync-strip-actions">
             {securityBlocked ? (
-              <button type="button" className="studio-strip-cta" onClick={onOpenChaoxingHome}>
-                <ExternalLink size={12} /> 去学习通处理验证
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="studio-strip-cta"
+                  onClick={() => (onOpenChaoxingVerification ?? onOpenChaoxingHome)()}
+                >
+                  <ExternalLink size={12} /> 去学习通处理验证
+                </button>
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={onQuickSync}
+                  disabled={isSyncing}
+                >
+                  重试同步 <ArrowRight size={12} />
+                </button>
+              </>
             ) : dataCondition === 'not_connected' ||
               dataCondition === 'expired' ||
               (!authenticated && dataCondition === 'unknown') ? (

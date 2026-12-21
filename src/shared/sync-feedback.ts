@@ -63,6 +63,31 @@ export function isSecurityBlockedMessage(
   return /安全验证|验证码|BLOCKED/i.test(combined)
 }
 
+export function isChaoxingSecurityBlocked(
+  chaoxing:
+    | Pick<
+        ChaoxingSessionStatus,
+        'message' | 'detail' | 'lastOutcome' | 'lastOutcomeDetail' | 'challengeUrl'
+      >
+    | null
+    | undefined
+): boolean {
+  if (!chaoxing) return false
+  if (
+    (chaoxing.lastOutcome === 'success' || chaoxing.lastOutcome === 'partial') &&
+    !chaoxing.challengeUrl &&
+    !isSecurityBlockedMessage(chaoxing.message, chaoxing.detail)
+  ) {
+    return false
+  }
+  if (isSecurityBlockedMessage(chaoxing.message, chaoxing.detail)) return true
+  return (
+    chaoxing.lastOutcome === 'failure' &&
+    (Boolean(chaoxing.challengeUrl) ||
+      isSecurityBlockedMessage(chaoxing.message, chaoxing.lastOutcomeDetail))
+  )
+}
+
 export function summarizeSyncIssueDetail(
   detail: string | null | undefined,
   maxLength = 120

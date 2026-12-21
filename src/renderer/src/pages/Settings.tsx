@@ -70,6 +70,8 @@ interface SettingsProps {
   onConnectChaoxing: () => void
   onLogout: () => void
   onOpenChaoxingHome: () => void
+  /** 打开学习通验证页面并在 Portal 内展示安全验证引导条。 */
+  onOpenChaoxingVerification?: (() => void) | undefined
   onImported: () => Promise<void>
   onOpenQuickStart?: (() => void) | undefined
   /** 打开「问题反馈与提 Issue」弹窗。 */
@@ -134,6 +136,7 @@ export function Settings({
   onConnectChaoxing,
   onLogout,
   onOpenChaoxingHome,
+  onOpenChaoxingVerification,
   onImported,
   onOpenQuickStart,
   onOpenFeedback,
@@ -296,6 +299,7 @@ export function Settings({
             onConnectChaoxing={onConnectChaoxing}
             onLogout={onLogout}
             onOpenChaoxingHome={onOpenChaoxingHome}
+            onOpenChaoxingVerification={onOpenChaoxingVerification}
           />
           <ImportSection capabilities={permissions} onImported={onImported} notify={notify} />
           <DataAboutSection

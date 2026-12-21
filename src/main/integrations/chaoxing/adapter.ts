@@ -33,9 +33,10 @@ import {
   createLimitedClient,
   createRunState,
   describeError,
-  isBlockedBody,
+  isBlockedResponse,
   isCancellation,
   isFatal,
+  resolveBlockedChallengeUrl,
   sessionsForCourse,
   throwIfCancelled,
   toCookieTransport,
@@ -193,8 +194,12 @@ export class ChaoxingSessionAdapter {
           transport,
           ...(signal ? { signal } : {})
         })
-        if (isBlockedBody(response.body)) {
-          throw new ChaoxingAccessError('BLOCKED', '学习通返回安全验证页，请本人在 Portal 完成验证')
+        if (isBlockedResponse(response)) {
+          throw new ChaoxingAccessError(
+            'BLOCKED',
+            '学习通返回安全验证页，请本人在 Portal 完成验证',
+            resolveBlockedChallengeUrl(response, BASE_URL)
+          )
         }
         const probe = detectLoginState(response.finalUrl, response.body)
         const profile = parseProfile(response.body)

@@ -46,6 +46,7 @@ import { formatRemainingCompact, isDueAtUnknown } from '@shared/domain'
 import { TASK_KIND_LABEL } from '@shared/constants'
 import { getCourseClassLabel } from '@shared/course-identity'
 import {
+  isChaoxingSecurityBlocked,
   isDataFreshnessStale,
   isSecurityBlockedMessage,
   resolveLastCompleteSyncAt,
@@ -181,6 +182,8 @@ interface TasksProps {
   onConnectChaoxing?: () => void
   onQuickSync?: () => void
   onOpenChaoxingHome?: () => void
+  /** 打开学习通验证页面并在 Portal 内展示安全验证引导条。 */
+  onOpenChaoxingVerification?: (() => void) | undefined
   onEdit: (task: Task) => void
   onToggle: (task: Task) => void
   onArchive?: ((task: Task, archived: boolean) => void) | undefined
@@ -236,6 +239,7 @@ export function Tasks({
   onConnectChaoxing,
   onQuickSync,
   onOpenChaoxingHome,
+  onOpenChaoxingVerification,
   onEdit,
   onToggle,
   onArchive,
@@ -908,10 +912,12 @@ export function Tasks({
     !syncExpired &&
     authenticated &&
     isDataFreshnessStale(lastCompleteSyncAt, autoRefreshMinutes)
-  const securityBlocked = isSecurityBlockedMessage(
-    autoSyncError ?? syncStatus?.message ?? chaoxing?.message,
-    syncIssueDetail
-  )
+  const securityBlocked =
+    isChaoxingSecurityBlocked(chaoxing) ||
+    isSecurityBlockedMessage(
+      autoSyncError ?? syncStatus?.message ?? chaoxing?.message,
+      syncIssueDetail
+    )
 
   return (
     <div
@@ -1088,10 +1094,26 @@ export function Tasks({
             </span>
           </div>
           <div className="today-sync-strip-actions">
-            {securityBlocked && onOpenChaoxingHome ? (
-              <button type="button" className="studio-strip-cta" onClick={onOpenChaoxingHome}>
-                去学习通处理验证
-              </button>
+            {securityBlocked && (onOpenChaoxingVerification || onOpenChaoxingHome) ? (
+              <>
+                <button
+                  type="button"
+                  className="studio-strip-cta"
+                  onClick={() => (onOpenChaoxingVerification ?? onOpenChaoxingHome)?.()}
+                >
+                  去学习通处理验证
+                </button>
+                {onQuickSync ? (
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={onQuickSync}
+                    disabled={isSyncing}
+                  >
+                    重试同步
+                  </button>
+                ) : null}
+              </>
             ) : syncExpired && onConnectChaoxing ? (
               <button type="button" className="studio-strip-cta" onClick={onConnectChaoxing}>
                 重新登录

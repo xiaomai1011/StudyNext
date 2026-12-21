@@ -37,7 +37,11 @@ import {
 import { isPlatformTask, isTaskActionable } from '@shared/task-state'
 import { formatTaskCompletionWhisper, isDueBefore } from '@shared/today-delight'
 import type { NoticeTaskDraft } from '@shared/notes'
-import { resolveLastCompleteSyncAt, resolveTopbarSyncIndicator } from '@shared/sync-feedback'
+import {
+  isChaoxingSecurityBlocked,
+  resolveLastCompleteSyncAt,
+  resolveTopbarSyncIndicator
+} from '@shared/sync-feedback'
 import {
   SyncController,
   type ManualSyncResult,
@@ -69,14 +73,12 @@ import type { ToastItem, ToastKind } from './components/ToastStack'
 import type { IncrementalRefreshResult } from '@shared/bootstrap-refresh'
 import { errorMessage, relativeTime, reminderOffsetLabel } from './lib/format'
 import { workspaceCapabilities, READ_ONLY_WORKSPACE_HINT } from './lib/workspace-capabilities'
-
 /** 教务会话态 → 账号菜单胶囊：已配置但从未登录时是平静的「未登录」，而不是「已过期」。 */
 function jwxtSecondaryStatus(authState: JwxtAuthState): 'connected' | 'expired' | 'idle' {
   if (authState === 'authenticated') return 'connected'
   if (authState === 'expired') return 'expired'
   return 'idle'
 }
-
 function snapshotIdentity(snapshot: BootstrapData | null): string | null {
   if (!snapshot) return null
   const workspaceId = snapshot.appInfo.workspace.id
@@ -85,7 +87,6 @@ function snapshotIdentity(snapshot: BootstrapData | null): string | null {
   if (!workspaceId && !accountId && !studentId) return null
   return `${workspaceId}|${accountId}|${studentId}`
 }
-
 export default function App(): JSX.Element {
   const [data, setDataState] = useState<BootstrapData | null>(null)
   const dataRevisionRef = useRef(0)
@@ -134,15 +135,12 @@ export default function App(): JSX.Element {
   const incrementalRefreshInFlightRef = useRef(false)
   const incrementalRefreshQueuedRef = useRef(false)
   const api = window.studynext
-
   useEffect(() => {
     dataRef.current = data
   }, [data])
-
   useEffect(() => {
     commandOpenRef.current = commandOpen
   }, [commandOpen])
-
   const dismissToast = useCallback((id: number): void => {
     setToasts((current) => current.filter((toast) => toast.id !== id))
   }, [])
@@ -509,6 +507,7 @@ export default function App(): JSX.Element {
           Boolean(snapshot) &&
           !accountBusyRef.current &&
           !snapshot?.chaoxing.userDisconnected &&
+          !isChaoxingSecurityBlocked(snapshot?.chaoxing) &&
           snapshot?.chaoxing.authState === 'authenticated' &&
           !portalOverlayOpenRef.current &&
           !loginDialogOpenRef.current &&
@@ -590,6 +589,7 @@ export default function App(): JSX.Element {
         Boolean(snapshot) &&
         !accountBusyRef.current &&
         !snapshot?.chaoxing.userDisconnected &&
+        !isChaoxingSecurityBlocked(snapshot?.chaoxing) &&
         snapshot?.chaoxing.authState === 'authenticated' &&
         !portalOverlayOpen &&
         !loginDialogOpenRef.current &&

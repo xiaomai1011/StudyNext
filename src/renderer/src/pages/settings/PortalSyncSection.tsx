@@ -9,6 +9,7 @@ import {
   LogOut,
   RefreshCw,
   Save,
+  ShieldAlert,
   ShieldCheck,
   TriangleAlert
 } from 'lucide-react'
@@ -24,6 +25,7 @@ import type {
   UnipusSessionStatus
 } from '@shared/types'
 import { isSyncStale } from '@shared/domain'
+import { isChaoxingSecurityBlocked } from '@shared/sync-feedback'
 import type { ManualSyncResult, SyncRunResult } from '@shared/sync-controller'
 import type { ToastKind } from '../../components/ToastStack'
 import { errorMessage, formatOptionalDateTime } from '../../lib/format'
@@ -68,6 +70,8 @@ export interface PortalSyncSectionProps {
   onConnectChaoxing: () => void
   onLogout: () => void
   onOpenChaoxingHome: () => void
+  /** 打开学习通验证页面并在 Portal 内展示安全验证引导条。 */
+  onOpenChaoxingVerification?: (() => void) | undefined
 }
 
 /** 「学习通与同步」分区：连接卡片、第三方接入、同步状态、SSO 域名与安全基线。 */
@@ -93,7 +97,8 @@ export function PortalSyncSection({
   onCancelSync,
   onConnectChaoxing,
   onLogout,
-  onOpenChaoxingHome
+  onOpenChaoxingHome,
+  onOpenChaoxingVerification
 }: PortalSyncSectionProps): JSX.Element {
   const permissions = capabilities ?? workspaceCapabilities(appInfo.workspace.mode)
   const [security, setSecurity] = useState<PortalSecurityState | null>(null)
@@ -318,6 +323,16 @@ export function PortalSyncSection({
             )}
 
             <div className="st-conn-actions">
+              {isChaoxingSecurityBlocked(chaoxing) ? (
+                <button
+                  type="button"
+                  className="btn small primary"
+                  onClick={() => (onOpenChaoxingVerification ?? onOpenChaoxingHome)()}
+                  disabled={accountBusy}
+                >
+                  <ShieldAlert size={13} /> 去学习通处理验证
+                </button>
+              ) : null}
               {chaoxing.authState === 'authenticated' ? (
                 <button
                   type="button"

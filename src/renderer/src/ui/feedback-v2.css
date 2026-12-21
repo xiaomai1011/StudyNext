@@ -332,3 +332,129 @@
     justify-content: flex-start;
   }
 }
+
+/* ── 3. Portal 安全验证引导条（.portal-verify-banner） ─────────────────── */
+
+.portal-verify-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  padding: 8px 16px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: var(--ds-warning-soft);
+  border-bottom: 1px solid var(--ds-warning-border);
+  color: var(--ds-text);
+}
+
+.portal-verify-banner-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.portal-verify-banner-main svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--ds-warning);
+}
+
+.portal-verify-banner-main strong {
+  font-weight: 640;
+  color: var(--ds-warning);
+}
+
+.portal-verify-banner-detail {
+  color: var(--ds-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.portal-verify-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.portal-verify-banner-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--ds-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.portal-verify-banner-link:hover:not(:disabled) {
+  color: var(--ds-text);
+}
+
+.portal-verify-banner-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--ds-accent-solid);
+  background: var(--ds-accent-solid);
+  color: var(--ds-accent-on-solid);
+  font-size: 12px;
+  font-weight: 620;
+  cursor: pointer;
+  transition: background-color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.portal-verify-banner-cta:hover:not(:disabled) {
+  background: var(--ds-accent-hover);
+  border-color: var(--ds-accent-hover);
+}
+
+.portal-verify-banner-close {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ds-radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ds-warning);
+  cursor: pointer;
+  transition:
+    background-color var(--ds-duration-fast) var(--ds-ease-standard),
+    border-color var(--ds-duration-fast) var(--ds-ease-standard);
+}
+
+.portal-verify-banner-close:hover {
+  background: color-mix(in srgb, var(--ds-warning) 14%, transparent);
+  border-color: var(--ds-warning-border);
+}
+
+.portal-verify-banner-link:disabled,
+.portal-verify-banner-cta:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.portal-verify-banner-link:focus-visible,
+.portal-verify-banner-cta:focus-visible,
+.portal-verify-banner-close:focus-visible {
+  outline: 0;
+  box-shadow: var(--ds-focus-ring);
+}
+
+@media (max-width: 720px) {
+  .portal-verify-banner-actions {
+    margin-left: 0;
+  }
+}

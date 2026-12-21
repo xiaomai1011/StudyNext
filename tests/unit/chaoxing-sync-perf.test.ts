@@ -9,6 +9,11 @@ import {
   ChaoxingAccessError,
   ChaoxingSessionAdapter
 } from '../../src/main/integrations/chaoxing/adapter'
+import {
+  isBlockedBody,
+  isBlockedResponse,
+  resolveBlockedChallengeUrl
+} from '../../src/main/integrations/chaoxing/adapter/helpers'
 import type {
   ChaoxingPullOptions,
   ChaoxingPullResult
@@ -2168,5 +2173,161 @@ describe('空页面判定与通知失败（FIX 7）', () => {
     ).rejects.toBeInstanceOf(PortalUrlBlockedError)
     expect(electronMock.state.netRequests[0]?.aborted).toBe(true)
     expect(electronMock.state.netRequests[0]?.followCount).toBe(0)
+  })
+})
+
+describe('安全验证页识别与 challengeUrl 解析', () => {
+  it('识别常见安全验证页、重定向与极简脚本', () => {
+    const cases = [
+      '<html>antispiderShowVerify</html>',
+      '<form action="/antispiderShowVerify.ac"></form>',
+      '<html><script>location.href="/antispiderShowVerify.ac";</script></html>',
+      '<html>【9010】</html>',
+      '<html>操作异常，请输入图片中的验证码</html>',
+      '<html><head><title>安全验证</title></head></html>',
+      '<html><div id="antispiderBox"></div></html>',
+      '<html><script>window.open("/antispiderShowVerify.ac")</script></html>'
+    ]
+    for (const body of cases) expect(isBlockedBody(body)).toBe(true)
+  })
+
+  it('完整业务页面内联脚本被动引用 antispiderShowVerify 不误报', () => {
+    const normal = `<html><body>
+      <input name="workEnc" value="x">
+      <iframe id="frame_content"></iframe>
+      <div data-workid="12" class="chapter_item"></div>
+      <script>if (html.indexOf('antispiderShowVerify') >= 0) { console.log('guard') }</script>
+    </body></html>`
+    expect(isBlockedBody(normal)).toBe(false)
+  })
+
+  it('业务页面脚本执行跳转时仍识别为安全验证', () => {
+    const redirect = `<html><body><div class="course-list"></div>
+      <script>location.href = '/antispiderShowVerify.ac';</script></body></html>`
+    expect(isBlockedBody(redirect)).toBe(true)
+  })
+
+  it('isBlockedResponse 同时检查 finalUrl 与 body', () => {
+    expect(
+      isBlockedResponse({
+        finalUrl: 'https://mooc1.chaoxing.com/antispiderShowVerify.ac',
+        body: '<html></html>'
+      })
+    ).toBe(true)
+    expect(isBlockedResponse({ finalUrl: 'https://mooc1.chaoxing.com/x', body: '【9010】' })).toBe(
+      true
+    )
+    expect(
+      isBlockedResponse({ finalUrl: 'https://mooc1.chaoxing.com/x', body: '<div>ok</div>' })
+    ).toBe(false)
+  })
+
+  it('resolveBlockedChallengeUrl 优先 finalUrl，其次显式路径，最后回退可浏览页面', () => {
+    expect(
+      resolveBlockedChallengeUrl(
+        {
+          finalUrl: 'https://mooc1.chaoxing.com/antispiderShowVerify.ac?x=1',
+          body: '<html></html>'
+        },
+        'https://i.chaoxing.com/base'
+      )
+    ).toBe('https://mooc1.chaoxing.com/antispiderShowVerify.ac?x=1')
+    expect(
+      resolveBlockedChallengeUrl(
+        {
+          finalUrl: 'https://mooc1.chaoxing.com/mooc2/work/list',
+          body: '<form action="/antispiderShowVerify.ac"></form>'
+        },
+        'https://i.chaoxing.com/base'
+      )
+    ).toBe('https://mooc1.chaoxing.com/antispiderShowVerify.ac')
+    expect(
+      resolveBlockedChallengeUrl(
+        {
+          finalUrl: 'https://notice.chaoxing.com/pc/notice/getNoticeList',
+          body: '<html>【9010】</html>'
+        },
+        'https://notice.chaoxing.com/pc/notice/myNotice'
+      )
+    ).toBe('https://notice.chaoxing.com/pc/notice/myNotice')
+    expect(
+      resolveBlockedChallengeUrl(
+        {
+          finalUrl: 'https://kb.chaoxing.com/pc/curriculum/getMyLessons',
+          body: '<html>【9010】</html>'
+        },
+        SCHEDULE_REFERER
+      )
+    ).toBe(SCHEDULE_REFERER)
+  })
+
+  it('resolveBlockedChallengeUrl 拒绝非学习通域名、凭据与 javascript 链接', () => {
+    const fallback = 'https://mooc1.chaoxing.com/visit/interaction'
+    expect(
+      resolveBlockedChallengeUrl(
+        {
+          finalUrl: 'https://mooc1.chaoxing.com/mooc2/work/list',
+          body: '<a href="https://evil.example.com/antispiderShowVerify.ac">go</a>'
+        },
+        fallback
+      )
+    ).toBe(fallback)
+    expect(
+      resolveBlockedChallengeUrl(
+        {
+          finalUrl: 'https://mooc1.chaoxing.com/mooc2/work/list',
+          body: '<a href="https://user:pass@mooc1.chaoxing.com/antispiderShowVerify.ac">go</a>'
+        },
+        fallback
+      )
+    ).toBe(fallback)
+    expect(
+      resolveBlockedChallengeUrl(
+        {
+          finalUrl: 'https://mooc1.chaoxing.com/mooc2/work/list',
+          body: '<script>location.href = "javascript:alert(1)//antispiderShowVerify"</script>'
+        },
+        fallback
+      )
+    ).toBe(fallback)
+    expect(
+      resolveBlockedChallengeUrl(
+        {
+          finalUrl: 'https://evil.example.com/antispiderShowVerify',
+          body: 'antispiderShowVerify'
+        },
+        'https://evil.example.com/fallback'
+      )
+    ).toBeNull()
+  })
+
+  it('课表 POST 接口被安全验证拦截时 challengeUrl 落到可浏览课表页', async () => {
+    const harness = makeHarness({
+      courses: [COURSES[0] as CourseFixture],
+      schedule: () => ok('<html>【9010】操作异常</html>'),
+      exam: () =>
+        ok(
+          '<html><head><title>考试列表</title></head><body><div class="dataTable">暂无符合条件的考试</div></body></html>'
+        )
+    })
+    await expect(harness.pull(undefined, { skipSessionCheck: true })).rejects.toMatchObject({
+      code: 'BLOCKED',
+      challengeUrl: SCHEDULE_REFERER
+    })
+  })
+
+  it('通知 POST 接口被安全验证拦截时 challengeUrl 落到可浏览通知页', async () => {
+    const harness = makeHarness({
+      courses: [COURSES[0] as CourseFixture],
+      notice: () => ok('<html>【9010】操作异常</html>'),
+      exam: () =>
+        ok(
+          '<html><head><title>考试列表</title></head><body><div class="dataTable">暂无符合条件的考试</div></body></html>'
+        )
+    })
+    await expect(harness.pull(undefined, SKIP_SESSION)).rejects.toMatchObject({
+      code: 'BLOCKED',
+      challengeUrl: 'https://notice.chaoxing.com/pc/notice/myNotice'
+    })
   })
 })

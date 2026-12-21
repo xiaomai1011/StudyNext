@@ -85,7 +85,8 @@ export type ChaoxingAccessCode =
 export class ChaoxingAccessError extends Error {
   constructor(
     readonly code: ChaoxingAccessCode,
-    message: string
+    message: string,
+    readonly challengeUrl: string | null = null
   ) {
     super(message)
     this.name = 'ChaoxingAccessError'

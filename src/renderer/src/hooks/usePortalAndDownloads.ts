@@ -13,7 +13,7 @@ import type {
 import { getChapterOfficialUrl } from '@shared/course-context'
 import { resolveChapterOfficialDestination } from '@shared/course-workflow'
 import { materialPreviewKind, materialTarget } from '@shared/materials'
-import { normalizePortalTargetUrl } from '@shared/portal-url'
+import { detectPortalPlatform, normalizePortalTargetUrl } from '@shared/portal-url'
 import { buildRecentOpenedTaskContext, type RecentOpenedTaskContext } from '@shared/sync-feedback'
 import { getTaskPortalAction, resolveTaskPortalOpenFeedback } from '@shared/task-state'
 import type { PdfPreviewTarget } from '../components/PdfPreviewModal'
@@ -25,6 +25,13 @@ import {
 import { openPortalDownloadDirectory } from '../lib/download-directory'
 import { runPortalRequest } from '../lib/portal-request'
 import { errorMessage } from '../lib/format'
+
+export interface PortalVerificationBanner {
+  targetUrl: string
+  detail: string | null
+}
+
+const CHAOXING_VERIFICATION_FALLBACK_URL = 'https://mooc1.chaoxing.com/visit/interaction'
 
 export interface UsePortalAndDownloadsOptions {
   api: Window['studynext']
@@ -43,6 +50,8 @@ export interface UsePortalAndDownloadsResult {
   setPortalLaunch: React.Dispatch<React.SetStateAction<string | null>>
   portalOverlayOpen: boolean
   setPortalOverlayOpen: React.Dispatch<React.SetStateAction<boolean>>
+  portalVerificationBanner: PortalVerificationBanner | null
+  setPortalVerificationBanner: React.Dispatch<React.SetStateAction<PortalVerificationBanner | null>>
   portalOverlayOpenRef: React.MutableRefObject<boolean>
   lastOpenedTaskRef: React.MutableRefObject<RecentOpenedTaskContext | null>
   refreshMaterialLocalFiles: () => void
@@ -79,6 +88,7 @@ export interface UsePortalAndDownloadsResult {
     resource: ChapterResource,
     fallbackSectionUrl?: string | null
   ) => Promise<void>
+  handleOpenChaoxingVerification: () => Promise<void>
   /** 作废在途的章节附件预览请求（关闭弹窗、打开其它预览、离开当前页签/课程时调用）。 */
   invalidateChapterResourceIntent: () => void
 }
@@ -95,6 +105,8 @@ export function usePortalAndDownloads({
   const [materialLocalFiles, setMaterialLocalFiles] = useState<MaterialLocalFile[]>([])
   const [portalLaunch, setPortalLaunch] = useState<string | null>(null)
   const [portalOverlayOpen, setPortalOverlayState] = useState(false)
+  const [portalVerificationBanner, setPortalVerificationBanner] =
+    useState<PortalVerificationBanner | null>(null)
   const portalOverlayOpenRef = useRef(false)
   const portalRequestSeqRef = useRef(0)
   const setPortalOverlayOpen = useCallback<React.Dispatch<React.SetStateAction<boolean>>>(
@@ -210,6 +222,7 @@ export function usePortalAndDownloads({
   }, [api, applyMaterialLocalFiles, recordTrackedDownload])
 
   const closePortal = useCallback((): void => {
+    setPortalVerificationBanner(null)
     if (!portalOverlayOpenRef.current) return
     setPortalOverlayOpen(false)
     setPortalLaunch(null)
@@ -394,6 +407,24 @@ export function usePortalAndDownloads({
     [api.portal, closePortal, notify, setPortalOverlayOpen]
   )
 
+  const handleOpenChaoxingVerification = useCallback(async (): Promise<void> => {
+    const chaoxing = dataRef.current?.chaoxing
+    const normalized = normalizePortalTargetUrl(chaoxing?.challengeUrl)
+    const targetUrl =
+      normalized && detectPortalPlatform(normalized) === 'chaoxing'
+        ? normalized
+        : CHAOXING_VERIFICATION_FALLBACK_URL
+    setPortalVerificationBanner({
+      targetUrl,
+      detail: chaoxing?.lastOutcomeDetail ?? chaoxing?.detail ?? null
+    })
+    await openPortalIntent(targetUrl, (state) =>
+      resolveTaskPortalOpenFeedback('course', state).status === 'login_required'
+        ? '学习通登录状态已失效，请在官方页面重新登录'
+        : '已打开学习通验证页面，完成验证后点击顶部「已完成验证，重新同步」'
+    )
+  }, [dataRef, openPortalIntent])
+
   const openPortalUrlWithFeedback = useCallback(
     async (
       rawUrl: string,
@@ -519,6 +550,8 @@ export function usePortalAndDownloads({
     setPortalLaunch,
     portalOverlayOpen,
     setPortalOverlayOpen,
+    portalVerificationBanner,
+    setPortalVerificationBanner,
     portalOverlayOpenRef,
     lastOpenedTaskRef,
     refreshMaterialLocalFiles,
@@ -543,6 +576,7 @@ export function usePortalAndDownloads({
     handleOpenTaskInPortal,
     handleOpenChapterInPortal,
     handleOpenResourceInPortal,
+    handleOpenChaoxingVerification,
     invalidateChapterResourceIntent
   }
 }

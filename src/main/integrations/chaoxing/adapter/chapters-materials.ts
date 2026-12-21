@@ -16,8 +16,9 @@ import {
   cancelledError,
   hasMaterialPagination,
   inferStudyPointKind,
-  isBlockedBody,
+  isBlockedResponse,
   looksLikeExplicitlyEmptyChapterPage,
+  resolveBlockedChallengeUrl,
   looksLikeExplicitlyEmptyMaterialPage,
   throwIfCancelled
 } from './helpers'
@@ -106,8 +107,12 @@ async function fetchChaptersViaHttp(
     if (runtime.isCancellation(error, ctx)) throw error
     return { kind: 'none' }
   }
-  if (isBlockedBody(response.body)) {
-    throw new ChaoxingAccessError('BLOCKED', '学习通章节页返回安全验证页，请本人在 Portal 完成验证')
+  if (isBlockedResponse(response)) {
+    throw new ChaoxingAccessError(
+      'BLOCKED',
+      '学习通章节页返回安全验证页，请本人在 Portal 完成验证',
+      resolveBlockedChallengeUrl(response, bundle.sourceUrl)
+    )
   }
   if (detectLoginState(response.finalUrl, response.body).state === 'logged_out') {
     throw new ChaoxingAccessError('NOT_LOGGED_IN', '学习通登录态已失效，请重新登录')
@@ -282,7 +287,7 @@ async function fetchSectionResources(
           })
           if (
             response.status >= 400 ||
-            isBlockedBody(response.body) ||
+            isBlockedResponse(response) ||
             detectLoginState(response.finalUrl, response.body).state === 'logged_out'
           ) {
             failed = true
@@ -399,8 +404,12 @@ async function fetchRootMaterialsViaHttp(
     if (runtime.isCancellation(error, ctx)) throw error
     return { kind: 'none' }
   }
-  if (isBlockedBody(response.body)) {
-    throw new ChaoxingAccessError('BLOCKED', '学习通资料页返回安全验证页，请本人在 Portal 完成验证')
+  if (isBlockedResponse(response)) {
+    throw new ChaoxingAccessError(
+      'BLOCKED',
+      '学习通资料页返回安全验证页，请本人在 Portal 完成验证',
+      resolveBlockedChallengeUrl(response, bundle.sourceUrl)
+    )
   }
   if (detectLoginState(response.finalUrl, response.body).state === 'logged_out') {
     throw new ChaoxingAccessError('NOT_LOGGED_IN', '学习通登录态已失效，请重新登录')

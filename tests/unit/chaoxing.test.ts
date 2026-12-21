@@ -805,6 +805,118 @@ describe('学习通会话状态机', () => {
     }
   })
 
+  it('BLOCKED 捕获并持久化 challengeUrl，check 通过不抹掉，成功同步后清空', async () => {
+    const store = new StudyNextStore(':memory:')
+    try {
+      const challengeUrl = 'https://mooc1.chaoxing.com/antispiderShowVerify.ac?courseid=1'
+      let pullShouldBlock = true
+      const service = new ChaoxingSessionService(
+        store,
+        fakeAdapter({
+          checkSession: async () => ({
+            authState: 'authenticated',
+            message: '已登录',
+            profile: AUTH_PROFILE,
+            httpStatus: 200,
+            transport: 'session_fetch',
+            cookieDomainCount: 2
+          }),
+          pull: async () => {
+            if (pullShouldBlock) {
+              throw new ChaoxingAccessError('BLOCKED', '学习通返回安全验证页', challengeUrl)
+            }
+            return {
+              courses: [],
+              tasks: [],
+              errors: [],
+              warnings: [],
+              checkedAt: new Date().toISOString()
+            }
+          }
+        })
+      )
+      const failed = await service.sync()
+      expect(failed.message).toContain('安全验证')
+      expect(failed.challengeUrl).toBe(challengeUrl)
+      expect(new ChaoxingSessionService(store, fakeAdapter()).getStatus().challengeUrl).toBe(
+        challengeUrl
+      )
+
+      const checked = await service.check()
+      expect(checked.authState).toBe('authenticated')
+      expect(checked.challengeUrl).toBe(challengeUrl)
+      expect(new ChaoxingSessionService(store, fakeAdapter()).getStatus().challengeUrl).toBe(
+        challengeUrl
+      )
+
+      pullShouldBlock = false
+      const recovered = await service.sync(true)
+      expect(recovered.challengeUrl).toBeNull()
+      expect(new ChaoxingSessionService(store, fakeAdapter()).getStatus().challengeUrl).toBeNull()
+    } finally {
+      store.close()
+    }
+  })
+
+  it('check() 遇到 BLOCKED 时记录验证地址并持久化', async () => {
+    const store = new StudyNextStore(':memory:')
+    try {
+      const challengeUrl = 'https://mooc1.chaoxing.com/antispiderShowVerify'
+      const service = new ChaoxingSessionService(
+        store,
+        fakeAdapter({
+          checkSession: async () => {
+            throw new ChaoxingAccessError('BLOCKED', '学习通返回安全验证页', challengeUrl)
+          }
+        })
+      )
+      const status = await service.check()
+      expect(status.message).toContain('安全验证')
+      expect(status.challengeUrl).toBe(challengeUrl)
+      expect(new ChaoxingSessionService(store, fakeAdapter()).getStatus().challengeUrl).toBe(
+        challengeUrl
+      )
+    } finally {
+      store.close()
+    }
+  })
+
+  it('单课程重试 BLOCKED 时保存并持久化 challengeUrl，重置会话后清空', async () => {
+    const store = new StudyNextStore(':memory:')
+    try {
+      const { course } = store.upsertProviderCourse(
+        {
+          externalId: '1001:2001',
+          name: '数据结构',
+          teacher: '张老师',
+          schedule: [],
+          sourceUrl: 'https://mooc1.chaoxing.com/visit/stucoursemiddle?courseid=1001&clazzid=2001'
+        },
+        'chaoxing'
+      )
+      const challengeUrl = 'https://mooc2-ans.chaoxing.com/antispiderShowVerify'
+      const service = new ChaoxingSessionService(
+        store,
+        fakeAdapter({
+          pullCourse: async () => {
+            throw new ChaoxingAccessError('BLOCKED', '学习通返回安全验证页', challengeUrl)
+          }
+        })
+      )
+      await expect(service.retryCourse(course.id)).rejects.toThrow('安全验证')
+      expect(service.getStatus().challengeUrl).toBe(challengeUrl)
+      expect(new ChaoxingSessionService(store, fakeAdapter()).getStatus().challengeUrl).toBe(
+        challengeUrl
+      )
+
+      service.beginSessionReset()
+      expect(service.getStatus().challengeUrl).toBeNull()
+      expect(new ChaoxingSessionService(store, fakeAdapter()).getStatus().challengeUrl).toBeNull()
+    } finally {
+      store.close()
+    }
+  })
+
   it('单课程重试失败时抛出明确错误且不宣称同步成功', async () => {
     const store = new StudyNextStore(':memory:')
     try {

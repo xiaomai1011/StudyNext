@@ -5,6 +5,7 @@ import {
   classifyCourseRetryResult,
   classifyManualSyncResult,
   describePostSubmitVerification,
+  isChaoxingSecurityBlocked,
   isDataFreshnessStale,
   isSecurityBlockedMessage,
   resolveLastCompleteSyncAt,
@@ -160,6 +161,68 @@ describe('sync-feedback', () => {
     expect(summarizeSyncIssueDetail('  失败：通知读取失败 \n 警告：章节超时  ', 12)).toBe(
       '失败：通知读取失败 警…'
     )
+  })
+
+  it('detects chaoxing security blocks from outcome, messages and challengeUrl', () => {
+    expect(isChaoxingSecurityBlocked(null)).toBe(false)
+    expect(isChaoxingSecurityBlocked(undefined)).toBe(false)
+    expect(
+      isChaoxingSecurityBlocked(makeChaoxing({ lastOutcome: 'success', challengeUrl: null }))
+    ).toBe(false)
+    expect(
+      isChaoxingSecurityBlocked(makeChaoxing({ lastOutcome: 'partial', challengeUrl: null }))
+    ).toBe(false)
+    expect(
+      isChaoxingSecurityBlocked(
+        makeChaoxing({
+          lastOutcome: 'failure',
+          message: '同步失败，本地数据未受影响',
+          lastOutcomeDetail: '学习通返回安全验证页',
+          challengeUrl: null
+        })
+      )
+    ).toBe(true)
+    expect(
+      isChaoxingSecurityBlocked(
+        makeChaoxing({
+          lastOutcome: 'failure',
+          message: '同步失败，本地数据未受影响',
+          lastOutcomeDetail: '网络超时',
+          challengeUrl: 'https://mooc1.chaoxing.com/antispiderShowVerify.ac'
+        })
+      )
+    ).toBe(true)
+    expect(
+      isChaoxingSecurityBlocked(
+        makeChaoxing({
+          lastOutcome: 'failure',
+          message: '学习通要求安全验证，自动同步已停止',
+          lastOutcomeDetail: null,
+          challengeUrl: null
+        })
+      )
+    ).toBe(true)
+    expect(
+      isChaoxingSecurityBlocked(
+        makeChaoxing({
+          lastOutcome: 'failure',
+          message: '同步失败，本地数据未受影响',
+          lastOutcomeDetail: 'HTTP 502',
+          detail: 'HTTP 502',
+          challengeUrl: null
+        })
+      )
+    ).toBe(false)
+    expect(
+      isChaoxingSecurityBlocked(
+        makeChaoxing({
+          lastOutcome: 'success',
+          message: '同步完成',
+          detail: null,
+          challengeUrl: null
+        })
+      )
+    ).toBe(false)
   })
 
   it('never displays a green topbar dot on sync failure or partial outcome', () => {

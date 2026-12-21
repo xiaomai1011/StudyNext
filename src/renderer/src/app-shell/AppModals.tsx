@@ -136,6 +136,8 @@ interface AppModalsProps {
     | 'handleRetryAllFailedDownloads'
     | 'handleDeleteDownload'
     | 'handleClearDownloads'
+    | 'portalVerificationBanner'
+    | 'setPortalVerificationBanner'
   >
   portalSuspended: boolean
   portalStagedBanner: PortalStagedBanner | null
@@ -227,7 +229,9 @@ export function AppModals({
     handleRetryDownload,
     handleRetryAllFailedDownloads,
     handleDeleteDownload,
-    handleClearDownloads
+    handleClearDownloads,
+    portalVerificationBanner,
+    setPortalVerificationBanner
   },
   portalSuspended,
   portalStagedBanner,
@@ -423,6 +427,13 @@ export function AppModals({
             unipusConnected={unipusConnected}
             stagedBanner={portalStagedBanner}
             onDismissStagedBanner={() => setPortalStagedBanner(null)}
+            verificationBanner={portalVerificationBanner}
+            onDismissVerificationBanner={() => setPortalVerificationBanner(null)}
+            onRetrySyncFromVerification={() => {
+              setPortalVerificationBanner(null)
+              closePortal()
+              void handleChaoxingSync(true).catch(() => undefined)
+            }}
             onLaunchHandled={handleLaunchHandled}
             onSuspend={invalidatePendingPortal}
             downloadsOpen={portalDownloadsOpen}

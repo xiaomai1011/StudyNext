@@ -126,7 +126,6 @@ export class ChaoxingSessionService {
     // 必须一并丢弃，不能把旧账号的 UID 带到新账号。
     this.adapter.resetSessionState?.()
   }
-
   /**
    * 仅供“上传前实时身份校验”使用：只有在本次 `check()` 请求中由平台返回
    * 且确认仍处于登录态时才有值，绝不复用 `status.studentId` 之类的缓存字段。
@@ -134,7 +133,6 @@ export class ChaoxingSessionService {
   getLastLiveCheckUid(): string | null {
     return this.lastLiveCheckUid
   }
-
   /**
    * 只有“同一操作、同一代次、TTL 内”的鉴权结果才能跳过 pull 内部的 /base 检查。
    * 返回该次鉴权确认的 UID（可能为 null），供适配器做账号一致性校验。
@@ -150,7 +148,6 @@ export class ChaoxingSessionService {
     if (Date.now() - verified.at >= RECENT_AUTH_CHECK_TTL_MS) return null
     return { verified: true, uid: verified.uid }
   }
-
   /**
    * 课表 TTL 缓存：只有上次课表确实写入过、本地课程仍带课表、且课程集合未变化时才跳过。
    * force 全量同步永不跳过。
@@ -182,7 +179,6 @@ export class ChaoxingSessionService {
     if (!storedSig) return false
     return storedSig === buildCourseSignature(liveCourseExternalIds)
   }
-
   /**
    * 常规同步（!force）的增量选项。所有跳过都保持结果等价：
    * 只在“本操作刚验证过的登录态 / 未过期的课表 / 已结算且详情不变的作业”上生效。
@@ -211,7 +207,6 @@ export class ChaoxingSessionService {
       onDataUpdated: (event) => this.onDataUpdated?.(event)
     })
   }
-
   private setOperationStatus(
     id: string,
     kind: SyncOperationKind,
@@ -228,7 +223,6 @@ export class ChaoxingSessionService {
       lastOperationState: state
     }
   }
-
   cancel(operationId?: string): ChaoxingSessionStatus {
     // 取消只作用于本次调用指定的 opId。没有 opId 时才取消当前所有未提交操作。
     // 已提交事务的取消请求只返回 too_late，不篡改已持久化的成功结果。
@@ -408,7 +402,8 @@ export class ChaoxingSessionService {
       transport: 'none',
       httpStatus: null,
       cookieDomainCount: 0,
-      detail: null
+      detail: null,
+      challengeUrl: null
     }
     this.persist()
     return this.getStatus()
@@ -646,6 +641,7 @@ export class ChaoxingSessionService {
         cookieDomainCount: result.cookieDomainCount,
         userDisconnected:
           authState === 'authenticated' ? false : (this.status.userDisconnected ?? false),
+        challengeUrl: authState === 'logged_out' ? null : (this.status.challengeUrl ?? null),
         detail:
           authState === 'authenticated'
             ? null
@@ -665,10 +661,16 @@ export class ChaoxingSessionService {
       if (signal?.aborted) {
         throw new ChaoxingAccessError('CANCELLED', '同步已取消')
       }
+      const blocked = error instanceof ChaoxingAccessError && error.code === 'BLOCKED'
       callStatus = {
         ...this.status,
         authState: 'unknown',
-        message: '无法确认学习通登录状态',
+        message: blocked
+          ? '学习通要求安全验证，自动同步已停止，请本人在 Portal 处理'
+          : '无法确认学习通登录状态',
+        challengeUrl: blocked
+          ? (error.challengeUrl ?? this.status.challengeUrl ?? null)
+          : (this.status.challengeUrl ?? null),
         checkedAt: new Date().toISOString(),
         transport: 'none',
         httpStatus: null,
@@ -866,6 +868,7 @@ export class ChaoxingSessionService {
           lastOutcomeMessage: message,
           lastOutcomeDetail: detail,
           lastOutcomeAt: now,
+          challengeUrl: null,
           lastCourseRetryOutcome: null,
           lastCourseRetryObservedTaskExternalIds: null,
           syncedCourses: counts.courses,
@@ -957,8 +960,15 @@ export class ChaoxingSessionService {
             }),
         lastCourseRetryOutcome: null,
         lastCourseRetryObservedTaskExternalIds: null,
-        detail: failureDetail
+        detail: failureDetail,
+        challengeUrl:
+          access?.code === 'BLOCKED'
+            ? (access.challengeUrl ?? null)
+            : cancelled
+              ? (this.status.challengeUrl ?? null)
+              : null
       }
+      this.persist()
       // 本次操作的终态必须在进入 Portal 恢复前冻结；恢复期间会话被清理、
       // 账号切换或新的同步操作都不得改写原调用方看到的回执。
       terminalResult = { ...this.status }
@@ -1128,6 +1138,7 @@ export class ChaoxingSessionService {
           // 单课程重试只记录本次单课结果与本次回读到的作业标识，不覆盖全量同步状态。
           lastCourseRetryOutcome: partial ? 'partial' : 'success',
           lastCourseRetryObservedTaskExternalIds: counts.observedTaskExternalIds,
+          challengeUrl: null,
           detail
         }
         persistStatus(this.store, nextStatus)
@@ -1176,8 +1187,13 @@ export class ChaoxingSessionService {
         lastOperationState: cancelled ? 'cancelled' : 'failure',
         lastCourseRetryOutcome: cancelled ? 'cancelled' : 'failure',
         lastCourseRetryObservedTaskExternalIds: null,
-        detail: error instanceof Error ? error.message : '未知错误'
+        detail: error instanceof Error ? error.message : '未知错误',
+        challengeUrl:
+          access?.code === 'BLOCKED'
+            ? (access.challengeUrl ?? null)
+            : (this.status.challengeUrl ?? null)
       }
+      this.persist()
       if (cancelled) return this.getStatus()
       throw new UserFacingError('CHAOXING_RETRY_FAILED', this.status.message)
     } finally {
